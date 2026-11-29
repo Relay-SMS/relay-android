@@ -299,6 +299,19 @@ class WireMappersTest {
         assertThat(data.archived).isFalse()
         // message_count is wire-only (the mobile list shows a preview,
         // never a count) — the data class has no such field.
+        // No pin on the sample: an older hub omits both fields.
+        assertThat(data.pinnedMessageHubId).isNull()
+        assertThat(data.pinnedMessageAt).isNull()
+    }
+
+    @Test fun `SyncedNote toData maps the pinned entry when the hub sends one`() {
+        val data = sampleNote().copy(
+            pinnedMessageId = "42",
+            pinnedMessageAt = 1_794_670_150_000L,
+        ).toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.pinnedMessageHubId).isEqualTo(42L)
+        assertThat(data.pinnedMessageAt).isEqualTo(1_794_670_150_000L)
     }
 
     @Test fun `SyncedNote toData drops a row whose id does not parse`() {

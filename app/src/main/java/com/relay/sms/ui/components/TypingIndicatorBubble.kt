@@ -39,6 +39,10 @@ import com.relay.sms.ui.theme.bubbleIncomingColor
  * sibling ([TypingIndicatorDots]) replaces the preview line in
  * the conversation list.
  *
+ * Round 65 — a little taller: the vertical padding is 14dp
+ * (was 12dp), +2dp top and bottom, so the bubble reads less
+ * cramped on device.
+ *
  * One shared infinite transition per dot, phase-shifted by the
  * dot's index so the dots rise and fall in sequence: a 900 ms
  * cycle (rise 300 ms, fall 300 ms, rest 300 ms) with the alpha
@@ -53,7 +57,7 @@ fun TypingIndicatorBubble(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .background(bubbleIncomingColor(cs), RoundedCornerShape(18.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
         TypingIndicatorDots(dotSize = 8.dp)

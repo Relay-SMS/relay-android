@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -228,15 +227,10 @@ fun EncryptionScreen(
                 }
                 // Round 62 — typing indicators (Relay-to-Relay,
                 // data SMS): one toggle gates both directions.
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.MoreHoriz,
-                        title = stringResource(R.string.e2e_settings_typing_title),
-                        subtitle = stringResource(R.string.e2e_settings_typing_subtitle),
-                        checked = state.typingIndicators,
-                        onCheckedChange = { viewModel.setTypingIndicators(it) },
-                    )
-                }
+                // Round 65 — MOVED to Settings → Sending: Kristin
+                // looked for it there, and it is a Sending setting
+                // in spirit (it decides what goes out with every
+                // keystroke). The setting itself is unchanged.
             }
             // Attribution — the exact §7.1 wording, naming vodozemac.
             Text(

@@ -15,13 +15,19 @@ import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.repository.GroupConversationRepair
 import com.relay.sms.data.repository.MissingMmsRepair
+import com.relay.sms.domain.model.MessageDirection
+import com.relay.sms.domain.model.MessageType
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.e2e.E2eWireFormat
+import com.relay.sms.e2e.EncryptedMessage
 import com.relay.sms.e2e.MissedEncryptedRepair
+import com.relay.sms.e2e.OlmMessageType
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -35,6 +41,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.Base64
 
 /**
  * Pins down the behaviour of the cold-start migration consolidation (v1.24.0, Étage 1.2).
@@ -429,6 +436,34 @@ class StartupMigrationsTest {
         advanced = AppSettings().advanced.copy(mmsImportCompleted = true),
     )
 
+    /** A decrypt-failed text placeholder row, as the round-62 repair wrote it. */
+    private fun decryptFailedPlaceholder(id: Long, conversationId: Long, ciphertext: String) =
+        MessageEntity(
+            id = id,
+            conversationId = conversationId,
+            telephonyUri = "content://sms/$id",
+            address = "+15551234567",
+            body = "",
+            type = MessageType.SMS,
+            direction = MessageDirection.INCOMING,
+            date = 1_700_000_000_000L,
+            dateSent = null,
+            decryptFailed = true,
+            ciphertext = ciphertext,
+        )
+
+    /** Kept ciphertext of the given Olm type, as the retry path would parse it. */
+    private fun ciphertextOf(type: OlmMessageType): String = Base64.getEncoder().encodeToString(
+        E2eWireFormat.encodePayload(
+            EncryptedMessage(type, ByteArray(16) { it.toByte() }),
+            if (type == OlmMessageType.GROUP) {
+                E2eWireFormat.PayloadType.GROUP_TEXT
+            } else {
+                E2eWireFormat.PayloadType.TEXT
+            },
+        ),
+    )
+
     @Test
     fun missingMmsRepairRunsOnce_andRecordsItsFlagOnACompletePass() = runTest {
         coEvery { mirror.dedupeSameNumberConversations() } returns false
@@ -566,5 +601,94 @@ class StartupMigrationsTest {
         migrations(settings).run()
 
         coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+    }
+
+    // Round 63 — one-shot purge of the decrypt-failed text
+    // placeholders the round-62 repair wrote on fresh installs.
+
+    @Test
+    fun decryptFailedPlaceholderPurge_removesOldPlaceholders_andRecordsItsFlag() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.findDecryptFailedTextPlaceholders(any()) } returns listOf(
+            decryptFailedPlaceholder(101L, 11L, ciphertextOf(OlmMessageType.NORMAL)),
+            decryptFailedPlaceholder(102L, 12L, ciphertextOf(OlmMessageType.NORMAL)),
+        )
+        val (settings, state) = fakeSettings(importedSettings())
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { messageDao.delete(101L) }
+        coVerify(exactly = 1) { messageDao.delete(102L) }
+        coVerify(exactly = 1) { messageDao.refreshConversationPreview(11L) }
+        coVerify(exactly = 1) { messageDao.refreshConversationPreview(12L) }
+        coVerify(exactly = 1) { conversationDao.recomputeUnreadCount(11L) }
+        coVerify(exactly = 1) { conversationDao.recomputeUnreadCount(12L) }
+        assertThat(state.first().advanced.decryptFailedPlaceholdersPurgedV63).isTrue()
+    }
+
+    @Test
+    fun decryptFailedPlaceholderPurge_sparesPreKeyPlaceholders() = runTest {
+        // A kept PRE_KEY ciphertext can still decrypt on retry
+        // (it creates its session on decrypt), so it stays.
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.findDecryptFailedTextPlaceholders(any()) } returns listOf(
+            decryptFailedPlaceholder(101L, 11L, ciphertextOf(OlmMessageType.PRE_KEY)),
+        )
+        val (settings, state) = fakeSettings(importedSettings())
+
+        migrations(settings).run()
+
+        coVerify(exactly = 0) { messageDao.delete(any()) }
+        assertThat(state.first().advanced.decryptFailedPlaceholdersPurgedV63).isTrue()
+    }
+
+    @Test
+    fun decryptFailedPlaceholderPurge_runsWhenRound62AlreadyDone_butRepairDoesNotReRun() = runTest {
+        // Kristin's phone: the round-62 pass already ran (its flag
+        // is set) and wrote the placeholders — the purge must still
+        // run under its own flag, while the repair stays done.
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.findDecryptFailedTextPlaceholders(any()) } returns listOf(
+            decryptFailedPlaceholder(101L, 11L, ciphertextOf(OlmMessageType.NORMAL)),
+        )
+        val (settings, state) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(missedEncryptedRepairedV62 = true),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { messageDao.delete(101L) }
+        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        assertThat(state.first().advanced.decryptFailedPlaceholdersPurgedV63).isTrue()
+    }
+
+    @Test
+    fun decryptFailedPlaceholderPurgeAlreadyDone_isNotReRun() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        val (settings, _) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(
+                    decryptFailedPlaceholdersPurgedV63 = true,
+                ),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 0) { messageDao.findDecryptFailedTextPlaceholders(any()) }
+    }
+
+    @Test
+    fun decryptFailedPlaceholderPurgeFailed_doesNotRecordItsFlag_soItRetriesNextColdStart() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.findDecryptFailedTextPlaceholders(any()) } throws
+            RuntimeException("db locked")
+        val (settings, state) = fakeSettings(importedSettings())
+
+        migrations(settings).run()
+
+        assertThat(state.first().advanced.decryptFailedPlaceholdersPurgedV63).isFalse()
     }
 }

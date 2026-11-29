@@ -58,12 +58,16 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * re-establishes the session (design §3.5, §4.4). It respects the same
  * budget — the state exclusion is the only thing lifted.
  *
- * Round 40 — the discovery toggle (Encryption settings, default ON):
- * when OFF, this phone stops SENDING probes ([gateFor] refuses);
- * inbound handshakes stay fully active (answering probes, receiving
- * bundles, decrypting), so encryption still starts when the other
- * side initiates. The gate lives in [gateFor], so it covers all
- * three triggers, including the decrypt-failure re-probe.
+ * Round 40 — the discovery toggle (Encryption settings, default
+ * OFF since round 63, opt-in): when OFF, this phone stops SENDING
+ * probes ([gateFor] refuses); inbound handshakes stay fully active
+ * (answering probes, receiving bundles, decrypting), so encryption
+ * still starts when the other side initiates. The gate lives in
+ * [gateFor], so it covers all three triggers, including the
+ * decrypt-failure re-probe. An unreadable setting fails CLOSED
+ * (no probes): the probe is not invisible — on an iPhone it shows
+ * up as a garbled text — so a broken settings read must not
+ * silently start probing.
  *
  * Round 41 — the manual retry (Details panel encryption-row tap):
  * an explicit user tap sends ONE probe now, bypassing the budget
@@ -126,14 +130,26 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * never announce (the tap is about the key exchange, and the
  * panel only offers it for non-ENCRYPTED peers).
  *
- * Round 60 — the automatic re-probe schedule (design §2.4): a
- * probe that goes out unanswered is re-probed from its OWN allowance
- * (4 retries in the first hour, at 5/15/30/50 minutes), not the
- * 30-day budget — the worker ([E2eProbeRetryWorker]) fires at each
- * due time, and any trigger that finds the normal gate refusing for
- * spacing or budget sends a due retry instead of gating. The same
- * probe send also arms the fallback worker now (round 58's worker
- * was armed only on bundle receipt, never when WE probed).
+ * Round 63 — the automatic re-probe schedule (round 60) is
+ * REMOVED: a probe that goes out unanswered is no longer
+ * re-probed 4 times in the first hour. The schedule was itself a
+ * leak multiplier — up to 5 visible texts to a non-Relay iPhone
+ * contact in the first hour of every probe round, and a
+ * Doze-deferred catch-up could fire all 4 retries in one minute.
+ * Its justification ("a data-SMS probe is invisible to a
+ * non-Relay phone") is false on iPhone, where a data SMS shows
+ * up as a garbled text. One probe per automatic attempt now, at
+ * most 3 per 30 days, at least 24 hours apart (the budget below);
+ * a dropped probe waits for the next attempt or a manual retry.
+ * The removed pieces: `E2eProbeRetryPolicy`, `E2eProbeRetryScheduler`
+ * (both deleted), the `E2eProbeRetryWorker` (deleted), the retry branch
+ * in [probeAddressDetailed], `retryUnansweredHandshake`, and
+ * `E2ePeerRepository.recordRetryProbeSent` (deleted). The
+ * `retry_attempts` / `retry_window_started_at` peer columns are
+ * RETAINED, unwritten and unread, to avoid a Room schema bump —
+ * see [E2ePeerEntity]. The same probe send still arms the
+ * fallback worker (round 58's worker was armed only on bundle
+ * receipt, never when WE probed).
  *
  * Desktop encryption-box update — the manual retry is now
  * result-aware on both surfaces: [retryProbeDetailed] runs the
@@ -247,16 +263,6 @@ enum class ProbeTrigger(val label: String) {
 
     /** A plain SMS from an ENCRYPTED peer ([E2eProbeManager.reprobeAfterPeerLeft]). */
     PEER_LEFT("peer-left re-probe"),
-
-    /**
-     * Round 60 — an automatic re-probe of an unanswered handshake
-     * ([E2eProbeManager.retryUnansweredHandshake], design §2.4):
-     * the same probe, sent from the retry allowance instead of the
-     * 30-day budget. The trigger names the retry in the error log,
-     * whatever entry point noticed it was due (worker, thread-open,
-     * send).
-     */
-    RETRY("retry"),
 }
 
 @Singleton
@@ -277,11 +283,6 @@ class E2eProbeManager @Inject constructor(
     // — keep compiling untouched; Hilt always provides the real
     // fallback.
     private val autoFallback: E2eAutoFallback? = null,
-    // Round 60 — the automatic re-probe schedule
-    // ([E2eProbeRetryPolicy]): armed after a probe send (see
-    // [probeAddressDetailed]). Same nullable-default precedent as
-    // [autoFallback]; Hilt always provides the real scheduler.
-    private val retryScheduler: E2eProbeRetryScheduler? = null,
     // Round 58 — group-thread probing ([probeGroupMembers]) needs
     // our own number to exclude it from the member list (settings
     // first, SIM fallback — the same order as
@@ -462,29 +463,6 @@ class E2eProbeManager @Inject constructor(
             runCatching { probeAddress(address, subId, trigger = ProbeTrigger.PEER_LEFT) }
                 .onFailure { Timber.w(it, "E2E: re-probe after peer left failed") }
         }
-    }
-
-    /**
-     * Round 60 — the automatic re-probe entry point (design §2.4),
-     * called by [E2eProbeRetryWorker] at the next retry's due time.
-     * Delegates to the detailed core with the [ProbeTrigger.RETRY]
-     * trigger: the core's normal gate refuses a probe sent minutes
-     * ago (24-hour spacing), and the retry branch sends it from
-     * the retry allowance instead — so this returns true exactly
-     * when a re-probe went out. Returns false when no retry is due
-     * (handshake completed, window elapsed, retries spent, or any
-     * other gate refusing) or the radio refused the send. The
-     * worker re-arms for the next retry when one is due; the
-     * thread-open / send triggers are the backstop when it cannot
-     * run. Suspend — the worker is already a background coroutine.
-     */
-    suspend fun retryUnansweredHandshake(
-        address: String,
-        now: Long = System.currentTimeMillis(),
-    ): Boolean {
-        val subId = runCatching { settings.hydratedOrNull()?.sending?.defaultSubId }
-            .getOrNull()
-        return probeAddressDetailed(address, subId, now = now, trigger = ProbeTrigger.RETRY) is ProbeResult.Sent
     }
 
     /**
@@ -719,23 +697,7 @@ class E2eProbeManager @Inject constructor(
     ): ProbeResult = probeMutex.withLock {
         val state = peers.state(address)
         val gate = gateFor(address, state, allowEncrypted, manual, now)
-        // Round 60 — a gate refusing only for spacing or budget is
-        // not the end of the story: a re-probe may still be due
-        // from the retry allowance (same probe, own allowance). The
-        // address, blocked, ENCRYPTED, and discovery gates all run
-        // before the budget check in [gateFor], so reaching this
-        // branch means they already passed; the retry policy adds
-        // its own conditions (still PROBING, inside the first-hour
-        // window, retries left, due). A manual retry never takes
-        // this branch — it bypasses the budget outright.
-        val retryPeer =
-            if (!manual && (gate == ProbeGate.ProbeTooSoon || gate == ProbeGate.BudgetExhausted)) {
-                peers.getPeer(address)
-            } else {
-                null
-            }
-        val isRetry = retryPeer != null && E2eProbeRetryPolicy.canRetry(retryPeer, now)
-        if (gate != null && !isRetry) {
+        if (gate != null) {
             // Round 48 — an ENCRYPTED peer refuses the probe, but
             // the trigger is still a contact point: send our
             // media-capability declaration when we have not
@@ -777,15 +739,7 @@ class E2eProbeManager @Inject constructor(
         // the sender already recorded the radio refusal under the
         // kind's failure tag.
         if (!sent) return@withLock ProbeResult.SendFailed
-        if (isRetry) {
-            // Round 60 — the retry allowance, not the 30-day budget:
-            // the attempt count and the window are untouched, and the
-            // peer stays PROBING (no NOT_RELAY flip — a retry is not
-            // a budget attempt).
-            peers.recordRetryProbeSent(address, now)
-        } else {
-            peers.recordProbeSent(address, now)
-        }
+        peers.recordProbeSent(address, now)
         // The 3rd unanswered attempt exhausts the budget: the peer
         // becomes NOT_RELAY until the window elapses (state machine
         // `onProbeSent`). Re-read: the repository owns the counting.
@@ -799,15 +753,13 @@ class E2eProbeManager @Inject constructor(
         // NOT_RELAY conclusion still applies to automatic probes.
         val peerAfterSend = peers.getPeer(address)
         val attempts = peerAfterSend?.probeAttempts ?: 0
-        val retryAttempts = peerAfterSend?.retryAttempts ?: 0
         // Desktop encryption-box update — the send that spends
         // the last budget slot: automatic checks for this contact
         // are paused until the window elapses, and the caller
         // (phone snackbar, desktop dialog) tells the user about
         // the reset. The flag rides on the result for manual AND
-        // automatic sends; automatic callers ignore it. A retry
-        // never spends a budget slot, so it never sets the flag.
-        val budgetExhausted = !isRetry && attempts >= E2ePeerRepository.MAX_PROBE_ATTEMPTS
+        // automatic sends; automatic callers ignore it.
+        val budgetExhausted = attempts >= E2ePeerRepository.MAX_PROBE_ATTEMPTS
         if (!manual && budgetExhausted) {
             peers.setState(address, StoredPeerState.NOT_RELAY, now)
         }
@@ -821,28 +773,10 @@ class E2eProbeManager @Inject constructor(
         // went out (the thread-open backstop covers a lost arm).
         runCatching { autoFallback?.schedule(address) }
             .onFailure { Timber.w(it, "E2E: fallback arm failed") }
-        // Round 60 — arm the next re-probe when one is due: after
-        // a fresh probe the first retry is due in 5 minutes; after
-        // a retry, the next one in the window. Never armed when the
-        // budget is spent (a NOT_RELAY peer gets no retries) — and
-        // the policy re-checks at run time, so a stale arm (a newer
-        // probe superseded it) is a harmless skip. Best-effort,
-        // like the fallback arm above.
-        if (!budgetExhausted) {
-            val delay = peerAfterSend?.let { E2eProbeRetryPolicy.delayUntilNextRetry(it, now) }
-            if (delay != null) {
-                runCatching { retryScheduler?.schedule(address, delay) }
-                    .onFailure { Timber.w(it, "E2E: probe-retry arm failed") }
-            }
-        }
         Timber.i("E2E: probe sent (state=%s, attempts=%d)", state, attempts)
         val result = ProbeResult.Sent(budgetExhausted = budgetExhausted)
         if (!manual) {
-            if (isRetry) {
-                recordAutomaticResult(result, ProbeTrigger.RETRY, channel, retryAttempts, address = address)
-            } else {
-                recordAutomaticResult(result, trigger, channel, attempts, address = address)
-            }
+            recordAutomaticResult(result, trigger, channel, attempts, address = address)
         }
         result
     }
@@ -853,9 +787,10 @@ class E2eProbeManager @Inject constructor(
      * Round 41 — a manual retry is explicit consent for this one
      * probe: the budget and the discovery toggle do not apply.
      * Round 40 — the discovery toggle (Encryption settings, default
-     * ON): OFF stops outbound probes. An unreadable store fails
-     * OPEN: the default is ON, and a cold process must not silently
-     * stop discovering.
+     * OFF since round 63, opt-in): OFF stops outbound probes. An
+     * unreadable store fails CLOSED: the default is OFF, and a cold
+     * process must not silently start probing — the probe shows up
+     * as a garbled text on an iPhone.
      */
     private suspend fun gateFor(
         address: String,
@@ -873,7 +808,7 @@ class E2eProbeManager @Inject constructor(
             state == StoredPeerState.ENCRYPTED && !allowEncrypted ->
                 ProbeGate.AlreadyEncrypted
             manual -> null
-            !(settings.hydratedOrNull()?.encryption?.autoDiscoverRelayContacts ?: true) ->
+            !(settings.hydratedOrNull()?.encryption?.autoDiscoverRelayContacts ?: false) ->
                 ProbeGate.DiscoveryOff
             else -> peers.canProbeReason(address, now)
         }

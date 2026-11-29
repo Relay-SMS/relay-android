@@ -58,9 +58,11 @@ data class BubbleMenuToggles(
      * tap-failed callback as the text bubble's whole-bubble tap, so a
      * pill tap and a bubble tap retry the same way (and the same
      * watchdog confirmation applies). Note the pill only makes the
-     * retry VISIBLE: for an MMS the underlying retry is still refused
-     * (RetrySendUseCase — MmsRetryUnsupported), so the tap
-     * surfaces the existing "can't be resent" message.
+     * retry VISIBLE: round 63 rebuilt the MMS retry, so a 1:1 MMS
+     * now re-sends too — only a group row, an un-rebuildable MMS
+     * (attachment gone) or an encrypted MMS that cannot re-encrypt
+     * still surfaces the existing "can't be resent" message
+     * (RetrySendUseCase — MmsRetryUnsupported).
      */
     val onRetryFailed: (() -> Unit)? = null,
 )

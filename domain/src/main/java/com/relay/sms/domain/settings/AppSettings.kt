@@ -134,6 +134,32 @@ data class ConversationSettings(
      */
     val selectedCategory: MessageCategory? = null,
     /**
+     * Round 64 — the custom category tab the user last selected
+     * (`null` = no custom tab selected). Persisted by id
+     * (`conv.selectedCustomCategoryId`); an id whose category no
+     * longer exists reads back as no selection (All). Mutually
+     * exclusive with [selectedCategory]: selecting a custom tab
+     * clears the built-in one, and vice versa. UI state only — no
+     * Settings row.
+     */
+    val selectedCustomCategoryId: Long? = null,
+    /**
+     * Round 64 — the custom categories whose messages do not trigger
+     * a notification, by custom category id. The twin of
+     * [mutedCategories] for user-created categories (the enum set
+     * cannot hold them). Persisted by id
+     * (`conv.mutedCustomCategoryIds`).
+     */
+    val mutedCustomCategoryIds: Set<Long> = emptySet(),
+    /**
+     * Round 64 — the custom categories whose messages are auto-deleted
+     * 24 hours after arrival, by custom category id. The twin of
+     * [autoDelete24hCategories] for user-created categories. Persisted
+     * by id (`conv.autoDelete24hCustomCategoryIds`); the purge itself
+     * lives in [com.relay.sms.system.scheduler.TelephonySyncWorker].
+     */
+    val autoDelete24hCustomCategoryIds: Set<Long> = emptySet(),
+    /**
      * Contacts-permission fix — the user dismissed the "names and
      * photos need the contact permission" banner on the conversation
      * list. Persisted (`conv.contactsBannerDismissed`) so the banner
@@ -160,6 +186,21 @@ data class ConversationSettings(
  */
 enum class SortMode { DATE, UNREAD_FIRST }
 
+/**
+ * Round 64 — how long a verification-code message lives before it is
+ * auto-deleted (Settings → Sending). The retention is a per-message
+ * clock on the stored `date`: a code is deleted once it is older than
+ * the chosen duration. `KEEP` never deletes. Persisted by name
+ * (`send.verificationCodeRetention`); an unknown name reads back as
+ * KEEP — a retention must never be invented by a bad read.
+ */
+enum class VerificationCodeRetention(val durationMs: Long?) {
+    KEEP(null),
+    MIN_15(15L * 60L * 1_000L),
+    HOUR_1(60L * 60L * 1_000L),
+    HOURS_24(24L * 60L * 60L * 1_000L),
+}
+
 data class SendingSettings(
     val confirmBeforeBroadcast: Boolean = false,
     val convertToMmsAfterSegments: Int = 3,
@@ -176,6 +217,17 @@ data class SendingSettings(
      * reference app's delay window. Set in Settings → Sending.
      */
     val sendDelaySeconds: Int = 0,
+    /**
+     * Round 64 — verification-code retention: how long a message
+     * containing a detected verification code lives before it is
+     * auto-deleted ([VerificationCodeRetention.KEEP] = never delete,
+     * the safe default — the user opts into deletion). The deletion
+     * removes the message from Relay AND from the system SMS store
+     * (via [com.relay.sms.data.repository.ConversationEraser]), so no
+     * other SMS app can still show the code; starred codes stay
+     * exempt and the Vault stays excluded. Set in Settings → Sending.
+     */
+    val verificationCodeRetention: VerificationCodeRetention = VerificationCodeRetention.KEEP,
     // v1.28.3 (F26) — `retryFailedAutomatically` RETIRE. C'etait un champ fantome, comme
     // `blockShortCodes` avant lui (v1.3.5) : affiche, persiste, restitue — et jamais lu par le
     // moindre code de production. `RetrySendUseCase` ne consulte aucun reglage, et son unique
@@ -458,17 +510,22 @@ data class SecuritySettings(
  */
 data class EncryptionSettings(
     /**
-     * Automatic Relay discovery (outbound probing only), ON by
-     * default. When ON, opening a 1:1 thread or sending a 1:1
-     * message sends a probe — a short invisible data SMS carrying
-     * our identity keys — so the session is usually live before
-     * the user hits send. When OFF, this phone stops SENDING
-     * probes; inbound handshakes stay fully active (answering
-     * probes, receiving bundles, decrypting), so encryption still
-     * starts when the other side initiates. Toggled on the
-     * Encryption settings screen; read by [com.relay.sms.e2e.E2eProbeManager].
+     * Automatic Relay discovery (outbound probing only), OFF by
+     * default (round 63 — opt-in). When ON, opening a 1:1 thread
+     * or sending a 1:1 message sends a probe — a short data SMS
+     * carrying our identity keys — so the session is usually live
+     * before the user hits send. When OFF, this phone stops
+     * SENDING probes; inbound handshakes stay fully active
+     * (answering probes, receiving bundles, decrypting), so
+     * encryption still starts when the other side initiates.
+     * The default is OFF because the probe is NOT invisible: on
+     * an iPhone a data SMS shows up as a garbled text, so
+     * automatic probing is only for users who opt in — typically
+     * users with no internet, for whom SMS discovery is the only
+     * path. Toggled on the Encryption settings screen; read by
+     * [com.relay.sms.e2e.E2eProbeManager].
      */
-    val autoDiscoverRelayContacts: Boolean = true,
+    val autoDiscoverRelayContacts: Boolean = false,
     /**
      * Round 62 — typing indicators (Relay-to-Relay, data SMS),
      * ON by default. One toggle gates BOTH directions: when OFF
@@ -772,6 +829,21 @@ data class AdvancedSettings(
      * hub mode (both gated by the caller, not the flag).
      */
     val missedEncryptedRepairedV62: Boolean = false,
+    /**
+     * Round 63 — the one-shot purge of the decrypt-failed text
+     * placeholders ([com.relay.sms.system.startup
+     * .StartupMigrations]) has run: the placeholders the round-62
+     * missed-encrypted repair wrote on fresh installs — old
+     * fragments whose keys were wiped by a reinstall, so they can
+     * never decrypt — are deleted from Room. Set only after a
+     * complete pass; a failed read leaves it unset so the pass
+     * retries at the next cold start. Independent of
+     * [missedEncryptedRepairedV62]: the installs it targets
+     * already have that flag set (the round-62 pass ran and
+     * wrote the placeholders), which is the signature of the
+     * problem, not its absence.
+     */
+    val decryptFailedPlaceholdersPurgedV63: Boolean = false,
     /**
      * v1.3.10 — **opt-in** : démarre [com.relay.sms.system.service.KeepAliveService]
      * qui maintient le processus Relay vivant via une notification persistante

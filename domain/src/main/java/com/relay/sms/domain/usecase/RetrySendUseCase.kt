@@ -10,7 +10,12 @@ package com.relay.sms.domain.usecase
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.E2eSendGate
+import com.relay.sms.domain.e2e.MediaFileInput
+import com.relay.sms.domain.mms.MmsAttachment
+import com.relay.sms.domain.mms.MmsDispatcher
+import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.SendErrorCode
@@ -19,6 +24,7 @@ import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.sender.SmsSender
 import timber.log.Timber
+import java.io.File
 import javax.inject.Inject
 
 /**
@@ -36,6 +42,18 @@ import javax.inject.Inject
  * sender + id + index): the gate re-sends the stored ciphertext bytes
  * when the row still holds them, so the retry is byte-identical to the
  * first attempt. A failed encrypted message is NEVER retried in plain.
+ *
+ * Round 63 — MMS retry: a failed 1:1 MMS is rebuilt from its stored
+ * row + attachments ([reconstruireMms]) and re-dispatched through the
+ * same MMS path the first attempt used ([MmsDispatcher.sendMediaMms],
+ * [MmsDispatcher.sendVoiceMms] for a voice note), so the PDU encoding,
+ * the system-outbox writeback and the async sent-broadcast status
+ * updates are identical. The stored files are the durable copies the
+ * original send promoted, already compressed under the carrier cap, so
+ * nothing is re-encoded. A failed encrypted MMS re-encrypts through
+ * [E2eMediaGate] and is NEVER retried plain. Group rows (echo or group
+ * MMS — same ';' address shape, no column tells them apart) are still
+ * refused.
  */
 class RetrySendUseCase @Inject constructor(
     private val conversationRepo: ConversationRepository,
@@ -49,6 +67,20 @@ class RetrySendUseCase @Inject constructor(
      * (bound in `E2eModule`).
      */
     private val e2eGate: E2eSendGate = E2eSendGate.NoOp,
+    /**
+     * Round 63 — MMS dispatcher. Default [MmsDispatcher.NoOp] keeps
+     * the existing tests compiling untouched; Hilt always provides
+     * the real sender (bound in `RepositoryModule`).
+     */
+    private val mmsDispatcher: MmsDispatcher = MmsDispatcher.NoOp,
+    /**
+     * Round 63 — 1:1 media-encryption gate, same role as in
+     * [SendMediaMmsUseCase] / [SendVoiceMmsUseCase]. Default
+     * [E2eMediaGate.NoOp] keeps the existing tests compiling
+     * untouched; Hilt always provides the real gate (bound in
+     * `E2eModule`).
+     */
+    private val mediaGate: E2eMediaGate = E2eMediaGate.NoOp,
 ) {
     suspend operator fun invoke(messageId: Long): Outcome<Unit> {
         val msg = conversationRepo.findMessageForResend(messageId)
@@ -59,6 +91,30 @@ class RetrySendUseCase @Inject constructor(
                 "Retry of watchdog-timed-out message %d: previous attempt may have reached the recipient",
                 messageId,
             )
+        }
+        return dispatchRetry(msg, messageId)
+    }
+
+    /**
+     * Round 63 — the rebuild + dispatch tail of [invoke], split out
+     * so `invoke` stays under Detekt's ReturnCount cap (4): the
+     * rebuild refusal, the attempt lookup, and the final dispatch
+     * are three returns here, and `invoke` keeps three of its own.
+     * Order is load-bearing: the MMS reconstruction runs BEFORE
+     * `resetOutgoingForRetry` — a refusal here (missing attachment
+     * file) must leave the row FAILED, not PENDING with no way out.
+     */
+    private suspend fun dispatchRetry(msg: Message, messageId: Long): Outcome<Unit> {
+        // Round 63 — reconstruction MMS AVANT la rétrogradation : un
+        // refus ici (fichier joint disparu) doit laisser la ligne en
+        // FAILED, pas en PENDING sans issue.
+        val mmsRebuild = if (msg.type == Message.Type.MMS) {
+            when (val loaded = reconstruireMms(msg)) {
+                is Outcome.Success -> loaded.value
+                is Outcome.Failure -> return Outcome.Failure(loaded.error)
+            }
+        } else {
+            null
         }
         // v1.26.1 (audit M8) — rétrogradation DÉLIBÉRÉE : `updateOutgoingStatus` est désormais
         // monotone et refuserait ce retour en arrière depuis `FAILED`.
@@ -72,39 +128,43 @@ class RetrySendUseCase @Inject constructor(
         // l'on transmet à la pile téléphonie pour que ses accusés soient reconnaissables.
         val attempt = mirror.resetOutgoingForRetry(messageId)
             ?: return Outcome.Failure(AppError.NotFound("message"))
-        return dispatcher(msg, messageId, attempt)
+        return if (mmsRebuild != null) {
+            dispatchMms(msg, messageId, attempt, mmsRebuild)
+        } else {
+            dispatcher(msg, messageId, attempt)
+        }
     }
 
     /**
-     * Les deux refus qui précèdent toute écriture, regroupés en une décision — comme
+     * Les refus qui précèdent toute écriture, regroupés en une décision — comme
      * `refusPrealable` dans les trois use cases d'envoi. Tous deux sont posés AVANT
      * `resetOutgoingForRetry` : rétrograder puis refuser laisserait la ligne en `PENDING`, ni
      * envoyée ni en échec.
      *
-     * 1. **v1.28.3 (audit global B-1) — ce chemin ne sait renvoyer qu'un SMS**, et rien ne l'en
-     *    avertissait. La bulle rouge d'un MMS arrivait ici comme n'importe quelle autre :
-     *    `sender.send` repartait avec `msg.body` — la légende, souvent vide — par `SmsManager`,
-     *    sans la pièce jointe. Avec une légende, elle partait en SMS et la ligne passait `SENT`
-     *    sous une vignette jamais envoyée ; sans légende, `divideMessage("")` échouait sans un
-     *    mot. `SECURITY.md` le documentait depuis la v1.3.9 (« tap to retry is dead for MMS »).
-     *    Le vrai renvoi MMS demande `MmsDispatcher` et un `requestCode` porteur du numéro de
-     *    tentative comme F23 l'a fait côté SMS — un chantier à vérifier sur appareil.
+     * 1. **v1.28.3 (groupes) — ce chemin ne renvoie pas une ligne de groupe.** L'écho porte la
+     *    liste des membres pour adresse : rien n'a jamais été envoyé à « a;b », et rien ne
+     *    doit l'être. Round 63 — la ligne d'un VRAI MMS de groupe porte la même adresse
+     *    « a;b » et aucune colonne ne distingue les deux : elle reste refusée elle aussi. Un
+     *    renvoi de groupe attend un marqueur dédié ; les lignes 1-à-1 d'un envoi en écho,
+     *    elles, se renvoient une par une par le chemin MMS.
      * 2. **v1.27.2 (audit de cohérence 2026-08-04) — la liste noire garde aussi le RENVOI.** Les
      *    trois chemins d'envoi la consultent ; ce quatrième ne le faisait pas : bloquer un
      *    correspondant puis toucher une bulle rouge antérieure ré-émettait vers le numéro tout
      *    juste bloqué. Inconditionnelle, comme l'est en pratique celle des trois jumeaux.
      *    v1.28.3 (F21) — erreur TYPÉE, pour que l'écran puisse dire pourquoi rien ne repart.
+     *
+     * Round 63 — le refus MMS historique (audit global B-1) n'existe plus : un MMS 1-à-1 en
+     * échec est reconstruit depuis le stockage et renvoyé par [dispatchMms]. Les refus MMS
+     * restants sont posés ailleurs : fichier joint manquant dans [reconstruireMms] (AVANT la
+     * rétrogradation), message chiffré non re-chiffrable dans [dispatchMmsChiffre] (après —
+     * mais la branche d'échec partagée remet alors la ligne en FAILED).
      */
     private suspend fun refusPrealable(msg: Message): AppError? {
         // v1.28.3 (groupes) — l'écho d'un groupe porte la liste des membres pour adresse : rien
         // n'a jamais été envoyé à « a;b », et rien ne doit l'être.
         if (';' in msg.address) {
-            Timber.i("Retry refused: message %d is the local copy kept in a group thread", msg.id)
+            Timber.i("Retry refused: message %d is a group row (echo or group MMS)", msg.id)
             return AppError.GroupEchoRetryUnsupported
-        }
-        if (msg.type == Message.Type.MMS) {
-            Timber.i("Retry refused: message %d is an MMS, this path only re-dispatches SMS", msg.id)
-            return AppError.MmsRetryUnsupported
         }
         if (blockedRepo.isBlocked(msg.address)) {
             Timber.i("Retry refused: recipient is blocked")
@@ -133,17 +193,207 @@ class RetrySendUseCase @Inject constructor(
         }
         return when (result) {
             is Outcome.Success -> Outcome.Success(Unit)
-            is Outcome.Failure -> {
-                // `attempt` explicite : cet échec-ci est bien celui de la tentative qu'on vient
-                // d'ouvrir, et il ne doit pas s'appliquer si une relance l'a déjà remplacée.
-                mirror.updateOutgoingStatus(
-                    messageId,
-                    MessageStatus.FAILED,
-                    errorCode = SendErrorCode.SYNCHRONOUS,
-                    attempt = attempt,
+            is Outcome.Failure -> echecApresRemise(messageId, attempt, result)
+        }
+    }
+
+    /**
+     * Round 63 — renvoi d'un MMS reconstruit. Même remise que le
+     * premier envoi ([MmsDispatcher.sendMediaMms], ou
+     * [MmsDispatcher.sendVoiceMms] pour une note vocale en clair),
+     * donc même PDU, même writeback OUTBOX, même accusé asynchrone
+     * via `MmsSentReceiver`.
+     *
+     * Pas de numéro de tentative transmis au dispatcher : l'accusé
+     * MMS n'a pas besoin du `requestCode` numéroté de F23 côté SMS —
+     * `MmsSentReceiver` écarte un accusé tardif en confrontant le
+     * `mmsSystemId` du broadcast à celui persisté en Room, et
+     * `dispatchMms` supprime la row système précédente avant d'en
+     * insérer une nouvelle. `requestDeliveryReport = false` comme le
+     * renvoi SMS : rien dans l'app ne consomme les accusés de
+     * remise MMS, le SENT vient du broadcast d'envoi dans les deux
+     * cas.
+     */
+    private suspend fun dispatchMms(
+        msg: Message,
+        messageId: Long,
+        attempt: Int,
+        rebuild: MmsRebuild,
+    ): Outcome<Unit> {
+        val result = if (msg.encrypted) {
+            dispatchMmsChiffre(msg, rebuild)
+        } else if (rebuild.isVoice) {
+            val audio = rebuild.attachments.single()
+            mmsDispatcher.sendVoiceMms(
+                localMessageId = messageId,
+                recipients = listOf(msg.address),
+                audioFile = audio.file,
+                mimeType = audio.mimeType,
+                subId = msg.subId,
+                requestDeliveryReport = false,
+            )
+        } else {
+            mmsDispatcher.sendMediaMms(
+                localMessageId = messageId,
+                recipients = listOf(msg.address),
+                attachments = rebuild.attachments,
+                textBody = rebuild.textBody,
+                subId = msg.subId,
+                requestDeliveryReport = false,
+            )
+        }
+        return when (result) {
+            is Outcome.Success -> Outcome.Success(Unit)
+            is Outcome.Failure -> echecApresRemise(messageId, attempt, result)
+        }
+    }
+
+    /**
+     * Round 63 — renvoi d'un MMS chiffré : même préparation que le
+     * premier envoi ([E2eMediaGate.prepareMediaSend] sur les fichiers
+     * PLAINTEXTE stockés — la ligne miroir les garde, comme côté
+     * texte), puis remise des parties chiffrées. Un message chiffré
+     * n'est JAMAIS renvoyé en clair : `Plain` (pair plus chiffré)
+     * comme `FallbackToPlain` (chiffrement en échec) refusent avec le
+     * message habituel au lieu d'émettre. `Refuse` (chiffré au-dessus
+     * du plafond) échoue avec le motif du gate, comme au premier
+     * envoi.
+     */
+    private suspend fun dispatchMmsChiffre(msg: Message, rebuild: MmsRebuild): Outcome<Unit> {
+        // Voix : pas de plafond au premier envoi (SendVoiceMmsUseCase),
+        // on n'en met pas au renvoi non plus ; média : le plafond 300 Ko
+        // du premier envoi (SendMediaMmsUseCase).
+        val cap = if (rebuild.isVoice) Long.MAX_VALUE else SendMediaMmsUseCase.MAX_PAYLOAD_BYTES
+        val prepared = mediaGate.prepareMediaSend(
+            address = msg.address,
+            files = rebuild.attachments.map { MediaFileInput(it.file, it.mimeType) },
+            maxTotalBytes = cap,
+            date = msg.date,
+            subId = msg.subId,
+        )
+        return when (prepared) {
+            is E2eMediaGate.PrepareResult.Encrypted -> {
+                try {
+                    // Voix chiffrée : sendMediaMms, pas sendVoiceMms
+                    // — ce dernier force le genre AUDIO dans le SMIL,
+                    // alors que la partie chiffrée est un octet-stream
+                    // OTHER (cf. SendVoiceMmsUseCase).
+                    mmsDispatcher.sendMediaMms(
+                        localMessageId = msg.id,
+                        recipients = listOf(msg.address),
+                        attachments = prepared.attachments,
+                        textBody = rebuild.textBody,
+                        subId = msg.subId,
+                        requestDeliveryReport = false,
+                    )
+                } finally {
+                    // Les fichiers chiffrés sont lus par le builder
+                    // pendant la remise ; après, ils sont morts.
+                    prepared.attachments.forEach { runCatching { it.file.delete() } }
+                }
+            }
+            is E2eMediaGate.PrepareResult.Refuse ->
+                Outcome.Failure(AppError.Validation(prepared.message))
+            is E2eMediaGate.PrepareResult.Plain,
+            E2eMediaGate.PrepareResult.FallbackToPlain,
+            -> {
+                Timber.w(
+                    "MMS retry refused: encrypted message %d cannot re-encrypt, never plain",
+                    msg.id,
                 )
-                result
+                Outcome.Failure(AppError.MmsRetryUnsupported)
             }
         }
     }
+
+    /**
+     * Round 63 — échec synchrone, partagé par les deux dispatchers :
+     * cet échec-ci est bien celui de la tentative qu'on vient
+     * d'ouvrir, et il ne doit pas s'appliquer si une relance l'a déjà
+     * remplacée.
+     */
+    private suspend fun echecApresRemise(
+        messageId: Long,
+        attempt: Int,
+        result: Outcome.Failure,
+    ): Outcome<Unit> {
+        mirror.updateOutgoingStatus(
+            messageId,
+            MessageStatus.FAILED,
+            errorCode = SendErrorCode.SYNCHRONOUS,
+            attempt = attempt,
+        )
+        return result
+    }
+
+    /**
+     * Round 63 — reconstruit un MMS en échec depuis sa ligne stockée
+     * + ses pièces jointes durables. Les fichiers sont ceux que
+     * l'envoi d'origine a promus en stockage durable (déjà
+     * recompressés sous le plafond opérateur par l'UI) : on les
+     * réutilise tels quels, sans ré-encoder — même destinataire,
+     * même légende, mêmes octets.
+     *
+     * Refus, sans rien envoyer ni envoyer à moitié : un fichier
+     * joint disparu du disque (ou vide) refuse avec le message « ne
+     * peut pas être renvoyé » existant — un MMS partiel mentirait
+     * sur ce qui est parti.
+     */
+    private suspend fun reconstruireMms(msg: Message): Outcome<MmsRebuild> {
+        val stored = conversationRepo.findAttachmentsForMessage(msg.id)
+        if (stored.isEmpty() && msg.body.isBlank()) {
+            Timber.i("MMS retry refused: message %d has no attachments and no text to rebuild", msg.id)
+            return Outcome.Failure(AppError.MmsRetryUnsupported)
+        }
+        val missing = stored.firstOrNull { File(it.localUri).let { f -> !f.exists() || f.length() == 0L } }
+        if (missing != null) {
+            Timber.w("MMS retry refused: attachment file missing for message %d", msg.id)
+            return Outcome.Failure(AppError.MmsRetryUnsupported)
+        }
+        val isVoice = isVoiceRow(msg, stored)
+        return Outcome.Success(
+            MmsRebuild(
+                attachments = stored.map { a ->
+                    MmsAttachment(
+                        file = File(a.localUri),
+                        mimeType = a.mimeType,
+                        kind = when {
+                            a.mimeType.startsWith("image/", ignoreCase = true) -> MmsAttachment.Kind.IMAGE
+                            a.mimeType.startsWith("video/", ignoreCase = true) -> MmsAttachment.Kind.VIDEO
+                            a.mimeType.startsWith("audio/", ignoreCase = true) -> MmsAttachment.Kind.AUDIO
+                            else -> MmsAttachment.Kind.OTHER
+                        },
+                    )
+                },
+                isVoice = isVoice,
+                // Le corps d'une ligne vocale est l'aperçu « 🎤 m:ss »
+                // écrit par le miroir, pas une légende : l'envoyer
+                // comme partie texte afficherait une ligne parasite
+                // chez le destinataire.
+                textBody = if (isVoice) null else msg.body.ifBlank { null },
+            ),
+        )
+    }
+
+    /**
+     * Round 63 — une ligne vocale : une seule pièce jointe audio, et
+     * le corps est l'aperçu « 🎤 m:ss » du miroir (même format que
+     * `formatDurationLabel`), pas une légende saisie. Sans ce test,
+     * le renvoi vocal repartirait avec son aperçu en partie texte.
+     */
+    private fun isVoiceRow(msg: Message, stored: List<Attachment>): Boolean {
+        if (stored.size != 1) return false
+        val audio = stored.first()
+        val durationMs = audio.durationMs ?: return false
+        if (!audio.isAudio) return false
+        val totalSec = (durationMs / 1000).coerceAtLeast(0)
+        return msg.body == "🎤 %d:%02d".format(totalSec / 60, totalSec % 60)
+    }
+
+    /** Round 63 — un MMS reconstruit, prêt à repartir. */
+    private data class MmsRebuild(
+        val attachments: List<MmsAttachment>,
+        val isVoice: Boolean,
+        val textBody: String?,
+    )
 }

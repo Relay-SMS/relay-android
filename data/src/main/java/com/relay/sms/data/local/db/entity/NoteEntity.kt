@@ -73,4 +73,12 @@ data class NoteEntity(
     @ColumnInfo(name = "hub_note_id") val hubNoteId: Long? = null,
     /** Phase 2 (D8) — the client-side create key; null on hub-mode rows. */
     @ColumnInfo(name = "client_note_id") val clientNoteId: String? = null,
+    /**
+     * Round 63 — the pinned entry of this note (Room id) + the pin date, mirroring
+     * `ConversationEntity.pinnedMessageId` / `pinnedMessageAt`: one pinned entry per
+     * note, null = nothing pinned. The entry itself does NOT move; the banner is the
+     * sticky part. Nullable with null defaults so existing rows project "no pin".
+     */
+    @ColumnInfo(name = "pinned_message_id") val pinnedMessageId: Long? = null,
+    @ColumnInfo(name = "pinned_message_at") val pinnedMessageAt: Long? = null,
 )

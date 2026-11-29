@@ -220,11 +220,23 @@ class E2eReceiveManagerTest {
         private val bobSessions = mutableMapOf<FakeE2eCrypto, String>()
 
         /** Feeds every fragment string of a set through the manager, in order. */
-        suspend fun feed(fragments: List<String>, subId: Int? = 3) {
+        suspend fun feed(
+            fragments: List<String>,
+            subId: Int? = 3,
+            suppressDecryptFailureNotification: Boolean = false,
+        ) {
             for (text in fragments) {
                 val fragment = E2eWireFormat.parseFragment(text)
                     ?: error("not a fragment: $text")
-                manager.handleFragment(BOB, fragment, "content://sms/1", NOW, subId, NOW)
+                manager.handleFragment(
+                    BOB,
+                    fragment,
+                    "content://sms/1",
+                    NOW,
+                    subId,
+                    NOW,
+                    suppressDecryptFailureNotification,
+                )
             }
         }
 
@@ -479,6 +491,44 @@ class E2eReceiveManagerTest {
         // And the re-probe goes out (the peer probably reinstalled).
         verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(BOB, 3) }
         assertThat(harness.fragmentDao.fragments).isEmpty()
+    }
+
+    @Test
+    fun `a repair-fed decrypt failure inserts a silent placeholder and does not count as processed`() = runTest {
+        val harness = Harness()
+        // Same undecryptable setup as the live test above: a NORMAL
+        // message for a session alice never saw.
+        val otk = harness.aliceCrypto.nextOneTimeKey()!!
+        val bobSession = harness.bobCrypto.createOutboundSession(
+            harness.aliceCrypto.identityKeys().curve25519,
+            otk,
+        )
+        harness.bobCrypto.encrypt(bobSession, "unseen pre-key".toByteArray(Charsets.UTF_8))
+        val normal = harness.bobCrypto.encrypt(bobSession, "undecryptable".toByteArray(Charsets.UTF_8))
+        assertThat(normal.type).isEqualTo(OlmMessageType.NORMAL)
+        val fragments = E2eWireFormat.encode(MSG_ID, normal, E2eWireFormat.PayloadType.TEXT)
+
+        harness.feed(fragments, suppressDecryptFailureNotification = true)
+
+        // The placeholder row is still written (the ciphertext is
+        // kept for a later retry) …
+        coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(100L, any()) }
+        // … but it never notifies …
+        coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
+        // … and it does not count as recovered.
+        assertThat(harness.manager.isSetProcessed(BOB, MSG_ID)).isFalse()
+        // The re-probe still goes out: suppression covers the
+        // notification only, not the recovery mechanism.
+        verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(BOB, 3) }
+    }
+
+    @Test
+    fun `a successfully decrypted set counts as processed`() = runTest {
+        val harness = Harness()
+
+        harness.feed(harness.bobFragments("hello alice"))
+
+        assertThat(harness.manager.isSetProcessed(BOB, MSG_ID)).isTrue()
     }
 
     @Test

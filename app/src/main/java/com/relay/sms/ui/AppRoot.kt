@@ -48,6 +48,7 @@ import com.relay.sms.ui.navigation.Backup
 import com.relay.sms.ui.navigation.Blocked
 import com.relay.sms.ui.navigation.Compose
 import com.relay.sms.ui.navigation.Conversations
+import com.relay.sms.ui.navigation.CustomCategories
 import com.relay.sms.ui.navigation.Emergency
 import com.relay.sms.ui.navigation.EmergencySetup
 import com.relay.sms.ui.navigation.Encryption
@@ -71,6 +72,7 @@ import com.relay.sms.ui.screens.blocked.BlockedNumbersScreen
 import com.relay.sms.ui.screens.clientcall.ClientCallPopupOverlay
 import com.relay.sms.ui.screens.compose.ComposeScreen
 import com.relay.sms.ui.screens.conversations.ConversationsScreen
+import com.relay.sms.ui.screens.conversations.CustomCategoriesScreen
 import com.relay.sms.ui.screens.linkeddevices.LinkedDevicesScreen
 import com.relay.sms.ui.screens.lock.LockScreen
 import com.relay.sms.ui.screens.media.MediaGalleryScreen
@@ -354,32 +356,6 @@ fun AppRoot() {
     // deux ecrans se perd completement sans animation, et 80 ms suffisent a la preserver.
     val fonduEntrant = fadeIn(animationSpec = tween(NAV_TRANSITION_MS))
     val fonduSortant = fadeOut(animationSpec = tween(NAV_TRANSITION_MS))
-    // Round 4 — the thread slides in from the right when a conversation opens
-    // and slides back out to the right on back, like other messaging apps.
-    // Scoped to the Thread destination only (see `composable<Thread>` below):
-    // every other destination keeps the 80 ms fade above. The round-3
-    // smooth-open gating (the list stays hidden until scrolled to the bottom)
-    // lives inside ThreadScreen and is untouched — the slide animates the whole
-    // destination around it. 300 ms FastOutSlowIn is the Material 3 standard
-    // for screen transitions.
-    val glissementEntrant = slideInHorizontally(
-        animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
-    ) { it }
-    val glissementSortant = slideOutHorizontally(
-        animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
-    ) { it }
-    // Feedback round 5 — the missing half of the round-4 slide. Round 4 set
-    // the thread's enter (slide in from the right) and popExit (slide back
-    // out to the right), but the screen coming BACK — the conversation list —
-    // kept the NavHost-level popEnter, an 80 ms fade. The pair was asymmetric:
-    // the thread slid away while the list just faded in underneath, so going
-    // back read as a snap instead of the mirrored slide. This is the list's
-    // slide back in from the left, same 300 ms easing; it is applied only
-    // when popping from a Thread (see `composable<Conversations>` below), so
-    // every other return to the list keeps its 80 ms fade.
-    val glissementRetourEntrant = slideInHorizontally(
-        animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
-    ) { -it }
     NavHost(
         navController = nav,
         startDestination = Conversations(),
@@ -438,12 +414,15 @@ fun AppRoot() {
                 // Client mode — direct route to Linked devices for the
                 // no-SIM nudge card on the empty conversation list.
                 onOpenLinkedDevices = { nav.navigate(LinkedDevices) },
-                onOpenVault = { nav.navigate(Vault) },
+                onOpenVault = { nav.navigate(Vault) { launchSingleTop = true } },
                 onOpenArchived = { nav.navigate(Conversations(archived = true)) },
                 onOpenBlocked = { nav.navigate(Blocked) },
                 // Feedback round 8 — Scheduled messages moved here from
                 // Settings: it lives in the main menu under "New group".
                 onOpenScheduledMessages = { nav.navigate(ScheduledMessages) },
+                // Round 64 — the categories management screen, from the
+                // tab row's "Manage" pill.
+                onOpenCustomCategories = { nav.navigate(CustomCategories) },
                 onBack = if (args.archived) ({ nav.popBackStack() }) else null,
             )
         }
@@ -471,6 +450,7 @@ fun AppRoot() {
             )
         }
         composable<Blocked> { BlockedNumbersScreen(onBack = { nav.popBackStack() }) }
+        customCategoriesDestination(nav)
         // Feedback round 8 — Settings slides in from the right like the
         // thread (300 ms horizontal slide, see `glissementEntrant` above),
         // instead of the NavHost-level 80 ms fade that read as a snap.
@@ -497,6 +477,9 @@ fun AppRoot() {
                 onOpenLinkedDevices = { nav.navigate(LinkedDevices) },
                 // E2E — Encryption (Security & Privacy → Encryption).
                 onOpenEncryption = { nav.navigate(Encryption) },
+                // Round 64 — the categories management screen
+                // (Settings → Appearance → Categories).
+                onOpenCustomCategories = { nav.navigate(CustomCategories) },
             )
         }
         // Slice 1 — Linked devices slides in from the right like the
@@ -1004,5 +987,54 @@ private fun slideBackInTransition(
         slideIn
     } else {
         fadeIn
+    }
+}
+
+// Round 4 — the thread slides in from the right when a conversation opens
+// and slides back out to the right on back, like other messaging apps.
+// Scoped to the Thread destination only (see `composable<Thread>` in
+// [AppRoot]): every other destination keeps the 80 ms fade. The round-3
+// smooth-open gating (the list stays hidden until scrolled to the bottom)
+// lives inside ThreadScreen and is untouched — the slide animates the whole
+// destination around it. 300 ms FastOutSlowIn is the Material 3 standard
+// for screen transitions. Top-level (not inside [AppRoot]) so the
+// [NavGraphBuilder] destination helpers below can use them, and so
+// [AppRoot] stays under Detekt's LongMethod threshold.
+private val glissementEntrant = slideInHorizontally(
+    animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
+) { it }
+private val glissementSortant = slideOutHorizontally(
+    animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
+) { it }
+
+// Feedback round 5 — the missing half of the round-4 slide. Round 4 set
+// the thread's enter (slide in from the right) and popExit (slide back
+// out to the right), but the screen coming BACK — the conversation list —
+// kept the NavHost-level popEnter, an 80 ms fade. The pair was asymmetric:
+// the thread slid away while the list just faded in underneath, so going
+// back read as a snap instead of the mirrored slide. This is the list's
+// slide back in from the left, same 300 ms easing; it is applied only
+// when popping from a Thread (see `composable<Conversations>` in [AppRoot]), so
+// every other return to the list keeps its 80 ms fade.
+private val glissementRetourEntrant = slideInHorizontally(
+    animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
+) { -it }
+
+/**
+ * Round 64 — the categories management screen destination, extracted
+ * from [AppRoot] (Detekt LongMethod: the root NavHost function sat at
+ * 306 lines after this destination was added). The screen itself
+ * (create / rename / reorder / delete) is reached from the tab row's
+ * "Manage" pill and from Settings → Appearance, and slides in like
+ * the other Settings sub-screens.
+ */
+private fun NavGraphBuilder.customCategoriesDestination(
+    nav: NavController,
+) {
+    composable<CustomCategories>(
+        enterTransition = { glissementEntrant },
+        popExitTransition = { glissementSortant },
+    ) {
+        CustomCategoriesScreen(onBack = { nav.popBackStack() })
     }
 }

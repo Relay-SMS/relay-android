@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -105,6 +106,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.sync.TelephonySyncManager
+import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
@@ -113,8 +115,10 @@ import com.relay.sms.invite.InviteFriends
 import com.relay.sms.sync.client.NoSimNudgeCard
 import com.relay.sms.sync.client.isSimLess
 import com.relay.sms.system.settings.ouvrirLaFicheDeLApplication
+import com.relay.sms.ui.components.BottomMenuDestination
 import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.ConversationRow
+import com.relay.sms.ui.components.RelayBottomMenu
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayEmptyState
@@ -172,6 +176,20 @@ private fun rowGating(
     hideMultiSelect = isPanicDecoy || isClientMode,
     hideVault = isPanicDecoy || selectionMode,
 )
+
+/**
+ * Round 64 — the assign-to-custom-categories row action, as a
+ * nullable lambda: phone-only in v1 (no sync frame carries the
+ * assignments), so null on a linked device; null in decoy/selection
+ * like the other row actions. A helper (not inline) so the branch
+ * does not push [ConversationsScreen] over Detekt's complexity
+ * threshold.
+ */
+private fun assignCategoriesAction(
+    gating: RowGating,
+    isClientMode: Boolean,
+    onAssign: () -> Unit,
+): (() -> Unit)? = if (gating.hideRowActions || isClientMode) null else onAssign
 
 /**
  * E2E — whether this conversation shows its avatar lock badge: a
@@ -250,6 +268,10 @@ fun ConversationsScreen(
     // Feedback round 8 — Scheduled messages moved here from Settings: it
     // lives in the 3-dot menu under "New group".
     onOpenScheduledMessages: () -> Unit = {},
+    // Round 64 — the categories management screen (create / rename /
+    // reorder / delete), reached from the tab row's "Manage" pill and
+    // from Settings → Appearance.
+    onOpenCustomCategories: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     viewModel: ConversationsViewModel = hiltViewModel(),
 ) {
@@ -262,6 +284,9 @@ fun ConversationsScreen(
     // resservait sa valeur en cache (`isPanicDecoy = false`) le temps de redemarrer, ce qui
     // faisait apparaitre l'icone du Coffre en session leurre.
     val isPanicDecoy by viewModel.isPanicDecoy.collectAsStateWithLifecycle()
+    // Round 64 — whether the Vault holds at least one conversation:
+    // the bottom menu (Messages / Vault) shows only then.
+    val vaultHasContent by viewModel.vaultHasContent.collectAsStateWithLifecycle()
     // Client mode C2 — the row-gesture gating, decided once (see
     // [rowGating]): the row lambdas below read the flags.
     val gating = rowGating(isPanicDecoy, state.selectionMode, isClientMode)
@@ -430,6 +455,15 @@ fun ConversationsScreen(
     // Delete-all confirmation dialog it opens.
     var categoryMenuFor by remember { mutableStateOf<MessageCategory?>(null) }
     var confirmDeleteAllCategory by remember { mutableStateOf<MessageCategory?>(null) }
+    // Round 64 — the custom-category long-press bottom sheet (same
+    // rows, for a user-created category) and its Delete-all
+    // confirmation, plus the assign sheet from a conversation's
+    // long-press menu.
+    var customCategoryMenuFor by remember { mutableStateOf<Long?>(null) }
+    var confirmDeleteAllCustomCategory by remember { mutableStateOf<Long?>(null) }
+    var assignCategoriesFor by remember {
+        mutableStateOf<com.relay.sms.domain.model.Conversation?>(null)
+    }
 
     // v1.25.3 — état des deux actions propres aux conversations bloquées, qui restent
     // désormais dans la liste : suppression définitive et feuille Débloquer/Supprimer.
@@ -637,14 +671,12 @@ fun ConversationsScreen(
                                             expanded = overflowOpen,
                                             onDismiss = { overflowOpen = false },
                                             archived = archived,
-                                            isPanicDecoy = isPanicDecoy,
                                             isClientMode = isClientMode,
                                             sortMode = sortMode,
                                             onMarkAllRead = { showMarkAllReadConfirm = true },
                                             onCreateContact = createContactAction,
                                             onNewGroup = onComposeGroup,
                                             onOpenScheduledMessages = onOpenScheduledMessages,
-                                            onOpenVault = onOpenVault,
                                             onOpenArchived = onOpenArchived,
                                             onOpenSettings = onOpenSettings,
                                             onInviteFriends = inviteFriends,
@@ -769,14 +801,12 @@ fun ConversationsScreen(
                                     expanded = overflowOpen,
                                     onDismiss = { overflowOpen = false },
                                     archived = archived,
-                                    isPanicDecoy = isPanicDecoy,
                                     isClientMode = isClientMode,
                                     sortMode = sortMode,
                                     onMarkAllRead = { showMarkAllReadConfirm = true },
                                     onCreateContact = createContactAction,
                                     onNewGroup = onComposeGroup,
                                     onOpenScheduledMessages = onOpenScheduledMessages,
-                                    onOpenVault = onOpenVault,
                                     onOpenArchived = onOpenArchived,
                                     onOpenSettings = onOpenSettings,
                                     onInviteFriends = inviteFriends,
@@ -790,6 +820,14 @@ fun ConversationsScreen(
         },
         floatingActionButton = {
             ConversationsFab(onCompose = onCompose)
+        },
+        bottomBar = {
+            ConversationsBottomBar(
+                archived = archived,
+                vaultHasContent = vaultHasContent,
+                isPanicDecoy = isPanicDecoy,
+                onOpenVault = onOpenVault,
+            )
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -878,6 +916,22 @@ fun ConversationsScreen(
                 // category menu (bottom sheet) instead of toggling mute
                 // directly; mute is one row inside the sheet.
                 onCategoryMenu = { categoryMenuFor = it },
+                // Round 64 — the custom tabs, in the user's order, plus
+                // the "Manage" pill that opens the categories
+                // management screen.
+                customTabs = state.customCategoryTabs,
+                selectedCustomCategoryId = state.selectedCustomCategoryId,
+                onSelectCustom = viewModel.customCategorySelection::selectCustomCategory,
+                onCustomCategoryMenu = { customCategoryMenuFor = it },
+                // Round 64 — the Manage pill is the paid-gate hook
+                // point 3: `takeIf` (not an `if`) so the branch does
+                // not push [ConversationsScreen] over Detekt's
+                // complexity threshold. While the gate is open the
+                // pill shows; when it closes, the pill hides instead
+                // of becoming a dead tap.
+                onManageCategories = onOpenCustomCategories.takeIf {
+                    viewModel.customCategorySelection.isCustomCategoriesAllowed()
+                },
             )
             // v1.23.x — noms de contact partagés par ≥2 conversations : le numéro n'est affiché
             // sous le nom que pour celles-là. v1.28.3 (audit global C-03) — calculé dans le
@@ -1060,6 +1114,11 @@ fun ConversationsScreen(
                             onSelectMultiple = if (gating.hideMultiSelect) null else {
                                 selectMultipleCallback
                             },
+                            // Round 64 — assign to custom categories
+                            // (see [assignCategoriesAction]).
+                            onAssignCategories = assignCategoriesAction(gating, isClientMode) {
+                                assignCategoriesFor = conv
+                            },
                             selected = isSelected,
                             selectionMode = state.selectionMode,
                         )
@@ -1212,7 +1271,97 @@ fun ConversationsScreen(
         },
         onDismissDeleteConfirm = { confirmDeleteAllCategory = null },
         onConfirmDeleteAll = { viewModel.categoryActions.deleteAllMessagesInCategory(it) },
+        // Round 64 — the custom-category menu (same rows, for a
+        // user-created category) and its Delete-all confirmation.
+        customCategoryTabs = state.customCategoryTabs,
+        autoDelete24hCustomCategoryIds =
+            state.settings.conversations.autoDelete24hCustomCategoryIds,
+        customCategoryMenuFor = customCategoryMenuFor,
+        confirmDeleteAllCustomCategory = confirmDeleteAllCustomCategory,
+        onDismissCustomMenu = { customCategoryMenuFor = null },
+        onDeleteAllCustomRequested = { categoryId ->
+            customCategoryMenuFor = null
+            confirmDeleteAllCustomCategory = categoryId
+        },
+        onDismissDeleteCustomConfirm = { confirmDeleteAllCustomCategory = null },
+        onConfirmDeleteAllCustom = {
+            viewModel.customCategoryActions.deleteAllMessagesInCustomCategory(it)
+        },
     )
+
+    // Round 64 — the assign sheet (long-press a conversation →
+    // "Categories"). Extracted to [CustomCategoryAssignSheetHost] so
+    // the branches do not push [ConversationsScreen] over Detekt's
+    // complexity threshold.
+    CustomCategoryAssignSheetHost(
+        assignTarget = assignCategoriesFor,
+        customCategoryConversationIds = state.customCategoryConversationIds,
+        customCategories = state.customCategories,
+        selection = viewModel.customCategorySelection,
+        onDismiss = { assignCategoriesFor = null },
+    )
+}
+
+/**
+ * Round 64 — the conversation list's bottom menu (Messages / Vault),
+ * extracted from [ConversationsScreen] so its branches do not push
+ * that function over Detekt's complexity threshold. Visible only when
+ * the Vault has content, and never in a panic-decoy session (a Vault
+ * item would reveal the feature exists) or in the archived list.
+ * Messages is selected here; tapping Vault opens it (single-top, see
+ * AppRoot), tapping Messages is a no-op (already here).
+ */
+@Composable
+private fun ConversationsBottomBar(
+    archived: Boolean,
+    vaultHasContent: Boolean,
+    isPanicDecoy: Boolean,
+    onOpenVault: () -> Unit,
+) {
+    if (!archived && vaultHasContent && !isPanicDecoy) {
+        RelayBottomMenu(
+            selected = BottomMenuDestination.MESSAGES,
+            onSelect = { destination ->
+                if (destination == BottomMenuDestination.VAULT) onOpenVault()
+            },
+        )
+    }
+}
+
+/**
+ * Round 64 — the assign sheet host (long-press a conversation →
+ * "Categories"), extracted from [ConversationsScreen] so its branch
+ * does not push that function over Detekt's complexity threshold.
+ * The conversation's current assignments are the category ids whose
+ * id list holds this conversation. "New category" creates AND assigns
+ * in one step.
+ */
+@Composable
+private fun CustomCategoryAssignSheetHost(
+    assignTarget: Conversation?,
+    customCategoryConversationIds: Map<Long, List<Long>>,
+    customCategories: List<CustomCategory>,
+    selection: CustomCategorySelectionHandler,
+    onDismiss: () -> Unit,
+) {
+    if (assignTarget != null) {
+        val assignedIds = remember(customCategoryConversationIds, assignTarget.id) {
+            customCategoryConversationIds
+                .filterValues { assignTarget.id in it }
+                .keys
+        }
+        CategoryAssignSheet(
+            categories = customCategories,
+            assignedIds = assignedIds,
+            onToggleAssignment = { categoryId, assign ->
+                selection.setCustomCategoryAssignment(assignTarget.id, categoryId, assign)
+            },
+            onCreateCategory = { name, colorArgb ->
+                selection.createCustomCategoryAndAssign(assignTarget.id, name, colorArgb)
+            },
+            onDismiss = onDismiss,
+        )
+    }
 }
 
 /**
@@ -1234,6 +1383,14 @@ private fun CategoryMenuOverlays(
     onDeleteAllRequested: (MessageCategory) -> Unit,
     onDismissDeleteConfirm: () -> Unit,
     onConfirmDeleteAll: (MessageCategory) -> Unit,
+    customCategoryTabs: List<CustomCategoryTab> = emptyList(),
+    autoDelete24hCustomCategoryIds: Set<Long> = emptySet(),
+    customCategoryMenuFor: Long? = null,
+    confirmDeleteAllCustomCategory: Long? = null,
+    onDismissCustomMenu: () -> Unit = {},
+    onDeleteAllCustomRequested: (Long) -> Unit = {},
+    onDismissDeleteCustomConfirm: () -> Unit = {},
+    onConfirmDeleteAllCustom: (Long) -> Unit = {},
 ) {
     val menuCategory = categoryMenuFor
     if (menuCategory != null) {
@@ -1257,12 +1414,52 @@ private fun CategoryMenuOverlays(
             onToggleAutoDelete = { viewModel.categoryActions.toggleCategoryAutoDelete24h(menuCategory) },
         )
     }
+    // Round 64 — the custom-category menu: the same rows as the
+    // built-in sheet (Mute, Mark all as read, Delete after 24h,
+    // Delete all messages), titled with the category's user-chosen
+    // name. The mute / auto-delete state comes from the custom id
+    // sets, not the enum sets.
+    val customMenuId = customCategoryMenuFor
+    if (customMenuId != null) {
+        val customTab = customCategoryTabs.firstOrNull { it.id == customMenuId }
+        if (customTab != null) {
+            CustomCategoryActionsSheet(
+                categoryName = customTab.name,
+                muted = customTab.muted,
+                autoDeleteEnabled = autoDelete24hCustomCategoryIds.contains(customMenuId),
+                onDismiss = onDismissCustomMenu,
+                onToggleMute = {
+                    viewModel.customCategorySelection.toggleCustomCategoryMute(customMenuId)
+                    onDismissCustomMenu()
+                },
+                onDeleteAllRequested = { onDeleteAllCustomRequested(customMenuId) },
+                onMarkAllRead = {
+                    viewModel.customCategoryActions.markCustomCategoryAsRead(customMenuId)
+                    onDismissCustomMenu()
+                },
+                onToggleAutoDelete = {
+                    viewModel.customCategoryActions
+                        .toggleCustomCategoryAutoDelete24h(customMenuId)
+                },
+            )
+        }
+    }
     DeleteAllCategoryConfirmDialog(
         category = confirmDeleteAllCategory,
         onDismiss = onDismissDeleteConfirm,
         onConfirm = {
             confirmDeleteAllCategory?.let { onConfirmDeleteAll(it) }
             onDismissDeleteConfirm()
+        },
+    )
+    DeleteAllCustomCategoryConfirmDialog(
+        categoryName = confirmDeleteAllCustomCategory?.let { id ->
+            customCategoryTabs.firstOrNull { it.id == id }?.name
+        },
+        onDismiss = onDismissDeleteCustomConfirm,
+        onConfirm = {
+            confirmDeleteAllCustomCategory?.let { onConfirmDeleteAllCustom(it) }
+            onDismissDeleteCustomConfirm()
         },
     )
 }
@@ -1450,13 +1647,26 @@ private fun CategoryTabsRowIfShown(
     selectedCategory: MessageCategory?,
     onSelect: (MessageCategory?) -> Unit,
     onCategoryMenu: (MessageCategory) -> Unit,
+    customTabs: List<CustomCategoryTab> = emptyList(),
+    selectedCustomCategoryId: Long? = null,
+    onSelectCustom: (Long?) -> Unit = {},
+    onCustomCategoryMenu: (Long) -> Unit = {},
+    onManageCategories: (() -> Unit)? = null,
 ) {
-    if (!archived && !searchOpen && tabs.size > 1) {
+    // Round 64 — the row shows once more than All exists, counting
+    // the custom tabs too: a user with only custom categories (and a
+    // single built-in tab) still gets the row and its Manage pill.
+    if (!archived && !searchOpen && tabs.size + customTabs.size > 1) {
         CategoryTabRow(
             tabs = tabs,
             selectedCategory = selectedCategory,
             onSelect = onSelect,
             onCategoryMenu = onCategoryMenu,
+            customTabs = customTabs,
+            selectedCustomCategoryId = selectedCustomCategoryId,
+            onSelectCustom = onSelectCustom,
+            onCustomCategoryMenu = onCustomCategoryMenu,
+            onManageCategories = onManageCategories,
         )
         // Round 12 — the original 8dp gap, now below the tabs (the gap
         // above them doubled to 16dp in the search pill's bottom padding).
@@ -1615,14 +1825,12 @@ private fun ConversationsOverflowMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     archived: Boolean,
-    isPanicDecoy: Boolean,
     isClientMode: Boolean = false,
     sortMode: com.relay.sms.domain.settings.SortMode,
     onMarkAllRead: () -> Unit,
     onCreateContact: () -> Unit,
     onNewGroup: () -> Unit,
     onOpenScheduledMessages: () -> Unit,
-    onOpenVault: () -> Unit,
     onOpenArchived: () -> Unit,
     onOpenSettings: () -> Unit,
     onInviteFriends: () -> Unit,
@@ -1693,26 +1901,14 @@ private fun ConversationsOverflowMenu(
                 onOpenScheduledMessages()
             },
         )
-        // Archived chats and the vault used to live as icons on the top bar;
-        // they now live here, so the bar stays a title plus the overflow.
-        // Same destinations, same behaviour — just reached from the menu.
-        // The vault stays hidden in a panic-decoy session (audit S-P0-1):
-        // hiding it entirely keeps the feature looking non-existent to a
-        // coerced observer, backed by the navigation guard and the
-        // repository-level filter.
+        // Archived chats used to live as an icon on the top bar; it now
+        // lives here, so the bar stays a title plus the overflow. Same
+        // destination, same behaviour — just reached from the menu.
+        // Round 64 — the Vault left this menu: it now lives in the
+        // bottom menu (Messages / Vault), which shows only when the
+        // Vault has content. The panic-decoy hiding that used to live
+        // here moved with it (the whole menu is suppressed in decoy).
         if (!archived) {
-            if (!isPanicDecoy) {
-                DropdownMenuItem(
-                    leadingIcon = {
-                        Icon(Icons.Outlined.Lock, contentDescription = null)
-                    },
-                    text = { Text(stringResource(R.string.tab_vault)) },
-                    onClick = {
-                        onDismiss()
-                        onOpenVault()
-                    },
-                )
-            }
             DropdownMenuItem(
                 leadingIcon = {
                     Icon(painterResource(R.drawable.ic_archive_outline), contentDescription = null)
@@ -2057,6 +2253,14 @@ private fun SwipeableConversationRow(
      */
     onSelectMultiple: (() -> Unit)? = null,
     /**
+     * Round 64 — callback "assign to custom categories", exposed as
+     * an item in the long-press sheet. Non-null on the hub phone
+     * outside decoy/selection; null on a linked device (custom
+     * categories are phone-only in v1 — no sync frame carries the
+     * assignments).
+     */
+    onAssignCategories: (() -> Unit)? = null,
+    /**
      * v1.26.1 (audit F1) — épingler / archiver / sourdine. `null` en mode leurre : l'agresseur
      * ne doit pas pouvoir réorganiser ni faire taire les conversations de la victime.
      */
@@ -2272,6 +2476,15 @@ private fun SwipeableConversationRow(
                     renameOpen = true
                 }
             },
+            // Round 64 — "Categories": opens the assign sheet for this
+            // conversation (null on a linked device / in decoy, like
+            // the other row actions — see the call site).
+            onCategoriesRequested = onAssignCategories?.let {
+                {
+                    actionsSheetOpen = false
+                    it()
+                }
+            },
             // v1.26.1 (audit F1) — état courant + gestes. `null` en mode leurre, via le parent.
             pinned = conversation.pinned,
             archived = conversation.archived,
@@ -2437,6 +2650,8 @@ private fun ConversationActionsSheet(
     onSelectMultipleRequested: (() -> Unit)? = null,
     /** v1.28.3 — « Renommer le groupe », `null` hors groupe ou en mode leurre. */
     onRenameRequested: (() -> Unit)? = null,
+    /** Round 64 — « Categories », `null` on a linked device or in decoy. */
+    onCategoriesRequested: (() -> Unit)? = null,
     // v1.26.1 (audit F1) — état courant pour choisir le libellé, et gestes correspondants.
     // Les six chaînes existaient déjà, traduites FR+EN, sans aucun référent.
     pinned: Boolean = false,
@@ -2473,6 +2688,17 @@ private fun ConversationActionsSheet(
                     leadingContent = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                     headlineContent = { Text(stringResource(R.string.vault_move_in)) },
                     modifier = Modifier.clickable(onClick = onMoveToVaultRequested),
+                )
+            }
+            // Round 64 — "Categories": opens the assign sheet for this
+            // conversation (checkbox list + "New category"). Placed
+            // with the other "put this conversation somewhere"
+            // actions, after Move to vault.
+            if (onCategoriesRequested != null) {
+                androidx.compose.material3.ListItem(
+                    leadingContent = { Icon(Icons.Outlined.Label, contentDescription = null) },
+                    headlineContent = { Text(stringResource(R.string.custom_category_assign)) },
+                    modifier = Modifier.clickable(onClick = onCategoriesRequested),
                 )
             }
             if (onRenameRequested != null) {
@@ -2817,8 +3043,8 @@ private fun MarkAllReadConfirmDialog(
 
 /**
  * Round 62 — bottom-sheet menu shown on long-press of a category pill.
- * Four rows, in Kristin's order: Mute, Delete all messages, Mark all as
- * read, Auto delete messages after 24 hours (toggle). The mute and
+ * Four rows, in Kristin's order: Mute, Mark all as read, Delete after
+ * 24h (toggle), Delete all messages. The mute and
  * mark-read rows reuse the existing mechanisms ([ConversationsViewModel
  * .toggleCategoryMute] / [CategoryActionsHandler.markCategoryAsRead] —
  * the latter routes through `repo.markRead`, so the linked-device
@@ -2868,22 +3094,6 @@ private fun CategoryActionsSheet(
             )
             androidx.compose.material3.ListItem(
                 leadingContent = {
-                    Icon(
-                        painterResource(R.drawable.ic_trash),
-                        contentDescription = null,
-                        tint = cs.error,
-                    )
-                },
-                headlineContent = {
-                    Text(
-                        stringResource(R.string.category_menu_delete_all),
-                        color = cs.error,
-                    )
-                },
-                modifier = Modifier.clickable(onClick = onDeleteAllRequested),
-            )
-            androidx.compose.material3.ListItem(
-                leadingContent = {
                     Icon(Icons.Outlined.MarkEmailRead, contentDescription = null)
                 },
                 headlineContent = {
@@ -2905,6 +3115,22 @@ private fun CategoryActionsSheet(
                     )
                 },
                 modifier = Modifier.clickable(onClick = onToggleAutoDelete),
+            )
+            androidx.compose.material3.ListItem(
+                leadingContent = {
+                    Icon(
+                        painterResource(R.drawable.ic_trash),
+                        contentDescription = null,
+                        tint = cs.error,
+                    )
+                },
+                headlineContent = {
+                    Text(
+                        stringResource(R.string.category_menu_delete_all),
+                        color = cs.error,
+                    )
+                },
+                modifier = Modifier.clickable(onClick = onDeleteAllRequested),
             )
         }
     }

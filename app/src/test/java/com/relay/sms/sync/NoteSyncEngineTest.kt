@@ -129,6 +129,14 @@ class NoteSyncEngineTest {
             return actionResult
         }
 
+        override suspend fun setNotePinnedMessage(
+            noteId: Long,
+            messageId: Long?,
+        ): ActionResult {
+            calls += "setNotePinnedMessage:$noteId:$messageId"
+            return actionResult
+        }
+
         override suspend fun setNoteArchived(noteId: Long, archived: Boolean): ActionResult {
             calls += "setNoteArchived:$noteId:$archived"
             return actionResult
@@ -357,16 +365,20 @@ class NoteSyncEngineTest {
             engine.onDeleteNote(SyncProtocol.DeleteNote("7"))
             engine.onDeleteNoteMessage(SyncProtocol.DeleteNoteMessage("7", "42"))
             engine.onSetNotePin(SyncProtocol.SetNotePin("7", true))
+            engine.onSetNotePinnedMessage(SyncProtocol.SetNotePinnedMessage("7", "42"))
+            engine.onSetNotePinnedMessage(SyncProtocol.SetNotePinnedMessage("7", null))
             engine.onSetNoteArchived(SyncProtocol.SetNoteArchived("7", false))
             advanceUntilIdle()
 
-            assertThat(sent).hasSize(5)
+            assertThat(sent).hasSize(7)
             assertThat(sent.map { it.asObject()["action"]?.jsonPrimitive?.content })
                 .containsExactly(
                     "rename_note",
                     "delete_note",
                     "delete_note_message",
                     "set_note_pin",
+                    "set_note_pinned_message",
+                    "set_note_pinned_message",
                     "set_note_archived",
                 ).inOrder()
             sent.forEach {
@@ -377,6 +389,8 @@ class NoteSyncEngineTest {
                 "deleteNote:7",
                 "deleteNoteMessage:7:42",
                 "setNotePinned:7:true",
+                "setNotePinnedMessage:7:42",
+                "setNotePinnedMessage:7:null",
                 "setNoteArchived:7:false",
             ).inOrder()
         }

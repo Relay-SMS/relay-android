@@ -13,6 +13,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.core.ext.asEvents
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.ext.oneShotEvents
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
@@ -43,6 +44,7 @@ import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.PlainReason
 import com.relay.sms.e2e.TypingIndicatorPolicy
+import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.sync.client.ClientSendManagerEntryPoint
 import com.relay.sms.sync.client.ClientSyncEngineEntryPoint
 import com.relay.sms.system.notifications.ActiveConversationTracker
@@ -617,12 +619,33 @@ class ThreadViewModel @Inject constructor(
         val e2eVerified: Boolean = false,
         /**
          * Round 62 — typing indicators: the peer is typing right
-         * now in this thread (1:1 only — groups never show it).
+         * now in this thread (1:1 only — groups report their
+         * senders in [typingSenderAddresses] /
+         * [typingSenderNames] instead, and [isPeerTyping] stays
+         * false for a group: a group has no single peer).
          * Observed live from [com.relay.sms.e2e
          * .TypingIndicatorManager]: the thread shows the animated
          * bubble above the composer while this is true.
          */
         val isPeerTyping: Boolean = false,
+        /**
+         * Round 65 — typing indicators in groups: the canonical
+         * addresses currently typing in this thread (empty in a
+         * 1:1 thread and when nobody is typing). The sender's
+         * address, not a name: the names in
+         * [typingSenderNames] are resolved from the same member
+         * names the bubbles use.
+         */
+        val typingSenderAddresses: List<String> = emptyList(),
+        /**
+         * Round 65 — the display names for
+         * [typingSenderAddresses], in the same order — "Alice is
+         * typing" / "Alice, Bob are typing". A name falls back
+         * to the raw address when the sender is not in the
+         * thread's member names yet (the same fallback the
+         * bubbles use).
+         */
+        val typingSenderNames: List<String> = emptyList(),
         /**
          * E2E — this conversation's in-thread notices (activation /
          * key change), oldest first. The screen interleaves them with
@@ -1197,6 +1220,18 @@ class ThreadViewModel @Inject constructor(
                     _state.update { it.copy(isPeerTyping = conversationId in ids) }
                 }
                 .launchIn(viewModelScope)
+            // Round 65 — typing indicators in groups: the live
+            // senders for this conversation (canonical addresses,
+            // groups only). The names are resolved next to the
+            // member names ([refreshTypingSenderNames]), so the
+            // thread can show WHO is typing.
+            e2e.typingManager().typingSenders
+                .onEach { senders ->
+                    val addresses = (senders[conversationId] ?: emptySet()).sorted()
+                    _state.update { it.copy(typingSenderAddresses = addresses) }
+                    refreshTypingSenderNames()
+                }
+                .launchIn(viewModelScope)
             convFlow.map { conv ->
                 conv?.takeIf { it.isGroup }?.addresses?.map { it.raw }
             }.distinctUntilChanged()
@@ -1279,15 +1314,18 @@ class ThreadViewModel @Inject constructor(
      * after silence; the heartbeat job re-sends it every 5 s
      * while the user keeps typing; STOP goes out once, when the
      * draft empties. The send gate ([canSendTyping]) closes the
-     * whole thing when the toggle is off, the thread is a group,
-     * or the peer has no live session — a failed send leaves
-     * [typingActive] false, so the next keystroke retries.
+     * whole thing when the toggle is off, or the thread has no
+     * live session — a failed send leaves [typingActive] false,
+     * so the next keystroke retries. Round 65 — groups send
+     * too (the group frame, one data SMS per member); the 1:1
+     * send is synchronous, the group send is async
+     * ([sendTypingNow]).
      */
     private fun onTypingDraftChanged(draftEmpty: Boolean) {
         when (TypingIndicatorPolicy.typingAction(typingActive, draftEmpty)) {
             TypingIndicatorPolicy.TypingAction.START -> {
                 if (!canSendTyping()) return
-                if (sendTypingPacket(typing = true)) {
+                if (sendTypingNow(typing = true)) {
                     typingActive = true
                     typingLastSentAtMs = System.currentTimeMillis()
                     armTypingHeartbeat()
@@ -1300,23 +1338,60 @@ class ThreadViewModel @Inject constructor(
 
     /**
      * Round 62 — whether a typing packet may go out right now:
-     * the toggle is on, this is a 1:1 thread, and the peer has a
-     * live E2E session (Relay-to-Relay, proven — a peer without
-     * a session has not shown it runs Relay yet).
+     * the toggle is on and the thread has a live E2E session
+     * (Relay-to-Relay, proven — a peer without a session has
+     * not shown it runs Relay yet). Round 65 — groups: a group
+     * thread needs the GROUP encrypted ([GroupEncryptionState
+     * .Encrypted], every member ENCRYPTED + group-capable) —
+     * the same "proven Relay" bar, per member.
      */
     private fun canSendTyping(): Boolean {
-        val conv = _state.value.conversation
-        return conv != null &&
-            !conv.isGroup &&
-            cachedSettings.value.encryption.typingIndicators &&
+        val conv = _state.value.conversation ?: return false
+        if (!cachedSettings.value.encryption.typingIndicators) return false
+        return if (conv.isGroup) {
+            _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+        } else {
             _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+        }
+    }
+
+    /**
+     * Round 62 — one typing packet to this thread's peer (1:1),
+     * synchronously. Round 65 — the unified send: a group thread
+     * sends the group frame instead, one data SMS per member,
+     * via [TypingIndicatorSender.sendGroupTyping] — that call
+     * suspends (the group id needs a member-list lookup), so it
+     * runs in [viewModelScope] and this returns `true`
+     * optimistically (the heartbeat re-sends every 5 s, so a
+     * failed group send is retried, not lost). A STOP launched
+     * from [onCleared] may be cancelled before it runs — the
+     * receiver's 10 s expiry is the safety net there.
+     */
+    private fun sendTypingNow(typing: Boolean): Boolean {
+        val conv = _state.value.conversation ?: return false
+        val sender = runCatching { e2eEntryPoint() }.getOrNull()?.typingSender() ?: return false
+        return if (conv.isGroup) {
+            val members = conv.addresses.map { it.raw }
+            if (members.isEmpty()) return false
+            viewModelScope.launch {
+                runCatching {
+                    sender.sendGroupTyping(
+                        members,
+                        cachedSettings.value.sending.defaultSubId,
+                        typing,
+                    )
+                }
+            }
+            true
+        } else {
+            sendTypingPacket(typing, sender)
+        }
     }
 
     /** Round 62 — one typing packet to this thread's peer, synchronously. */
-    private fun sendTypingPacket(typing: Boolean): Boolean {
+    private fun sendTypingPacket(typing: Boolean, sender: TypingIndicatorSender): Boolean {
         val conv = _state.value.conversation ?: return false
         val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
-        val sender = runCatching { e2eEntryPoint() }.getOrNull()?.typingSender() ?: return false
         return runCatching {
             sender.sendTyping(address, cachedSettings.value.sending.defaultSubId, typing)
         }.getOrDefault(false)
@@ -1324,17 +1399,19 @@ class ThreadViewModel @Inject constructor(
 
     /**
      * Round 62 — stops the typing signal: cancels the heartbeat
-     * and sends STOP once, if a START is out. Synchronous (the
-     * radio call is synchronous), so [onCleared] can call it too.
-     * Called when the draft empties, when a message goes out, and
-     * when the thread is left.
+     * and sends STOP once, if a START is out. Called when the
+     * draft empties, when a message goes out, and when the
+     * thread is left. Round 65 — a group STOP is async
+     * ([sendTypingNow] launches it), so one launched from
+     * [onCleared] may be cancelled before it runs; the
+     * receiver's 10 s expiry is the safety net there.
      */
     private fun stopTyping() {
         if (!typingActive) return
         typingActive = false
         typingHeartbeatJob?.cancel()
         typingHeartbeatJob = null
-        sendTypingPacket(typing = false)
+        sendTypingNow(typing = false)
     }
 
     /**
@@ -1362,7 +1439,7 @@ class ThreadViewModel @Inject constructor(
                 } else {
                     val now = System.currentTimeMillis()
                     if (TypingIndicatorPolicy.heartbeatDue(typingLastSentAtMs, now)) {
-                        if (sendTypingPacket(typing = true)) typingLastSentAtMs = now
+                        if (sendTypingNow(typing = true)) typingLastSentAtMs = now
                     }
                 }
             }
@@ -2659,7 +2736,67 @@ class ThreadViewModel @Inject constructor(
                     ?.takeIf { it.isNotBlank() }
                     ?.let { a to it }
             }.toMap()
-            if (noms.isNotEmpty()) _state.update { it.copy(memberNames = it.memberNames + noms) }
+            if (noms.isNotEmpty()) {
+                _state.update { it.copy(memberNames = it.memberNames + noms) }
+                refreshTypingSenderNames()
+            }
+        }
+    }
+
+    /**
+     * Round 65 — resolves the display names for the addresses
+     * currently typing in this group ([UiState
+     * .typingSenderAddresses]) from the member names the bubbles
+     * use ([UiState.memberNames], keyed by raw address), with a
+     * contact lookup for a sender not yet known — a typing sender
+     * has no bubble yet, so their name would never have been
+     * resolved. A name falls back to the raw address (the same
+     * fallback the bubbles use). The lookup merges into
+     * [UiState.memberNames] too, so a later bubble from that
+     * sender already has its name. Canonical-form matching:
+     * the sender addresses are canonical, the member names are
+     * keyed by raw address, so each lookup tries the canonical
+     * address itself and the raw member addresses that
+     * canonicalise to it.
+     */
+    private fun refreshTypingSenderNames() {
+        val current = _state.value
+        val addresses = current.typingSenderAddresses
+        if (addresses.isEmpty()) {
+            if (current.typingSenderNames.isNotEmpty()) {
+                _state.update { it.copy(typingSenderNames = emptyList()) }
+            }
+            return
+        }
+        val names = current.memberNames
+        val byCanonical = names.entries
+            .groupBy({ it.key.canonicalPhone() }, { it.value })
+            .mapValues { it.value.first() }
+        val known = addresses.map { a -> a to byCanonical[a] }.toMap()
+        val resolved = known.filterValues { it != null }.mapValues { it.value!! }
+        if (resolved.size == addresses.size) {
+            val ordered = addresses.map { resolved.getValue(it) }
+            if (ordered != current.typingSenderNames) {
+                _state.update { it.copy(typingSenderNames = ordered) }
+            }
+            return
+        }
+        val missing = addresses.filter { it !in resolved }
+        viewModelScope.launch {
+            val lookedUp = missing.mapNotNull { a ->
+                runCatching { contactRepo.lookupByPhone(a)?.displayName }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { a to it }
+            }.toMap()
+            _state.update { state ->
+                val mergedNames = if (lookedUp.isNotEmpty()) state.memberNames + lookedUp else state.memberNames
+                val ordered = state.typingSenderAddresses.map { a ->
+                    mergedNames.entries.firstOrNull { it.key.canonicalPhone() == a }?.value
+                        ?: lookedUp[a]
+                        ?: a
+                }
+                state.copy(memberNames = mergedNames, typingSenderNames = ordered)
+            }
         }
     }
 

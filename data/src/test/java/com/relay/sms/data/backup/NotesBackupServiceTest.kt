@@ -693,6 +693,10 @@ private class FakeNoteRepository(private val store: FakeNotesStore) : NoteReposi
         replaceNote(noteId) { it.copy(pinned = pinned, updatedAt = System.currentTimeMillis()) }
     }
 
+    override suspend fun setPinnedMessage(noteId: Long, messageId: Long?, pinnedAt: Long?) {
+        replaceNote(noteId) { it.copy(pinnedMessageId = messageId, pinnedMessageAt = pinnedAt) }
+    }
+
     override suspend fun setArchived(noteId: Long, archived: Boolean) {
         replaceNote(noteId) { it.copy(archived = archived, updatedAt = System.currentTimeMillis()) }
     }

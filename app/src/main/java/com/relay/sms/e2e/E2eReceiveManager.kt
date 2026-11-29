@@ -145,9 +145,27 @@ class E2eReceiveManager @Inject constructor(
     private val processedSets = LinkedHashSet<Pair<String, String>>()
 
     /**
+     * Round 63 — sets that DECRYPTED successfully. Separate from
+     * [processedSets]: a set is processed the moment it reassembles
+     * (so a re-sent set never double-inserts), but it only counts
+     * as recovered when the decrypt succeeded — a placeholder-only
+     * handling must never report the message as recovered.
+     */
+    private val recoveredSets = LinkedHashSet<Pair<String, String>>()
+
+    /**
      * Handles one received fragment. [telephonyUri] is the system-inbox
      * row the receiver just wrote for this fragment SMS; the decrypted
      * message links to the completing fragment's row.
+     *
+     * Round 63 — [suppressDecryptFailureNotification]: the missed-
+     * encrypted repair feeds old fragments through this same path,
+     * and a repair-fed decrypt failure must never notify (the
+     * ciphertext is stale — the keys are gone — so the popup only
+     * repeats a loss the user cannot act on). It suppresses ONLY the
+     * decrypt-failure notification; a successfully decrypted
+     * repair-fed message still notifies like a live one. The live
+     * path never passes it, so live failures are untouched.
      */
     suspend fun handleFragment(
         address: String,
@@ -156,6 +174,7 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long = System.currentTimeMillis(),
+        suppressDecryptFailureNotification: Boolean = false,
     ) {
         // Round 59 — client mode drops RLY1: fragments before any
         // state changes: a linked device must never hold an E2E
@@ -176,7 +195,7 @@ class E2eReceiveManager @Inject constructor(
             )
             return
         }
-        handleFragmentHub(address, fragment, telephonyUri, dateMs, subId, now)
+        handleFragmentHub(address, fragment, telephonyUri, dateMs, subId, now, suppressDecryptFailureNotification)
     }
 
     /**
@@ -192,6 +211,7 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long,
+        suppressDecryptFailureNotification: Boolean,
     ) {
         // The fragment store is 0-based; the wire format is 1-based.
         fragments.insert(address, fragment.messageId, fragment.index - 1, fragment.total, fragment.chunk, now)
@@ -207,7 +227,7 @@ class E2eReceiveManager @Inject constructor(
         val payload = decodePayload(base64)
         if (payload == null) {
             Timber.i("E2E: fragment set %s is not a valid payload", fragment.messageId)
-            insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
+            insertPlaceholder(address, base64, telephonyUri, dateMs, subId, suppressDecryptFailureNotification)
             probeManager.reprobeAfterDecryptFailure(address, subId)
             return
         }
@@ -216,11 +236,25 @@ class E2eReceiveManager @Inject constructor(
         // rejects GROUP outright). The pairing rule guarantees a
         // GROUP message only ever carries a group payload.
         if (payload.message.type == OlmMessageType.GROUP) {
-            handleGroupMessage(address, payload, base64, telephonyUri, dateMs, subId, now)
+            handleGroupMessage(
+                address,
+                fragment.messageId,
+                payload,
+                base64,
+                telephonyUri,
+                dateMs,
+                subId,
+                now,
+                suppressDecryptFailureNotification,
+            )
             return
         }
         when (val result = decryptor.decrypt(address, payload)) {
             is E2eSessionDecryptor.Outcome.Decrypted -> {
+                // Round 63 — a set counts as recovered only when it
+                // decrypted (see [isSetProcessed]): a placeholder
+                // must never flip it, however it was handled.
+                markRecovered(address to fragment.messageId)
                 val plaintext = result.plaintext.toString(Charsets.UTF_8)
                 if (result.newSession) {
                     peers.setState(address, StoredPeerState.ENCRYPTED, now)
@@ -267,7 +301,7 @@ class E2eReceiveManager @Inject constructor(
             }
             E2eSessionDecryptor.Outcome.Failed -> {
                 Timber.i("E2E: fragment set %s could not be decrypted", fragment.messageId)
-                insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
+                insertPlaceholder(address, base64, telephonyUri, dateMs, subId, suppressDecryptFailureNotification)
                 probeManager.reprobeAfterDecryptFailure(address, subId)
             }
         }
@@ -438,12 +472,14 @@ class E2eReceiveManager @Inject constructor(
      */
     private suspend fun handleGroupMessage(
         address: String,
+        messageId: String,
         payload: E2eWireFormat.DecodedPayload,
         base64: String,
         telephonyUri: String?,
         dateMs: Long,
         subId: Int?,
         now: Long,
+        suppressDecryptFailureNotification: Boolean = false,
     ) {
         val decrypted = groupSessions.decryptGroupMessage(address, payload.message.bytes)
         if (decrypted == null) {
@@ -456,9 +492,13 @@ class E2eReceiveManager @Inject constructor(
                 subId,
                 now,
                 withPlaceholder = payload.payloadType != E2eWireFormat.PayloadType.GROUP_MEDIA_KEY,
+                suppressDecryptFailureNotification = suppressDecryptFailureNotification,
             )
             return
         }
+        // Round 63 — a group set counts as recovered only when it
+        // decrypted (see [isSetProcessed]).
+        markRecovered(address to messageId)
         when (payload.payloadType) {
             E2eWireFormat.PayloadType.GROUP_TEXT ->
                 insertDecryptedGroupText(
@@ -584,6 +624,7 @@ class E2eReceiveManager @Inject constructor(
         subId: Int?,
         now: Long,
         withPlaceholder: Boolean = true,
+        suppressDecryptFailureNotification: Boolean = false,
     ) {
         val envelope = E2eGroupWireFormat.parseEnvelope(payload.message.bytes)
         if (envelope == null) {
@@ -602,12 +643,14 @@ class E2eReceiveManager @Inject constructor(
                 encrypted = true,
             )
             messageDao.markDecryptFailed(msgId, base64)
-            notifier.notifyIncoming(
-                address = address,
-                body = context.getString(R.string.e2e_decrypt_failed_notif),
-                messageId = msgId,
-                conversationId = conversationId,
-            )
+            if (!suppressDecryptFailureNotification) {
+                notifier.notifyIncoming(
+                    address = address,
+                    body = context.getString(R.string.e2e_decrypt_failed_notif),
+                    messageId = msgId,
+                    conversationId = conversationId,
+                )
+            }
         }
         groupSessions.requestSenderKey(envelope.groupIdHex, address, subId, now)
     }
@@ -741,6 +784,7 @@ class E2eReceiveManager @Inject constructor(
         telephonyUri: String?,
         dateMs: Long,
         subId: Int?,
+        suppressDecryptFailureNotification: Boolean = false,
     ) {
         val msgId = mirror.upsertIncomingSms(
             address = address,
@@ -751,6 +795,7 @@ class E2eReceiveManager @Inject constructor(
             encrypted = true,
         )
         messageDao.markDecryptFailed(msgId, base64Ciphertext)
+        if (suppressDecryptFailureNotification) return
         val conversationId = conversationRepo.findMessageForResend(msgId)?.conversationId
             ?: return
         notifier.notifyIncoming(
@@ -770,6 +815,14 @@ class E2eReceiveManager @Inject constructor(
         added
     }
 
+    /** Records a set as successfully decrypted. Bounded, oldest-first eviction, same cap. */
+    private fun markRecovered(key: Pair<String, String>) = synchronized(processedLock) {
+        recoveredSets.add(key)
+        if (recoveredSets.size > MAX_PROCESSED_SETS) {
+            recoveredSets.remove(recoveredSets.first())
+        }
+    }
+
     /**
      * Round 62 — whether this (sender, message id) set was already
      * handled (reassembled, whether it then decrypted or became a
@@ -779,9 +832,17 @@ class E2eReceiveManager @Inject constructor(
      * only, like [processedSets] itself — a set handled in an
      * earlier process is recognised by its mirrored telephony URI
      * instead (see the repair).
+     *
+     * Round 63 — the meaning narrowed: this now flips ONLY on a
+     * successful decrypt. A placeholder-only handling leaves it
+     * false, so the repair can no longer report an undecryptable
+     * set as recovered. Duplicate suppression still uses
+     * [processedSets] and is unaffected: a re-sent set that
+     * decrypted the first time still reads true here, and one
+     * that became a placeholder the first time still reads false.
      */
     fun isSetProcessed(address: String, messageId: String): Boolean = synchronized(processedLock) {
-        address to messageId in processedSets
+        address to messageId in recoveredSets
     }
 
     companion object {

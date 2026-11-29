@@ -146,6 +146,13 @@ class FakeNoteRepository(
         noteFlow.value = noteFlow.value?.copy(pinned = pinned)
     }
 
+    override suspend fun setPinnedMessage(noteId: Long, messageId: Long?, pinnedAt: Long?) {
+        noteFlow.value = noteFlow.value?.copy(
+            pinnedMessageId = messageId,
+            pinnedMessageAt = pinnedAt,
+        )
+    }
+
     override suspend fun setArchived(noteId: Long, archived: Boolean) {
         noteFlow.value = noteFlow.value?.copy(archived = archived)
     }
@@ -195,6 +202,11 @@ class FakeNoteRepository(
         messagesFlow.value = messagesFlow.value.filterNot { it.id == messageId }
         hubMessageIdsByLocal.remove(messageId)
         clientMessageIdsByLocal.remove(messageId)
+        // Round 63 — the pin dies with its entry (the real repository
+        // clears it the same way).
+        if (noteFlow.value?.pinnedMessageId == messageId) {
+            noteFlow.value = noteFlow.value?.copy(pinnedMessageId = null, pinnedMessageAt = null)
+        }
     }
 
     override suspend fun addAttachment(
@@ -291,7 +303,22 @@ class FakeNoteRepository(
         val existingLocalId = hubNoteIdsByLocal.entries
             .firstOrNull { it.value == data.hubNoteId }?.key
         if (existingLocalId != null) {
-            val updated = allNotesFlow.value.firstOrNull { it.id == existingLocalId }
+            val current = allNotesFlow.value.firstOrNull { it.id == existingLocalId }
+            // Round 63 — the hub pin resolves when its entry is
+            // already mirrored; otherwise the local pin stands (the
+            // real repository keeps it pending until the entry lands).
+            val resolvedPin = when {
+                data.pinnedMessageHubId == null -> null
+                else -> hubMessageIdsByLocal.entries
+                    .firstOrNull { it.value == data.pinnedMessageHubId }?.key
+                    ?: current?.pinnedMessageId
+            }
+            val pinnedAt = when {
+                data.pinnedMessageHubId == null -> null
+                resolvedPin != null -> data.pinnedMessageAt
+                else -> current?.pinnedMessageAt
+            }
+            val updated = current
                 ?.copy(
                     title = data.title,
                     updatedAt = data.updatedAt,
@@ -299,6 +326,8 @@ class FakeNoteRepository(
                     lastMessagePreview = data.lastMessagePreview,
                     pinned = data.pinned,
                     archived = data.archived,
+                    pinnedMessageId = resolvedPin,
+                    pinnedMessageAt = pinnedAt,
                 )
             if (updated != null) {
                 allNotesFlow.value = allNotesFlow.value.map {
@@ -321,6 +350,11 @@ class FakeNoteRepository(
             pinned = data.pinned,
             archived = data.archived,
             bubbleColorArgb = null,
+            // Round 63 — a fresh mirror has no entries yet, so the
+            // hub pin cannot resolve here (the real repository keeps
+            // it pending until the entry lands).
+            pinnedMessageId = null,
+            pinnedMessageAt = null,
         )
         hubNoteIdsByLocal[localId] = data.hubNoteId
         allNotesFlow.value = allNotesFlow.value + created

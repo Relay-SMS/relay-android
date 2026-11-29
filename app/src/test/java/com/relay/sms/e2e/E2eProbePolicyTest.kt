@@ -51,9 +51,11 @@ class E2eProbePolicyTest {
     }
 
     @Test
-    fun `a 7-digit number is the shortest probeable number`() {
-        assertThat(E2eProbePolicy.isProbeableAddress("1234567")).isTrue()
-        assertThat(E2eProbePolicy.MIN_PHONE_DIGITS).isEqualTo(7)
+    fun `a 10-digit number is the shortest probeable number`() {
+        assertThat(E2eProbePolicy.isProbeableAddress("1234567890")).isTrue()
+        assertThat(E2eProbePolicy.isProbeableAddress("1234567")).isFalse()
+        assertThat(E2eProbePolicy.isProbeableAddress("123456789")).isFalse()
+        assertThat(E2eProbePolicy.MIN_PHONE_DIGITS).isEqualTo(10)
     }
 
     @Test

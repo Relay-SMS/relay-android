@@ -340,6 +340,25 @@ class SyncProtocolNotesTest {
         )
     }
 
+    @Test fun `set_note_pinned_message parses the ids, unpin omits the message id`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_note_pinned_message","note_id":"7","message_id":"42"}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetNotePinnedMessage(
+                SyncProtocol.SetNotePinnedMessage(noteId = "7", messageId = "42"),
+            ),
+        )
+        assertThat(
+            SyncProtocol.parse("""{"type":"set_note_pinned_message","note_id":"7"}"""),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetNotePinnedMessage(
+                SyncProtocol.SetNotePinnedMessage(noteId = "7", messageId = null),
+            ),
+        )
+    }
+
     @Test fun `note_messages_request parses with defaults and with paging`() {
         assertThat(
             SyncProtocol.parse("""{"type":"note_messages_request","note_id":"7"}"""),

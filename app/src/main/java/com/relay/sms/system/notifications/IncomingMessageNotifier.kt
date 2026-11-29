@@ -519,7 +519,7 @@ class IncomingMessageNotifier @Inject constructor(
     /**
      * Round 53 — the first phone number in [body] as (start, number),
      * for the notification's "Call" action. Same filter as the bubble's
-     * linkify pass ([Patterns.PHONE] + the 7–15 digit band), and a
+     * linkify pass ([Patterns.PHONE] + the 10–15 digit band), and a
      * number inside a URL is skipped — it is part of the link, not a
      * call target (mirrors the detector's URL-span rule).
      */

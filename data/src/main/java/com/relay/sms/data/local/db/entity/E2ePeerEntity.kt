@@ -70,16 +70,13 @@ import androidx.room.PrimaryKey
  * never consumes.
  *
  * Round 60 (schema v28) — automatic re-probe schedule (design
- * §2.4): [retryAttempts] counts the re-probes sent inside the
- * retry window that started at [retryWindowStartedAt] (the epoch
- * ms of the probe that opened the window — every probe recorded
- * by `recordProbe` opens a fresh one-hour window with zero
- * retries spent). The retries have their OWN allowance
- * ([E2eProbeRetryPolicy.MAX_RETRIES]) and never touch the
- * 30-day budget ([probeAttempts] / [windowStartedAt]): a retry
- * bumps only [retryAttempts] (and moves [lastProbeAt], so the
- * fallback's stall anchor and the 24-hour spacing both read the
- * latest handshake activity).
+ * §2.4), REMOVED in round 63 (the schedule sent up to 5 visible
+ * texts to a non-Relay iPhone contact in the first hour of every
+ * probe round, and its "invisible probe" justification is false
+ * on iPhone). [retryAttempts] / [retryWindowStartedAt] are
+ * RETAINED, unwritten and unread, so no Room schema bump is
+ * needed: `recordProbe` still resets them and the timing reset
+ * still clears them, but nothing reads them anymore.
  */
 @Entity(tableName = "e2e_peers")
 data class E2ePeerEntity(
@@ -117,22 +114,17 @@ data class E2ePeerEntity(
      */
     @ColumnInfo(name = "last_auto_fallback_at") val lastAutoFallbackAt: Long? = null,
     /**
-     * Round 60 — re-probes sent inside the current retry window
-     * (design §2.4): at most
-     * `E2eProbeRetryPolicy.MAX_RETRIES` per window. A retry bumps
-     * only this count — never [probeAttempts] — so the first-hour
-     * retries cannot burn the 30-day probe budget in 30 minutes.
-     * Reset to 0, with a fresh [retryWindowStartedAt], by every
-     * probe the DAO records (see `E2ePeerDao.recordProbe`); cleared
-     * by the timing reset.
+     * Round 60, retired in round 63 — re-probes sent inside the
+     * (removed) retry window. Retained only to avoid a Room
+     * schema bump: nothing reads or writes this count anymore
+     * except the DAO's probe-record reset and the timing reset,
+     * which keep it at 0.
      */
     @ColumnInfo(name = "retry_attempts", defaultValue = "0") val retryAttempts: Int = 0,
     /**
-     * Round 60 — epoch ms the current retry window began (the
-     * probe that opened it), null before the first probe. A retry
-     * is due while `now` is inside one hour of this timestamp
-     * (see `E2eProbeRetryPolicy`); after the hour the existing
-     * 24-hour spacing and 30-day budget apply again.
+     * Round 60, retired in round 63 — epoch ms the (removed)
+     * retry window began. Retained only to avoid a Room schema
+     * bump: nothing reads it anymore.
      */
     @ColumnInfo(name = "retry_window_started_at") val retryWindowStartedAt: Long? = null,
     /**

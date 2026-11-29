@@ -587,6 +587,22 @@ interface MessageDao {
     suspend fun findDecryptFailed(address: String): List<MessageEntity>
 
     /**
+     * Round 63 — every undecryptable TEXT placeholder dated before [before]:
+     * the one-shot purge input ([com.relay.sms.system.startup
+     * .StartupMigrations] deletes the placeholders the round-62
+     * repair wrote on fresh installs). The signature is exact:
+     * `decrypt_failed = 1` with a KEPT ciphertext (non-null), an
+     * empty body, incoming, SMS. Media failures carry a NULL
+     * ciphertext and are excluded; a real message never carries
+     * `decrypt_failed = 1`, so no real message can match.
+     */
+    @Query(
+        "SELECT * FROM messages WHERE decrypt_failed = 1 AND ciphertext IS NOT NULL " +
+            "AND body = '' AND direction = 0 AND type = 0 AND date < :before ORDER BY date ASC",
+    )
+    suspend fun findDecryptFailedTextPlaceholders(before: Long): List<MessageEntity>
+
+    /**
      * E2E (round 47) — the date of the earliest OUTGOING encrypted message in
      * [conversationId] dated at or after [since] (the peer's establishment time,
      * approximated by the peer row's `updated_at`), or null when no encrypted
@@ -1366,6 +1382,35 @@ interface MessageDao {
         limite: Int,
         conversationIds: List<Long>,
     ): List<MessageEntity>
+
+    /**
+     * Round 64 — the verification-code backstop's candidate scan
+     * (see [com.relay.sms.system.scheduler.TelephonySyncWorker]):
+     * messages older than the cutoff that contain at least one digit
+     * (every verification code contains digits), starred exempt, the
+     * Vault excluded. The `body GLOB` pre-filter keeps the scan
+     * cheap; the caller applies [com.relay.sms.domain.otp.OtpCodeDetector]
+     * in Kotlin, which is the single definition of "verification code".
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+         WHERE date < :olderThan AND starred = 0
+           AND body GLOB '*[0-9]*' AND id > :afterId
+           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
+         ORDER BY id
+         LIMIT :limit
+        """,
+    )
+    suspend fun findCodeCandidatesOlderThan(
+        olderThan: Long,
+        afterId: Long,
+        limit: Int,
+    ): List<MessageEntity>
+
+    /** Round 64 — whether a conversation sits in the Vault (for the code-purge re-checks). */
+    @Query("SELECT in_vault FROM conversations WHERE id = :conversationId")
+    suspend fun isConversationInVault(conversationId: Long): Boolean?
 
     /**
      * v1.3.3 G1 audit fix — après une purge, refresh `last_message_at` +

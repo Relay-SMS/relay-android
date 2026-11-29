@@ -115,4 +115,111 @@ class TypingIndicatorManagerTest {
         assertThat(manager.isTyping(conversationId)).isFalse()
         assertThat(manager.isTyping(otherId)).isTrue()
     }
+
+    // ──────────────────── groups (round 65) ────────────────────
+
+    @Test
+    fun `a group START names the sender and a STOP removes only that sender`() = runTest {
+        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val alice = "+15551234567"
+        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+
+        manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 1_000L)
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        assertThat(manager.typingSendersFor(conversationId)).containsExactly("5551234567")
+        assertThat(manager.typingSenders.value[conversationId])
+            .containsExactly("5551234567")
+
+        manager.onGroupTypingReceived(conversationId, alice, typing = false, nowMs = 2_000L)
+        assertThat(manager.isTyping(conversationId)).isFalse()
+        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+    }
+
+    @Test
+    fun `two senders in one group are tracked independently`() = runTest {
+        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val alice = "+15551234567"
+        val bob = "+15557654321"
+        manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 1_000L)
+        manager.onGroupTypingReceived(conversationId, bob, typing = true, nowMs = 1_000L)
+        assertThat(manager.typingSendersFor(conversationId))
+            .containsExactly("5551234567", "5557654321")
+
+        // Alice stops — Bob keeps typing, and the conversation stays typing.
+        manager.onGroupTypingReceived(conversationId, alice, typing = false, nowMs = 2_000L)
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        assertThat(manager.typingSendersFor(conversationId)).containsExactly("5557654321")
+
+        manager.onGroupTypingReceived(conversationId, bob, typing = false, nowMs = 3_000L)
+        assertThat(manager.isTyping(conversationId)).isFalse()
+        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+    }
+
+    @Test
+    fun `each group sender expires on their own clock`() = runTest {
+        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val alice = "+15551234567"
+        val bob = "+15557654321"
+        manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 1_000L)
+        advanceTimeBy(5_000L)
+        manager.onGroupTypingReceived(conversationId, bob, typing = true, nowMs = 6_000L)
+
+        // Alice's 10 s are up; Bob (5 s in) keeps the conversation typing.
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertThat(manager.typingSendersFor(conversationId)).containsExactly("5557654321")
+        assertThat(manager.isTyping(conversationId)).isTrue()
+
+        // Bob's 10 s are up too.
+        advanceTimeBy(5_000L)
+        runCurrent()
+        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+        assertThat(manager.isTyping(conversationId)).isFalse()
+    }
+
+    @Test
+    fun `the 1-1 slot and the group senders never mix`() = runTest {
+        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val alice = "+15551234567"
+        manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
+        // The 1:1 sender is not a group sender: the conversation
+        // types, but the senders map stays empty.
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+        assertThat(manager.typingSenders.value).doesNotContainKey(conversationId)
+
+        manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 1_000L)
+        assertThat(manager.typingSendersFor(conversationId)).containsExactly("5551234567")
+
+        // The group STOP leaves the 1:1 indicator alone.
+        manager.onGroupTypingReceived(conversationId, alice, typing = false, nowMs = 2_000L)
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+
+        // And the 1:1 STOP leaves a group sender alone.
+        manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 3_000L)
+        manager.onTypingReceived(conversationId, typing = false, nowMs = 4_000L)
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        assertThat(manager.typingSendersFor(conversationId)).containsExactly("5551234567")
+    }
+
+    @Test
+    fun `the toggle off drops incoming group typing`() = runTest {
+        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = false), this)
+        manager.onGroupTypingReceived(conversationId, "+15551234567", typing = true, nowMs = 1_000L)
+        assertThat(manager.isTyping(conversationId)).isFalse()
+        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+    }
+
+    @Test
+    fun `the same number in plus-1 and no-plus-1 form is one group sender`() = runTest {
+        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        manager.onGroupTypingReceived(conversationId, "+15551234567", typing = true, nowMs = 1_000L)
+        // A START from the no-+1 form is the same sender, not a second one.
+        manager.onGroupTypingReceived(conversationId, "5551234567", typing = true, nowMs = 2_000L)
+        assertThat(manager.typingSendersFor(conversationId)).containsExactly("5551234567")
+        // And a STOP from either form clears that one sender.
+        manager.onGroupTypingReceived(conversationId, "5551234567", typing = false, nowMs = 3_000L)
+        assertThat(manager.isTyping(conversationId)).isFalse()
+    }
 }

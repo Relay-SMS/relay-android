@@ -43,9 +43,11 @@ import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
@@ -70,6 +72,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -163,6 +168,9 @@ fun SettingsScreen(
     onOpenLinkedDevices: () -> Unit,
     // E2E — the Encryption sub-screen (Security & Privacy → Encryption).
     onOpenEncryption: () -> Unit,
+    // Round 64 — the categories management screen (Settings →
+    // Appearance → Categories).
+    onOpenCustomCategories: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -506,15 +514,23 @@ fun SettingsScreen(
                         conversations = state.conversations,
                         onUpdate = viewModel::update,
                         onOpenTextScalePicker = { textScalePickerOpen = true },
+                        // Round 64 — the categories management screen
+                        // (paid-gate hook point 3: the row only navigates
+                        // while the gate is open).
+                        onOpenCustomCategories = {
+                            if (viewModel.isCustomCategoriesAllowed()) onOpenCustomCategories()
+                        },
                     )
                 }
                 SettingsSection.SENDING -> SettingsPageColumn(padding) {
                     SendingSectionContent(
                         sending = state.sending,
+                        typingIndicators = state.encryption.typingIndicators,
                         onUpdate = viewModel::update,
                         onOpenDefaultRegionPicker = { defaultRegionPickerOpen = true },
                         onOpenReactionFormatPicker = { reactionFormatPickerOpen = true },
                         onOpenSendDelayPicker = { sendDelayPickerOpen = true },
+                        onSetVerificationCodeRetention = viewModel::setVerificationCodeRetention,
                     )
                 }
                 SettingsSection.NOTIFICATIONS -> SettingsPageColumn(padding) {
@@ -533,6 +549,30 @@ fun SettingsScreen(
                     )
                 }
                 SettingsSection.SECURITY_PRIVACY -> SettingsPageColumn(padding) {
+                    // E2E — the Encryption sub-screen, its own group
+                    // at the TOP of the page (the most important item
+                    // here), before the security card. Hidden on a
+                    // linked device — a client holds no identity keys,
+                    // so its fingerprint row would wrongly create one.
+                    // The bottom padding is the 16dp gap to the card
+                    // below (`SecuritySection` takes no modifier, so
+                    // the spacing rides this group).
+                    if (!isClientMode) {
+                        RelaySettingsGroup(
+                            modifier = Modifier.padding(bottom = 16.dp),
+                        ) {
+                            item(onClick = onOpenEncryption) {
+                                RelaySettingRow(
+                                    icon = Icons.Outlined.Lock,
+                                    title = stringResource(R.string.e2e_encryption),
+                                    subtitle = stringResource(
+                                        R.string.e2e_settings_status_subtitle,
+                                    ),
+                                    chevron = true,
+                                )
+                            }
+                        }
+                    }
                     SecuritySection(
                         security = state.security,
                         isPanicDecoy = isPanicDecoy,
@@ -560,28 +600,6 @@ fun SettingsScreen(
                         positionAccordee = localisation.accordee,
                         onRequestLocationPermission = localisation.demander,
                     )
-                    // E2E — the Encryption sub-screen, its own group
-                    // after the security card (so `SecuritySection`,
-                    // with its Detekt-baselined parameter list, stays
-                    // untouched). Hidden on a linked device — a
-                    // client holds no identity keys, so its
-                    // fingerprint row would wrongly create one.
-                    if (!isClientMode) {
-                        RelaySettingsGroup(
-                            modifier = Modifier.padding(top = 16.dp),
-                        ) {
-                            item(onClick = onOpenEncryption) {
-                                RelaySettingRow(
-                                    icon = Icons.Outlined.Lock,
-                                    title = stringResource(R.string.e2e_encryption),
-                                    subtitle = stringResource(
-                                        R.string.e2e_settings_status_subtitle,
-                                    ),
-                                    chevron = true,
-                                )
-                            }
-                        }
-                    }
                 }
                 SettingsSection.BACKUP -> SettingsPageColumn(padding) {
                     BackupSectionContent(
@@ -1089,6 +1107,9 @@ private fun AppearanceSectionContent(
     conversations: com.relay.sms.domain.settings.ConversationSettings,
     onUpdate: (transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings) -> Unit,
     onOpenTextScalePicker: () -> Unit,
+    // Round 64 — the categories management screen (create / rename /
+    // reorder / delete). The gate check lives at the call site.
+    onOpenCustomCategories: () -> Unit = {},
 ) {
     RelaySettingsGroup {
         item {
@@ -1162,6 +1183,16 @@ private fun AppearanceSectionContent(
                 },
             )
         }
+        // Round 64 — the custom categories management screen (create
+        // / rename / reorder / delete), right under the category
+        // visibility toggle — the same feature, one screen down.
+        item(onClick = { onOpenCustomCategories() }) {
+            RelaySettingRow(
+                icon = Icons.Outlined.Label,
+                title = stringResource(R.string.custom_categories_title),
+                chevron = true,
+            )
+        }
         // v1.26.1 (audit F3) — la signature était consommée à chaque SMS sortant sans
         // qu'aucun écran ne permette de la définir. Voir [SignatureRow].
         item {
@@ -1182,12 +1213,21 @@ private fun AppearanceSectionContent(
 @Composable
 private fun SendingSectionContent(
     sending: com.relay.sms.domain.settings.SendingSettings,
+    // Round 65 — the typing-indicators toggle lives here now
+    // (moved from the Encryption screen): it gates both sending
+    // and seeing the indicators, and it is a Sending setting in
+    // spirit — it decides what goes out with every keystroke.
+    typingIndicators: Boolean,
     onUpdate: (
         transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings,
     ) -> Unit,
     onOpenDefaultRegionPicker: () -> Unit,
     onOpenReactionFormatPicker: () -> Unit,
     onOpenSendDelayPicker: () -> Unit,
+    // Round 64 — the verification-code retention setter (a dedicated
+    // ViewModel method, not `onUpdate`: choosing Keep must also
+    // cancel the pending one-shot purges).
+    onSetVerificationCodeRetention: (com.relay.sms.domain.settings.VerificationCodeRetention) -> Unit,
 ) {
     // Round 12 — the group's conditional rows (Reaction format,
     // Sender name) are `if`-guarded inside the group's content
@@ -1294,6 +1334,28 @@ private fun SendingSectionContent(
                     infoText = stringResource(R.string.settings_send_reactions_desc),
                 )
             }
+            // Round 65 — typing indicators, moved here from the
+            // Encryption screen (this is where Kristin looked for
+            // it). The tap-for-popup pattern is the same as
+            // "Private screen" below: the chevron before the
+            // switch opens a dialog with the info text, which
+            // explains that typing sends a tiny invisible data
+            // message — not a visible text — and only to people
+            // on Relay. The setting itself is unchanged
+            // ([AppSettings.encryption.typingIndicators], default
+            // ON) and still gates both sending and display.
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.MoreHoriz,
+                    title = stringResource(R.string.e2e_settings_typing_title),
+                    subtitle = stringResource(R.string.e2e_settings_typing_subtitle),
+                    checked = typingIndicators,
+                    onCheckedChange = { v ->
+                        onUpdate { it.copy(encryption = it.encryption.copy(typingIndicators = v)) }
+                    },
+                    infoText = stringResource(R.string.settings_typing_indicators_info),
+                )
+            }
             // v1.8.0 (bug 5 fix) — format du SMS de réaction. 3 options
             // (anciennement boolean reactionEmojiOnly à 2 valeurs) :
             //  - READABLE_FR (nouveau défaut) : "J'ai réagi par ❤️ à : «…»"
@@ -1339,8 +1401,65 @@ private fun SendingSectionContent(
                 }
             }
         }
+        // Round 64 — verification codes: how long a verification-code
+        // message is kept before it is deleted (Relay DB + system
+        // store). Seca Messages' LAYOUT pattern only — a heading plus
+        // four side-by-side options, single-select, the selected one
+        // highlighted; Relay's own implementation, never their code.
+        // The choice goes through the dedicated setter: Keep also
+        // cancels the pending one-shot purges.
+        RelaySettingsGroup {
+            item {
+                Text(
+                    text = stringResource(R.string.settings_verification_codes_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                )
+            }
+            item {
+                // Round 64 — the four retention options, in order.
+                val retentions = com.relay.sms.domain.settings.VerificationCodeRetention.entries
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    for ((index, retention) in retentions.withIndex()) {
+                        SegmentedButton(
+                            selected = sending.verificationCodeRetention == retention,
+                            onClick = { onSetVerificationCodeRetention(retention) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = retentions.size,
+                            ),
+                            label = {
+                                Text(
+                                    text = stringResource(
+                                        verificationCodeRetentionLabel(retention),
+                                    ),
+                                    maxLines = 1,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            item {
+                Text(
+                    text = stringResource(R.string.settings_verification_codes_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                )
+            }
+        }
     }
 }
+
+// Round 64 — the segmented-control label for a verification-code
+// retention lives in VerificationCodeRetentionLabels.kt (own file:
+// this file sits at Detekt's TooManyFunctions file threshold).
 
 /**
  * Round 24 — the Backup sub-screen: back up now, restore, migrate. The

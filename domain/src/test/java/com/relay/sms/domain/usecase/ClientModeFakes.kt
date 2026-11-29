@@ -230,6 +230,9 @@ internal class FakeConversationRepository(
     override suspend fun setPinnedMessage(id: Long, messageId: Long?, pinnedAt: Long?) =
         TODO("not needed by this test")
 
+    override suspend fun findAttachmentsForMessage(messageId: Long): List<Attachment> =
+        TODO("not needed by this test")
+
     override suspend fun findById(id: Long): Conversation? = conversationsById[id]
     override suspend fun bulkMoveToVault(ids: List<Long>, inVault: Boolean): Int =
         TODO("not needed by this test")

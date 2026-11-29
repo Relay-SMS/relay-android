@@ -157,6 +157,8 @@ fun SyncedNote.toData(): SyncedNoteData? {
         lastMessagePreview = lastMessagePreview,
         pinned = pinned,
         archived = archived,
+        pinnedMessageHubId = pinnedMessageId?.let(::parseHubId),
+        pinnedMessageAt = pinnedMessageAt,
     )
 }
 

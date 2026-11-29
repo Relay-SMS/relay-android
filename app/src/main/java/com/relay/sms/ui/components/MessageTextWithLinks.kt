@@ -183,10 +183,12 @@ private val URL_TRAILING_PUNCTUATION = charArrayOf('.', ',', ';', ':', '!', '?',
  * any digit-with-separators run); without this band we'd surface a tap action on order
  * IDs, postal codes and CB last-4 digits.
  *
- * 7 is the floor of E.164 subscriber lengths (Niue / Tokelau); 15 is the spec ceiling
- * (E.164 §6.2.1). Matches Google Messages' own filter empirically.
+ * Round 63 — the floor is 10, a product decision (NANP numbers are 10 digits with the
+ * area code), not a spec one: the old 7 floor let 7-digit load numbers surface Call
+ * pills on dispatch messages. 15 is the spec ceiling (E.164 §6.2.1). Genuine 7–9-digit
+ * numbers lose their Call pill by design.
  */
-private const val PHONE_MIN_DIGITS = 7
+private const val PHONE_MIN_DIGITS = 10
 private const val PHONE_MAX_DIGITS = 15
 
 /**
@@ -403,18 +405,38 @@ internal fun smartActionPillsFor(messageId: Long, text: String): List<SmartActio
  * Round 55 — the pure core of [smartActionPillsFor], over pre-resolved
  * hits: unit-testable without `Patterns` (see the test). One pill per
  * detected smart action, in detection order, URLs excluded.
+ *
+ * Round 63 — more than one distinct telephone number in the text: no Call
+ * pill at all (identical buttons cannot say which number they dial). The
+ * count is AFTER the digit filter — hits reaching here already survived
+ * it, so a short non-telephone number never votes — and distinct by
+ * substring, so the same number twice is one pill, not a suppression.
+ * Pill-only: the inline phone spans and the notification Call action are
+ * untouched.
  */
 internal fun smartActionPillsForHits(hits: List<LinkHit>, text: String): List<SmartActionPillData> {
+    val distinctPhones = hits
+        .filter { it.kind == HitKind.Phone }
+        .map { text.substring(it.start, it.end) }
+        .toSet()
+    val suppressPhonePills = distinctPhones.size > 1
     val pills = ArrayList<SmartActionPillData>(hits.size)
     val seen = HashSet<String>(hits.size)
     for (hit in hits) {
         val pill = when (hit.kind) {
             HitKind.Url -> null
-            HitKind.Phone -> SmartActionPillData(
-                labelRes = R.string.smart_action_call,
-                icon = Icons.Outlined.Call,
-                phoneNumber = text.substring(hit.start, hit.end),
-            )
+            // Round 63 — more than one distinct number: no Call
+            // pill at all (the null here feeds the single `continue`
+            // below — the loop keeps exactly one jump statement).
+            HitKind.Phone -> if (suppressPhonePills) {
+                null
+            } else {
+                SmartActionPillData(
+                    labelRes = R.string.smart_action_call,
+                    icon = Icons.Outlined.Call,
+                    phoneNumber = text.substring(hit.start, hit.end),
+                )
+            }
             HitKind.Email -> hit.action?.let {
                 SmartActionPillData(
                     labelRes = R.string.smart_action_send_email,

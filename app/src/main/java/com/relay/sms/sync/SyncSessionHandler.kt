@@ -46,7 +46,8 @@ import java.util.Base64
  * Round 36 phase 2 adds the note frames
  * (`create_note`, `save_note_message`, `edit_note_message`,
  * `rename_note`, `delete_note`, `delete_note_message`,
- * `set_note_pin`, `set_note_archived`, `note_messages_request`),
+ * `set_note_pin`, `set_note_pinned_message` (round 63),
+ * `set_note_archived`, `note_messages_request`),
  * dispatched through the session engine's note engine. Round 42
  * adds the E2E frames (`set_e2e_verified`, `retry_e2e_probe`),
  * dispatched the same way.
@@ -116,15 +117,9 @@ class SyncSessionHandler(
             // Live-calls commands share one arm — the sub-interface
             // keeps this dispatch under the Detekt complexity cap (40).
             is SyncProtocol.Parsed.CallCommand -> dispatchCalls(parsed)
-            is SyncProtocol.Parsed.CreateNote -> onCreateNote(parsed.value)
-            is SyncProtocol.Parsed.SaveNoteMessage -> onSaveNoteMessage(parsed.value)
-            is SyncProtocol.Parsed.EditNoteMessage -> onEditNoteMessage(parsed.value)
-            is SyncProtocol.Parsed.RenameNote -> onRenameNote(parsed.value)
-            is SyncProtocol.Parsed.DeleteNote -> onDeleteNote(parsed.value)
-            is SyncProtocol.Parsed.DeleteNoteMessage -> onDeleteNoteMessage(parsed.value)
-            is SyncProtocol.Parsed.SetNotePin -> onSetNotePin(parsed.value)
-            is SyncProtocol.Parsed.SetNoteArchived -> onSetNoteArchived(parsed.value)
-            is SyncProtocol.Parsed.NoteMessagesRequest -> onNoteMessagesRequest(parsed.value)
+            // Notes commands share one arm — the sub-interface
+            // keeps this dispatch under the Detekt complexity cap (40).
+            is SyncProtocol.Parsed.NotesCommand -> dispatchNotes(parsed)
             // E2E commands (round 42) share one arm — the sub-interface
             // keeps this dispatch under the Detekt complexity cap (40).
             is SyncProtocol.Parsed.E2eCommand -> dispatchE2e(parsed)
@@ -138,6 +133,22 @@ class SyncSessionHandler(
         when (parsed) {
             is SyncProtocol.Parsed.SetE2eVerified -> onSetE2eVerified(parsed.value)
             is SyncProtocol.Parsed.RetryE2eProbe -> onRetryE2eProbe(parsed.value)
+        }
+    }
+
+    /** Notes command dispatch (round 63): one arm in [onText], split out here. */
+    private suspend fun dispatchNotes(parsed: SyncProtocol.Parsed.NotesCommand) {
+        when (parsed) {
+            is SyncProtocol.Parsed.CreateNote -> onCreateNote(parsed.value)
+            is SyncProtocol.Parsed.SaveNoteMessage -> onSaveNoteMessage(parsed.value)
+            is SyncProtocol.Parsed.EditNoteMessage -> onEditNoteMessage(parsed.value)
+            is SyncProtocol.Parsed.RenameNote -> onRenameNote(parsed.value)
+            is SyncProtocol.Parsed.DeleteNote -> onDeleteNote(parsed.value)
+            is SyncProtocol.Parsed.DeleteNoteMessage -> onDeleteNoteMessage(parsed.value)
+            is SyncProtocol.Parsed.SetNotePin -> onSetNotePin(parsed.value)
+            is SyncProtocol.Parsed.SetNotePinnedMessage -> onSetNotePinnedMessage(parsed.value)
+            is SyncProtocol.Parsed.SetNoteArchived -> onSetNoteArchived(parsed.value)
+            is SyncProtocol.Parsed.NoteMessagesRequest -> onNoteMessagesRequest(parsed.value)
         }
     }
 
@@ -452,6 +463,10 @@ class SyncSessionHandler(
 
     private suspend fun onSetNotePin(request: SyncProtocol.SetNotePin) {
         withEngine { it.noteEngine?.onSetNotePin(request) }
+    }
+
+    private suspend fun onSetNotePinnedMessage(request: SyncProtocol.SetNotePinnedMessage) {
+        withEngine { it.noteEngine?.onSetNotePinnedMessage(request) }
     }
 
     private suspend fun onSetNoteArchived(request: SyncProtocol.SetNoteArchived) {

@@ -17,6 +17,7 @@ import com.relay.sms.core.ext.stripInvisibleChars
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.AppSettingsSource
@@ -26,6 +27,7 @@ import com.relay.sms.e2e.E2eHandshakeSmsGate
 import com.relay.sms.e2e.E2eReceiveManager
 import com.relay.sms.e2e.E2eWireFormat
 import com.relay.sms.system.notifications.IncomingMessageNotifier
+import com.relay.sms.system.scheduler.VerificationCodePurgeWorker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -327,6 +329,26 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     telephonyUri = uri?.toString(),
                     subId = subId,
                 )
+                // Round 64 — verification codes: when a retention is
+                // set (not Keep) and this message IS a verification
+                // code, arm the one-shot purge for the retention's
+                // delay. The retention read is the cold-process-safe
+                // snapshot ([AppSettingsSource.hydratedOrNull]) — the
+                // receiver runs in a cold process and must not block
+                // on a DataStore read. Never throws into the receiver:
+                // the message is already stored, and a missed schedule
+                // is covered by the 12-hour backstop.
+                runCatching {
+                    val delayMs = deps.settings.hydratedOrNull()
+                        ?.sending?.verificationCodeRetention?.durationMs
+                    if (delayMs != null && OtpCodeDetector.detect(body) != null) {
+                        VerificationCodePurgeWorker.enqueue(
+                            context.applicationContext,
+                            msgId,
+                            delayMs,
+                        )
+                    }
+                }.onFailure { Timber.w(it, "Verification-code purge scheduling failed") }
                 // v1.3.3 bug #6 — la notification doit porter le conversationId pour que
                 // [IncomingMessageNotifier.cancelAllForConversation] (appelée à l'ouverture
                 // du thread) puisse l'effacer en utilisant le groupe. Lookup O(1) sur PK,

@@ -486,6 +486,17 @@ class ClientActionSender @Inject constructor(
         ) { id, v ->
             ClientFrames.encodeSetNotePin(SyncProtocol.SetNotePin(id, v))
         }
+        is ClientAction.SetNotePinnedMessage -> {
+            val hubNoteId = hubNoteId(action.localNoteId) ?: return null
+            val hubMsgId = action.localMessageId?.let { hubNoteMessageId(it) }
+            if (action.localMessageId != null && hubMsgId == null) return null
+            EncodedAction(
+                ClientFrames.encodeSetNotePinnedMessage(
+                    SyncProtocol.SetNotePinnedMessage(hubNoteId.toString(), hubMsgId?.toString()),
+                ),
+                ActionKey(ACTION_SET_NOTE_PINNED_MESSAGE, hubNoteId.toString(), hubMsgId?.toString()),
+            )
+        }
         is ClientAction.SetNoteArchived -> flagNoteAction(
             action.localNoteId,
             action.value,
@@ -570,6 +581,7 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_DELETE_NOTE = "delete_note"
         private const val ACTION_DELETE_NOTE_MESSAGE = "delete_note_message"
         private const val ACTION_SET_NOTE_PIN = "set_note_pin"
+        private const val ACTION_SET_NOTE_PINNED_MESSAGE = "set_note_pinned_message"
         private const val ACTION_SET_NOTE_ARCHIVED = "set_note_archived"
         private const val ACTION_RENAME_NOTE = "rename_note"
         private const val ACTION_EDIT_NOTE_MESSAGE = "edit_note_message"

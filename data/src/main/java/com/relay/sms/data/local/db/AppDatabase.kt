@@ -16,6 +16,7 @@ import com.relay.sms.data.local.db.dao.BlockedNumberDao
 import com.relay.sms.data.local.db.dao.ClientConversationStateDao
 import com.relay.sms.data.local.db.dao.ClientSyncStateDao
 import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.dao.CustomCategoryDao
 import com.relay.sms.data.local.db.dao.E2eAccountDao
 import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
@@ -28,6 +29,7 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.dao.NoteAttachmentDao
 import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
+import com.relay.sms.data.local.db.dao.NotePinDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
 import com.relay.sms.data.local.db.dao.SyncedContactDao
@@ -35,7 +37,9 @@ import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.BlockedNumberEntity
 import com.relay.sms.data.local.db.entity.ClientConversationStateEntity
 import com.relay.sms.data.local.db.entity.ClientSyncStateEntity
+import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationEntity
+import com.relay.sms.data.local.db.entity.CustomCategoryEntity
 import com.relay.sms.data.local.db.entity.E2eAccountEntity
 import com.relay.sms.data.local.db.entity.E2eFragmentEntity
 import com.relay.sms.data.local.db.entity.E2eGroupDistributionEntity
@@ -78,6 +82,8 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         E2eMediaKeyEntity::class,
         E2eGroupKeyEntity::class,
         E2eGroupDistributionEntity::class,
+        CustomCategoryEntity::class,
+        ConversationCategoryCrossRef::class,
     ],
 )
 // v1.16.0 — TypeConverters pour les 3 enums MessageStatus/Type/Direction ↔ Int.
@@ -94,6 +100,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun clientConversationStateDao(): ClientConversationStateDao
     abstract fun syncedContactDao(): SyncedContactDao
     abstract fun noteDao(): NoteDao
+    abstract fun notePinDao(): NotePinDao
     abstract fun noteMessageDao(): NoteMessageDao
     abstract fun noteAttachmentDao(): NoteAttachmentDao
     abstract fun e2eAccountDao(): E2eAccountDao
@@ -104,6 +111,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun e2eMediaKeyDao(): E2eMediaKeyDao
     abstract fun e2eGroupKeyDao(): E2eGroupKeyDao
     abstract fun e2eGroupDistributionDao(): E2eGroupDistributionDao
+    abstract fun customCategoryDao(): CustomCategoryDao
 
     companion object {
         const val DATABASE_NAME = "relay.db"
@@ -244,6 +252,18 @@ abstract class AppDatabase : RoomDatabase() {
         //   auteur inconnu, et l'inconnu se lit comme « pas la
         //   mienne » (une réaction d'avant cette version se remplace
         //   mais ne se retire pas d'un tap sur le même emoji).
-        const val SCHEMA_VERSION = 28
+        // v26 (2026-11-25, round 55): see MIGRATION_25_26 above.
+        // v27 (2026-11-26, round 58): see MIGRATION_26_27 above.
+        // v28 (2026-11-27, round 60): see MIGRATION_27_28 above.
+        // v29 (2026-11-28, round 63): adds `notes.pinned_message_id INTEGER` +
+        //   `notes.pinned_message_at INTEGER` (both nullable) — the pinned entry
+        //   of the note and the pin date, mirroring the conversation pin (v15).
+        //   Strictly additive. Existing rows project NULL = nothing pinned.
+        // v30 (2026-11-29, round 64): two tables neuves — `custom_categories`
+        //   (the user-created categories: name, sort order, optional colour)
+        //   and `conversation_category_cross_ref` (the many-to-many
+        //   assignment, both foreign keys CASCADE so a category delete only
+        //   unassigns). Strictly additive: both tables are born empty.
+        const val SCHEMA_VERSION = 30
     }
 }

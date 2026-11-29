@@ -59,6 +59,15 @@ sealed interface ClientAction {
     /** Phase 2 — pins or unpins a note (`set_note_pin`). */
     data class SetNotePin(val localNoteId: Long, val value: Boolean) : ClientAction
 
+    /**
+     * Round 63 — pins one entry of a note, or unpins (`localMessageId == null`)
+     * (`set_note_pinned_message`). Mirrors [SetPinnedMessage] for conversations.
+     */
+    data class SetNotePinnedMessage(
+        val localNoteId: Long,
+        val localMessageId: Long?,
+    ) : ClientAction
+
     /** Phase 2 — archives or unarchives a note (`set_note_archived`). */
     data class SetNoteArchived(val localNoteId: Long, val value: Boolean) : ClientAction
 

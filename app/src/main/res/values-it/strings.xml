@@ -245,6 +245,13 @@
     <string name="e2e_settings_auto_discover_subtitle">Invia un breve messaggio invisibile quando apri una conversazione per vedere se l’altra persona usa Relay, al massimo 3 per contatto al mese.</string>
     <string name="e2e_settings_typing_title">Indicatori di digitazione</string>
     <string name="e2e_settings_typing_subtitle">Mostra quando l’altra persona sta scrivendo e falle vedere quando scrivi tu.</string>
+    <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
+         how the signal works, in plain language. The port and packet type are in the
+         code's KDoc, not here — the popup stays readable. -->
+    <string name="settings_typing_indicators_info">Quando scrivi, Relay invia un minuscolo messaggio dati invisibile all’altra persona così che veda che stai scrivendo, e viceversa. Non è un messaggio di testo: sul suo telefono non appare mai nulla di visibile, e va solo a chi usa Relay. Disattivalo per smettere di inviare e vedere gli indicatori di digitazione.</string>
+    <!-- Round 65 — the group typing label above the composer ("Alice is typing"). -->
+    <string name="typing_sender_single">%1$s sta scrivendo</string>
+    <string name="typing_senders_multiple">%1$s stanno scrivendo</string>
     <string name="e2e_settings_verified_count">%1$d contatti</string>
     <string name="e2e_settings_no_verified">Ancora nessun contatto verificato</string>
     <string name="e2e_settings_attribution">La crittografia end-to-end di Relay usa vodozemac, la libreria di crittografia open source di Matrix, verificata in modo indipendente da Least Authority nel 2022.</string>
@@ -532,6 +539,14 @@
     <string name="settings_confirm_send_title">Inviare questo messaggio?</string>
     <string name="settings_delivery_reports">Rapporti di consegna</string>
     <string name="settings_send_delay_title">Invio ritardato</string>
+
+    <!-- Round 64 — verification codes: retention of code messages -->
+    <string name="settings_verification_codes_title">Codici di verifica</string>
+    <string name="settings_verification_codes_hint">I messaggi con codici di verifica vengono eliminati dopo questo tempo, da Relay e dall’archivio SMS del telefono. I messaggi con stella vengono conservati.</string>
+    <string name="settings_verification_codes_keep">Conserva</string>
+    <string name="settings_verification_codes_15min">15 min</string>
+    <string name="settings_verification_codes_1hour">1 ora</string>
+    <string name="settings_verification_codes_24hours">24 ore</string>
     <string name="settings_send_delay_hint">Trattieni un messaggio per qualche secondo dopo aver premuto Invia, così puoi ancora annullarlo.</string>
     <string name="settings_send_delay_off">Disattivato</string>
     <string name="settings_send_delay_seconds">%1$d secondi</string>
@@ -798,6 +813,27 @@
     <string name="category_delete_all_title">Eliminare tutti i messaggi?</string>
     <string name="category_delete_all_body">Tutti i messaggi in %1$s verranno eliminati. La categoria resta. Questa azione non può essere annullata.</string>
     <string name="category_menu_auto_delete_24h">Elimina automaticamente i messaggi dopo 24 ore</string>
+
+    <!-- Round 64 — custom categories: management screen, assign sheet, tab row -->
+    <string name="custom_categories_title">Categorie</string>
+    <string name="custom_categories_manage">Gestisci</string>
+    <string name="custom_categories_empty">Ancora nessuna categoria</string>
+    <string name="custom_categories_empty_body">Crea la tua prima categoria per organizzare le conversazioni come preferisci.</string>
+    <string name="custom_category_assign">Categorie</string>
+    <string name="custom_category_assign_empty">Ancora nessuna categoria. Creane una qui sotto per assegnare questa conversazione.</string>
+    <string name="custom_category_new">Nuova categoria</string>
+    <string name="custom_category_name_hint">Nome della categoria</string>
+    <string name="custom_category_color">Colore</string>
+    <string name="custom_category_no_color">Nessun colore</string>
+    <string name="custom_category_rename">Rinomina categoria</string>
+    <string name="custom_category_delete">Elimina categoria</string>
+    <string name="custom_category_delete_title">Eliminare la categoria?</string>
+    <string name="custom_category_delete_body">Eliminare «%1$s»? Le conversazioni resteranno, perderanno solo questa categoria.</string>
+    <string name="custom_category_move_up">Sposta su</string>
+    <string name="custom_category_move_down">Sposta giù</string>
+
+    <!-- Round 64 — bottom menu -->
+    <string name="bottom_menu_messages">Messaggi</string>
 
     <!-- v1.8.0 — bug 3 fix: exposes PreviewMode + NotificationStyle in the UI. -->
     <string name="settings_notif_preview">Anteprima sulla schermata di blocco</string>

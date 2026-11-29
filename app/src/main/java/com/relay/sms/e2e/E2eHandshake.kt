@@ -128,6 +128,17 @@ object E2eHandshake {
      */
     const val TYPING_SIZE: Int = 7
 
+    /**
+     * Total size of a group typing-indicator packet, in bytes
+     * (round 65): the 6-byte header + the 16-byte group id + 1
+     * state byte. Data SMS only, on the handshake port — like the
+     * 1:1 typing packet, it never travels as `RLYH:` text.
+     */
+    const val GROUP_TYPING_SIZE: Int = 23
+
+    /** The group id carried in a group typing packet, in bytes. */
+    const val GROUP_ID_BYTES: Int = 16
+
     private const val HEADER_SIZE: Int = 6
     private const val VERSION: Byte = 0x01
     private const val TYPE_PROBE: Byte = 0x01
@@ -141,6 +152,16 @@ object E2eHandshake {
      * state byte.
      */
     private const val TYPE_TYPING: Byte = 0x04
+
+    /**
+     * Round 65 — group typing indicator (see
+     * [HandshakePacket.GroupTyping]). A new type: the 1:1 typing
+     * frame carries no group id, so a group thread needs its own
+     * frame — the same 6-byte header, the 16-byte group id, and
+     * the state byte. The sender is the data-SMS origin address,
+     * as for the 1:1 frame.
+     */
+    private const val TYPE_GROUP_TYPING: Byte = 0x05
 
     /**
      * Flags byte offset inside a capability packet: the first
@@ -303,11 +324,35 @@ object E2eHandshake {
          * expires the indicator without a heartbeat (see
          * [com.relay.sms.e2e.TypingIndicatorManager]). 1:1 only:
          * the frame carries no group id, so the sender never
-         * sends it from a group thread. A data class is safe
-         * here — the field is a Boolean, no [ByteArray] equality
-         * trap.
+         * sends it from a group thread — groups use
+         * [HandshakePacket.GroupTyping] instead (round 65). A data
+         * class is safe here — the field is a Boolean, no
+         * [ByteArray] equality trap.
          */
         data class Typing(
+            /** True while the sender is typing, false when they stopped. */
+            val typing: Boolean,
+        ) : HandshakePacket
+
+        /**
+         * Round 65 — a group typing indicator: "the sender is
+         * typing right now in this group" ([typing] true) or "the
+         * sender stopped" (false). The group form of [Typing]: the
+         * 1:1 frame carries no group id, so a group thread needs
+         * its own frame — the group id ([groupIdHex], the 16-byte
+         * id from [E2eGroupWireFormat.deriveGroupIdHex], hex)
+         * says WHICH group, and the data-SMS origin address says
+         * WHO is typing (the receiver resolves the sender's name
+         * from that address). Same rules as the 1:1 frame: a
+         * presence signal in the CLEAR on the handshake channel,
+         * data SMS only, gated on the group being encrypted (the
+         * sender checks) and on the toggle (both sides). A data
+         * class is safe here — the fields are a String and a
+         * Boolean, no [ByteArray] equality trap.
+         */
+        data class GroupTyping(
+            /** The group id, 32 lowercase hex chars (16 bytes). */
+            val groupIdHex: String,
             /** True while the sender is typing, false when they stopped. */
             val typing: Boolean,
         ) : HandshakePacket
@@ -369,6 +414,28 @@ object E2eHandshake {
     }
 
     /**
+     * Encode a group typing-indicator packet (round 65, 23
+     * bytes): the header, the 16-byte group id, and one state
+     * byte — `0x01` while the sender is typing, `0x00` when they
+     * stopped. Data SMS only, on the handshake port. The group id
+     * must be well-formed ([E2eGroupWireFormat.isValidGroupIdHex]);
+     * anything else is a caller bug, not a packet worth sending.
+     */
+    fun encodeGroupTyping(groupIdHex: String, typing: Boolean): ByteArray {
+        require(E2eGroupWireFormat.isValidGroupIdHex(groupIdHex)) {
+            "group id must be 32 lowercase hex chars"
+        }
+        val groupId = groupIdHex.hexToBytes() ?: error("group id must be 32 lowercase hex chars")
+        return ByteArray(GROUP_TYPING_SIZE).apply {
+            MAGIC.copyInto(this, 0)
+            this[4] = VERSION
+            this[5] = TYPE_GROUP_TYPING
+            groupId.copyInto(this, HEADER_SIZE)
+            this[HEADER_SIZE + GROUP_ID_BYTES] = if (typing) 0x01 else 0x00
+        }
+    }
+
+    /**
      * Why a packet failed to decode — the diagnostic half of
      * [decodeWithReason]. Never carries payload bytes: only the
      * failure kind, so the handler can record it visibly in the
@@ -384,7 +451,7 @@ object E2eHandshake {
         /** Version byte is not `0x01`. */
         BAD_VERSION,
 
-        /** Type byte (flag bit masked out) is not probe / bundle / capability / typing. */
+        /** Type byte (flag bit masked out) is not probe / bundle / capability / typing / group typing. */
         UNKNOWN_TYPE,
 
         /** A known type whose total length is not its packet size. */
@@ -407,11 +474,11 @@ object E2eHandshake {
 
     /**
      * Decode a received packet, carrying the failure reason.
-     * Returns [DecodeResult.Packet] for a probe, bundle, or
-     * capability declaration, and [DecodeResult.Failure] for
-     * anything else (bad magic, version, type, or length) — the
-     * receiver drops those, and records the reason. Never throws
-     * on input.
+     * Returns [DecodeResult.Packet] for a probe, bundle,
+     * capability declaration, typing indicator, or group typing
+     * indicator, and [DecodeResult.Failure] for anything else
+     * (bad magic, version, type, or length) — the receiver drops
+     * those, and records the reason. Never throws on input.
      */
     fun decodeWithReason(bytes: ByteArray): DecodeResult {
         val headerFailure = when {
@@ -433,6 +500,7 @@ object E2eHandshake {
             TYPE_BUNDLE -> decodeBundle(bytes)
             TYPE_CAPABILITY -> decodeCapability(bytes)
             TYPE_TYPING -> decodeTyping(bytes)
+            TYPE_GROUP_TYPING -> decodeGroupTyping(bytes)
             else -> null
         }
         return when {
@@ -440,7 +508,8 @@ object E2eHandshake {
             maskedType != TYPE_PROBE &&
                 maskedType != TYPE_BUNDLE &&
                 maskedType != TYPE_CAPABILITY &&
-                maskedType != TYPE_TYPING ->
+                maskedType != TYPE_TYPING &&
+                maskedType != TYPE_GROUP_TYPING ->
                 DecodeResult.Failure(DecodeFailureReason.UNKNOWN_TYPE)
             // A known type whose decoder returned null: the total
             // length is not that packet's size.
@@ -534,6 +603,39 @@ object E2eHandshake {
         } else {
             HandshakePacket.Typing(typing = bytes[HEADER_SIZE].toInt() == 0x01)
         }
+
+    /**
+     * Decode a group typing-indicator packet: exactly
+     * [GROUP_TYPING_SIZE] bytes. The state byte reads leniently,
+     * like the 1:1 frame — only `0x01` means typing, anything
+     * else means stopped. The group id is the 16 bytes after the
+     * header, hex-encoded; a packet of the right length always
+     * carries a well-formed id (16 bytes are 32 hex chars by
+     * construction).
+     */
+    private fun decodeGroupTyping(bytes: ByteArray): HandshakePacket.GroupTyping? =
+        if (bytes.size != GROUP_TYPING_SIZE) {
+            null
+        } else {
+            HandshakePacket.GroupTyping(
+                groupIdHex = bytes.copyOfRange(HEADER_SIZE, HEADER_SIZE + GROUP_ID_BYTES).toHex(),
+                typing = bytes[HEADER_SIZE + GROUP_ID_BYTES].toInt() == 0x01,
+            )
+        }
+
+    /** Bytes as lowercase hex, no separator — the group-id form. */
+    private fun ByteArray.toHex(): String =
+        joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    /** Hex (even length, any case) back to bytes; null when malformed. */
+    private fun String.hexToBytes(): ByteArray? {
+        if (length % 2 != 0) return null
+        return runCatching {
+            ByteArray(length / 2) { i ->
+                substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull()
+    }
 }
 
 /**

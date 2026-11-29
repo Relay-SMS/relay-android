@@ -309,6 +309,21 @@ class RepositoryNoteSyncSource @Inject constructor(
         return noteActionResult(true)
     }
 
+    override suspend fun setNotePinnedMessage(noteId: Long, messageId: Long?): ActionResult {
+        if (noteRepository.findNoteById(noteId) == null) {
+            return noteActionResult(false, SyncProtocol.NoteMessageFailed.UNKNOWN_NOTE)
+        }
+        if (messageId != null) {
+            val message = noteRepository.findMessageById(messageId)
+                ?.takeIf { it.noteId == noteId }
+                ?: return noteActionResult(false, SyncProtocol.NoteMessageFailed.UNKNOWN_MESSAGE)
+            noteRepository.setPinnedMessage(noteId, message.id, System.currentTimeMillis())
+        } else {
+            noteRepository.setPinnedMessage(noteId, null, null)
+        }
+        return noteActionResult(true)
+    }
+
     override suspend fun setNoteArchived(
         noteId: Long,
         archived: Boolean,
@@ -384,6 +399,8 @@ private fun NoteEntity.toSynced(messageCount: Int): SyncedNote = SyncedNote(
     pinned = pinned,
     archived = archived,
     messageCount = messageCount,
+    pinnedMessageId = pinnedMessageId?.toString(),
+    pinnedMessageAt = pinnedMessageAt,
 )
 
 private fun Note.toSynced(messageCount: Int): SyncedNote =
@@ -397,6 +414,8 @@ private fun Note.toSynced(messageCount: Int): SyncedNote =
         pinned = pinned,
         archived = archived,
         messageCount = messageCount,
+        pinnedMessageId = pinnedMessageId?.toString(),
+        pinnedMessageAt = pinnedMessageAt,
     )
 
 private fun NoteMessageEntity.toSynced(attachments: List<Attachment>): SyncedNoteMessage =

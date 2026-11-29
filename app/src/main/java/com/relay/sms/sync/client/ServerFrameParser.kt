@@ -383,6 +383,10 @@ object ClientFrames {
     fun encodeSetNotePin(value: SyncProtocol.SetNotePin): String =
         withType(value, "set_note_pin").toString()
 
+    /** Round 63 — encodes a `set_note_pinned_message` (a null message id unpins). */
+    fun encodeSetNotePinnedMessage(value: SyncProtocol.SetNotePinnedMessage): String =
+        withType(value, "set_note_pinned_message").toString()
+
     /** Encodes a `set_note_archived`. */
     fun encodeSetNoteArchived(value: SyncProtocol.SetNoteArchived): String =
         withType(value, "set_note_archived").toString()

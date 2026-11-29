@@ -112,6 +112,12 @@ interface NoteSyncSource {
     /** Applies `set_note_pin`. */
     suspend fun setNotePinned(noteId: Long, pinned: Boolean): ActionResult
 
+    /**
+     * Round 63 — applies `set_note_pinned_message`: pins one entry
+     * of the note, or unpins (`messageId == null`).
+     */
+    suspend fun setNotePinnedMessage(noteId: Long, messageId: Long?): ActionResult
+
     /** Applies `set_note_archived`. */
     suspend fun setNoteArchived(noteId: Long, archived: Boolean): ActionResult
 

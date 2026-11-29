@@ -117,6 +117,14 @@ interface NoteRepository {
 
     suspend fun setPinned(noteId: Long, pinned: Boolean)
 
+    /**
+     * Round 63 — pins one entry of the note (`messageId = null`, with `pinnedAt = null`,
+     * unpins). One pin per note: pinning another entry overwrites the current pin.
+     * Mirrors `ConversationRepository.setPinnedMessage`. The NOTE-level pin ([setPinned])
+     * is untouched — the list row still pins the note itself.
+     */
+    suspend fun setPinnedMessage(noteId: Long, messageId: Long?, pinnedAt: Long?)
+
     suspend fun setArchived(noteId: Long, archived: Boolean)
 
     suspend fun setDraft(noteId: Long, draft: String?)

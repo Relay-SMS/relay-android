@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.thread
 
 import com.relay.sms.domain.model.Message
+import com.relay.sms.domain.model.NoteMessage
 
 /**
  * Feedback round 5 — pinned-message banner helpers (pure, unit-tested in
@@ -29,6 +30,29 @@ import com.relay.sms.domain.model.Message
  */
 fun pinnedPreviewText(
     message: Message,
+    photoLabel: String,
+    videoLabel: String,
+    voiceLabel: String,
+    fileLabel: String,
+): String {
+    if (message.body.isNotBlank()) return message.body
+    val attachment = message.attachments.firstOrNull() ?: return fileLabel
+    return when {
+        attachment.isAudio -> voiceLabel
+        attachment.isImage -> photoLabel
+        attachment.mimeType.startsWith("video/", ignoreCase = true) -> videoLabel
+        else -> attachment.fileName?.takeIf { it.isNotBlank() } ?: fileLabel
+    }
+}
+
+/**
+ * Round 63 — the same preview for a note entry: the body wins when
+ * non-blank, otherwise the first attachment decides (same labels as
+ * the thread's banner — a note entry reuses the domain [Attachment]
+ * model, so the fallback reads identically).
+ */
+fun pinnedPreviewText(
+    message: NoteMessage,
     photoLabel: String,
     videoLabel: String,
     voiceLabel: String,

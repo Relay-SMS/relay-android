@@ -28,6 +28,8 @@ fun NoteEntity.toDomain(): Note = Note(
     pinned = pinned,
     archived = archived,
     bubbleColorArgb = bubbleColorArgb,
+    pinnedMessageId = pinnedMessageId,
+    pinnedMessageAt = pinnedMessageAt,
 )
 
 fun NoteMessageEntity.toDomain(attachments: List<Attachment> = emptyList()): NoteMessage =

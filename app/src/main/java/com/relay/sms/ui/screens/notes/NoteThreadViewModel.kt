@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.notes
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -191,6 +192,13 @@ class NoteThreadViewModel @Inject constructor(
         val mapsProvider: MapsProvider = MapsProvider.SYSTEM_DEFAULT,
         /** Round 60 (k) — whether the provider prompt has been shown (or a provider picked). */
         val mapsProviderAsked: Boolean = false,
+        /**
+         * Round 63 — the pinned entry when it sits outside the loaded
+         * tail window (the banner's fallback copy, mirroring
+         * `ThreadViewModel`'s `pinnedOutsideWindow`). Null when
+         * nothing is pinned or the entry is in the window.
+         */
+        val pinnedOutsideWindow: NoteMessage? = null,
     ) {
         /** PDF export needs at least one entry. */
         val canExport: Boolean get() = messages.isNotEmpty()
@@ -250,9 +258,55 @@ class NoteThreadViewModel @Inject constructor(
             noteRepo.observeNote(noteId).collect { note ->
                 if (!draftSeeded) {
                     draftSeeded = true
-                    _state.update { it.copy(note = note, isLoading = false, draft = note?.draft ?: "") }
+                    _state.update {
+                        it.copy(
+                            note = note,
+                            isLoading = false,
+                            draft = note?.draft ?: "",
+                            pinnedOutsideWindow = if (note?.pinnedMessageId == null) {
+                                null
+                            } else {
+                                it.pinnedOutsideWindow
+                            },
+                        )
+                    }
                 } else {
-                    _state.update { it.copy(note = note, isLoading = false) }
+                    _state.update {
+                        it.copy(
+                            note = note,
+                            isLoading = false,
+                            pinnedOutsideWindow = if (note?.pinnedMessageId == null) {
+                                null
+                            } else {
+                                it.pinnedOutsideWindow
+                            },
+                        )
+                    }
+                }
+                // Round 63 — resolve the pinned entry when the pin
+                // changes. A missing entry (deleted by a path the
+                // explicit delete hook did not cover) self-heals: the
+                // pin is cleared so no banner points at a ghost.
+                // Guarded by `pinnedResolveId` so a note re-emission
+                // (draft keystroke, entry save) does not re-run the
+                // lookup (the thread's `resolvePinnedMessage` guard,
+                // inlined here to keep the class under Detekt's
+                // function cap).
+                val pinnedId = note?.pinnedMessageId
+                if (pinnedId == null) {
+                    pinnedResolveId = null
+                } else if (pinnedId != pinnedResolveId) {
+                    pinnedResolveId = pinnedId
+                    viewModelScope.launch {
+                        val resolved = runCatching {
+                            noteRepo.findMessageById(pinnedId)
+                        }.getOrNull()
+                        if (resolved == null) {
+                            noteRepo.setPinnedMessage(noteId, null, null)
+                        } else {
+                            _state.update { it.copy(pinnedOutsideWindow = resolved) }
+                        }
+                    }
                 }
             }
         }
@@ -503,6 +557,62 @@ class NoteThreadViewModel @Inject constructor(
     }
 
     /**
+     * Round 63 — the pinned entry the banner wants the list to
+     * scroll to. Set by [jumpToPinnedMessage]; the screen scrolls
+     * to it once it is in the loaded window, then clears it with
+     * [clearPinJumpTarget]. Mirrors `ThreadViewModel`'s pin jump.
+     */
+    private val _pinJumpTarget = MutableStateFlow<Long?>(null)
+    val pinJumpTarget: StateFlow<Long?> = _pinJumpTarget.asStateFlow()
+
+    fun clearPinJumpTarget() {
+        _pinJumpTarget.value = null
+    }
+
+    /**
+     * Round 63 — pins [messageId] in this note, or unpins it when
+     * it is already the pinned entry. One pin per note: pinning
+     * another entry replaces the current pin. The pin date is "now"
+     * — it is what the banner shows ("Pinned · 11/3/26 at 9:41 PM").
+     * Mirrors `ThreadViewModel.togglePin`. The NOTE-level pin
+     * ([toggleNotePin]) is untouched — the list row still pins the
+     * note itself.
+     */
+    fun togglePinnedMessage(messageId: Long) {
+        viewModelScope.launch {
+            if (_state.value.note?.pinnedMessageId == messageId) {
+                noteRepo.setPinnedMessage(noteId, null, null)
+            } else {
+                noteRepo.setPinnedMessage(noteId, messageId, System.currentTimeMillis())
+            }
+        }
+    }
+
+    /**
+     * Round 63 — jumps to the pinned entry from the banner. When it
+     * is already in the loaded tail window, just scroll to it;
+     * otherwise widen the window to the whole note first (a banner
+     * tap is deliberate) and scroll once it lands. Mirrors
+     * `ThreadViewModel.jumpToPinnedMessage` (the note thread has no
+     * search-style window anchor — the tail window only grows).
+     */
+    fun jumpToPinnedMessage() {
+        val pinnedId = _state.value.note?.pinnedMessageId ?: return
+        if (!_state.value.messages.any { it.id == pinnedId }) {
+            tailLimit.value = maxOf(tailLimit.value, _state.value.totalCount)
+        }
+        _pinJumpTarget.value = pinnedId
+    }
+
+    /**
+     * Round 63 — id of the pinned entry the [UiState.pinnedOutsideWindow]
+     * copy was resolved for (`null` = nothing pinned or not resolved yet).
+     * Guards the pin resolution in `init` so a note re-emission (draft
+     * keystroke, entry save) does not re-run the lookup.
+     */
+    private var pinnedResolveId: Long? = null
+
+    /**
      * Round 60 (h) — stages one entry for forwarding to a
      * conversation. Text first; a media entry forwards its first
      * attachment too (round 62 — image notes showed no Forward at
@@ -711,7 +821,7 @@ class NoteThreadViewModel @Inject constructor(
                 else -> "application/octet-stream"
             }
             val displayName = carte?.nomDeFichier
-                ?: resolveDisplayName(uri)
+                ?: resolveDisplayName(io, context.contentResolver, uri)
                 ?: context.getString(R.string.attachment_generic_name)
             val file = copyToStaging(source, mime)
             if (file == null) {
@@ -940,7 +1050,7 @@ class NoteThreadViewModel @Inject constructor(
             dir,
             "${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString().take(8)}.${ext.ifBlank { "bin" }}",
         )
-        val declaredSize = declaredSizeOf(uri)
+        val declaredSize = declaredSizeOf(io, context.contentResolver, uri)
         if (declaredSize != null && declaredSize > STAGING_CAP_BYTES) return@withContext null
         runCatching {
             val input = context.contentResolver.openInputStream(uri) ?: return@runCatching null
@@ -948,44 +1058,6 @@ class NoteThreadViewModel @Inject constructor(
             if (kept) target else null
         }.getOrNull()
     }
-
-    private suspend fun declaredSizeOf(uri: Uri): Long? = withContext(io) {
-        runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-                ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
-        }.getOrNull()
-    }
-
-    private suspend fun resolveDisplayName(uri: Uri): String? = withContext(io) {
-        runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }.getOrNull()
-    }
-
-    /**
-     * Bounds-only image dimension probe. Fully guarded: `BitmapFactory`
-     * throws on plain JVM (unit tests), and a corrupt header yields
-     * non-positive dimensions — both read as "unknown", never a crash.
-     */
-    private fun probeImageDimensions(bytes: ByteArray): Pair<Int, Int>? = runCatching {
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        val w = options.outWidth
-        val h = options.outHeight
-        if (w > 0 && h > 0) w to h else null
-    }.getOrNull()
-
-    /** Best-effort video duration probe (null when the file is unreadable). */
-    private fun probeVideoDuration(file: File): Long? = runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(file.absolutePath)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }.getOrNull()
 
     companion object {
         /** First tail window (same as the thread). */
@@ -1000,4 +1072,59 @@ class NoteThreadViewModel @Inject constructor(
         /** Staging subdirectory of `cacheDir` for pre-encryption picks. */
         const val STAGING_DIR: String = "notes_outgoing"
     }
+}
+
+/**
+ * Bounds-only image dimension probe. Fully guarded: `BitmapFactory`
+ * throws on plain JVM (unit tests), and a corrupt header yields
+ * non-positive dimensions — both read as "unknown", never a crash.
+ *
+ * File-private top-level (not a ViewModel member): pure helpers, and
+ * the class sits at Detekt's function cap.
+ */
+private fun probeImageDimensions(bytes: ByteArray): Pair<Int, Int>? = runCatching {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    val w = options.outWidth
+    val h = options.outHeight
+    if (w > 0 && h > 0) w to h else null
+}.getOrNull()
+
+/** Best-effort video duration probe (null when the file is unreadable). */
+private fun probeVideoDuration(file: File): Long? = runCatching {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(file.absolutePath)
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+    } finally {
+        runCatching { retriever.release() }
+    }
+}.getOrNull()
+
+/**
+ * File-private top-level (not ViewModel members): pure
+ * ContentResolver probes, and the class sits at Detekt's function
+ * cap. The dispatcher and resolver are passed in so the callers
+ * keep their injected `io` — the helpers themselves hold no state.
+ */
+private suspend fun declaredSizeOf(
+    io: CoroutineDispatcher,
+    resolver: ContentResolver,
+    uri: Uri,
+): Long? = withContext(io) {
+    runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+            ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+    }.getOrNull()
+}
+
+private suspend fun resolveDisplayName(
+    io: CoroutineDispatcher,
+    resolver: ContentResolver,
+    uri: Uri,
+): String? = withContext(io) {
+    runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
 }

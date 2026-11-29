@@ -1231,7 +1231,10 @@ Wire shapes (per `notes-feature-design.md` §4.1):
 - `SyncedNote`: `id`, `title`, `created_at`, `updated_at`,
   `last_message_at?`, `last_message_preview?`, `pinned`,
   `archived`, `message_count` (the desktop uses the count; the
-  mobile mirror drops it — the list shows the preview only).
+  mobile mirror drops it — the list shows the preview only),
+  `pinned_message_id?`, `pinned_message_at?` (round 63 — the
+  note's pinned entry, hub Room id as a decimal string, and the
+  pin date; older hubs omit both, which reads as "no pin").
 - `SyncedNoteMessage`: `id`, `note_id`, `body`, `date`,
   `attachments` (a list of `SyncedAttachment`, as in
   `messages_batch`), `client_message_id?`, and `edited`
@@ -1258,6 +1261,7 @@ Wire shapes (per `notes-feature-design.md` §4.1):
 | Client → server | `delete_note` | `{"type":"delete_note","note_id":"7"}` |
 | Client → server | `delete_note_message` | `{"type":"delete_note_message","note_id":"7","message_id":"42"}` |
 | Client → server | `set_note_pin` | `{"type":"set_note_pin","note_id":"7","value":true}` |
+| Client → server | `set_note_pinned_message` | `{"type":"set_note_pinned_message","note_id":"7","message_id":"42"}` |
 | Client → server | `set_note_archived` | `{"type":"set_note_archived","note_id":"7","value":true}` |
 | Client → server | `note_messages_request` | `{"type":"note_messages_request","note_id":"7","before_id":"42","limit":200}` |
 
@@ -1309,9 +1313,12 @@ codes: `unknown_note`, `unknown_message`, `message_too_long`,
 `internal`. Editing is text-only entries only.
 
 `rename_note`, `delete_note`, `delete_note_message`,
-`set_note_pin`, `set_note_archived` are answered by
-`action_result` (the hub note id echoed in the `conversation_id`
-slot, the hub entry id in `message_id`). `note_messages_request`
+`set_note_pin`, `set_note_pinned_message`, `set_note_archived`
+are answered by `action_result` (the hub note id echoed in the
+`conversation_id` slot, the hub entry id in `message_id`).
+`set_note_pinned_message` pins one entry of the note; a null /
+absent `message_id` unpins. Failure codes: `unknown_note`,
+`unknown_message`, `internal`. `note_messages_request`
 fetches one page of one note's entries (the server caps `limit`
 at 200); the answer is a `note_messages_batch`.
 

@@ -66,7 +66,9 @@ import com.relay.sms.domain.settings.LockMode
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.security.VaultManager
+import com.relay.sms.ui.components.BottomMenuDestination
 import com.relay.sms.ui.components.ConversationRow
+import com.relay.sms.ui.components.RelayBottomMenu
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayEmptyState
 import com.relay.sms.ui.components.RelayRow
@@ -787,6 +789,25 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
             )
         },
         snackbarHost = { RelaySnackbarHost(snackbarHost) },
+        bottomBar = {
+            // Round 64 — the bottom menu (Messages / Vault), shown
+            // only while the Vault has content (an empty Vault has no
+            // bar — the menu's visibility rule is "Vault non-empty").
+            // Vault is selected here; tapping Messages locks the Vault
+            // and pops back to the list (the same [lockedOnBack] the
+            // back arrow and the system back use — idempotent via
+            // `backGuard`). Tapping Vault is a no-op (already here).
+            // No decoy gate needed: the Vault screen itself is
+            // unreachable in a panic-decoy session.
+            if (rows.isNotEmpty()) {
+                RelayBottomMenu(
+                    selected = BottomMenuDestination.VAULT,
+                    onSelect = { destination ->
+                        if (destination == BottomMenuDestination.MESSAGES) lockedOnBack()
+                    },
+                )
+            }
+        },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             // v1.25.4 — le dévoilement exige les TROIS conditions, et plus le seul `unlocked`.

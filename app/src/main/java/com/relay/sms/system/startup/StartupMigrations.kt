@@ -21,7 +21,9 @@ import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AdvancedSettings
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.e2e.E2eWireFormat
 import com.relay.sms.e2e.MissedEncryptedRepair
+import com.relay.sms.e2e.OlmMessageType
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
+import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -161,6 +164,18 @@ class StartupMigrations @Inject constructor(
         // must not block startup.
         runCatching { repairMissingMms(advanced) }
             .onFailure { Timber.w(it, "missing MMS repair failed") }
+
+        // Round 63 — one-shot purge of the decrypt-failed text
+        // placeholders the round-62 repair wrote on fresh installs
+        // (see [purgeDecryptFailedPlaceholdersV63]). Same placement
+        // (BEFORE the short-circuit) for the same reason: the
+        // installs it targets already have
+        // `missedEncryptedRepairedV62` set. Runs BEFORE the repair
+        // itself, so the old rows are gone before any new pass.
+        // The flag is set only after a complete pass; an exception
+        // here must not block startup.
+        runCatching { purgeDecryptFailedPlaceholdersV63(advanced) }
+            .onFailure { Timber.w(it, "decrypt-failed placeholder purge failed") }
 
         // Round 62 — one-shot repair of encrypted messages that
         // arrived while another app was the default SMS app (see
@@ -355,6 +370,82 @@ class StartupMigrations @Inject constructor(
                 result.complete,
             )
         }
+    }
+
+    /**
+     * Round 63 — one-shot purge of the decrypt-failed text
+     * placeholders the round-62 repair wrote on fresh installs
+     * (see [MissedEncryptedRepair]): the repair fed old `RLY1:`
+     * fragments from installs whose identity keys were wiped,
+     * and every undecryptable set became a placeholder row plus
+     * a notification. Those rows can never decrypt — the keys
+     * are gone — so they are deleted from Room.
+     *
+     * Scope is exact, and it is what makes the purge safe:
+     * [com.relay.sms.data.local.db.dao.MessageDao
+     * .findDecryptFailedTextPlaceholders] matches only
+     * `decrypt_failed = 1` rows with a kept ciphertext, an
+     * empty body, incoming, SMS, dated before this pass. A
+     * real message never carries `decrypt_failed = 1`, so no
+     * real message can match; media decrypt failures carry a
+     * NULL ciphertext and are excluded. One exception is
+     * spared: a kept PRE_KEY ciphertext can still decrypt on
+     * a later retry ([E2eWireFormat.parsePayload] names its
+     * type without crypto — a pre-key message creates its
+     * session on decrypt), so those rows stay. GROUP
+     * placeholders are purged: the v1 kept-envelope retry
+     * does not cover groups, so they can never recover
+     * either. Unparseable kept ciphertext can never decrypt
+     * (the retry parses it first), so it is purged too.
+     *
+     * Only the Room row is deleted — never the system-provider
+     * fragment SMS it mirrors, and never a conversation. Each
+     * touched conversation gets its preview and unread count
+     * recomputed, so no stale preview or badge survives a
+     * deleted latest message. The flag is set only after a
+     * complete pass: a failed read leaves it unset so the pass
+     * retries at the next cold start. No default-app or mode
+     * gate: the rows exist on the phone either way, and the
+     * purge holds no E2E identity.
+     */
+    private suspend fun purgeDecryptFailedPlaceholdersV63(advanced: AdvancedSettings) {
+        if (advanced.decryptFailedPlaceholdersPurgedV63) return
+        val now = System.currentTimeMillis()
+        val candidates = messageDao.get().findDecryptFailedTextPlaceholders(now)
+        var purged = 0
+        val touched = HashSet<Long>()
+        for (row in candidates) {
+            if (isRetryablePreKeyPlaceholder(row.ciphertext)) continue
+            messageDao.get().delete(row.id)
+            touched += row.conversationId
+            purged++
+        }
+        for (conversationId in touched) {
+            messageDao.get().refreshConversationPreview(conversationId)
+            conversationDao.get().recomputeUnreadCount(conversationId)
+        }
+        settings.update { s ->
+            s.copy(advanced = s.advanced.copy(decryptFailedPlaceholdersPurgedV63 = true))
+        }
+        if (purged > 0) {
+            Timber.i("decrypt-failed placeholder purge: %d placeholder(s) removed", purged)
+        }
+    }
+
+    /**
+     * Round 63 — whether a kept ciphertext is a PRE_KEY payload,
+     * which the retry path can still decrypt (it creates its
+     * session on decrypt) even though no session exists now.
+     * Pure wire-format parsing, never crypto. False for a null,
+     * blank, unparseable, or non-pre-key ciphertext.
+     */
+    private fun isRetryablePreKeyPlaceholder(ciphertext: String?): Boolean {
+        if (ciphertext.isNullOrBlank()) return false
+        val bytes = runCatching { Base64.getDecoder().decode(ciphertext) }.getOrNull()
+            ?: return false
+        val payload = runCatching { E2eWireFormat.parsePayload(bytes) }.getOrNull()
+            ?: return false
+        return payload.message.type == OlmMessageType.PRE_KEY
     }
 
     /**

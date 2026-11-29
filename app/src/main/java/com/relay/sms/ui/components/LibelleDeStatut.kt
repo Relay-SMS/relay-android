@@ -18,9 +18,9 @@ import java.util.Locale
  * 2026-10-29 (issue #53) — ce que dit l'horodatage dans une bulle ([BubbleTimestamp]) : un
  * libellé, et le statut de l'opérateur (« 0x87 ») s'il a refusé le message.
  *
- * Un MMS en échec dit « Non envoyé », sans promettre « appuyer pour réessayer » :
- * `RetrySendUseCase` refuse de relancer un MMS (`MmsRetryUnsupported`), et la bulle vocale le
- * promettait quand même. Le libellé d'un SMS ne change pas.
+ * Un MMS en échec dit « Non envoyé », sans promettre « appuyer pour réessayer » : la bulle
+ * vocale le promettait quand même (round 63 — le renvoi MMS 1-à-1 existe désormais, seules
+ * les lignes de groupe et les MMS non reconstructibles refusent encore).
  */
 internal data class LibelleDeStatut(@StringRes val res: Int, val codeOperateur: String? = null)
 

@@ -18,12 +18,15 @@ import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.datastore.SplashShownStore
 import com.relay.sms.data.sms.DefaultSmsAppManager
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.VerificationCodeRetention
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.security.PanicService
 import com.relay.sms.security.PinVerdict
 import com.relay.sms.system.scheduler.TelephonySyncWorker
+import com.relay.sms.system.scheduler.VerificationCodePurgeWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.Channel
@@ -54,6 +57,11 @@ class SettingsViewModel @Inject constructor(
     private val e2ePeerRepository: E2ePeerRepository,
     private val vaultPin: com.relay.sms.security.VaultPinManager,
     @ApplicationContext private val context: Context,
+    // Round 64 — the custom categories, for the Settings → Appearance
+    // row's paid-gate check (hook point 3). Nullable with a null
+    // default, like the ConversationsViewModel's repo: Hilt provides
+    // it in production; a null repo reads as allowed.
+    private val customCategoryRepo: CustomCategoryRepository? = null,
 ) : ViewModel() {
 
     /** One-shot UI events (snackbar après purge bloqués + after history cleanup). Buffered so a rapid tap pair is OK. */
@@ -248,6 +256,33 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun update(transform: (AppSettings) -> AppSettings) = viewModelScope.launch { settings.update(transform) }
+
+    /**
+     * Round 64 — sets the verification-code retention. Choosing Keep
+     * cancels every pending one-shot purge (a code that was going to
+     * be deleted stays); choosing a retention arms future codes from
+     * the live-receive path. Already-scheduled jobs keep their old
+     * delay — the worker re-checks the CURRENT retention at fire
+     * time, so a lengthened retention spares the message.
+     */
+    fun setVerificationCodeRetention(retention: VerificationCodeRetention) {
+        viewModelScope.launch {
+            settings.update {
+                it.copy(sending = it.sending.copy(verificationCodeRetention = retention))
+            }
+            if (retention == VerificationCodeRetention.KEEP) {
+                VerificationCodePurgeWorker.cancelAll(context)
+            }
+        }
+    }
+
+    /**
+     * Round 64 — the paid gate's predicate for the Settings →
+     * Appearance "Categories" row (hook point 3). A null repo (tests)
+     * reads as allowed.
+     */
+    fun isCustomCategoriesAllowed(): Boolean =
+        customCategoryRepo?.isCustomCategoriesAllowed() ?: true
 
     /**
      * v1.27.11 (revue externe GitLab !38458, constat 1) — la reinitialisation des preferences

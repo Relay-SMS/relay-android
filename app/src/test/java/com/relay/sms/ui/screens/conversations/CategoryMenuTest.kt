@@ -225,8 +225,6 @@ class CategoryMenuTest {
             contacts = mockk<ContactRepository>(relaxed = true),
             syncManager = syncManager,
             appLock = appLock,
-            blockNumber = mockk(relaxed = true),
-            unblockNumber = mockk(relaxed = true),
             iAmOk = mockk(relaxed = true),
             defaultAppManager = mockk(relaxed = true),
             io = dispatcher,

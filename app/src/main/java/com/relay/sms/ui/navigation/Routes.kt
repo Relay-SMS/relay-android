@@ -64,6 +64,11 @@ import kotlinx.serialization.Serializable
 // v1.15.1 — Écran liste des messages programmés (accessible depuis Settings).
 @Serializable data object ScheduledMessages : Route
 
+// Round 64 — categories management screen (create / rename / reorder /
+// delete), reached from the tab row's "Manage" pill and from Settings →
+// Appearance.
+@Serializable data object CustomCategories : Route
+
 // Slice 1 — Linked devices screen (LAN server toggle, linked devices,
 // QR pairing), reached from Settings.
 @Serializable data object LinkedDevices : Route

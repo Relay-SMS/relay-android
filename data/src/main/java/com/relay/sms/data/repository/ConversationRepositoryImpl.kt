@@ -1269,6 +1269,13 @@ class ConversationRepositoryImpl @Inject constructor(
         attachmentDao.findById(id)?.toDomain()
     }
 
+    // Round 63 — thin DAO wrapper, cf. [findAttachmentById] : la colle
+    // (RetrySendUseCase) a déjà lu le message par findMessageForResend
+    // avant d'ouvrir les octets.
+    override suspend fun findAttachmentsForMessage(messageId: Long): List<Attachment> = withContext(io) {
+        attachmentDao.findForMessage(messageId).map { it.toDomain() }
+    }
+
     // Slice 2 — sync reads. All of them refuse vault conversations
     // UNCONDITIONALLY: vault content never leaves the phone, even in
     // an unlocked session (unlike the UI paths, which unmask once the

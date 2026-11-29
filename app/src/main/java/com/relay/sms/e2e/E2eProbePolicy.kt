@@ -29,10 +29,19 @@ package com.relay.sms.e2e
 object E2eProbePolicy {
 
     /**
-     * Minimum digits for a probeable number. Short codes are 3–6 digits;
-     * a real phone number has at least 7. (E.164 caps at 15.)
+     * Minimum digits for a probeable number. Short codes are 3–6 digits.
+     *
+     * Round 63 — the floor is 10, not 7: a number under 10 digits
+     * cannot be a complete NANP mobile number, so it cannot run
+     * Relay, yet it could still receive a visible probe on an
+     * iPhone (the probe is a data SMS, which iOS surfaces as a
+     * text). Aligns with the smart-action phone filter
+     * (`PHONE_MIN_DIGITS`). Known trade-off, decided: some
+     * countries have valid mobile numbers under 10 digits, so
+     * this floor is NANP-scoped — those numbers are not probed.
+     * (E.164 caps at 15.)
      */
-    const val MIN_PHONE_DIGITS: Int = 7
+    const val MIN_PHONE_DIGITS: Int = 10
 
     /** Maximum digits for a probeable number (E.164). */
     const val MAX_PHONE_DIGITS: Int = 15

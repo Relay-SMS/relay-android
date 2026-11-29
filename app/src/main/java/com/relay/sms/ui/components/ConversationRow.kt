@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -33,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,6 +149,14 @@ fun ConversationRow(
     // still scales it, like before.
     val previewStyle =
         RelayText.Preview.copy(fontSize = 14.sp, lineHeight = 18.sp).scaledBy(textFactor)
+    // Round 65 — the preview line's height, in dp: the typing
+    // dots sit in a Box of exactly this height, so swapping the
+    // preview Text for the dots never changes the row's height
+    // and the name / date never move when typing starts. The
+    // height follows the message-text-size setting (the dots'
+    // box is derived from the same scaled style, not a magic
+    // constant).
+    val previewLineHeight = with(LocalDensity.current) { previewStyle.lineHeight.toPx().toDp() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -262,8 +272,22 @@ fun ConversationRow(
                         // draft and last-message preview included).
                         // The unread chip below stays — it is not
                         // part of the preview line.
+                        // Round 65 — the dots sit in a Box exactly
+                        // as tall as the preview line they replace
+                        // (see previewLineHeight above), so the row
+                        // keeps its height and the name / date stay
+                        // put when the peer starts typing. Without
+                        // it, the row shrank by the line-height
+                        // minus the dot height (18dp − 6dp) and the
+                        // centered text Column moved the name /
+                        // date down ~6dp.
                         if (isTyping) {
-                            TypingIndicatorDots(modifier = Modifier.weight(1f))
+                            Box(
+                                modifier = Modifier.weight(1f).height(previewLineHeight),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                TypingIndicatorDots()
+                            }
                         } else {
                             // v1.25.3 — « Bloqué » sur la ligne d'aperçu et non sur celle du titre : cette
                             // dernière se termine par l'horodatage relatif (« jeu. », « 14:32 »), et le

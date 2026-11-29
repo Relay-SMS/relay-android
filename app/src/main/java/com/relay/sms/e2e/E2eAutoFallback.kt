@@ -111,9 +111,10 @@ import javax.inject.Singleton
  * send to proven-Relay contacts, but the toggle still governs
  * whether the phone initiates anything on its own. Inbound
  * handshakes are unaffected (they are not probes). When the
- * setting is durably unreadable the gate fails OPEN, like
- * [E2eProbeManager.gateFor]: a broken settings read must not
- * silently disable a feature the user left on.
+ * setting is durably unreadable the gate fails CLOSED, like
+ * [E2eProbeManager.gateFor]: the default is OFF since round 63
+ * (opt-in), and a broken settings read must not silently start
+ * probing — the probe shows up as a garbled text on an iPhone.
  *
  * The send reuses the manual path's transport and wire format
  * ([E2eDataSmsSender.sendTextMessage] with a regular-SMS
@@ -156,7 +157,7 @@ class E2eAutoFallback @Inject constructor(
     ): AutoFallbackResult {
         val peer = peers.getPeer(address)
         val isBlocked = blockedRepo.isBlocked(address)
-        val autoDiscover = settings.hydratedOrNull()?.encryption?.autoDiscoverRelayContacts ?: true
+        val autoDiscover = settings.hydratedOrNull()?.encryption?.autoDiscoverRelayContacts ?: false
         val key = peer?.address ?: address.canonicalPhone()
         return when (val decision = evaluate(peer, address, isBlocked, autoDiscover, now)) {
             is Decision.Fire -> send(address, key, decision.evidence, now)

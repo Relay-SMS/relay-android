@@ -30,6 +30,7 @@ import com.relay.sms.data.voice.VoiceRecorder
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.domain.purge.MS_PER_DAY
 import com.relay.sms.domain.purge.SAFETY_NET_DAYS
 import com.relay.sms.domain.purge.purgeCutoffMs
@@ -75,6 +76,9 @@ class TelephonySyncWorker @AssistedInject constructor(
     // resolves which conversations are currently in an enabled
     // category (live classification, see below).
     private val conversationRepo: ConversationRepository,
+    // Round 64 — the custom categories' assignments, for the custom
+    // 24-hour auto-delete block (same pattern as the built-in one).
+    private val customCategoryRepo: com.relay.sms.domain.repository.CustomCategoryRepository,
     // v1.26.1 (audit H9) — nécessaire pour rendre la purge automatique atomique, cf. plus bas.
     // v1.28.9 (F17) — pour replanifier la reprise des PDU gardés, cf. plus bas.
     private val pdusEnAttente: com.relay.sms.data.mms.PdusEnAttente,
@@ -249,6 +253,73 @@ class TelephonySyncWorker @AssistedInject constructor(
                     }
                 }
             }.onFailure { Timber.w(it, "Category auto-delete failed") }
+            // Round 64 — the same 24-hour auto-delete for CUSTOM
+            // categories (the custom tab's long-press toggle). The
+            // enabled set holds custom category ids; their
+            // conversations come from the assignment map. Same
+            // per-message clock, starred exempt, vault excluded
+            // (inside the eraser's clause).
+            runCatching {
+                val enabledCustom = snapshot.conversations.autoDelete24hCustomCategoryIds
+                if (enabledCustom.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val assignments = customCategoryRepo.observeAllAssignments().first()
+                    val ids = enabledCustom
+                        .flatMap { assignments[it].orEmpty() }
+                        .distinct()
+                    if (ids.isNotEmpty()) {
+                        val purged = eraser.purgeHistoryInConversations(now - MS_PER_DAY, ids)
+                        if (purged > 0) {
+                            Timber.i(
+                                "Custom category auto-delete: %d messages older than 24h purged",
+                                purged,
+                            )
+                        }
+                    }
+                }
+            }.onFailure { Timber.w(it, "Custom category auto-delete failed") }
+            // Round 64 — the verification-code backstop: the one-shot
+            // [VerificationCodePurgeWorker] covers live-received codes;
+            // this pass covers the rest — codes that arrived by bulk
+            // import (no one-shot was scheduled for them), SENT codes
+            // (the live path only arms incoming ones), and jobs lost
+            // to Doze or a force-stop. The candidate scan pre-filters
+            // on digits in SQL; [OtpCodeDetector] decides in Kotlin
+            // (the single definition of "verification code"). Messages
+            // already older than the retention when it is shortened go
+            // at the next pass (within ~12h); the toggle never purges
+            // immediately. Keep = no pass at all.
+            runCatching {
+                val retentionMs = snapshot.sending.verificationCodeRetention.durationMs
+                if (retentionMs != null) {
+                    val cutoff = System.currentTimeMillis() - retentionMs
+                    var afterId = 0L
+                    var total = 0
+                    // A single exit condition (a full page means there
+                    // may be more; a short or empty page ends the pass)
+                    // — Detekt's LoopWithTooManyJumpStatements forbids
+                    // the two-`break` form this loop had first.
+                    var more = true
+                    while (more) {
+                        val candidates = messageDao.findCodeCandidatesOlderThan(
+                            cutoff,
+                            afterId,
+                            CODE_BACKSTOP_PAGE_SIZE,
+                        )
+                        for (candidate in candidates) {
+                            afterId = candidate.id
+                            if (OtpCodeDetector.detect(candidate.body) != null) {
+                                eraser.eraseMessage(candidate.id)
+                                total++
+                            }
+                        }
+                        more = candidates.size == CODE_BACKSTOP_PAGE_SIZE
+                    }
+                    if (total > 0) {
+                        Timber.i("Verification-code backstop: %d messages purged", total)
+                    }
+                }
+            }.onFailure { Timber.w(it, "Verification-code backstop failed") }
             Result.success()
         } catch (t: Throwable) {
             Timber.w(t, "TelephonySyncWorker failed")
@@ -367,6 +438,9 @@ class TelephonySyncWorker @AssistedInject constructor(
          * "Effacer maintenant" du dialog réglages bypass complètement ce gate.
          */
         private val AUTO_PURGE_INTERVAL_MS: Long = 30L * MS_PER_DAY
+
+        /** Round 64 — the verification-code backstop's page size. */
+        private const val CODE_BACKSTOP_PAGE_SIZE: Int = 200
 
         /**
          * Enqueues the recurring 12 h job. Uses [ExistingPeriodicWorkPolicy.KEEP] so repeated

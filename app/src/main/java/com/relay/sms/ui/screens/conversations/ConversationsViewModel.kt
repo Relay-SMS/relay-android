@@ -25,6 +25,7 @@ import com.relay.sms.data.sms.DefaultSmsAppManager
 import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.model.Conversation
@@ -33,12 +34,12 @@ import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.settings.AdvancedSettings
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.SortMode
-import com.relay.sms.domain.usecase.BlockNumberUseCase
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.TypingIndicatorManager
@@ -111,8 +112,15 @@ class ConversationsViewModel @Inject constructor(
     private val contacts: ContactRepository,
     private val syncManager: TelephonySyncManager,
     private val appLock: AppLockManager,
-    private val blockNumber: BlockNumberUseCase,
-    private val unblockNumber: com.relay.sms.domain.usecase.UnblockNumberUseCase,
+    // Round 64 — [BlockNumberUseCase] / [UnblockNumberUseCase] were
+    // removed here (Detekt LongParameterList: the constructor sat at
+    // the threshold, and the round-64 custom-category repo pushed it
+    // over). Both were trivial wrappers around the
+    // [BlockedNumberRepository] already injected below as
+    // [blockedRepo] (`repo.block` / `repo.unblock`, same `Outcome`),
+    // so [block] / [unblock] call the repo directly. Behaviour in
+    // production is identical (Hilt always provides the repo); a
+    // null repo (tests) simply blocks nothing, like the badge path.
     private val iAmOk: com.relay.sms.domain.usecase.IAmOkUseCase,
     // v1.6.1 (audit QUAL-03) — privé : la screen passe désormais par
     // [buildChangeDefaultIntent] au lieu de manipuler le manager directement.
@@ -165,6 +173,16 @@ class ConversationsViewModel @Inject constructor(
      * plaintext leak: the send gate checks the blocklist itself).
      */
     private val blockedRepo: BlockedNumberRepository? = null,
+    /**
+     * Round 64 — the custom categories (user-created) + their
+     * assignments, for the custom tabs, the custom filter and the
+     * assign sheet. Nullable with a null default, same precedent as
+     * [typingManager] / [blockedRepo] above: Hilt provides it in
+     * production; the existing tests keep compiling untouched (a null
+     * repo means no custom categories — no tabs, no filter, no assign
+     * sheet — a display-only miss).
+     */
+    private val customCategoryRepo: CustomCategoryRepository? = null,
 ) : ViewModel() {
 
     private val archivedFlag: Boolean = savedStateHandle.get<Boolean>("archived") ?: false
@@ -229,6 +247,19 @@ class ConversationsViewModel @Inject constructor(
         val blockedCanonical = blocked.map { it.normalizedNumber.canonicalPhone() }.toSet()
         groupEncrypted - blockedCanonical
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    /**
+     * Round 64 — whether the Vault holds at least one conversation, as
+     * a SEPARATE flow (the UiState combine is already at the 5-arg
+     * typed limit). The bottom menu's visibility reads this: the menu
+     * shows only when the Vault has content. The repository already
+     * gates `observeVault` in a panic-decoy session (it renders empty
+     * there), so this is false in decoy too — the screen still gates
+     * on `isPanicDecoy` directly (defense in depth, audit H18).
+     */
+    val vaultHasContent: StateFlow<Boolean> = repo.observeVault()
+        .map { it.isNotEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Client mode C2 — re-issues the sync request after an error (the Retry affordance). */
     fun retryClientSync() {
@@ -301,6 +332,15 @@ class ConversationsViewModel @Inject constructor(
      */
     private val selectedCategoryFlow = MutableStateFlow<MessageCategory?>(null)
 
+    /**
+     * Round 64 — the selected custom category tab (`null` = no custom
+     * tab selected). Mutually exclusive with [selectedCategoryFlow]:
+     * selecting a custom tab clears the built-in one, and vice versa.
+     * Declared beside it for the same NPE reason (the init block
+     * below seeds it from the persisted choice).
+     */
+    private val selectedCustomCategoryFlow = MutableStateFlow<Long?>(null)
+
     init {
         // Contact-name live refresh — re-resolve every stored
         // display name on list open (a rename or a newly added
@@ -325,8 +365,14 @@ class ConversationsViewModel @Inject constructor(
         // subscribes in practice, and re-emits harmlessly if it lands
         // after — the combine below re-reads the flow.
         viewModelScope.launch {
-            settings.flow.firstOrNull()?.conversations?.selectedCategory?.let {
-                selectedCategoryFlow.value = it
+            settings.flow.firstOrNull()?.conversations?.let { conversations ->
+                conversations.selectedCategory?.let { selectedCategoryFlow.value = it }
+                // Round 64 — the stored custom tab seeds alongside the
+                // built-in one; the combine's effective-selection rule
+                // drops a stale id (deleted / emptied category).
+                conversations.selectedCustomCategoryId?.let {
+                    selectedCustomCategoryFlow.value = it
+                }
             }
         }
         // v1.13.0 audit SEC-4 — purge la sélection multiple à chaque entrée
@@ -448,6 +494,38 @@ class ConversationsViewModel @Inject constructor(
          * this category's conversations while set.
          */
         val selectedCategory: MessageCategory? = null,
+        /**
+         * Round 64 — the custom category tabs above the list: one per
+         * user-created category holding at least one conversation,
+         * in the user's order, after the built-in tabs. Empty when
+         * nothing has loaded yet, or when no custom category has a
+         * conversation.
+         */
+        val customCategoryTabs: List<CustomCategoryTab> = emptyList(),
+        /**
+         * Round 64 — the conversation ids per custom category,
+         * computed from the same search-filtered list as
+         * [customCategoryTabs] (BEFORE the category filter, so every
+         * tab's ids are present whatever is selected). The custom
+         * sheet's actions (Mark all as read, Delete all messages)
+         * run on these ids.
+         */
+        val customCategoryConversationIds: Map<Long, List<Long>> = emptyMap(),
+        /**
+         * Round 64 — the selected custom tab (`null` = no custom tab
+         * selected). The list shows only this category's assigned
+         * conversations while set. Mutually exclusive with
+         * [selectedCategory].
+         */
+        val selectedCustomCategoryId: Long? = null,
+        /**
+         * Round 64 — every custom category, in the user's order
+         * (including empty ones, which get no tab). The assign sheet
+         * reads this: a conversation can be assigned to an empty
+         * category, which is how the category gains its first
+         * conversation and its tab.
+         */
+        val customCategories: List<CustomCategory> = emptyList(),
     ) {
         val selectionMode: Boolean get() = selectedIds.isNotEmpty()
     }
@@ -483,7 +561,22 @@ class ConversationsViewModel @Inject constructor(
         val lockState: AppLockManager.LockState,
         val selectedIds: Set<Long>,
         val category: MessageCategory?,
+        val notesAndCategories: NotesAndCategories,
+    )
+
+    /**
+     * Round 64 — the packed combine arm's second level: the notes plus
+     * the custom categories, their assignments and the selected custom
+     * tab. The outer packed arm is at the 5-arg typed limit, so this
+     * nests one level deeper (the same packing pattern as the outer
+     * arm). A null custom-category repo (tests) yields empty lists,
+     * so the list behaves exactly as before.
+     */
+    private data class NotesAndCategories(
         val notes: List<Note>,
+        val customCategories: List<CustomCategory>,
+        val assignments: Map<Long, List<Long>>,
+        val selectedCustomCategoryId: Long?,
     )
 
     val state: StateFlow<UiState> = combine(
@@ -496,19 +589,33 @@ class ConversationsViewModel @Inject constructor(
         // now carries a fifth input, `observeAllNotes()` (the typed
         // `combine` stops at 5 args, so this is the last one the arm can
         // take): the merged list needs the notes on every emission.
+        // Round 64 — that fifth input is itself a nested combine now:
+        // notes + custom categories + their assignments + the selected
+        // custom tab (see [NotesAndCategories]).
         combine(
             defaultRefreshTick,
             appLock.state,
             selectedIds,
             selectedCategoryFlow,
-            noteRepo.observeAllNotes(),
-        ) { _, lockState, sel, cat, notes ->
-            PackedInputs(lockState, sel, cat, notes)
+            combine(
+                noteRepo.observeAllNotes(),
+                customCategoryRepo?.observeAll() ?: flowOf(emptyList()),
+                customCategoryRepo?.observeAllAssignments() ?: flowOf(emptyMap()),
+                selectedCustomCategoryFlow,
+            ) { notes, cats, assigns, customSel ->
+                NotesAndCategories(notes, cats, assigns, customSel)
+            },
+        ) { _, lockState, sel, cat, notesAndCategories ->
+            PackedInputs(lockState, sel, cat, notesAndCategories)
         },
         syncManager.state,
     ) { rows, s, q, packed, syncState ->
         val (lockState, sel, selected) = packed
-        val notes = packed.notes
+        val notesAndCategories = packed.notesAndCategories
+        val notes = notesAndCategories.notes
+        val customCategories = notesAndCategories.customCategories
+        val assignments = notesAndCategories.assignments
+        val selectedCustom = notesAndCategories.selectedCustomCategoryId
         val matched = filterConversations(rows, q)
         // Round 11 — category filter AFTER search, BEFORE sort: the tabs
         // are computed from `matched` (search-filtered, not yet
@@ -525,19 +632,56 @@ class ConversationsViewModel @Inject constructor(
         // stays effective) while notes exist in this view, even
         // with no Personal conversation.
         val hasNotes = notes.any { it.archived == archivedFlag }
-        val effectiveSelected = effectiveSelectedCategory(
-            rows,
-            selected,
-            s.conversations.showCategories,
-            hasNotes,
+        // Round 64 — the custom selection is effective only while its
+        // category still exists and still holds a conversation; a stale
+        // id (deleted / emptied category) falls back to All. While a
+        // custom tab is effective the built-in selection is All — the
+        // two selections are mutually exclusive.
+        val effectiveSelectedCustom = effectiveSelectedCustomCategory(
+            selectedCustom,
+            customCategories,
+            assignments,
         )
-        val (visible, tabs) = applyCategoryFilter(
+        val effectiveSelected = if (effectiveSelectedCustom != null) {
+            null
+        } else {
+            effectiveSelectedCategory(
+                rows,
+                selected,
+                s.conversations.showCategories,
+                hasNotes,
+            )
+        }
+        // Round 64 — the custom tabs and their per-category ids, from
+        // the same pre-filter list as the built-in tabs (BEFORE the
+        // category filter, so every tab's ids are present whatever is
+        // selected). Hidden with the built-in tabs when categories are
+        // switched off.
+        val customIds = customCategoryConversationIds(matched, assignments)
+        val customTabs = if (s.conversations.showCategories) {
+            buildCustomCategoryTabs(
+                customCategories,
+                customIds,
+                matched,
+                s.conversations.mutedCustomCategoryIds,
+            )
+        } else {
+            emptyList()
+        }
+        val (visibleBuiltIn, tabs) = applyCategoryFilter(
             matched,
             effectiveSelected,
             s.conversations.mutedCategories,
             s.conversations.showCategories,
             hasNotes,
         )
+        // Round 64 — a selected custom tab filters by assignment
+        // instead of by the built-in classifier category.
+        val visible = if (effectiveSelectedCustom != null) {
+            applyCustomCategoryFilter(matched, effectiveSelectedCustom, assignments)
+        } else {
+            visibleBuiltIn
+        }
         // Round 62 — the per-category ids for the sheet's actions,
         // from the same pre-filter list as the tabs (see
         // [categoryConversationIds]).
@@ -552,7 +696,11 @@ class ConversationsViewModel @Inject constructor(
         // `note_messages`, and adding one is a data-layer follow-up).
         // The merged sort is the same order as the conversation sort,
         // so a note and a conversation interleave by pinned + recency.
-        val noteItems = if (notesVisibleInCategory(effectiveSelected)) {
+        // Round 64 — a selected custom tab hides the notes: they are
+        // not assigned to custom categories.
+        val noteItems = if (effectiveSelectedCustom == null &&
+            notesVisibleInCategory(effectiveSelected)
+        ) {
             notes
                 .filter { it.archived == archivedFlag && noteMatchesQuery(it, q) }
                 .map { ConversationListItem.NoteItem(it) }
@@ -622,6 +770,10 @@ class ConversationsViewModel @Inject constructor(
             categoryTabs = tabs,
             categoryConversationIds = categoryIds,
             selectedCategory = effectiveSelected,
+            customCategoryTabs = customTabs,
+            customCategoryConversationIds = customIds,
+            selectedCustomCategoryId = effectiveSelectedCustom,
+            customCategories = customCategories,
         )
     }
         // v1.6.1 (audit QUAL-02) — `defaultAppManager.isDefault()` est un IPC Binder
@@ -931,6 +1083,9 @@ class ConversationsViewModel @Inject constructor(
         selectedCategoryFlow.update { current ->
             if (current == category || category == null) null else category
         }
+        // Round 64 — the two selections are mutually exclusive: picking
+        // a built-in tab clears the custom one.
+        selectedCustomCategoryFlow.value = null
         val next = selectedCategoryFlow.value
         // Round 13 fix — persisted on the application scope, not
         // `viewModelScope`: the ViewModel is cleared when the screen/app
@@ -939,11 +1094,23 @@ class ConversationsViewModel @Inject constructor(
         appScope.launch {
             runCatching {
                 settings.update {
-                    it.copy(conversations = it.conversations.copy(selectedCategory = next))
+                    it.copy(
+                        conversations = it.conversations.copy(
+                            selectedCategory = next,
+                            selectedCustomCategoryId = null,
+                        ),
+                    )
                 }
             }
         }
     }
+
+    /**
+     * Round 64 — the custom-category selection + assignment actions
+     * (picking a tab, muting, assigning, creating-and-assigning, the
+     * paid-gate predicate) live in [customCategorySelection]
+     * ([CustomCategorySelectionHandler]).
+     */
 
     /**
      * Round 11 — mutes / unmutes a category's notifications, from the tab
@@ -974,6 +1141,37 @@ class ConversationsViewModel @Inject constructor(
         settings = settings,
         scope = viewModelScope,
         categoryConversationIds = { state.value.categoryConversationIds },
+    )
+
+    /**
+     * Round 64 — the custom-category selection + assignment actions
+     * live in [CustomCategorySelectionHandler] (Detekt
+     * TooManyFunctions: this ViewModel sits at the threshold). The
+     * handler mutates the two selection flows; the state combine
+     * reads them here.
+     */
+    val customCategorySelection = CustomCategorySelectionHandler(
+        repo = customCategoryRepo,
+        settings = settings,
+        scope = viewModelScope,
+        appScope = appScope,
+        selectedCategoryFlow = selectedCategoryFlow,
+        selectedCustomCategoryFlow = selectedCustomCategoryFlow,
+    )
+
+    /**
+     * Round 64 — the custom-category sheet's actions live in
+     * [CustomCategoryActionsHandler] (Mark all as read, Delete all
+     * messages, Auto-delete 24h) for the same reason as
+     * [categoryActions]: this ViewModel stays under Detekt's
+     * TooManyFunctions threshold. The handler launches on
+     * [viewModelScope] and reads the ids from [state].
+     */
+    val customCategoryActions = CustomCategoryActionsHandler(
+        repo = repo,
+        settings = settings,
+        scope = viewModelScope,
+        customCategoryConversationIds = { state.value.customCategoryConversationIds },
     )
 
     /**
@@ -1109,7 +1307,9 @@ class ConversationsViewModel @Inject constructor(
             return@launch
         }
         for (addr in conversation.addresses) {
-            runCatching { unblockNumber.invoke(addr.raw) }
+            // Round 64 — the [UnblockNumberUseCase] wrapper is gone
+            // (see the constructor): the repo call is direct.
+            runCatching { blockedRepo?.unblock(addr.raw) }
                 .onFailure { Timber.w(it, "unblock: unblock threw for one address") }
         }
     }
@@ -1122,11 +1322,13 @@ class ConversationsViewModel @Inject constructor(
      * a réellement détruit des conversations. La conversation reste, marquée `Conversation.blocked`
      * et regroupée en fin de liste ; l'effacement est un geste distinct, explicite et confirmé.
      *
-     * Each address is sent individually to [BlockNumberUseCase] so a group-MMS with one already-
+     * Each address is sent individually to the blocked-number repo
+     * (round 64: the [BlockNumberUseCase] wrapper was inlined — the
+     * call is `blockedRepo.block` now) so a group-MMS with one already-
      * blocked party still adds the others without partial-failure noise. Idempotent.
      *
      * v1.25.3 (audit H16) — la conversation était supprimée même quand **aucun** blocage n'avait
-     * abouti : le `runCatching` n'attrapait que les exceptions, et [BlockNumberUseCase] signale
+     * abouti : le `runCatching` n'attrapait que les exceptions, et le repo signale
      * ses échecs par un `Outcome.Failure`, pas en jetant. L'utilisateur perdait donc son
      * historique en croyant avoir bloqué un numéro qui ne l'était pas. On ne supprime plus
      * qu'après au moins un blocage réellement réussi, et l'échec total est remonté à l'écran.
@@ -1145,7 +1347,10 @@ class ConversationsViewModel @Inject constructor(
             return@launch
         }
         val blocked = conversation.addresses.count { addr ->
-            runCatching { blockNumber.invoke(addr.raw, conversation.displayName) }
+            // Round 64 — the [BlockNumberUseCase] wrapper is gone
+            // (see the constructor): the repo call is direct. A null
+            // repo (tests) counts as a failure, like a refused block.
+            runCatching { blockedRepo?.block(addr.raw, conversation.displayName) }
                 .onFailure { Timber.w(it, "block: block threw for one address") }
                 .getOrNull() is Outcome.Success
         }

@@ -1480,6 +1480,17 @@ object SyncProtocol {
         @SerialName("value") val value: Boolean,
     )
 
+    /**
+     * Round 63 — client → server: pin one entry of a note, or unpin
+     * (`message_id` null / absent). Answered by `action_result`.
+     * Mirrors [SetPinnedMessage] for conversations.
+     */
+    @Serializable
+    data class SetNotePinnedMessage(
+        @SerialName("note_id") val noteId: String,
+        @SerialName("message_id") val messageId: String? = null,
+    )
+
     /** Client → server: archive / unarchive a note. Answered by `action_result`. */
     @Serializable
     data class SetNoteArchived(
@@ -1646,15 +1657,25 @@ object SyncProtocol {
         sealed interface CallCommand : Parsed
         data class DialRequest(val value: SyncProtocol.DialRequest) : CallCommand
         data class EndCallRequest(val value: SyncProtocol.EndCallRequest) : CallCommand
-        data class CreateNote(val value: SyncProtocol.CreateNote) : Parsed
-        data class SaveNoteMessage(val value: SyncProtocol.SaveNoteMessage) : Parsed
-        data class EditNoteMessage(val value: SyncProtocol.EditNoteMessage) : Parsed
-        data class RenameNote(val value: SyncProtocol.RenameNote) : Parsed
-        data class DeleteNote(val value: SyncProtocol.DeleteNote) : Parsed
-        data class DeleteNoteMessage(val value: SyncProtocol.DeleteNoteMessage) : Parsed
-        data class SetNotePin(val value: SyncProtocol.SetNotePin) : Parsed
-        data class SetNoteArchived(val value: SyncProtocol.SetNoteArchived) : Parsed
-        data class NoteMessagesRequest(val value: SyncProtocol.NoteMessagesRequest) : Parsed
+
+        /**
+         * Notes commands (round 63): grouped under one sealed
+         * sub-interface so the session handler dispatches them
+         * through a single arm (the main dispatch sits at the
+         * Detekt complexity cap) — the same shape as the
+         * live-calls commands and the E2E commands.
+         */
+        sealed interface NotesCommand : Parsed
+        data class CreateNote(val value: SyncProtocol.CreateNote) : NotesCommand
+        data class SaveNoteMessage(val value: SyncProtocol.SaveNoteMessage) : NotesCommand
+        data class EditNoteMessage(val value: SyncProtocol.EditNoteMessage) : NotesCommand
+        data class RenameNote(val value: SyncProtocol.RenameNote) : NotesCommand
+        data class DeleteNote(val value: SyncProtocol.DeleteNote) : NotesCommand
+        data class DeleteNoteMessage(val value: SyncProtocol.DeleteNoteMessage) : NotesCommand
+        data class SetNotePin(val value: SyncProtocol.SetNotePin) : NotesCommand
+        data class SetNotePinnedMessage(val value: SyncProtocol.SetNotePinnedMessage) : NotesCommand
+        data class SetNoteArchived(val value: SyncProtocol.SetNoteArchived) : NotesCommand
+        data class NoteMessagesRequest(val value: SyncProtocol.NoteMessagesRequest) : NotesCommand
 
         /**
          * E2E commands (round 42): grouped under one sealed
@@ -1753,6 +1774,8 @@ object SyncProtocol {
         "delete_note" -> decode<DeleteNote>(obj)?.let(Parsed::DeleteNote) ?: Parsed.Malformed
         "delete_note_message" -> decode<DeleteNoteMessage>(obj)?.let(Parsed::DeleteNoteMessage) ?: Parsed.Malformed
         "set_note_pin" -> decode<SetNotePin>(obj)?.let(Parsed::SetNotePin) ?: Parsed.Malformed
+        "set_note_pinned_message" -> decode<SetNotePinnedMessage>(obj)?.let(Parsed::SetNotePinnedMessage)
+            ?: Parsed.Malformed
         "set_note_archived" -> decode<SetNoteArchived>(obj)?.let(Parsed::SetNoteArchived) ?: Parsed.Malformed
         "note_messages_request" -> decode<NoteMessagesRequest>(obj)?.let(Parsed::NoteMessagesRequest) ?: Parsed.Malformed
         else -> parseE2eFrames(type, obj)

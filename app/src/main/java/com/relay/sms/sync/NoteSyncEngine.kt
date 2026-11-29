@@ -349,6 +349,22 @@ class NoteSyncEngine(
         }
     }
 
+    /** Handles a `set_note_pinned_message`, answered with `action_result`. */
+    fun onSetNotePinnedMessage(request: SyncProtocol.SetNotePinnedMessage) {
+        scope.launch {
+            runNoteAction("set_note_pinned_message", request.noteId, request.messageId) { noteId ->
+                val messageId = request.messageId?.toLongOrNull()
+                if (request.messageId != null && messageId == null) {
+                    return@runNoteAction ActionResult(
+                        ok = false,
+                        code = SyncProtocol.NoteMessageFailed.UNKNOWN_MESSAGE,
+                    )
+                }
+                source.setNotePinnedMessage(noteId, messageId)
+            }
+        }
+    }
+
     /** Handles a `set_note_archived`, answered with `action_result`. */
     fun onSetNoteArchived(request: SyncProtocol.SetNoteArchived) {
         scope.launch {

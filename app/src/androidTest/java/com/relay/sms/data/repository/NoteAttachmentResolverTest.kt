@@ -62,6 +62,7 @@ class NoteAttachmentResolverTest {
         repository = NoteRepositoryImpl(
             db,
             db.noteDao(),
+            db.notePinDao(),
             db.noteMessageDao(),
             db.noteAttachmentDao(),
             crypto,

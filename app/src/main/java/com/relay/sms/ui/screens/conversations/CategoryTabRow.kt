@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +62,15 @@ import com.relay.sms.domain.categories.MessageCategory
  * The unread count shows only when it is > 0. Tabs for empty categories
  * never reach this row — the ViewModel only exposes categories with at
  * least one conversation (All always shows).
+ *
+ * Round 64 — the user's custom categories render as pills after the
+ * built-ins, in the user's order, with the category's colour as a dot
+ * before the name (no dot = no colour). A custom pill long-press opens
+ * the custom category menu (Mute, Delete all, Mark all as read,
+ * Auto-delete 24h), like the built-in one. A trailing "Manage" pill
+ * opens the categories management screen (create / rename / reorder /
+ * delete); it shows whenever the row shows, so the first category can
+ * be created from here too.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -67,6 +79,11 @@ fun CategoryTabRow(
     selectedCategory: MessageCategory?,
     onSelect: (MessageCategory?) -> Unit,
     onCategoryMenu: (MessageCategory) -> Unit,
+    customTabs: List<CustomCategoryTab> = emptyList(),
+    selectedCustomCategoryId: Long? = null,
+    onSelectCustom: (Long?) -> Unit = {},
+    onCustomCategoryMenu: (Long) -> Unit = {},
+    onManageCategories: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LazyRow(
@@ -76,10 +93,62 @@ fun CategoryTabRow(
     ) {
         items(tabs, key = { it.category?.name ?: "All" }) { tab ->
             CategoryPill(
-                tab = tab,
+                label = categoryLabel(tab.category),
+                unreadCount = tab.unreadCount,
+                muted = tab.muted,
                 selected = tab.category == selectedCategory,
                 onSelect = { onSelect(tab.category) },
                 onLongPress = { tab.category?.let(onCategoryMenu) },
+            )
+        }
+        items(customTabs, key = { "custom:${it.id}" }) { tab ->
+            CategoryPill(
+                label = tab.name,
+                unreadCount = tab.unreadCount,
+                muted = tab.muted,
+                selected = tab.id == selectedCustomCategoryId,
+                colorArgb = tab.colorArgb,
+                onSelect = { onSelectCustom(tab.id) },
+                onLongPress = { onCustomCategoryMenu(tab.id) },
+            )
+        }
+        if (onManageCategories != null) {
+            item(key = "manage") {
+                ManageCategoriesPill(onClick = onManageCategories)
+            }
+        }
+    }
+}
+
+/**
+ * Round 64 — the trailing "Manage" pill: same 48dp pill, same 24dp
+ * radius, unselected colours, a Tune icon + "Manage". It opens the
+ * categories management screen.
+ */
+@Composable
+private fun ManageCategoriesPill(onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(24.dp))
+            .background(cs.surfaceContainerHigh)
+            .combinedClickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Outlined.Tune,
+                contentDescription = null,
+                tint = cs.onSurface,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.custom_categories_manage),
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurface,
             )
         }
     }
@@ -88,8 +157,11 @@ fun CategoryTabRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CategoryPill(
-    tab: CategoryTab,
+    label: String,
+    unreadCount: Int,
+    muted: Boolean,
     selected: Boolean,
+    colorArgb: Int? = null,
     onSelect: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -116,20 +188,31 @@ private fun CategoryPill(
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Round 64 — the custom category's colour dot, before the
+            // name (no dot = no colour).
+            if (colorArgb != null) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(Color(colorArgb)),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
-                text = categoryLabel(tab.category),
+                text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
             )
-            if (tab.unreadCount > 0) {
+            if (unreadCount > 0) {
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = tab.unreadCount.toString(),
+                    text = unreadCount.toString(),
                     style = MaterialTheme.typography.labelMedium,
                     color = contentColor.copy(alpha = 0.7f),
                 )
             }
-            if (tab.muted) {
+            if (muted) {
                 Spacer(Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.Outlined.NotificationsOff,

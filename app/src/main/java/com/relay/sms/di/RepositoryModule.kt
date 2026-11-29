@@ -10,6 +10,7 @@ package com.relay.sms.di
 
 import com.relay.sms.data.backup.BackupService
 import com.relay.sms.data.backup.NotesBackupService
+import com.relay.sms.data.categories.CustomCategoryRepositoryImpl
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.location.LocationResolver
 import com.relay.sms.data.mms.MmsSender
@@ -43,6 +44,7 @@ import com.relay.sms.domain.pdf.PdfExporter
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.repository.QuickReplyRepository
@@ -123,6 +125,12 @@ abstract class RepositoryModule {
     /** Notes phase 1 — the single write path for notes + the decrypt-on-read seam. */
     @Binds @Singleton
     abstract fun bindNoteRepository(impl: NoteRepositoryImpl): NoteRepository
+
+    /** Round 64 — the single write path for user-created categories. */
+    @Binds @Singleton
+    abstract fun bindCustomCategoryRepository(
+        impl: CustomCategoryRepositoryImpl,
+    ): CustomCategoryRepository
 
     @Binds @Singleton
     abstract fun bindNoteAttachmentResolver(impl: NoteAttachmentResolverImpl): NoteAttachmentResolver

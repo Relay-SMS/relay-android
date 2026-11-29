@@ -139,7 +139,7 @@ class E2eHandshakeTest {
     @Test
     fun `decode rejects an unknown type`() {
         val bytes = E2eHandshake.encodeProbe(curveKey, edKey)
-        bytes[5] = 0x05 // 0x04 is the typing type since round 62
+        bytes[5] = 0x06 // 0x04 is the typing type since round 62, 0x05 is group typing since round 65
         assertThat(E2eHandshake.decode(bytes)).isNull()
     }
 
@@ -228,7 +228,7 @@ class E2eHandshakeTest {
     @Test
     fun `decodeWithReason names an unknown type`() {
         val bytes = E2eHandshake.encodeProbe(curveKey, edKey)
-        bytes[5] = 0x05 // 0x04 is the typing type since round 62
+        bytes[5] = 0x06 // 0x04 is the typing type since round 62, 0x05 is group typing since round 65
 
         assertThat(E2eHandshake.decodeWithReason(bytes))
             .isEqualTo(
@@ -337,5 +337,91 @@ class E2eHandshakeTest {
         assertThat(bytes.copyOfRange(0, 4)).isEqualTo(byteArrayOf(0x52, 0x4C, 0x59, 0x48))
         assertThat(bytes[4]).isEqualTo(0x01)
         assertThat(bytes[5]).isEqualTo(0x04)
+    }
+
+    // ──────────────────── group typing (round 65) ────────────────────
+
+    @Test
+    fun `a group typing START encodes to 23 bytes and decodes back with its group id`() {
+        val bytes = E2eHandshake.encodeGroupTyping(GROUP_ID_HEX, typing = true)
+        assertThat(bytes.size).isEqualTo(E2eHandshake.GROUP_TYPING_SIZE)
+        assertThat(bytes.size).isEqualTo(23)
+        assertThat(E2eHandshake.decode(bytes))
+            .isEqualTo(HandshakePacket.GroupTyping(groupIdHex = GROUP_ID_HEX, typing = true))
+    }
+
+    @Test
+    fun `a group typing STOP encodes to 23 bytes and decodes back as stopped`() {
+        val bytes = E2eHandshake.encodeGroupTyping(GROUP_ID_HEX, typing = false)
+        assertThat(bytes.size).isEqualTo(23)
+        assertThat(E2eHandshake.decode(bytes))
+            .isEqualTo(HandshakePacket.GroupTyping(groupIdHex = GROUP_ID_HEX, typing = false))
+    }
+
+    @Test
+    fun `decodeWithReason accepts a group typing packet`() {
+        val result = E2eHandshake.decodeWithReason(
+            E2eHandshake.encodeGroupTyping(GROUP_ID_HEX, typing = true),
+        )
+        assertThat(result)
+            .isEqualTo(
+                E2eHandshake.DecodeResult.Packet(
+                    HandshakePacket.GroupTyping(groupIdHex = GROUP_ID_HEX, typing = true),
+                ),
+            )
+    }
+
+    @Test
+    fun `decode rejects a group typing packet of the wrong length`() {
+        val short = E2eHandshake.encodeGroupTyping(GROUP_ID_HEX, typing = true)
+            .copyOfRange(0, 22)
+        assertThat(E2eHandshake.decodeWithReason(short))
+            .isEqualTo(
+                E2eHandshake.DecodeResult.Failure(
+                    E2eHandshake.DecodeFailureReason.WRONG_LENGTH,
+                ),
+            )
+        // A probe-length packet carrying the group typing type is neither packet.
+        val mistyped = E2eHandshake.encodeProbe(curveKey, edKey)
+        mistyped[5] = 0x05
+        assertThat(E2eHandshake.decodeWithReason(mistyped))
+            .isEqualTo(
+                E2eHandshake.DecodeResult.Failure(
+                    E2eHandshake.DecodeFailureReason.WRONG_LENGTH,
+                ),
+            )
+    }
+
+    @Test
+    fun `decode treats any non-01 group typing byte as stopped`() {
+        val bytes = E2eHandshake.encodeGroupTyping(GROUP_ID_HEX, typing = true)
+        // A stray / future state byte must never read as "typing":
+        // only 0x01 means typing, everything else is STOP.
+        bytes[22] = 0x02
+        assertThat(E2eHandshake.decode(bytes))
+            .isEqualTo(HandshakePacket.GroupTyping(groupIdHex = GROUP_ID_HEX, typing = false))
+    }
+
+    @Test
+    fun `a group typing packet shares the RLYH magic and version and carries type 0x05`() {
+        val bytes = E2eHandshake.encodeGroupTyping(GROUP_ID_HEX, typing = true)
+        assertThat(bytes.copyOfRange(0, 4)).isEqualTo(byteArrayOf(0x52, 0x4C, 0x59, 0x48))
+        assertThat(bytes[4]).isEqualTo(0x01)
+        assertThat(bytes[5]).isEqualTo(0x05)
+    }
+
+    @Test
+    fun `encodeGroupTyping rejects a malformed group id`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            E2eHandshake.encodeGroupTyping("not-hex", typing = true)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            E2eHandshake.encodeGroupTyping("0123", typing = true)
+        }
+    }
+
+    companion object {
+        /** A fixed valid group id (16 bytes, 32 lowercase hex chars). */
+        private const val GROUP_ID_HEX = "0123456789abcdef0123456789abcdef"
     }
 }

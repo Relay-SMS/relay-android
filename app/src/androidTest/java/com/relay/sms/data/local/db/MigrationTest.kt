@@ -1548,41 +1548,92 @@ class MigrationTest {
     }
 
     @Test
-    fun migrate27To28_addsRetryColumns_defaultsOnExistingRows() {
-        helper.createDatabase(TEST_DB, 27).use { db ->
+    fun migrate28To29_addsPinnedMessageColumns_nullOnExistingRows() {
+        helper.createDatabase(TEST_DB, 28).use { db ->
             db.execSQL(
-                "INSERT INTO e2e_peers (address, state, updated_at) " +
-                    "VALUES ('6108423232', 'PROBING', 1000)",
+                "INSERT INTO notes (uuid, title, created_at, updated_at) " +
+                    "VALUES ('uuid-1', 'Shopping', 1000, 1000)",
             )
         }
 
-        val db = helper.runMigrationsAndValidate(TEST_DB, 28, true, Migrations.MIGRATION_27_28)
+        val db = helper.runMigrationsAndValidate(TEST_DB, 29, true, Migrations.MIGRATION_28_29)
 
-        // La ligne existante survit ; ses colonnes de retry
-        // projettent les défauts (zéro retry consommé, pas de
-        // fenêtre — la prochaine sonde en ouvre une neuve), donc
-        // le plafond de retry part non consommé.
+        // The existing row survives; its pin columns project NULL =
+        // nothing pinned, so no banner appears for a pre-existing note.
         db.query(
-            "SELECT retry_attempts, retry_window_started_at FROM e2e_peers " +
-                "WHERE address = '6108423232'",
+            "SELECT pinned_message_id, pinned_message_at FROM notes WHERE uuid = 'uuid-1'",
         ).use { c ->
             assertThat(c.moveToFirst()).isTrue()
-            assertThat(c.getInt(0)).isEqualTo(0)
+            assertThat(c.isNull(0)).isTrue()
             assertThat(c.isNull(1)).isTrue()
         }
 
-        // Les nouvelles colonnes s'écrivent et se relisent.
+        // The new columns write and read back.
         db.execSQL(
-            "UPDATE e2e_peers SET retry_attempts = 2, retry_window_started_at = 3000 " +
-                "WHERE address = '6108423232'",
+            "UPDATE notes SET pinned_message_id = 42, pinned_message_at = 2000 " +
+                "WHERE uuid = 'uuid-1'",
         )
         db.query(
-            "SELECT retry_attempts, retry_window_started_at FROM e2e_peers " +
-                "WHERE address = '6108423232'",
+            "SELECT pinned_message_id, pinned_message_at FROM notes WHERE uuid = 'uuid-1'",
         ).use { c ->
             assertThat(c.moveToFirst()).isTrue()
-            assertThat(c.getInt(0)).isEqualTo(2)
-            assertThat(c.getLong(1)).isEqualTo(3000L)
+            assertThat(c.getLong(0)).isEqualTo(42L)
+            assertThat(c.getLong(1)).isEqualTo(2000L)
+        }
+    }
+
+    @Test
+    fun migrate29To30_createsCustomCategoryTables_emptyAndWritable() {
+        helper.createDatabase(TEST_DB, 29).use { db ->
+            db.execSQL(
+                """
+                INSERT INTO conversations
+                    (id, thread_id, addresses_csv, display_name, last_message_at,
+                     last_message_preview, unread_count, pinned, archived, muted, in_vault)
+                VALUES (1, 42, '+15551234567', 'Alice', 1000, 'hello', 0, 0, 0, 0, 0)
+                """.trimIndent(),
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 30, true, Migrations.MIGRATION_29_30)
+
+        // The new tables exist and start empty.
+        db.query("SELECT COUNT(*) FROM custom_categories").use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getLong(0)).isEqualTo(0L)
+        }
+        db.query("SELECT COUNT(*) FROM conversation_category_cross_ref").use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getLong(0)).isEqualTo(0L)
+        }
+
+        // A category row writes and reads back (colour nullable).
+        db.execSQL(
+            "INSERT INTO custom_categories (name, sort_order, color_argb) " +
+                "VALUES ('Family', 0, NULL)",
+        )
+        db.query(
+            "SELECT id, name, sort_order, color_argb FROM custom_categories WHERE name = 'Family'",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getLong(1)).isEqualTo(0L)
+            assertThat(c.isNull(2)).isTrue()
+        }
+
+        // An assignment row writes and reads back, and deleting the
+        // category cascades it away (the conversation is untouched).
+        db.execSQL(
+            "INSERT INTO conversation_category_cross_ref " +
+                "(conversation_id, custom_category_id) VALUES (1, 1)",
+        )
+        db.execSQL("DELETE FROM custom_categories WHERE id = 1")
+        db.query("SELECT COUNT(*) FROM conversation_category_cross_ref").use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getLong(0)).isEqualTo(0L)
+        }
+        db.query("SELECT COUNT(*) FROM conversations WHERE id = 1").use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getLong(0)).isEqualTo(1L)
         }
     }
 }

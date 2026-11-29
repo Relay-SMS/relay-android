@@ -40,6 +40,10 @@ internal class E2eHandshakeHandlerHarness(
     cryptoOverride: E2eCrypto? = null,
     accountManagerOverride: dagger.Lazy<E2eAccountManager>? = null,
     autoFallback: E2eAutoFallback? = null,
+    // Round 65 — the real typing store for the group-typing
+    // tests (null by default: the existing suites never pass
+    // one, and the handler drops typing packets without it).
+    typingManager: TypingIndicatorManager? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -89,6 +93,7 @@ internal class E2eHandshakeHandlerHarness(
         mediaCapability = mediaCapability,
         groupSessions = groupSessions,
         autoFallback = autoFallback,
+        typingManager = typingManager,
     )
 
     init {

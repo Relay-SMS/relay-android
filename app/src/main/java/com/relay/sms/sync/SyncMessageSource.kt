@@ -737,7 +737,10 @@ data class SyncedAttachment(
  * bubble color does NOT sync (it is a per-device display choice),
  * and neither does the draft. [messageCount] is the entry count
  * the list shows; the mobile mirror does not need it (it shows the
- * preview), the desktop does.
+ * preview), the desktop does. Round 63 — [pinnedMessageId] /
+ * [pinnedMessageAt] are the note's pinned entry (hub Room id as a
+ * decimal string) and the pin date, mirroring the conversation
+ * frame; both default so a frame from an older hub still parses.
  */
 @Serializable
 data class SyncedNote(
@@ -750,6 +753,8 @@ data class SyncedNote(
     @SerialName("pinned") val pinned: Boolean,
     @SerialName("archived") val archived: Boolean,
     @SerialName("message_count") val messageCount: Int,
+    @SerialName("pinned_message_id") val pinnedMessageId: String? = null,
+    @SerialName("pinned_message_at") val pinnedMessageAt: Long? = null,
 )
 
 /**

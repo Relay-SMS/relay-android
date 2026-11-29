@@ -16,6 +16,7 @@ import com.relay.sms.data.local.db.dao.BlockedNumberDao
 import com.relay.sms.data.local.db.dao.ClientConversationStateDao
 import com.relay.sms.data.local.db.dao.ClientSyncStateDao
 import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.dao.CustomCategoryDao
 import com.relay.sms.data.local.db.dao.E2eAccountDao
 import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
@@ -28,6 +29,7 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.dao.NoteAttachmentDao
 import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
+import com.relay.sms.data.local.db.dao.NotePinDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
 import com.relay.sms.data.local.db.dao.SyncedContactDao
@@ -73,9 +75,16 @@ object DatabaseModule {
     // Notes phase 1 — the local-only notes tables.
     @Provides fun noteDao(db: AppDatabase): NoteDao = db.noteDao()
 
+    // Round 63 — the per-entry pin lives in its own DAO (Detekt
+    // caps an interface at 20 functions; NoteDao hit the cap).
+    @Provides fun notePinDao(db: AppDatabase): NotePinDao = db.notePinDao()
+
     @Provides fun noteMessageDao(db: AppDatabase): NoteMessageDao = db.noteMessageDao()
 
     @Provides fun noteAttachmentDao(db: AppDatabase): NoteAttachmentDao = db.noteAttachmentDao()
+
+    // Round 64 — the user-created categories + their assignments.
+    @Provides fun customCategoryDao(db: AppDatabase): CustomCategoryDao = db.customCategoryDao()
 
     // E2E encryption (schema v22) — the Account, peer, session, fragment, notice tables.
     @Provides fun e2eAccountDao(db: AppDatabase): E2eAccountDao = db.e2eAccountDao()

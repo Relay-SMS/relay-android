@@ -1,5 +1,6 @@
 package com.relay.sms.domain.mms
 
+import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import java.io.File
 
@@ -36,4 +37,34 @@ interface MmsDispatcher {
         subId: Int? = null,
         requestDeliveryReport: Boolean = false,
     ): Outcome<Unit>
+
+    companion object {
+        /**
+         * Plain no-op dispatcher: every send fails. The default for
+         * use-case constructors, so tests that never touch MMS keep
+         * compiling — the plain path is byte-identical to the
+         * pre-MMS-retry behavior. Hilt always provides the real
+         * [com.relay.sms.data.mms.MmsSender] (bound in
+         * `RepositoryModule`).
+         */
+        val NoOp: MmsDispatcher = object : MmsDispatcher {
+            override suspend fun sendVoiceMms(
+                localMessageId: Long,
+                recipients: List<String>,
+                audioFile: File,
+                mimeType: String,
+                subId: Int?,
+                requestDeliveryReport: Boolean,
+            ): Outcome<Unit> = Outcome.Failure(AppError.Validation("MMS unavailable"))
+
+            override suspend fun sendMediaMms(
+                localMessageId: Long,
+                recipients: List<String>,
+                attachments: List<MmsAttachment>,
+                textBody: String?,
+                subId: Int?,
+                requestDeliveryReport: Boolean,
+            ): Outcome<Unit> = Outcome.Failure(AppError.Validation("MMS unavailable"))
+        }
+    }
 }

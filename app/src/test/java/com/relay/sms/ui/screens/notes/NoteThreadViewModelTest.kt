@@ -542,6 +542,88 @@ class NoteThreadViewModelTest {
         assertThat(h.vm.state.value.note?.pinned).isFalse()
     }
 
+    // ──────────────────── Round 63 — per-entry pin ────────────────────
+
+    @Test fun `togglePinnedMessage pins one entry and unpins it on a second tap`() =
+        runTest(dispatcher) {
+            val h = harness()
+            h.repo.messagesFlow.value = listOf(
+                message(id = 1L, body = "first"),
+                message(id = 2L, body = "second"),
+            )
+            advanceUntilIdle()
+            assertThat(h.vm.state.value.note?.pinnedMessageId).isNull()
+
+            h.vm.togglePinnedMessage(2L)
+            advanceUntilIdle()
+
+            assertThat(h.vm.state.value.note?.pinnedMessageId).isEqualTo(2L)
+            assertThat(h.vm.state.value.note?.pinnedMessageAt).isNotNull()
+            // The NOTE-level pin is untouched — the list row still
+            // pins the note itself.
+            assertThat(h.vm.state.value.note?.pinned).isFalse()
+
+            h.vm.togglePinnedMessage(2L)
+            advanceUntilIdle()
+
+            assertThat(h.vm.state.value.note?.pinnedMessageId).isNull()
+            assertThat(h.vm.state.value.note?.pinnedMessageAt).isNull()
+        }
+
+    @Test fun `togglePinnedMessage replaces the current pin`() = runTest(dispatcher) {
+        val h = harness()
+        h.repo.messagesFlow.value = listOf(
+            message(id = 1L, body = "first"),
+            message(id = 2L, body = "second"),
+        )
+        advanceUntilIdle()
+
+        h.vm.togglePinnedMessage(1L)
+        advanceUntilIdle()
+        h.vm.togglePinnedMessage(2L)
+        advanceUntilIdle()
+
+        assertThat(h.vm.state.value.note?.pinnedMessageId).isEqualTo(2L)
+    }
+
+    @Test fun `jumpToPinnedMessage targets an entry already in the window`() =
+        runTest(dispatcher) {
+            val h = harness()
+            h.repo.messagesFlow.value = listOf(
+                message(id = 1L, body = "first"),
+                message(id = 2L, body = "second"),
+            )
+            advanceUntilIdle()
+            h.vm.togglePinnedMessage(1L)
+            advanceUntilIdle()
+
+            h.vm.jumpToPinnedMessage()
+            advanceUntilIdle()
+
+            assertThat(h.vm.pinJumpTarget.value).isEqualTo(1L)
+        }
+
+    @Test fun `a pinned entry outside the window resolves to the fallback copy`() =
+        runTest(dispatcher) {
+            val h = harness()
+            val pinned = message(id = 9L, body = "pinned, old")
+            h.repo.messagesFlow.value = listOf(message(id = 1L, body = "first"))
+            advanceUntilIdle()
+            // The pin arrives on the note flow while the entry itself
+            // is not in the loaded window: the ViewModel resolves it
+            // once via findMessageById — here the fake only knows the
+            // loaded messages, so seed the entry first, then pin.
+            h.repo.messagesFlow.value = listOf(pinned, message(id = 1L, body = "first"))
+            advanceUntilIdle()
+            h.vm.togglePinnedMessage(9L)
+            advanceUntilIdle()
+            h.repo.messagesFlow.value = listOf(message(id = 1L, body = "first"))
+            advanceUntilIdle()
+
+            assertThat(h.vm.state.value.note?.pinnedMessageId).isEqualTo(9L)
+            assertThat(h.vm.state.value.pinnedOutsideWindow?.id).isEqualTo(9L)
+        }
+
     @Test fun `stageForward posts a text-only forward payload`() = runTest(dispatcher) {
         val holder = IncomingShareHolder()
         val h = harness(incomingShare = holder)

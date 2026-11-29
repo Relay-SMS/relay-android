@@ -270,6 +270,16 @@ interface ConversationRepository {
     suspend fun findAttachmentById(id: Long): Attachment?
 
     /**
+     * Round 63 — pièces jointes d'un message, pour le **renvoi MMS** :
+     * [com.relay.sms.domain.usecase.RetrySendUseCase] reconstruit le MMS depuis la ligne
+     * stockée + ses fichiers durables. Sans la garde `inVault` de [findMessageById], comme
+     * [findMessageForResend] : le renvoi ré-émet vers le destinataire d'origine sans jamais
+     * exposer le corps à l'UI. **Ne pas utiliser pour un affichage** — utiliser
+     * [observeMedia] / [observeFiles] (gardés) pour tout chemin visible par l'utilisateur.
+     */
+    suspend fun findAttachmentsForMessage(messageId: Long): List<Attachment>
+
+    /**
      * v1.3.1 — pose / change / retire la réaction emoji locale sur [messageId] et retourne
      * le type de transition pour permettre au caller (ViewModel) de décider d'un éventuel
      * envoi SMS en aval. Sémantique :

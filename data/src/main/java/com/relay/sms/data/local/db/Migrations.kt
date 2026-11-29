@@ -1023,6 +1023,63 @@ object Migrations {
         }
     }
 
+    /**
+     * Round 63 — per-message pin in note threads: two nullable
+     * columns on `notes` (`pinned_message_id`,
+     * `pinned_message_at`), the pinned entry and the pin date,
+     * mirroring the conversation pin (v15). Strictly additive:
+     * existing note rows project NULL = nothing pinned.
+     */
+    val MIGRATION_28_29: Migration = object : Migration(28, 29) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `notes` ADD COLUMN `pinned_message_id` INTEGER",
+            )
+            db.execSQL(
+                "ALTER TABLE `notes` ADD COLUMN `pinned_message_at` INTEGER",
+            )
+        }
+    }
+
+    /**
+     * Round 64 — two new tables: `custom_categories` (the
+     * user-created categories: name, sort order, optional colour) and
+     * `conversation_category_cross_ref` (the many-to-many assignment;
+     * both foreign keys CASCADE, so deleting a category only
+     * unassigns its conversations and deleting a conversation drops
+     * its assignments). Strictly additive: both tables are born empty.
+     */
+    val MIGRATION_29_30: Migration = object : Migration(29, 30) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `custom_categories` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, " +
+                    "`sort_order` INTEGER NOT NULL, " +
+                    "`color_argb` INTEGER)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_custom_categories_sort_order` " +
+                    "ON `custom_categories` (`sort_order`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `conversation_category_cross_ref` (" +
+                    "`conversation_id` INTEGER NOT NULL, " +
+                    "`custom_category_id` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`conversation_id`, `custom_category_id`), " +
+                    "FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE, " +
+                    "FOREIGN KEY(`custom_category_id`) REFERENCES `custom_categories`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS " +
+                    "`index_conversation_category_cross_ref_custom_category_id` " +
+                    "ON `conversation_category_cross_ref` (`custom_category_id`)",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1052,5 +1109,7 @@ object Migrations {
         MIGRATION_25_26,
         MIGRATION_26_27,
         MIGRATION_27_28,
+        MIGRATION_28_29,
+        MIGRATION_29_30,
     )
 }

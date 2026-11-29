@@ -517,6 +517,28 @@ class ClientActionSenderTest {
         assertThat(frames[1]["value"]?.jsonPrimitive?.boolean).isFalse()
     }
 
+    @Test fun `set_note_pinned_message carries hub note and entry ids, unpin sends a null id`() =
+        runTest {
+            val h = harness()
+
+            assertThat(
+                h.sender.sendAction(ClientAction.SetNotePinnedMessage(3L, 40L)),
+            ).isTrue()
+            assertThat(
+                h.sender.sendAction(ClientAction.SetNotePinnedMessage(3L, null)),
+            ).isTrue()
+
+            assertThat(h.channel.sent).hasSize(2)
+            val frames = h.channel.sent.map { it.asActionObject() }
+            assertThat(frames[0].actionType()).isEqualTo("set_note_pinned_message")
+            assertThat(frames[0]["note_id"]?.jsonPrimitive?.content).isEqualTo("30")
+            assertThat(frames[0]["message_id"]?.jsonPrimitive?.content).isEqualTo("400")
+            assertThat(frames[1].actionType()).isEqualTo("set_note_pinned_message")
+            assertThat(frames[1]["note_id"]?.jsonPrimitive?.content).isEqualTo("30")
+            // `encodeDefaults = false`: the null message id is omitted, not sent as null.
+            assertThat(frames[1].containsKey("message_id")).isFalse()
+        }
+
     @Test fun `rename_note sends the hub note id and title`() = runTest {
         val h = harness()
 

@@ -45,6 +45,7 @@ import com.relay.sms.domain.settings.SmartActionSettings
 import com.relay.sms.domain.settings.SortMode
 import com.relay.sms.domain.settings.TextScale
 import com.relay.sms.domain.settings.ThemeMode
+import com.relay.sms.domain.settings.VerificationCodeRetention
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -328,6 +329,19 @@ class SettingsRepository(
                 selectedCategory = p[K.selectedCategory]?.let {
                     runCatching { MessageCategory.valueOf(it) }.getOrNull()
                 },
+                // Round 64 — the selected custom tab, by id; an id
+                // whose category no longer exists is dropped by the
+                // ViewModel's effective-selection rule, not here.
+                selectedCustomCategoryId = p[K.selectedCustomCategoryId],
+                // Round 64 — muted custom categories, by id; unknown
+                // (unparseable) ids are dropped, like every stored enum.
+                mutedCustomCategoryIds = (p[K.mutedCustomCategoryIds] ?: emptySet())
+                    .mapNotNull { it.toLongOrNull() }
+                    .toSet(),
+                // Round 64 — same pattern as mutedCustomCategoryIds.
+                autoDelete24hCustomCategoryIds = (p[K.autoDelete24hCustomCategoryIds] ?: emptySet())
+                    .mapNotNull { it.toLongOrNull() }
+                    .toSet(),
                 // Contacts-permission fix — the dismissed banner stays dismissed.
                 contactsBannerDismissed = p[K.contactsBannerDismissed] ?: false,
             ),
@@ -339,6 +353,14 @@ class SettingsRepository(
                 // Round 62 — an unknown stored value falls back to 0
                 // (off): a delay must never be invented by a bad read.
                 sendDelaySeconds = (p[K.sendDelaySeconds] ?: 0).takeIf { it in 0..10 } ?: 0,
+                // Round 64 — an unknown stored name falls back to KEEP:
+                // a retention must never be invented by a bad read.
+                verificationCodeRetention = enumOr(
+                    p,
+                    K.verificationCodeRetention,
+                    VerificationCodeRetention.KEEP,
+                    VerificationCodeRetention::valueOf,
+                ),
                 defaultSubId = p[K.defaultSubId],
                 userMsisdn = p[K.userMsisdn],
                 groupMms = p[K.groupMms] ?: true,
@@ -456,7 +478,11 @@ class SettingsRepository(
                 sendIAmOkSmsOnReset = p[K.sendIAmOkSmsOnReset] ?: true,
             ),
             encryption = EncryptionSettings(
-                autoDiscoverRelayContacts = p[K.autoDiscoverRelayContacts] ?: true,
+                // Round 63 — default OFF (opt-in): absent reads as
+                // false, so a fresh install never auto-probes until
+                // the user turns discovery on. Existing installs
+                // keep their stored value.
+                autoDiscoverRelayContacts = p[K.autoDiscoverRelayContacts] ?: false,
                 // Round 62 — absent reads as true, so existing
                 // installs keep typing indicators until the user
                 // turns them off.
@@ -534,6 +560,12 @@ class SettingsRepository(
             s.conversations.autoDelete24hCategories.map { it.name }.toSet()
         s.conversations.selectedCategory?.let { this[K.selectedCategory] = it.name }
             ?: remove(K.selectedCategory)
+        s.conversations.selectedCustomCategoryId?.let { this[K.selectedCustomCategoryId] = it }
+            ?: remove(K.selectedCustomCategoryId)
+        this[K.mutedCustomCategoryIds] =
+            s.conversations.mutedCustomCategoryIds.map { it.toString() }.toSet()
+        this[K.autoDelete24hCustomCategoryIds] =
+            s.conversations.autoDelete24hCustomCategoryIds.map { it.toString() }.toSet()
         // Contacts-permission fix — the banner dismissal persists.
         this[K.contactsBannerDismissed] = s.conversations.contactsBannerDismissed
 
@@ -542,6 +574,7 @@ class SettingsRepository(
         this[K.mmsQuality] = s.sending.mmsImageQuality.name
         this[K.deliveryReports] = s.sending.deliveryReports
         this[K.sendDelaySeconds] = s.sending.sendDelaySeconds
+        this[K.verificationCodeRetention] = s.sending.verificationCodeRetention.name
         s.sending.defaultSubId?.let { this[K.defaultSubId] = it } ?: remove(K.defaultSubId)
         s.sending.userMsisdn?.takeIf { it.isNotBlank() }?.let { this[K.userMsisdn] = it } ?: remove(K.userMsisdn)
         this[K.groupMms] = s.sending.groupMms
@@ -721,6 +754,20 @@ class SettingsRepository(
         // absent (or unknown) reads back as null (All).
         val selectedCategory = stringPreferencesKey("conv.selectedCategory")
 
+        // Round 64 — the selected custom category tab, stored as the
+        // category id; absent reads back as null (no custom tab).
+        val selectedCustomCategoryId = longPreferencesKey("conv.selectedCustomCategoryId")
+
+        // Round 64 — muted custom categories, stored as category ids
+        // (strings); the twin of mutedCategories for user-created
+        // categories. Unknown ids are dropped at read time.
+        val mutedCustomCategoryIds = stringSetPreferencesKey("conv.mutedCustomCategoryIds")
+
+        // Round 64 — custom categories on 24-hour auto-delete, stored
+        // as category ids (strings), same pattern as above.
+        val autoDelete24hCustomCategoryIds =
+            stringSetPreferencesKey("conv.autoDelete24hCustomCategoryIds")
+
         // Contacts-permission fix — the conversation-list contacts
         // banner, dismissed once by the user; absent reads as false.
         val contactsBannerDismissed = booleanPreferencesKey("conv.contactsBannerDismissed")
@@ -731,6 +778,10 @@ class SettingsRepository(
 
         // Round 62 — delayed sending, in seconds (0 = off).
         val sendDelaySeconds = intPreferencesKey("send.sendDelaySeconds")
+
+        // Round 64 — verification-code retention, stored as the enum
+        // name; absent (or unknown) reads back as KEEP.
+        val verificationCodeRetention = stringPreferencesKey("send.verificationCodeRetention")
         val defaultSubId = intPreferencesKey("send.subId")
         val userMsisdn = stringPreferencesKey("send.userMsisdn")
         val groupMms = booleanPreferencesKey("send.groupMms")
@@ -819,8 +870,9 @@ class SettingsRepository(
         val vaultPurgeFailedOnce = booleanPreferencesKey("security.vaultPurgeFailedOnce")
 
         // Round 40 — automatic Relay discovery (outbound probing only),
-        // default ON. Absent reads as true, so existing installs keep
-        // probing until the user turns it off.
+        // default OFF since round 63 (opt-in). Absent reads as false,
+        // so a fresh install never auto-probes until the user turns
+        // it on; existing installs keep their stored value.
         val autoDiscoverRelayContacts = booleanPreferencesKey("e2e.autoDiscoverRelayContacts")
 
         // Round 62 — typing indicators, default ON (same absent-reads-true rule).

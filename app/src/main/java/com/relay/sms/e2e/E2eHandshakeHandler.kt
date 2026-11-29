@@ -271,6 +271,37 @@ class E2eHandshakeHandler @Inject constructor(
                 }
                 true
             }
+            // Round 65 — group typing indicator: resolve the
+            // group conversation from the packet's group id and
+            // hand the state to the typing store, keyed by the
+            // sender (the data-SMS origin address), so the thread
+            // can name WHO is typing. Same best-effort rules as
+            // the 1:1 branch: no message, no notification, no
+            // notice — and a sender whose group has no
+            // conversation here is dropped silently, not an
+            // error. The group id alone resolves the thread (the
+            // member list is null — the stored-key / candidate-id
+            // fallback in [E2eGroupSessionManager
+            // .conversationIdForGroup] covers a group with no key
+            // row yet). A null manager (a hand-constructed
+            // handler in a test) drops the same way.
+            is E2eHandshake.HandshakePacket.GroupTyping -> {
+                val manager = typingManager
+                if (manager != null) {
+                    val conversationId = runCatching {
+                        groupSessions.conversationIdForGroup(packet.groupIdHex, members = null)
+                    }.getOrNull()
+                    if (conversationId != null) {
+                        manager.onGroupTypingReceived(conversationId, address, packet.typing, now)
+                    } else {
+                        Timber.i(
+                            "E2E: group typing packet from %s has no group conversation",
+                            address,
+                        )
+                    }
+                }
+                true
+            }
         }
     }
 
@@ -281,6 +312,7 @@ class E2eHandshakeHandler @Inject constructor(
             is E2eHandshake.HandshakePacket.Bundle -> "bundle"
             is E2eHandshake.HandshakePacket.Capability -> "capability"
             is E2eHandshake.HandshakePacket.Typing -> "typing"
+            is E2eHandshake.HandshakePacket.GroupTyping -> "group typing"
         }
 
     /**

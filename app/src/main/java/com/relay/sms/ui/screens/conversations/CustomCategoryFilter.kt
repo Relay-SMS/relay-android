@@ -1,0 +1,98 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.ui.screens.conversations
+
+import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.model.Conversation
+
+/**
+ * Round 64 — the stored custom tab stays effective only while its
+ * category still exists AND still holds at least one conversation
+ * (the same staleness rule as [effectiveSelectedCategory] for the
+ * built-in tabs: a category that emptied out, or was deleted, falls
+ * back to All). [assignments] maps custom category id → conversation
+ * ids; [categories] is the user's ordered category list.
+ */
+internal fun effectiveSelectedCustomCategory(
+    selectedId: Long?,
+    categories: List<CustomCategory>,
+    assignments: Map<Long, List<Long>>,
+): Long? {
+    if (selectedId == null) return null
+    val exists = categories.any { it.id == selectedId }
+    val hasAny = assignments[selectedId].orEmpty().isNotEmpty()
+    return if (exists && hasAny) selectedId else null
+}
+
+/**
+ * Round 64 — the conversation ids per custom category, from the same
+ * search-filtered list the tabs are built from (BEFORE the category
+ * filter, so every tab's ids are present whatever is selected). Pure,
+ * so the sheet's action targets are unit-testable without a ViewModel
+ * harness. The ids are restricted to the conversations in [matched]:
+ * an archived conversation never lands in a tab's action set (the
+ * list only ever shows one archive view at a time). Categories with no
+ * conversation in [matched] are absent.
+ */
+internal fun customCategoryConversationIds(
+    matched: List<Conversation>,
+    assignments: Map<Long, List<Long>>,
+): Map<Long, List<Long>> {
+    if (matched.isEmpty() || assignments.isEmpty()) return emptyMap()
+    val present = matched.mapTo(HashSet(matched.size)) { it.id }
+    return assignments.mapValues { (_, ids) -> ids.filter { it in present } }
+        .filterValues { it.isNotEmpty() }
+}
+
+/**
+ * Round 64 — the visible conversations when a custom tab is selected:
+ * exactly the conversations assigned to that category, in the list's
+ * existing order (each category keeps its encounter order in
+ * [matched]). The built-in classifier category is unchanged — a
+ * conversation still shows in its classifier tab; the custom tab is an
+ * additional view onto the same conversations.
+ */
+internal fun applyCustomCategoryFilter(
+    matched: List<Conversation>,
+    selectedCustomId: Long?,
+    assignments: Map<Long, List<Long>>,
+): List<Conversation> {
+    if (selectedCustomId == null) return matched
+    val ids = assignments[selectedCustomId].orEmpty().toSet()
+    return matched.filter { it.id in ids }
+}
+
+/**
+ * Round 64 — the custom tabs: one per custom category holding at
+ * least one conversation in [matched], in the user's sort order (the
+ * same empty-category rule as [buildCategoryTabs]: a brand-new
+ * category appears in the management screen first, and in the row
+ * once it has a conversation). The unread count sums the assigned
+ * conversations' unread; [mutedIds] is the persisted
+ * `mutedCustomCategoryIds` set.
+ */
+internal fun buildCustomCategoryTabs(
+    categories: List<CustomCategory>,
+    categoryConversationIds: Map<Long, List<Long>>,
+    matched: List<Conversation>,
+    mutedIds: Set<Long>,
+): List<CustomCategoryTab> {
+    if (categories.isEmpty() || categoryConversationIds.isEmpty()) return emptyList()
+    val byId = matched.associateBy { it.id }
+    return categories.mapNotNull { category ->
+        val ids = categoryConversationIds[category.id].orEmpty()
+        if (ids.isEmpty()) return@mapNotNull null
+        CustomCategoryTab(
+            id = category.id,
+            name = category.name,
+            colorArgb = category.colorArgb,
+            unreadCount = ids.sumOf { byId[it]?.unreadCount ?: 0 },
+            muted = category.id in mutedIds,
+        )
+    }
+}

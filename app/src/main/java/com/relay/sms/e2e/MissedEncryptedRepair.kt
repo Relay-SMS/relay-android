@@ -39,9 +39,11 @@ import javax.inject.Singleton
  * skipped (any of its fragment URIs is mirrored — the live path
  * stores the completing fragment's URI on the plaintext row, or
  * on the placeholder row when decryption failed); every other set
- * is fed through the SAME [E2eReceiveManager.handleFragment] the
- * live receiver uses — same reassembly, same decrypt, same insert,
- * same notification. No crypto logic is duplicated here.
+ * WITH A SESSION (or of a kind that needs none — PRE_KEY, GROUP;
+ * see the round-63 rules below) is fed through the SAME
+ * [E2eReceiveManager.handleFragment] the live receiver uses — same
+ * reassembly, same decrypt, same insert, same notification. No crypto
+ * logic is duplicated here.
  *
  * Safety rules (each is load-bearing):
  *   - the pass only runs once the import has run (the caller —
@@ -57,6 +59,46 @@ import javax.inject.Singleton
  *   - [Result.complete] is `false` when any read failed: the
  *     caller only sets its once-flag on a complete pass, so a
  *     failed read retries at the next cold start.
+ *
+ * Round 63 — the round-62 pass stormed on a fresh install: the
+ * import gate above does NOT stop it, because the import
+ * completes on a fresh install too, and the old fragments in
+ * the system store (from installs whose keys were wiped) all
+ * decrypt-failed into a placeholder row plus a notification
+ * each. Three fixes, all in this file plus
+ * [E2eReceiveManager]:
+ *   - SESSION GATE: a set is fed only when its sender has a
+ *     stored session ([E2eSessionStore.sessionsCount] — the
+ *     store canonicalizes the address, same as the decrypt
+ *     path). A NORMAL 1:1 ciphertext with no session cannot
+ *     decrypt by definition, so it is skipped entirely: no
+ *     placeholder, no notification. Two kinds provably do NOT
+ *     need a session, so the gate lets them through without
+ *     one — the set is classified from its own reassembled
+ *     payload ([E2eWireFormat.assemble] + `parsePayload`,
+ *     never crypto): a PRE_KEY message creates its inbound
+ *     session on decrypt, and a GROUP message decrypts with
+ *     the sender key, not an Olm session. Without the
+ *     exception the gate would drop a missed first message
+ *     and missed group messages in the very switch-back
+ *     scenario this repair exists for. A set whose payload
+ *     cannot be classified (incomplete, corrupt) falls back
+ *     to the session rule.
+ *   - SILENT REPAIR FAILURES: sets are fed with
+ *     `suppressDecryptFailureNotification = true`, so a
+ *     repair-fed decrypt failure inserts its placeholder
+ *     silently — the user cannot act on a stale ciphertext,
+ *     and the popup only repeats a loss. The flag defaults
+ *     to false and the live path never passes it, so live
+ *     failures still notify exactly as before; a
+ *     successfully decrypted repair-fed message still
+ *     notifies like a live one.
+ *   - RECOVERED MEANS DECRYPTED: [Result.repaired] counts
+ *     only sets that decrypted ([E2eReceiveManager
+ *     .isSetProcessed] now flips on a successful decrypt
+ *     only). A placeholder-only handling no longer counts,
+ *     and the log below can no longer claim a placeholder
+ *     was recovered.
  *   - the walk collects candidates BEFORE feeding any of them:
  *     the skip decision needs the whole set's URIs, and feeding
  *     one fragment of an already-handled set would reassemble it
@@ -81,14 +123,15 @@ class MissedEncryptedRepair @Inject constructor(
     private val telephonyReader: TelephonyReader,
     private val messageDao: MessageDao,
     private val receiveManager: E2eReceiveManager,
+    private val sessions: E2eSessionStore,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) {
 
     /** Outcome of one [repair] run. */
     data class Result(
-        /** Fragment sets fed through the live path and handled (plaintext or placeholder). */
+        /** Fragment sets fed through the live path that DECRYPTED (a placeholder-only set does not count). */
         val repaired: Int,
-        /** `false` when a provider or Room read failed — the pass must re-run. */
+        /** `false` when a provider, Room, or session read failed — the pass must re-run. */
         val complete: Boolean,
     )
 
@@ -119,30 +162,109 @@ class MissedEncryptedRepair @Inject constructor(
         }.isSuccess
         if (!walked) return@withContext Result(repaired = 0, complete = false)
         var repaired = 0
-        candidates
-            .groupBy { it.address to it.fragment.messageId }
-            .values
-            .forEach { rows ->
-                // Already handled (plaintext or placeholder in Room):
-                // the completing fragment's URI is mirrored.
-                if (rows.any { it.telephonyUri in mirroredSet }) return@forEach
-                rows.sortedBy { it.fragment.index }.forEach { row ->
-                    receiveManager.handleFragment(
-                        address = row.address,
-                        fragment = row.fragment,
-                        telephonyUri = row.telephonyUri,
-                        dateMs = row.dateMs,
-                        subId = row.subId,
-                    )
-                }
-                val first = rows.first()
-                if (receiveManager.isSetProcessed(first.address, first.fragment.messageId)) {
-                    repaired++
+        var skippedNoSession = 0
+        // One session lookup per sender, cached for the run: the
+        // gate is per peer, not per set. A lookup failure makes
+        // the whole pass incomplete (it retries at the next cold
+        // start) rather than silently skipping sets that might
+        // have decrypted — a failed read must never consume the
+        // once-flag, same contract as the provider/Room reads.
+        val sessionByAddress = HashMap<String, Boolean>()
+        for (rows in candidates.groupBy { it.address to it.fragment.messageId }.values) {
+            val sorted = rows.sortedBy { it.fragment.index }
+            when (decideFeed(sorted, mirroredSet, sessionByAddress)) {
+                FeedDecision.ALREADY_HANDLED -> Unit
+                FeedDecision.INCOMPLETE -> return@withContext Result(repaired = 0, complete = false)
+                FeedDecision.SKIP_NO_SESSION -> skippedNoSession++
+                FeedDecision.FEED -> {
+                    val first = sorted.first()
+                    sorted.forEach { row ->
+                        receiveManager.handleFragment(
+                            address = row.address,
+                            fragment = row.fragment,
+                            telephonyUri = row.telephonyUri,
+                            dateMs = row.dateMs,
+                            subId = row.subId,
+                            suppressDecryptFailureNotification = true,
+                        )
+                    }
+                    if (receiveManager.isSetProcessed(first.address, first.fragment.messageId)) {
+                        repaired++
+                    }
                 }
             }
+        }
         if (repaired > 0) {
             Timber.i("missed encrypted repair: recovered %d message(s)", repaired)
         }
+        if (skippedNoSession > 0) {
+            Timber.i("missed encrypted repair: skipped %d set(s) with no session", skippedNoSession)
+        }
         Result(repaired = repaired, complete = true)
+    }
+
+    /**
+     * Round 63 — whether a candidate set is fed through the live
+     * path. The `when` in [repair] dispatches on this instead of
+     * the loop carrying two `continue`s (Detekt
+     * LoopWithTooManyJumpStatements caps a loop at one jump).
+     */
+    private enum class FeedDecision {
+        /** Already handled (plaintext or placeholder in Room): skip silently. */
+        ALREADY_HANDLED,
+        /** No session and not recoverable without one: skip, counted for the log. */
+        SKIP_NO_SESSION,
+        /** A session read failed: the whole pass is incomplete. */
+        INCOMPLETE,
+        /** Feed the set through [E2eReceiveManager.handleFragment]. */
+        FEED,
+    }
+
+    private suspend fun decideFeed(
+        sorted: List<Candidate>,
+        mirroredSet: Set<String>,
+        sessionByAddress: HashMap<String, Boolean>,
+    ): FeedDecision {
+        // Already handled (plaintext or placeholder in Room):
+        // the completing fragment's URI is mirrored.
+        if (sorted.any { it.telephonyUri in mirroredSet }) return FeedDecision.ALREADY_HANDLED
+        val first = sorted.first()
+        // Session lookup, cached per sender for the run (see the
+        // cache comment in [repair]).
+        var hasSession = sessionByAddress[first.address]
+        if (hasSession == null) {
+            hasSession = runCatching { sessions.sessionsCount(first.address) > 0 }.getOrNull()
+                ?: return FeedDecision.INCOMPLETE
+            sessionByAddress[first.address] = hasSession
+        }
+        // Round 63 — no session, no feed: a NORMAL ciphertext
+        // from this peer cannot decrypt, and feeding it would
+        // only mint another placeholder + notification (the
+        // round-62 storm). PRE_KEY and GROUP sets are the two
+        // exceptions — they do not need a session (see the
+        // class KDoc) — and an unclassifiable set falls back
+        // to the session rule.
+        return if (!hasSession && !isRecoverableWithoutSession(sorted)) {
+            FeedDecision.SKIP_NO_SESSION
+        } else {
+            FeedDecision.FEED
+        }
+    }
+
+    /**
+     * Round 63 — whether a complete set can decrypt WITHOUT a
+     * stored session, from its own reassembled payload alone
+     * (wire-format parsing, never crypto): a PRE_KEY message
+     * creates its inbound session when it decrypts, and a GROUP
+     * message decrypts with the sender key, not an Olm session.
+     * Returns false for an incomplete or corrupt set — those fall
+     * back to the session rule in [repair].
+     */
+    private fun isRecoverableWithoutSession(sortedRows: List<Candidate>): Boolean {
+        val payload = runCatching {
+            E2eWireFormat.parsePayload(E2eWireFormat.assemble(sortedRows.map { it.fragment }))
+        }.getOrNull() ?: return false
+        return payload.message.type == OlmMessageType.PRE_KEY ||
+            payload.message.type == OlmMessageType.GROUP
     }
 }

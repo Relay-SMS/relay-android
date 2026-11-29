@@ -47,8 +47,8 @@ import javax.inject.Inject
  *
  * Round 40 — the screen also carries the discovery toggle
  * ([UiState.autoDiscoverRelayContacts]): automatic Relay discovery
- * (outbound probing), default ON. OFF stops this phone sending
- * probes; inbound handshakes stay active.
+ * (outbound probing), default OFF since round 63 (opt-in). OFF
+ * stops this phone sending probes; inbound handshakes stay active.
  */
 @HiltViewModel
 class EncryptionSettingsViewModel @Inject constructor(
@@ -84,19 +84,14 @@ class EncryptionSettingsViewModel @Inject constructor(
         /** The verified contacts, most recently updated first. */
         val verifiedContacts: List<VerifiedContact> = emptyList(),
         /**
-         * Automatic Relay discovery (outbound probing), default ON.
-         * OFF stops this phone sending probes; inbound handshakes
-         * stay active, so encryption still starts when the other
-         * side initiates.
+         * Automatic Relay discovery (outbound probing), default OFF
+         * since round 63 (opt-in — the probe shows up as a garbled
+         * text on an iPhone, so fresh installs never auto-probe
+         * until the user turns this on). OFF stops this phone
+         * sending probes; inbound handshakes stay active, so
+         * encryption still starts when the other side initiates.
          */
-        val autoDiscoverRelayContacts: Boolean = true,
-        /**
-         * Round 62 — typing indicators (Relay-to-Relay, data SMS),
-         * default ON. One toggle gates BOTH directions: OFF stops
-         * this phone sending its typing state AND hides incoming
-         * typing.
-         */
-        val typingIndicators: Boolean = true,
+        val autoDiscoverRelayContacts: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -140,12 +135,8 @@ class EncryptionSettingsViewModel @Inject constructor(
         viewModelScope.launch(io) {
             settings.flow.collect { appSettings ->
                 val autoDiscover = appSettings.encryption.autoDiscoverRelayContacts
-                val typing = appSettings.encryption.typingIndicators
                 _state.update {
-                    it.copy(
-                        autoDiscoverRelayContacts = autoDiscover,
-                        typingIndicators = typing,
-                    )
+                    it.copy(autoDiscoverRelayContacts = autoDiscover)
                 }
             }
         }
@@ -157,17 +148,6 @@ class EncryptionSettingsViewModel @Inject constructor(
             settings.update {
                 it.copy(
                     encryption = it.encryption.copy(autoDiscoverRelayContacts = enabled),
-                )
-            }
-        }
-    }
-
-    /** Round 62 — flips typing indicators (both directions). */
-    fun setTypingIndicators(enabled: Boolean) {
-        viewModelScope.launch(io) {
-            settings.update {
-                it.copy(
-                    encryption = it.encryption.copy(typingIndicators = enabled),
                 )
             }
         }

@@ -113,12 +113,12 @@ class MessageTextWithLinksTest {
     }
 
     @Test fun `phone digit band rejects too-short and too-long sequences`() {
-        // The band MUST stay at [7, 15] — anything lower lets order IDs / promo codes
+        // The band MUST stay at [10, 15] — anything lower lets order IDs / promo codes
         // through, anything higher accepts IBANs / credit-card numbers.
-        assertThat(PHONE_DIGITS_MIN).isEqualTo(7)
+        assertThat(PHONE_DIGITS_MIN).isEqualTo(10)
         assertThat(PHONE_DIGITS_MAX).isEqualTo(15)
-        // Sanity: a 6-digit count is below the floor, 16 is above the ceiling.
-        assertThat(6 in PHONE_DIGITS_MIN..PHONE_DIGITS_MAX).isFalse()
+        // Sanity: a 9-digit count is below the floor, 16 is above the ceiling.
+        assertThat(9 in PHONE_DIGITS_MIN..PHONE_DIGITS_MAX).isFalse()
         assertThat(16 in PHONE_DIGITS_MIN..PHONE_DIGITS_MAX).isFalse()
         // Common French national + international formats fall inside the band.
         assertThat(10 in PHONE_DIGITS_MIN..PHONE_DIGITS_MAX).isTrue() // 06 12 34 56 78
@@ -333,6 +333,36 @@ class MessageTextWithLinksTest {
             LinkHit(15, 25, HitKind.Phone),
         )
         assertThat(smartActionPillsForHits(hits, text)).hasSize(1)
+    }
+
+    // Round 63 — more than one distinct telephone number in the text: no
+    // Call pill at all (identical buttons cannot say which number they
+    // dial). Other pills survive; one number still gets its pill.
+    @Test fun `two distinct phone numbers suppress all Call pills`() {
+        val text = "Call 0612345678 or 0698765432, mail bob@example.com"
+        val hits = listOf(
+            LinkHit(5, 15, HitKind.Phone),
+            LinkHit(19, 29, HitKind.Phone),
+            LinkHit(36, 51, HitKind.Email, SmartAction.Email("bob@example.com")),
+        )
+        val pills = smartActionPillsForHits(hits, text)
+        assertThat(pills.map { it.labelRes }).containsExactly(
+            R.string.smart_action_send_email,
+        )
+    }
+
+    @Test fun `one phone number still gets its Call pill`() {
+        val text = "Call 0612345678, mail bob@example.com"
+        val hits = listOf(
+            LinkHit(5, 15, HitKind.Phone),
+            LinkHit(22, 37, HitKind.Email, SmartAction.Email("bob@example.com")),
+        )
+        val pills = smartActionPillsForHits(hits, text)
+        assertThat(pills.map { it.labelRes }).containsExactly(
+            R.string.smart_action_call,
+            R.string.smart_action_send_email,
+        ).inOrder()
+        assertThat(pills[0].phoneNumber).isEqualTo("0612345678")
     }
 
     @Test fun `hit without its action renders no pill`() {

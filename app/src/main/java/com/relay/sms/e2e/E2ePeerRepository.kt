@@ -32,13 +32,14 @@ import javax.inject.Singleton
  * state via [state] and decides. Splitting the two keeps the budget testable in
  * isolation and the policy in one place.
  *
- * Round 60 — the re-probes inside the first hour after a probe have
- * their OWN allowance ([E2eProbeRetryPolicy.MAX_RETRIES] per
- * one-hour window, tracked in `retry_attempts` /
- * `retry_window_started_at`): [recordRetryProbeSent] bumps only
- * that count, never the 30-day budget, so the retries cannot burn
- * the budget in 30 minutes. Every [recordProbeSent] opens a fresh
- * retry window; the timing reset clears both allowances.
+ * Round 63 — the round-60 automatic re-probe schedule is REMOVED
+ * (its justification — "a data-SMS probe is invisible to a
+ * non-Relay phone" — is false on iPhone, where it shows up as a
+ * garbled text, and the schedule sent up to 5 visible texts in the
+ * first hour of every probe round). [recordRetryProbeSent] is
+ * deleted with it. One probe per automatic attempt now, at most 3
+ * per 30 days, at least 24 hours apart; a dropped probe waits for
+ * the next attempt or a manual retry.
  *
  * The bundle-reply rate limit (design §2.3, at most one bundle per sender per
  * day) is persisted here too via [recordBundleReply]; the eligibility check
@@ -400,13 +401,6 @@ class E2ePeerRepository @Inject constructor(
      * Records a probe send: bumps the attempt count (resetting the window when 30
      * days have elapsed) and moves the peer to PROBING. Call AFTER the probe data
      * SMS is sent — a failed send must not consume budget.
-     *
-     * Round 60 — every probe also opens a fresh one-hour retry
-     * window (the DAO resets `retry_attempts` to 0 and restarts
-     * `retry_window_started_at` at the probe time): a new probe
-     * round earns its own re-probes, and the retries themselves
-     * never call this — they call [recordRetryProbeSent], which
-     * leaves the 30-day budget untouched.
      */
     suspend fun recordProbeSent(address: String, now: Long = System.currentTimeMillis()) {
         val key = address.canonicalPhone()
@@ -420,26 +414,6 @@ class E2ePeerRepository @Inject constructor(
             }
         peerDao.recordProbe(key, attempts, windowStartedAt, now, now)
         peerDao.updateState(key, E2ePeerState.PROBING, now)
-    }
-
-    /**
-     * Round 60 — records a re-probe send inside the retry window
-     * (design §2.4): bumps only the retry count (and moves
-     * `lastProbeAt` to the send time). Call AFTER the probe data
-     * SMS is sent — a failed send must not consume the retry
-     * allowance. The 30-day budget is untouched: a retry never
-     * bumps [probeAttempts], never resets [windowStartedAt], and
-     * never flips the peer to NOT_RELAY — the caller
-     * ([E2eProbeManager]) checks the retry gate first
-     * ([E2eProbeRetryPolicy.canRetry]) and keeps the state
-     * PROBING. The peer row must exist (a retry only ever follows
-     * a recorded probe); like [recordProbeSent], this creates it
-     * in UNKNOWN first, so a missing row cannot lose the count.
-     */
-    suspend fun recordRetryProbeSent(address: String, now: Long = System.currentTimeMillis()) {
-        val key = address.canonicalPhone()
-        val peer = getOrCreateUnknown(key, now)
-        peerDao.recordRetryProbe(key, peer.retryAttempts + 1, now, now)
     }
 
     /**

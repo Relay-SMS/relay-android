@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.notes
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -55,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -124,8 +126,8 @@ import java.io.File
  *   - header: back arrow, note avatar (tappable → panel), title,
  *     ⋮ → panel. NO call icon, NO search magnifier in v1;
  *   - entries render through [NoteMessageItem] (delete + copy +
- *     translate; forward + pin since round 60 — no reply or
- *     reactions, and no retry);
+ *     translate; forward since round 60, per-entry pin + banner
+ *     since round 63 — no reply or reactions, and no retry);
  *   - the composer is [NoteComposerBar] (no schedule; tap-to-record
  *     voice) with the thread's emoji/GIF/sticker picker panel below
  *     it (round 36 — a GIF or sticker stages through the note
@@ -444,19 +446,7 @@ fun NoteThreadScreen(
                             } else {
                                 null
                             },
-                            onTranslate = if (msg.body.isNotBlank()) {
-                                {
-                                    val body = msg.body.trim()
-                                    val intent = Intent(Intent.ACTION_PROCESS_TEXT)
-                                        .setType("text/plain")
-                                        .putExtra(Intent.EXTRA_PROCESS_TEXT, body)
-                                        .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    context.startActivity(Intent.createChooser(intent, null))
-                                }
-                            } else {
-                                null
-                            },
+                            onTranslate = noteTranslateAction(msg, context, haptic),
                             // Round 36 phase 2 — editing is text-only
                             // entries only (a media entry's caption is
                             // not editable this round).
@@ -476,16 +466,14 @@ fun NoteThreadScreen(
                             } else {
                                 null
                             },
-                            // Round 60 (h)/(i)/(k) — the pin rides the
-                            // NOTE (not the entry), and the smart
-                            // actions ride the thread's handler. No
+                            // Round 63 — the pin rides the ENTRY now
+                            // (one pinned entry per note, like the
+                            // thread): the menu reads Pin/Unpin per
+                            // entry via `BubbleMenuToggles`. The
+                            // NOTE-level pin (`toggleNotePin`) still
+                            // lives on the list row, not here. No
                             // reaction badge in notes (no reactions).
-                            toggles = BubbleMenuToggles(
-                                isPinned = note?.pinned ?: false,
-                                onTogglePin = { viewModel.toggleNotePin() },
-                                onReactionBadgeTap = {},
-                                onSmartAction = onSmartAction,
-                            ),
+                            toggles = noteEntryToggles(msg, note, viewModel, onSmartAction),
                             onPhoneClick = { pickingPhoneNumber = it },
                             downloadStates = state.noteDownloads,
                             onRequestDownload = if (state.isClientMode) {
@@ -497,6 +485,18 @@ fun NoteThreadScreen(
                     }
                 }
             }
+            // Round 63 — the pinned-entry banner floats over the top
+            // of the list (the thread's shape), so the first entry
+            // peeks out from behind it. Lives in [NotePinnedBannerSlot]
+            // so this screen stays under the Detekt long-method limit.
+            NotePinnedBannerSlot(
+                listState = listState,
+                messages = messages,
+                pinnedOutsideWindow = state.pinnedOutsideWindow,
+                note = note,
+                viewModel = viewModel,
+                formatters = formatters,
+            )
         }
     }
 
@@ -1138,3 +1138,43 @@ private fun NoteThreadHeader(
         }
     }
 }
+
+/**
+ * Round 63 — the translate action for one note entry, extracted from
+ * [NoteThreadScreen] so the screen stays under the Detekt
+ * long-method limit. Null for a text-less entry (nothing to translate).
+ */
+private fun noteTranslateAction(
+    msg: NoteMessage,
+    context: Context,
+    haptic: HapticFeedback,
+): (() -> Unit)? {
+    if (msg.body.isBlank()) return null
+    return {
+        val body = msg.body.trim()
+        val intent = Intent(Intent.ACTION_PROCESS_TEXT)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_PROCESS_TEXT, body)
+            .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        context.startActivity(Intent.createChooser(intent, null))
+    }
+}
+
+/**
+ * Round 63 — the bubble-menu toggles for one note entry, extracted
+ * from [NoteThreadScreen] for the same reason. The pin rides the
+ * ENTRY (one pinned entry per note, like the thread), so the menu
+ * reads Pin/Unpin per entry. No reaction badge in notes (no reactions).
+ */
+private fun noteEntryToggles(
+    msg: NoteMessage,
+    note: Note?,
+    viewModel: NoteThreadViewModel,
+    onSmartAction: (SmartAction) -> Unit,
+): BubbleMenuToggles = BubbleMenuToggles(
+    isPinned = msg.id == note?.pinnedMessageId,
+    onTogglePin = { viewModel.togglePinnedMessage(msg.id) },
+    onReactionBadgeTap = {},
+    onSmartAction = onSmartAction,
+)

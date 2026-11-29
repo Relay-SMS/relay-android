@@ -29,6 +29,17 @@ data class SyncedNoteData(
     val lastMessagePreview: String?,
     val pinned: Boolean,
     val archived: Boolean,
+    /**
+     * Round 63 — the hub id of the note's pinned entry + the pin
+     * date, mirroring `SyncedConversationData`'s pinned-message
+     * fields. Null = nothing pinned (or a frame from an older hub
+     * that carries no pin — the fields default so it still parses).
+     * The mirror resolves the hub id to a local id on upsert; an
+     * entry that has not arrived yet waits in the repository's
+     * pending map until its message lands.
+     */
+    val pinnedMessageHubId: Long? = null,
+    val pinnedMessageAt: Long? = null,
 )
 
 /** One synced note entry, parsed from the wire. */

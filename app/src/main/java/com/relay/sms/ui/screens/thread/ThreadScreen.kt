@@ -919,8 +919,10 @@ fun ThreadScreen(
                         is AppError.ClientMediaUnsupported -> sendErrorClientMedia
                         is AppError.ClientMmsCapReached -> sendErrorClientMmsCapReached
                         is AppError.ClientPhotoPrepareFailed -> sendErrorClientPhotoPrepare
-                        // v1.28.3 (audit global B-1) — la bulle rouge d'un MMS ne se relance
-                        // pas d'ici ; le dire vaut mieux qu'un « Échec » qui fait recommencer.
+                        // Round 63 — le renvoi MMS 1-à-1 existe désormais ; ce refus ne
+                        // couvre plus que les MMS non reconstructibles (pièce jointe
+                        // disparue, chiffré non re-chiffrable). Le dire vaut mieux qu'un
+                        // « Échec » qui fait recommencer.
                         is AppError.MmsRetryUnsupported -> sendErrorMmsRetryUnsupported
                         is AppError.GroupEchoRetryUnsupported -> sendErrorGroupEchoRetryUnsupported
                         else -> sendErrorFailed
@@ -1215,11 +1217,38 @@ fun ThreadScreen(
                     // Round 62 — typing indicators: the peer is
                     // typing — the animated 3-dots bubble above the
                     // composer. A row, not a list item, so it never
-                    // touches the reversed-list index math.
+                    // touches the reversed-list index math. Round
+                    // 65 — groups: the bubble is preceded by the
+                    // sender name(s) — "Alice is typing" / "Alice,
+                    // Bob are typing" — resolved from the same
+                    // member names the bubbles use.
                     if (state.isPeerTyping) {
                         TypingIndicatorBubble(
                             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
                         )
+                    } else if (state.typingSenderNames.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (state.typingSenderNames.size == 1) {
+                                    stringResource(
+                                        R.string.typing_sender_single,
+                                        state.typingSenderNames.first(),
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.typing_senders_multiple,
+                                        state.typingSenderNames.joinToString(", "),
+                                    )
+                                },
+                                style = RelayText.Timestamp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            TypingIndicatorBubble()
+                        }
                     }
                     ComposerBar(
                         voice = state.voice,
@@ -1792,17 +1821,48 @@ fun ThreadScreen(
         }
                 // Round 62 — scroll-down arrow: a floating button that appears
                 // when scrolled up in a thread and scrolls to the newest message
-                // (the bottom of the reversed list, index 0). Same spot and
-                // style as the unseen-messages chip and the pinned-latest button
-                // (BottomEnd, 16dp) — it only shows when neither of them does, so
-                // the three never stack on the same corner: the unseen chip wins
-                // while there are unseen messages, the pinned-latest button while
-                // the window is anchored on a pinned message.
-                val showScrollDownArrow = !isAtBottom && unseenCount == 0 &&
+                // (the bottom of the reversed list, index 0). Same spot as the
+                // unseen-messages chip and the pinned-latest button (BottomEnd,
+                // 16dp) — it only shows when neither of them does, so the three
+                // never stack on the same corner: the unseen chip wins while
+                // there are unseen messages, the pinned-latest button while the
+                // window is anchored on a pinned message.
+                // Round 63 — the button is a ROUNDED SQUARE (12dp), not the pill
+                // it was; and it waits until the user has scrolled up at least
+                // one full screen (viewport height) from the bottom — it used to
+                // appear on any scroll-up at all, which felt too soon. The 12dp
+                // radius matches Relay's other rounded-square surfaces
+                // (ConversationRow, ReplyQuoteCard); the reference repo's README
+                // shows no thread screenshot, so the exact radius is a
+                // device-check item for Kristin.
+                // The distance from the bottom: the first visible item's bottom
+                // edge sits at first.offset + first.size, and every item below
+                // it (indices < first.index) is fully below the viewport. Those
+                // heights are not in layoutInfo, so they are estimated from the
+                // visible items' average height — the estimate only gates an
+                // affordance, and it is exact while the first visible item is
+                // index 0. `isAtBottom` short-circuits it (a tall first item
+                // can push the estimate over the line while the newest message
+                // is still visible).
+                val scrolledUpAtLeastOneScreen by remember {
+                    androidx.compose.runtime.derivedStateOf {
+                        if (isAtBottom) return@derivedStateOf false
+                        val info = listState.layoutInfo
+                        val viewportHeight = info.viewportSize.height
+                        val visible = info.visibleItemsInfo
+                        if (viewportHeight <= 0 || visible.isEmpty()) return@derivedStateOf false
+                        val first = visible.first()
+                        val avgHeight = visible.sumOf { it.size }.toFloat() / visible.size
+                        val belowHeight = first.index * avgHeight
+                        val scrolledPx = (first.offset + first.size - viewportHeight) + belowHeight
+                        scrolledPx >= viewportHeight
+                    }
+                }
+                val showScrollDownArrow = scrolledUpAtLeastOneScreen && unseenCount == 0 &&
                     state.messages.isNotEmpty() && !isPinAnchored
                 if (showScrollDownArrow) {
                     FilledTonalButton(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(12.dp),
                         onClick = {
                             scope.launch {
                                 // Round 43 — the bottom of the reversed list is index 0.

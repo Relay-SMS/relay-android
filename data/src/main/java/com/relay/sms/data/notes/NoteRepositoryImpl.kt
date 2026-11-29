@@ -14,6 +14,7 @@ import com.relay.sms.data.local.db.AppDatabase
 import com.relay.sms.data.local.db.dao.NoteAttachmentDao
 import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
+import com.relay.sms.data.local.db.dao.NotePinDao
 import com.relay.sms.data.local.db.entity.NoteAttachmentEntity
 import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
@@ -78,12 +79,25 @@ import javax.inject.Singleton
 class NoteRepositoryImpl @Inject constructor(
     private val database: AppDatabase,
     private val noteDao: NoteDao,
+    private val notePinDao: NotePinDao,
     private val noteMessageDao: NoteMessageDao,
     private val noteAttachmentDao: NoteAttachmentDao,
     private val attachmentCrypto: NoteAttachmentCrypto,
     private val clientActions: ClientActionGateway = NoOpClientActionGateway,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : NoteRepository {
+
+    /**
+     * Round 63 — pending hub→local pin resolutions (the conversation
+     * engine's `pendingPinned`, kept here because the repository IS
+     * the single write path for notes): a snapshot note whose pinned
+     * entry has not arrived yet waits here, keyed by hub message id,
+     * until [upsertSyncedMessage] lands the entry.
+     */
+    private val pendingNotePins = mutableMapOf<Long, PendingNotePin>()
+
+    /** Round 63 — one waiting pin: the local note + the pin date. */
+    private data class PendingNotePin(val localNoteId: Long, val pinnedAt: Long?)
 
     // ------------------------------------------------------------------ reads
 
@@ -251,6 +265,26 @@ class NoteRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun setPinnedMessage(noteId: Long, messageId: Long?, pinnedAt: Long?) {
+        withContext(io) {
+            // Round 63 — client mode: optimistic local pin, then the
+            // `set_note_pinned_message` frame (unpin sends a null message id);
+            // the sender reverts on `ok:false` (the `ConversationRepositoryImpl`
+            // pattern). The NOTE-level pin ([setPinned]) is untouched.
+            if (clientActions.isClientMode()) {
+                val row = noteDao.findById(noteId)
+                val previousId = row?.pinnedMessageId
+                val previousAt = row?.pinnedMessageAt
+                notePinDao.setPinnedMessage(noteId, messageId, pinnedAt)
+                clientActions.sendAction(ClientAction.SetNotePinnedMessage(noteId, messageId)) {
+                    notePinDao.setPinnedMessage(noteId, previousId, previousAt)
+                }
+            } else {
+                notePinDao.setPinnedMessage(noteId, messageId, pinnedAt)
+            }
+        }
+    }
+
     override suspend fun setArchived(noteId: Long, archived: Boolean) {
         withContext(io) {
             // Phase 2 — client mode: same optimistic + `set_note_archived` frame pattern.
@@ -351,6 +385,10 @@ class NoteRepositoryImpl @Inject constructor(
         val files = noteAttachmentDao.findForMessage(messageId).map { it.localUri }
         database.withTransaction {
             noteMessageDao.deleteById(messageId)
+            // Round 63 — the pin dies with its entry (the conversation
+            // delete path clears the same way), so no banner points at
+            // a deleted entry.
+            notePinDao.clearPinnedMessageIfMessage(messageId)
             refreshPreview(message.noteId)
         }
         files.forEach { attachmentCrypto.deleteFileQuietly(it) }
@@ -503,6 +541,10 @@ class NoteRepositoryImpl @Inject constructor(
                             clientNoteId = null,
                         ),
                     )
+                    // Round 63 — a fresh mirror has no entries yet, so
+                    // a hub pin always waits in the pending map until
+                    // its entry lands (see [applySyncedPin]).
+                    applySyncedPin(id, data)
                     SyncedNoteResult(id, true)
                 } else {
                     // The draft and the bubble color are local-only:
@@ -518,10 +560,42 @@ class NoteRepositoryImpl @Inject constructor(
                             archived = data.archived,
                         ),
                     )
+                    applySyncedPin(existing.id, data)
                     SyncedNoteResult(existing.id, false)
                 }
             }
         }
+
+    /**
+     * Round 63 — applies a synced note's pinned entry. The hub id
+     * resolves to a local id when the entry is already mirrored;
+     * otherwise the pin waits in [pendingNotePins] until
+     * [upsertSyncedMessage] lands the entry (a snapshot note
+     * arrives before its entries — the common case, not the edge).
+     * A null hub pin clears the local pin and drops any pending
+     * pin for the note. Must run inside the caller's transaction.
+     */
+    private suspend fun applySyncedPin(localNoteId: Long, data: SyncedNoteData) {
+        dropPendingPinForNote(localNoteId)
+        val hubMessageId = data.pinnedMessageHubId ?: run {
+            notePinDao.setPinnedMessage(localNoteId, null, null)
+            return
+        }
+        val localMessageId = noteMessageDao.findByHubId(hubMessageId)?.id
+        if (localMessageId != null) {
+            notePinDao.setPinnedMessage(localNoteId, localMessageId, data.pinnedMessageAt)
+        } else {
+            // The entry has not arrived yet: keep the local pin (the
+            // conversation mirror's rule — it points at the hub's
+            // previous pin until the new one lands) and wait.
+            pendingNotePins[hubMessageId] = PendingNotePin(localNoteId, data.pinnedMessageAt)
+        }
+    }
+
+    /** Round 63 — drops every pending pin recorded for [localNoteId] (a note has one pin). */
+    private fun dropPendingPinForNote(localNoteId: Long) {
+        pendingNotePins.entries.removeAll { it.value.localNoteId == localNoteId }
+    }
 
     override suspend fun upsertSyncedMessage(
         data: SyncedNoteMessageData,
@@ -567,6 +641,14 @@ class NoteRepositoryImpl @Inject constructor(
             }
             upsertMessageAttachments(localId, data.attachments)
             refreshPreview(note.id)
+            // Round 63 — the entry a pending hub pin was waiting for
+            // has landed: pin it (only for its own note — the map is
+            // keyed by hub message id, and ids are hub-global).
+            pendingNotePins.remove(data.hubMessageId)?.let { pending ->
+                if (pending.localNoteId == note.id) {
+                    notePinDao.setPinnedMessage(note.id, localId, pending.pinnedAt)
+                }
+            }
             SyncedNoteMessageResult(localId, existing == null)
         }
     }

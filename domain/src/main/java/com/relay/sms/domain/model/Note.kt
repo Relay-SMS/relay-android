@@ -40,4 +40,13 @@ data class Note(
     val archived: Boolean,
     /** Chat color (ARGB); null = default brand blue. */
     val bubbleColorArgb: Int?,
+    /**
+     * Round 63 — the pinned entry (Room id) + the pin date, mirroring
+     * `Conversation.pinnedMessageId` / `pinnedMessageAt`: one pinned
+     * entry per note, null = nothing pinned. The entry itself does NOT
+     * move; the banner is the sticky part. Defaults keep every
+     * existing `Note(...)` construction compiling untouched.
+     */
+    val pinnedMessageId: Long? = null,
+    val pinnedMessageAt: Long? = null,
 )
