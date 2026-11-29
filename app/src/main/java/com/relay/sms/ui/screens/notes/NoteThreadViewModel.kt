@@ -120,7 +120,10 @@ class NoteThreadViewModel @Inject constructor(
      * URI. Default is the app FileProvider (same standard as
      * [ThreadViewModel.stageForward]); the lambda exists so
      * plain-JVM tests can stub the URI (`FileProvider.getUriForFile`
-     * needs the Android framework). Hilt always uses the default.
+     * needs the Android framework). Hilt provides the binding
+     * ([com.relay.sms.di.NoteForwardModule]); the default is only
+     * for hand-constructed tests — Dagger ignores Kotlin defaults
+     * and needs a binding for every constructor parameter.
      */
     private val forwardUriForFile: (Context, File) -> Uri = { ctx, file ->
         androidx.core.content.FileProvider.getUriForFile(
