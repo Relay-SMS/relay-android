@@ -115,11 +115,32 @@ object E2eHandshake {
      */
     const val CAPABILITY_SIZE: Int = PROBE_SIZE
 
+    /**
+     * Total size of a typing-indicator packet, in bytes (round
+     * 62): the 6-byte header + 1 state byte. Deliberately NOT
+     * probe-sized: typing never travels as `RLYH:` text (a
+     * transient signal is not worth a real SMS segment, and a
+     * 7-byte text packet would fall through an old build's
+     * handshake gate — which only swallows 70- and 102-byte
+     * texts — and surface as a visible gibberish bubble), so
+     * the probe-sized padding the capability packet needs does
+     * not apply here. Data SMS only.
+     */
+    const val TYPING_SIZE: Int = 7
+
     private const val HEADER_SIZE: Int = 6
     private const val VERSION: Byte = 0x01
     private const val TYPE_PROBE: Byte = 0x01
     private const val TYPE_BUNDLE: Byte = 0x02
     private const val TYPE_CAPABILITY: Byte = 0x03
+
+    /**
+     * Round 62 — typing indicator (see [HandshakePacket.Typing]).
+     * A new type, not a capability bit: typing is a transient
+     * presence signal, not a capability, and it needs its own
+     * state byte.
+     */
+    private const val TYPE_TYPING: Byte = 0x04
 
     /**
      * Flags byte offset inside a capability packet: the first
@@ -266,6 +287,30 @@ object E2eHandshake {
              */
             val groupMediaCapable: Boolean = false,
         ) : HandshakePacket
+
+        /**
+         * Round 62 — a typing indicator: "the sender is typing
+         * right now" ([typing] true) or "the sender stopped"
+         * (false). A presence signal, not message content: it
+         * travels in the CLEAR on the handshake channel, like a
+         * capability declaration — encrypting each keystroke
+         * heartbeat through Olm would cost a session operation
+         * per event and would fail entirely before a session
+         * exists, while the exposed bit ("typing now") is the
+         * same metadata the carrier sees from traffic timing
+         * anyway. The sender's address identifies the peer; the
+         * receiver resolves the 1:1 conversation from it and
+         * expires the indicator without a heartbeat (see
+         * [com.relay.sms.e2e.TypingIndicatorManager]). 1:1 only:
+         * the frame carries no group id, so the sender never
+         * sends it from a group thread. A data class is safe
+         * here — the field is a Boolean, no [ByteArray] equality
+         * trap.
+         */
+        data class Typing(
+            /** True while the sender is typing, false when they stopped. */
+            val typing: Boolean,
+        ) : HandshakePacket
     }
 
     /**
@@ -309,6 +354,21 @@ object E2eHandshake {
     }
 
     /**
+     * Encode a typing-indicator packet (round 62, 7 bytes): the
+     * header plus one state byte — `0x01` while the sender is
+     * typing, `0x00` when they stopped. Data SMS only, on the
+     * handshake port.
+     */
+    fun encodeTyping(typing: Boolean): ByteArray {
+        return ByteArray(TYPING_SIZE).apply {
+            MAGIC.copyInto(this, 0)
+            this[4] = VERSION
+            this[5] = TYPE_TYPING
+            this[HEADER_SIZE] = if (typing) 0x01 else 0x00
+        }
+    }
+
+    /**
      * Why a packet failed to decode — the diagnostic half of
      * [decodeWithReason]. Never carries payload bytes: only the
      * failure kind, so the handler can record it visibly in the
@@ -324,7 +384,7 @@ object E2eHandshake {
         /** Version byte is not `0x01`. */
         BAD_VERSION,
 
-        /** Type byte (flag bit masked out) is not probe / bundle / capability. */
+        /** Type byte (flag bit masked out) is not probe / bundle / capability / typing. */
         UNKNOWN_TYPE,
 
         /** A known type whose total length is not its packet size. */
@@ -372,13 +432,15 @@ object E2eHandshake {
             TYPE_PROBE -> decodeProbe(bytes, isManual(typeByte))
             TYPE_BUNDLE -> decodeBundle(bytes)
             TYPE_CAPABILITY -> decodeCapability(bytes)
+            TYPE_TYPING -> decodeTyping(bytes)
             else -> null
         }
         return when {
             packet != null -> DecodeResult.Packet(packet)
             maskedType != TYPE_PROBE &&
                 maskedType != TYPE_BUNDLE &&
-                maskedType != TYPE_CAPABILITY ->
+                maskedType != TYPE_CAPABILITY &&
+                maskedType != TYPE_TYPING ->
                 DecodeResult.Failure(DecodeFailureReason.UNKNOWN_TYPE)
             // A known type whose decoder returned null: the total
             // length is not that packet's size.
@@ -458,6 +520,19 @@ object E2eHandshake {
                 groupCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and GROUP_FLAG) != 0,
                 groupMediaCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and GROUP_MEDIA_FLAG) != 0,
             )
+        }
+
+    /**
+     * Decode a typing-indicator packet: exactly [TYPING_SIZE]
+     * bytes. The state byte reads leniently — only `0x01` means
+     * typing, anything else means stopped — so a future state
+     * value degrades to "stopped" instead of breaking decoding.
+     */
+    private fun decodeTyping(bytes: ByteArray): HandshakePacket.Typing? =
+        if (bytes.size != TYPING_SIZE) {
+            null
+        } else {
+            HandshakePacket.Typing(typing = bytes[HEADER_SIZE].toInt() == 0x01)
         }
 }
 

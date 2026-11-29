@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -223,6 +224,17 @@ fun EncryptionScreen(
                         subtitle = stringResource(R.string.e2e_settings_auto_discover_subtitle),
                         checked = state.autoDiscoverRelayContacts,
                         onCheckedChange = { viewModel.setAutoDiscoverRelayContacts(it) },
+                    )
+                }
+                // Round 62 — typing indicators (Relay-to-Relay,
+                // data SMS): one toggle gates both directions.
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.MoreHoriz,
+                        title = stringResource(R.string.e2e_settings_typing_title),
+                        subtitle = stringResource(R.string.e2e_settings_typing_subtitle),
+                        checked = state.typingIndicators,
+                        onCheckedChange = { viewModel.setTypingIndicators(it) },
                     )
                 }
             }

@@ -18,7 +18,10 @@ import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.repository.GroupConversationRepair
 import com.relay.sms.data.repository.MissingMmsRepair
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AdvancedSettings
+import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.e2e.MissedEncryptedRepair
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -62,6 +65,8 @@ class StartupMigrations @Inject constructor(
     private val stickyCategories: Lazy<StickyCategoryStore>,
     private val groupRepair: Lazy<GroupConversationRepair>,
     private val missingMmsRepair: Lazy<MissingMmsRepair>,
+    private val missedEncryptedRepair: Lazy<MissedEncryptedRepair>,
+    private val defaultSmsAppChecker: DefaultSmsAppChecker,
     @ApplicationContext private val context: Context,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) {
@@ -156,6 +161,16 @@ class StartupMigrations @Inject constructor(
         // must not block startup.
         runCatching { repairMissingMms(advanced) }
             .onFailure { Timber.w(it, "missing MMS repair failed") }
+
+        // Round 62 — one-shot repair of encrypted messages that
+        // arrived while another app was the default SMS app (see
+        // [MissedEncryptedRepair]). Same placement (BEFORE the
+        // short-circuit) for the same reason: the installs it
+        // targets already have every old flag set. The flag is set
+        // only after a complete pass; an exception here must not
+        // block startup.
+        runCatching { repairMissedEncrypted(advanced) }
+            .onFailure { Timber.w(it, "missed encrypted repair failed") }
 
         // Global short-circuit: an up-to-date install does no migration work and never opens the
         // database. This is the whole point of the consolidation.
@@ -336,6 +351,48 @@ class StartupMigrations @Inject constructor(
         if (result.repaired > 0) {
             Timber.i(
                 "missing MMS repair: %d message(s) re-imported (complete=%b)",
+                result.repaired,
+                result.complete,
+            )
+        }
+    }
+
+    /**
+     * Round 62 — recovers encrypted messages that arrived while
+     * another app was the default SMS app (see
+     * [MissedEncryptedRepair]). The flag is set only when the pass
+     * completed: a provider read failure leaves it unset so the
+     * pass retries at the next cold start. Gated on
+     * `mmsImportCompleted` (a fresh install holds no sessions —
+     * every old fragment would decrypt-fail into a placeholder),
+     * on Relay being the default SMS app (the scenario IS the
+     * regain: the pass must run on the first cold start after the
+     * user switches back, and never while another app is default),
+     * and on hub mode (a linked device must never hold an E2E
+     * identity — the live path drops fragments there anyway).
+     */
+    private suspend fun repairMissedEncrypted(advanced: AdvancedSettings) {
+        // One gate for the three static preconditions (flag, import,
+        // default app): Detekt's ReturnCount caps this function at
+        // four returns, and the three checks share one meaning —
+        // "do not run yet".
+        if (advanced.missedEncryptedRepairedV62 ||
+            !advanced.mmsImportCompleted ||
+            !defaultSmsAppChecker.isDefault()
+        ) {
+            return
+        }
+        val mode = runCatching { settings.flow.first().mode }.getOrNull() ?: return
+        if (mode != DeviceMode.HUB) return
+        val result = missedEncryptedRepair.get().repair()
+        if (result.complete) {
+            settings.update { s ->
+                s.copy(advanced = s.advanced.copy(missedEncryptedRepairedV62 = true))
+            }
+        }
+        if (result.repaired > 0) {
+            Timber.i(
+                "missed encrypted repair: %d message(s) recovered (complete=%b)",
                 result.repaired,
                 result.complete,
             )

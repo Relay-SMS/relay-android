@@ -174,7 +174,11 @@ class ConversationMirror @Inject constructor(
                 // touch: the store's newest-wins guard compares against
                 // the pre-touch `lastMessageAt`.
                 stickyCategories.onIncomingMessage(convId, body, PhoneAddress.of(address), date)
-                touchConversation(convId, date, body, deltaUnread = +1)
+                // Round 62 — a new incoming message un-archives the
+                // conversation: an archived thread that receives a
+                // message returns to the list (an archive must never
+                // read as a message blocker).
+                touchConversation(convId, date, body, deltaUnread = +1, unarchive = true)
                 insertedId
             } else {
                 // Conflit : on rend l'id de la ligne DÉJÀ présente pour que l'appelant puisse
@@ -263,7 +267,9 @@ class ConversationMirror @Inject constructor(
                     PhoneAddress.of(senderAddress),
                     date,
                 )
-                touchConversation(conversationId, date, body, deltaUnread = +1)
+                // Round 62 — a new incoming group message un-archives
+                // the thread, like a 1:1 one (see [upsertIncomingSms]).
+                touchConversation(conversationId, date, body, deltaUnread = +1, unarchive = true)
                 insertedId
             } else {
                 telephonyUri?.let { messageDao.findByTelephonyUri(it)?.id } ?: -1L
@@ -1371,7 +1377,9 @@ class ConversationMirror @Inject constructor(
             // signal ("Reply STOP to opt out") the label never shows.
             // BEFORE the touch, for the store's newest-wins guard.
             stickyCategories.onIncomingMessage(convId, storedBody, PhoneAddress.of(address), date)
-            touchConversation(convId, date, previewLabel, deltaUnread = +1)
+            // Round 62 — a new incoming MMS un-archives the thread,
+            // like an incoming SMS (see [upsertIncomingSms]).
+            touchConversation(convId, date, previewLabel, deltaUnread = +1, unarchive = true)
             InscriptionMmsRecu(msgId, nouveau = true)
         }
     }
@@ -2333,12 +2341,22 @@ class ConversationMirror @Inject constructor(
      * peut se faire ; la réception ne touche jamais la colonne ici (elle
      * passe par `StickyCategoryStore`, qui a besoin du corps complet).
      */
+    /**
+     * Round 62 — [unarchive] clears the archived flag: a new
+     * INCOMING message returns an archived conversation to the
+     * list. Only the incoming paths pass it (SMS, group SMS,
+     * MMS): outgoing sends, reactions, bulk imports and synced
+     * rows leave the flag alone — an import must not un-archive
+     * years of deliberately archived history, and the hub owns
+     * the flag for synced rows.
+     */
     private suspend fun touchConversation(
         convId: Long,
         date: Long,
         preview: String,
         deltaUnread: Int,
         resetUnread: Boolean = false,
+        unarchive: Boolean = false,
     ) {
         val current = conversationDao.findById(convId) ?: return
         // v1.27.2 (relecture Gemini du 2026-08-05) — 🔴 L'APERÇU ÉTAIT LE JUMEAU OUBLIÉ DE LA DATE.
@@ -2362,6 +2380,7 @@ class ConversationMirror @Inject constructor(
                 if (isNewest) preview.take(MAX_PREVIEW) else current.lastMessagePreview,
                 unreadCount = if (resetUnread) 0 else (current.unreadCount + deltaUnread).coerceAtLeast(0),
                 stickyCategory = if (resetUnread) null else current.stickyCategory,
+                archived = if (unarchive) false else current.archived,
             ),
         )
     }
@@ -2461,6 +2480,11 @@ class ConversationMirror @Inject constructor(
                     pinned = data.pinned,
                     archived = data.archived,
                     muted = data.muted,
+                    // Round 62 — the hub's values win, the color
+                    // included: a `null` here clears a color the
+                    // client set optimistically and the hub refused
+                    // (or the hub user cleared).
+                    bubbleColorArgb = data.bubbleColorArgb,
                     pinnedMessageId = when {
                         data.pinnedMessageHubId == null -> null
                         pinnedLocalId != null -> pinnedLocalId
@@ -2714,6 +2738,10 @@ class ConversationMirror @Inject constructor(
                 archived = data.archived,
                 muted = data.muted,
                 hubConversationId = data.hubConversationId,
+                // Round 62 — the hub's per-chat accent lands on the
+                // mirror row, so the client's thread renders its
+                // bubbles from the row exactly like the hub does.
+                bubbleColorArgb = data.bubbleColorArgb,
             ),
         )
 

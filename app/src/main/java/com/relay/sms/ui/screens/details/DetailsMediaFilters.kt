@@ -59,6 +59,31 @@ internal fun Attachment.isPhotosTabItem(): Boolean {
         !isStickerAttachment()
 }
 
+/**
+ * Round 62 — the undecryptable-ciphertext filename, the mobile port
+ * of the desktop round-60 (d) hide (`detailMedia.ts`):
+ * `relay-media-<16 lowercase hex>.bin` is the encrypted-MMS
+ * ciphertext part, exposed under its raw name only when the media
+ * key never arrived or was pruned (the phone's `E2eMediaKeyMessage`
+ * — the id is the 16-hex file id). With a key the phone maps the
+ * original name/mime/size instead, so this name means
+ * "undecryptable here": the row hides from the Files tab (a dead
+ * row that only reads as a glitch), the message stays in the thread
+ * with its failed placeholder, and the row reappears under its real
+ * name if the key later arrives (the phone re-sends the message
+ * with the original metadata). Exact match only — a real file that
+ * merely starts with the prefix is not hidden. The Photos/Videos
+ * tabs need no arm: a `.bin` is `application/octet-stream`, never
+ * image/video, so it only ever lands in Files.
+ */
+internal fun Attachment.isUndecryptableMedia(): Boolean {
+    val name = fileName ?: return false
+    return UNDECRYPTABLE_MEDIA_NAME_REGEX.matches(name)
+}
+
+private val UNDECRYPTABLE_MEDIA_NAME_REGEX =
+    Regex("^relay-media-[0-9a-f]{16}\\.bin$")
+
 internal fun Attachment.isStickerAttachment(): Boolean {
     val fileNameMatch = (fileName ?: "").contains("sticker", ignoreCase = true)
     // No message body to judge the caption arm — only hide on

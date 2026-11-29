@@ -1131,6 +1131,11 @@ class MainActivity : FragmentActivity() {
         } else {
             getParcelableExtra(Intent.EXTRA_STREAM)
         }?.takeIf { it.isSafeSharedUri() }
+            // Round 62 — repli ClipData : certaines galeries ne
+            // posent l'URI que dans le ClipData (EXTRA_STREAM
+            // absent), et sans lui le partage arrivait vide dans le
+            // picker — l'image « tombait » avant même le holder.
+            ?: clipData?.getItemAt(0)?.uri?.takeIf { it.isSafeSharedUri() }
 
     /**
      * v1.26.1 (audit M9) — filtre les URI de partage entrantes.
@@ -1164,14 +1169,22 @@ class MainActivity : FragmentActivity() {
 
     /** v1.3.3 — récupère la liste d'URIs pour ACTION_SEND_MULTIPLE. */
     @Suppress("DEPRECATION")
-    private fun Intent.extraStreamList(): List<Uri> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    private fun Intent.extraStreamList(): List<Uri> {
+        val fromExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         } else {
             getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
         }
             // v1.26.1 (audit M9) — même filtre que le partage simple, cf. [isSafeSharedUri].
             .filter { it.isSafeSharedUri() }
+        if (fromExtra.isNotEmpty()) return fromExtra
+        // Round 62 — repli ClipData (cf. [extraStream]) : sans
+        // EXTRA_STREAM, les items du ClipData portent les URIs.
+        val clip = clipData ?: return emptyList()
+        return (0 until clip.itemCount)
+            .mapNotNull { clip.getItemAt(it)?.uri }
+            .filter { it.isSafeSharedUri() }
+    }
 
     private companion object {
         /**

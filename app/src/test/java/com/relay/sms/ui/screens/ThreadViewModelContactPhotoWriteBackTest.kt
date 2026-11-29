@@ -326,6 +326,7 @@ class ThreadViewModelContactPhotoWriteBackTest {
             contactRepo = contacts,
             sendReaction = mockk(relaxed = true),
             scheduleMessage = mockk(relaxed = true),
+            cancelScheduled = mockk(relaxed = true),
             incomingShare = mockk(relaxed = true),
             activeConversationTracker = mockk(relaxed = true),
             context = context,

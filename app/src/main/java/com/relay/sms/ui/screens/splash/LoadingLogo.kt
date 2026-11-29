@@ -44,6 +44,25 @@ import com.airbnb.lottie.compose.rememberLottieComposition
  * the loading screen there stays a plain surface background, and
  * the intro plays right after — a logo in both places would put it
  * on screen twice in a row.
+ *
+ * Round 62 — FINDING (Kristin: "the animated logo just isn't ever
+ * showing when loading"): verified from code, it effectively never
+ * plays on later opens either, and that is structural, not a
+ * wiring bug:
+ *   1. the loading window (`isLoading` in `MainActivity`) is the
+ *      settings read plus the database-repair settle — on a
+ *      normal later open both are fast (a cached DataStore read
+ *      and a millisecond raw-key DB open), so the window is a
+ *      handful of frames at most;
+ *   2. the Lottie composition itself loads ASYNCHRONOUSLY
+ *      (`rememberLottieComposition`): while it is null this
+ *      composable renders an empty surface, and the animation
+ *      only starts once the composition arrives.
+ * The window therefore usually closes before the first Lottie
+ * frame is ever drawn. The static OS logo is back as of round 62
+ * (themes) so every open still shows the mark; rebuilding this
+ * animation (e.g. a minimum display time) is out of scope for
+ * round 62 — reported, not silently expanded.
  */
 @Composable
 fun LoadingLogo() {

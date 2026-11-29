@@ -325,6 +325,21 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Round 62 — handles a `set_chat_color`, answered with
+     * `action_result`. The applied color rides back to every
+     * session on the `conversation_updated` the row change emits —
+     * that push, not the ack, is what carries the color to the
+     * other linked devices.
+     */
+    fun onSetChatColor(request: SyncProtocol.SetChatColor) {
+        scope.launch {
+            runAction("set_chat_color", request.conversationId, null) {
+                source.setChatColor(it, request.color)
+            }
+        }
+    }
+
     /** Handles a `set_blocked`, answered with `action_result`. */
     fun onSetBlocked(request: SyncProtocol.SetBlocked) {
         scope.launch {

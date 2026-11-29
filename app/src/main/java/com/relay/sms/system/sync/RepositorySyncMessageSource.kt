@@ -66,6 +66,8 @@ import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.UploadResult
 import com.relay.sms.sync.VpnAddressProvider
+import com.relay.sms.sync.parseChatColorArgb
+import com.relay.sms.sync.toChatColorHex
 import com.relay.sms.ui.components.stickerSendUri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -1218,6 +1220,25 @@ class RepositorySyncMessageSource @Inject constructor(
         return ActionResult(ok = true)
     }
 
+    override suspend fun setChatColor(conversationId: Long, color: String?): ActionResult {
+        if (resolveActionTarget(conversationId) == null) return unknownConversation()
+        // A present-but-malformed color is a client bug, not a
+        // missing conversation: `invalid_request`, so the desktop
+        // reverts its optimistic pick instead of waiting for a
+        // `conversation_updated` that never comes. `null` clears.
+        val argb = if (color == null) {
+            null
+        } else {
+            color.parseChatColorArgb() ?: return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                message = "That color isn't valid.",
+            )
+        }
+        repository.setChatColor(conversationId, argb)
+        return ActionResult(ok = true)
+    }
+
     override suspend fun setBlocked(conversationId: Long, blocked: Boolean): ActionResult {
         val conversation = resolveActionTarget(conversationId) ?: return unknownConversation()
         // Blocking is per number, not a conversation flag: the phone
@@ -1728,6 +1749,11 @@ private fun Conversation.toSynced(
         pinnedMessageId = pinnedMessageId?.toString(),
         pinnedMessageAt = pinnedMessageAt,
         encrypted = encrypted,
+        // Round 62 — the per-chat accent rides the row: a color
+        // change re-emits the conversation list, so the engine
+        // pushes a `conversation_updated` carrying it to every
+        // session (desktop and client-mode tablets alike).
+        chatColor = bubbleColorArgb?.toChatColorHex(),
     )
 }
 

@@ -174,6 +174,31 @@ class WireMappersTest {
         assertThat(data!!.encrypted).isFalse()
     }
 
+    // -- Round 62: the per-chat accent rides the wire → mirror mapping --
+
+    @Test fun `conversation toData carries the chat color as ARGB`() {
+        val data = sampleConversation().copy(chatColor = "#C2185B").toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.bubbleColorArgb).isEqualTo(0xFFC2185B.toInt())
+    }
+
+    @Test fun `conversation toData defaults the chat color to null`() {
+        // An older hub omits the field — the mirror row stores no
+        // override, and the thread renders the default accent.
+        val data = sampleConversation().toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.bubbleColorArgb).isNull()
+    }
+
+    @Test fun `conversation toData drops an invalid chat color instead of the row`() {
+        // A corrupt wire value must never drop the conversation:
+        // the color parses to null (default accent) and the row
+        // still lands.
+        val data = sampleConversation().copy(chatColor = "not-a-color").toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.bubbleColorArgb).isNull()
+    }
+
     private fun sampleMessage(
         id: String = "50",
         conversationId: String = "7",

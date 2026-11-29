@@ -770,6 +770,20 @@ class E2eReceiveManager @Inject constructor(
         added
     }
 
+    /**
+     * Round 62 — whether this (sender, message id) set was already
+     * handled (reassembled, whether it then decrypted or became a
+     * placeholder). Read-only query for [MissedEncryptedRepair]'s
+     * recovered-count: the repair feeds a set through
+     * [handleFragment] and counts it once this flips. In-memory
+     * only, like [processedSets] itself — a set handled in an
+     * earlier process is recognised by its mirrored telephony URI
+     * instead (see the repair).
+     */
+    fun isSetProcessed(address: String, messageId: String): Boolean = synchronized(processedLock) {
+        address to messageId in processedSets
+    }
+
     companion object {
         /** Completed sets remembered as handled (duplicate suppression for sender retries). */
         const val MAX_PROCESSED_SETS = 256

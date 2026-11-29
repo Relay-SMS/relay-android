@@ -449,6 +449,15 @@ class ClientActionSender @Inject constructor(
         ) { id, v ->
             ClientFrames.encodeSetBlocked(SyncProtocol.SetBlocked(id, v))
         }
+        is ClientAction.SetChatColor -> {
+            val hubId = hubConversationId(action.localConversationId) ?: return null
+            EncodedAction(
+                ClientFrames.encodeSetChatColor(
+                    SyncProtocol.SetChatColor(hubId.toString(), action.color),
+                ),
+                ActionKey(ACTION_SET_CHAT_COLOR, hubId.toString(), null),
+            )
+        }
         is ClientAction.SetReaction -> {
             val hubConvId = hubConversationId(action.localConversationId) ?: return null
             val hubMsgId = messageDao.findById(action.localMessageId)?.hubMessageId ?: return null
@@ -553,6 +562,7 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_SET_ARCHIVED = "set_archived"
         private const val ACTION_SET_MUTED = "set_muted"
         private const val ACTION_SET_BLOCKED = "set_blocked"
+        private const val ACTION_SET_CHAT_COLOR = "set_chat_color"
         private const val ACTION_SET_REACTION = "set_reaction"
         private const val ACTION_SET_PINNED_MESSAGE = "set_pinned_message"
         private const val ACTION_CREATE_CONVERSATION = "create_conversation"

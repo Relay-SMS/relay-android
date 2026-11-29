@@ -197,7 +197,13 @@ fun AppRoot() {
                 incomingShare.clear()
                 return@LaunchedEffect
             }
-            SharePendingAction.NavigateToCompose -> nav.navigate(Compose())
+            SharePendingAction.NavigateToCompose -> nav.navigate(Compose()) {
+                // Round 62 — never stack a second picker on top of the
+                // first: the guard can re-fire (a second share while
+                // the picker is open), and two Compose screens would
+                // strand the pending in the wrong back-stack entry.
+                launchSingleTop = true
+            }
         }
     }
 

@@ -201,6 +201,8 @@ fun SettingsScreen(
     var defaultRegionPickerOpen by remember { mutableStateOf(false) }
     // Round 53 — picker Maps provider (smart actions).
     var mapsProviderPickerOpen by remember { mutableStateOf(false) }
+    // Round 62 — picker Delayed sending (Off / 3 / 5 / 10 seconds).
+    var sendDelayPickerOpen by remember { mutableStateOf(false) }
     // v1.8.0 — dialog de confirmation pour l'action destructive restante ici :
     // purge des conversations bloquées. (Resync et reset-all vivaient ici
     // aussi ; feedback round 6, ils ont déménagé sur l'écran Advanced avec
@@ -512,6 +514,7 @@ fun SettingsScreen(
                         onUpdate = viewModel::update,
                         onOpenDefaultRegionPicker = { defaultRegionPickerOpen = true },
                         onOpenReactionFormatPicker = { reactionFormatPickerOpen = true },
+                        onOpenSendDelayPicker = { sendDelayPickerOpen = true },
                     )
                 }
                 SettingsSection.NOTIFICATIONS -> SettingsPageColumn(padding) {
@@ -866,6 +869,37 @@ fun SettingsScreen(
         )
     }
 
+    if (sendDelayPickerOpen) {
+        // Round 62 — the delay picker, inlined here (it is used
+        // exactly once): a separate function would put this file
+        // over Detekt's TooManyFunctions threshold.
+        RelayPickerDialog(
+            title = stringResource(R.string.settings_send_delay_title),
+            options = listOf(0, 3, 5, 10).map { seconds ->
+                RelayPickerOption(
+                    label = if (seconds == 0) {
+                        stringResource(R.string.settings_send_delay_off)
+                    } else {
+                        stringResource(R.string.settings_send_delay_seconds, seconds)
+                    },
+                    hint = if (seconds == 0) {
+                        stringResource(R.string.settings_send_delay_hint)
+                    } else {
+                        null
+                    },
+                    selected = state.sending.sendDelaySeconds == seconds,
+                    onClick = {
+                        viewModel.update {
+                            it.copy(sending = it.sending.copy(sendDelaySeconds = seconds))
+                        }
+                        sendDelayPickerOpen = false
+                    },
+                )
+            },
+            onDismiss = { sendDelayPickerOpen = false },
+        )
+    }
+
     if (mapsProviderPickerOpen) {
         MapsProviderPickerDialog(
             current = state.smartActions.mapsProvider,
@@ -1148,9 +1182,12 @@ private fun AppearanceSectionContent(
 @Composable
 private fun SendingSectionContent(
     sending: com.relay.sms.domain.settings.SendingSettings,
-    onUpdate: (transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings) -> Unit,
+    onUpdate: (
+        transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings,
+    ) -> Unit,
     onOpenDefaultRegionPicker: () -> Unit,
     onOpenReactionFormatPicker: () -> Unit,
+    onOpenSendDelayPicker: () -> Unit,
 ) {
     // Round 12 — the group's conditional rows (Reaction format,
     // Sender name) are `if`-guarded inside the group's content
@@ -1173,6 +1210,25 @@ private fun SendingSectionContent(
                     onCheckedChange = { v ->
                         onUpdate { it.copy(sending = it.sending.copy(deliveryReports = v)) }
                     },
+                )
+            }
+            // Round 62 — delayed sending: hold a composer send for a
+            // few seconds so it can still be cancelled (Off / 3 / 5 /
+            // 10 seconds). The subtitle shows the current choice; the
+            // picker explains the hold on the Off row.
+            item(onClick = { onOpenSendDelayPicker() }) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Timer,
+                    title = stringResource(R.string.settings_send_delay_title),
+                    subtitle = if (sending.sendDelaySeconds == 0) {
+                        stringResource(R.string.settings_send_delay_off)
+                    } else {
+                        stringResource(
+                            R.string.settings_send_delay_seconds,
+                            sending.sendDelaySeconds,
+                        )
+                    },
+                    chevron = true,
                 )
             }
             item {

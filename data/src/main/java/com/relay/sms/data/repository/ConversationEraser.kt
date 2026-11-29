@@ -615,6 +615,80 @@ class ConversationEraser @Inject constructor(
     }
 
     /**
+     * Round 62 — the scoped twin of [purgeHistory] for the
+     * per-category 24-hour auto-delete: the same recipe, step for
+     * step and in the same order (system-copy sweep, kept-PDU
+     * sweep, one atomic DELETE + preview refresh, notification
+     * cancel, attachment-file sweep, late-PDU sweep) — only the
+     * selection clause differs, by the conversation filter (see
+     * `MessageDao.purgeOlderThanInConversations` and its siblings).
+     * Starred messages stay exempt and the vault stays excluded,
+     * exactly like the global retention. An empty [conversationIds]
+     * is a no-op (Room's `IN ()` would match nothing anyway, but
+     * the early return keeps the caller's intent explicit).
+     */
+    suspend fun purgeHistoryInConversations(cutoff: Long, conversationIds: List<Long>): Int {
+        if (conversationIds.isEmpty()) return 0
+        var survivants = 0
+        var apresId = 0L
+        while (true) {
+            val page = messageDao.findMirroredOlderThanInConversations(
+                cutoff,
+                apresId,
+                TAILLE_DE_PAGE,
+                conversationIds,
+            )
+            if (page.isEmpty()) break
+            for (m in page) if (!systemCopy.erase(m)) survivants++
+            apresId = page.last().id
+        }
+        if (survivants > 0) {
+            Timber.w(
+                "purgeHistoryInConversations: %d system copies survived the sweep",
+                survivants,
+            )
+        }
+        var purges: List<com.relay.sms.data.local.db.dao.MessageRef> = emptyList()
+        var cheminsPurges: List<String> = emptyList()
+        val clesAvant = runCatchingCancellable {
+            messageDao.findTransactionKeysOlderThanInConversations(cutoff, conversationIds)
+        }
+            .onFailure { Timber.w(it, "purgeHistoryInConversations: cles de transaction illisibles") }
+            .getOrDefault(emptyList())
+        val echecsPdu = fichiers.effacerPdusGardes(clesAvant)
+        var clesPurgees: List<String> = emptyList()
+        val efface = database.withTransaction {
+            purges = messageDao.findRefsOlderThanInConversations(cutoff, conversationIds)
+            cheminsPurges = messageDao.findAttachmentUrisOlderThanInConversations(
+                cutoff, conversationIds,
+            )
+            clesPurgees = messageDao.findTransactionKeysOlderThanInConversations(
+                cutoff, conversationIds,
+            )
+            val n = messageDao.purgeOlderThanInConversations(cutoff, conversationIds)
+            if (n > 0) {
+                messageDao.refreshAllConversationPreviewsAfterPurge()
+            }
+            n
+        }
+        if (efface > 0) notifications.cancelForMessages(purges.groupBy({ it.conversationId }, { it.id }))
+        if (cheminsPurges.isNotEmpty()) {
+            val echecs = fichiers.effacerSiPlusCites(cheminsPurges)
+            if (echecs > 0) {
+                Timber.w("purgeHistoryInConversations: %d attachment file(s) not erased", echecs)
+            }
+        }
+        val echecsPduTardifs = fichiers.effacerPdusGardes(clesPurgees - clesAvant.toSet())
+        if (echecsPdu + echecsPduTardifs > 0) {
+            Timber.w(
+                "purgeHistoryInConversations: %d kept MMS PDU(s) not erased",
+                echecsPdu + echecsPduTardifs,
+            )
+        }
+        return efface
+    }
+
+    /**
      * v1.27.10 — voir `ConversationRepository.deleteAllInVault`.
      *
      * Boucle sur [erase] plutot qu'un `DELETE` de masse : chaque conversation doit d'abord

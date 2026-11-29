@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -423,6 +424,22 @@ fun AudioMessageBubble(
                         // the time sat too close under the waveform.
                         modifier = Modifier.padding(top = 12.dp, end = 4.dp).align(Alignment.End),
                     )
+                        // Round 62 — the "Retry sending" pill on a failed send:
+                        // a voice message is an MMS, so like an image MMS it
+                        // had no tap retry (and its status line says plain
+                        // "Not sent"). Same format and wiring as the text and
+                        // media bubbles — [toggles.onRetryFailed] — and the
+                        // same caveat: the underlying MMS retry is still
+                        // refused, so the tap surfaces the existing
+                        // "can't be resent" message.
+                        if (message.showsRetryPill()) {
+                            SmartActionPill(
+                                icon = Icons.Outlined.Refresh,
+                                labelRes = R.string.thread_retry_sending,
+                                onClick = { toggles?.onRetryFailed?.invoke() },
+                                modifier = Modifier.padding(top = 8.dp).align(Alignment.Start),
+                            )
+                        }
                   } // ferme Column senderLabel + Row + horodatage
                 }
             }

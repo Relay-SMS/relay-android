@@ -243,6 +243,8 @@
     <string name="e2e_settings_verified_contacts">Contactos verificados</string>
     <string name="e2e_settings_auto_discover_title">Buscar contactos de Relay automáticamente</string>
     <string name="e2e_settings_auto_discover_subtitle">Envía un mensaje corto e invisible cuando abres una conversación para ver si la otra persona usa Relay, como máximo 3 por contacto al mes.</string>
+    <string name="e2e_settings_typing_title">Indicadores de escritura</string>
+    <string name="e2e_settings_typing_subtitle">Mostrar cuando la otra persona está escribiendo y permitir que vea cuando tú escribes.</string>
     <string name="e2e_settings_verified_count">%1$d contactos</string>
     <string name="e2e_settings_no_verified">Aún no hay contactos verificados</string>
     <string name="e2e_settings_attribution">El cifrado de extremo a extremo de Relay usa vodozemac, la biblioteca de cifrado de código abierto de Matrix, auditada de forma independiente por Least Authority en 2022.</string>
@@ -529,6 +531,10 @@
     <string name="settings_confirm_broadcast">Pedir confirmación antes de enviar</string>
     <string name="settings_confirm_send_title">¿Enviar este mensaje?</string>
     <string name="settings_delivery_reports">Informes de entrega</string>
+    <string name="settings_send_delay_title">Envío con retraso</string>
+    <string name="settings_send_delay_hint">Retén un mensaje unos segundos después de pulsar Enviar, para poder cancelarlo.</string>
+    <string name="settings_send_delay_off">Desactivado</string>
+    <string name="settings_send_delay_seconds">%1$d segundos</string>
     <string name="settings_group_mms">MMS de grupo</string>
     <string name="settings_group_mms_hint">Un solo MMS para todos, y cada respuesta vuelve al grupo. Los mensajes enviados desde un grupo salen entonces siempre como MMS, texto incluido. Configure «Mi número de teléfono» para que los mensajes de grupo recibidos puedan dejarle fuera de la lista de miembros.</string>
     <string name="settings_my_number">Mi número de teléfono</string>
@@ -788,6 +794,10 @@
     <string name="category_transactions">Transacciones</string>
     <string name="category_other">Otros</string>
     <string name="category_mute_subtitle">Desactivar las notificaciones para esta categoría</string>
+    <string name="category_menu_delete_all">Eliminar todos los mensajes</string>
+    <string name="category_delete_all_title">¿Eliminar todos los mensajes?</string>
+    <string name="category_delete_all_body">Se eliminarán todos los mensajes de %1$s. La categoría se mantiene. Esta acción no se puede deshacer.</string>
+    <string name="category_menu_auto_delete_24h">Eliminar mensajes automáticamente después de 24 horas</string>
 
     <!-- v1.8.0 — bug 3 fix: exposes PreviewMode + NotificationStyle in the UI. -->
     <string name="settings_notif_preview">Vista previa en la pantalla de bloqueo</string>
@@ -1069,6 +1079,10 @@
     <string name="thread_schedule_empty_body">Escriba un mensaje antes de programarlo</string>
     <string name="thread_schedule_success">Mensaje programado</string>
     <string name="thread_schedule_failed">No se ha podido programar el mensaje</string>
+    <string name="thread_retry_sending">Reintentar envío</string>
+    <string name="thread_delayed_send_countdown">Enviando en %1$d segundos</string>
+    <string name="thread_delayed_send_cancelled">Envío cancelado</string>
+    <string name="thread_scroll_to_bottom">Desplazarse a los mensajes más recientes</string>
     <string name="date_tomorrow">Mañana</string>
     <string name="schedule_preset_in_1_hour">En 1 hora · %1$s</string>
     <string name="schedule_preset_day_time">%1$s, %2$s</string>

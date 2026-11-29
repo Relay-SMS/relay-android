@@ -115,6 +115,18 @@ data class ConversationSettings(
      */
     val mutedCategories: Set<MessageCategory> = emptySet(),
     /**
+     * Round 62 — categories whose messages are auto-deleted 24
+     * hours after arrival (the tab long-press sheet's toggle).
+     * Toggled per category; persisted by enum NAME
+     * (`conv.autoDelete24hCategories`); unknown names are dropped
+     * at read time, like every other stored enum. The purge itself
+     * lives in [com.relay.sms.system.scheduler.TelephonySyncWorker]
+     * and reuses the auto-delete recipe ([ConversationEraser
+     * .purgeHistoryInConversations]): starred messages stay exempt
+     * and the vault stays excluded, like the global retention.
+     */
+    val autoDelete24hCategories: Set<MessageCategory> = emptySet(),
+    /**
      * Round 13 — the category tab the user last selected (`null` = All).
      * Persisted by enum NAME (`conv.selectedCategory`); an unknown name
      * reads back as `null` (All), like every other stored enum. UI state
@@ -153,6 +165,17 @@ data class SendingSettings(
     val convertToMmsAfterSegments: Int = 3,
     val mmsImageQuality: MmsImageQuality = MmsImageQuality.BALANCED,
     val deliveryReports: Boolean = true,
+    /**
+     * Round 62 — delayed sending: seconds to hold a composer send
+     * before it fires (0 = off, the send goes out immediately as
+     * before). The hold reuses the scheduled-message path
+     * (ScheduleMessageUseCase + WorkManager), so the message is
+     * persisted and still fires if the app is killed inside the
+     * window; the thread shows a "Sending in Xs" banner with Cancel
+     * while it waits. Choices are 3 / 5 / 10 seconds, like the
+     * reference app's delay window. Set in Settings → Sending.
+     */
+    val sendDelaySeconds: Int = 0,
     // v1.28.3 (F26) — `retryFailedAutomatically` RETIRE. C'etait un champ fantome, comme
     // `blockShortCodes` avant lui (v1.3.5) : affiche, persiste, restitue — et jamais lu par le
     // moindre code de production. `RetrySendUseCase` ne consulte aucun reglage, et son unique
@@ -446,6 +469,19 @@ data class EncryptionSettings(
      * Encryption settings screen; read by [com.relay.sms.e2e.E2eProbeManager].
      */
     val autoDiscoverRelayContacts: Boolean = true,
+    /**
+     * Round 62 — typing indicators (Relay-to-Relay, data SMS),
+     * ON by default. One toggle gates BOTH directions: when OFF
+     * this phone neither sends its own typing state nor shows
+     * incoming typing — participating in typing means both
+     * broadcasting and displaying, and a half-off state would
+     * surprise either side. Toggled on the Encryption settings
+     * screen, next to automatic discovery; read by the typing
+     * sender ([com.relay.sms.e2e.TypingIndicatorSender], via the
+     * thread ViewModel) and the typing manager
+     * ([com.relay.sms.e2e.TypingIndicatorManager]).
+     */
+    val typingIndicators: Boolean = true,
 )
 
 enum class LockMode { OFF, PIN, PATTERN, BIOMETRIC }
@@ -723,6 +759,19 @@ data class AdvancedSettings(
      * repaired nothing.
      */
     val missingMmsRepairedV60: Boolean = false,
+    /**
+     * Round 62 — the missed-encrypted repair ([MissedEncryptedRepair])
+     * ran once to completion: ciphertext fragments that arrived
+     * while another app was the default SMS app, re-fed through the
+     * live decrypt path. Set only on a complete pass; a failed read
+     * leaves it unset so the pass retries at the next cold start.
+     * Only runs once the import itself has run
+     * (`mmsImportCompleted`) — on a fresh install there are no
+     * sessions, so every old fragment would decrypt-fail into a
+     * placeholder — and only while Relay is the default SMS app in
+     * hub mode (both gated by the caller, not the flag).
+     */
+    val missedEncryptedRepairedV62: Boolean = false,
     /**
      * v1.3.10 — **opt-in** : démarre [com.relay.sms.system.service.KeepAliveService]
      * qui maintient le processus Relay vivant via une notification persistante

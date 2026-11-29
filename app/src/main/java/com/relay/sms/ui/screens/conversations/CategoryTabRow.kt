@@ -50,9 +50,11 @@ import com.relay.sms.domain.categories.MessageCategory
  * (selected = `primaryContainer`, unselected = `surfaceContainerHigh`).
  *
  * Tap selects the category (tapping the selected pill again, or All,
- * clears the filter). Long-press toggles mute for that category; All
- * cannot be muted, so long-press on All does nothing. A muted category
- * shows a small muted-bell icon so the state is visible.
+ * clears the filter). Long-press opens the category menu (bottom
+ * sheet: Mute, Delete all messages, Mark all as read, Auto-delete
+ * after 24 hours); All cannot be muted, so long-press on All does
+ * nothing. A muted category shows a small muted-bell icon so the
+ * state is visible.
  *
  * The unread count shows only when it is > 0. Tabs for empty categories
  * never reach this row — the ViewModel only exposes categories with at
@@ -64,7 +66,7 @@ fun CategoryTabRow(
     tabs: List<CategoryTab>,
     selectedCategory: MessageCategory?,
     onSelect: (MessageCategory?) -> Unit,
-    onToggleMute: (MessageCategory) -> Unit,
+    onCategoryMenu: (MessageCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyRow(
@@ -77,7 +79,7 @@ fun CategoryTabRow(
                 tab = tab,
                 selected = tab.category == selectedCategory,
                 onSelect = { onSelect(tab.category) },
-                onToggleMute = { tab.category?.let(onToggleMute) },
+                onLongPress = { tab.category?.let(onCategoryMenu) },
             )
         }
     }
@@ -89,7 +91,7 @@ private fun CategoryPill(
     tab: CategoryTab,
     selected: Boolean,
     onSelect: () -> Unit,
-    onToggleMute: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val containerColor by animateColorAsState(
@@ -107,7 +109,7 @@ private fun CategoryPill(
             .background(containerColor)
             .combinedClickable(
                 onClick = onSelect,
-                onLongClick = onToggleMute,
+                onLongClick = onLongPress,
             )
             .semantics { this.selected = selected }
             .padding(horizontal = 16.dp),

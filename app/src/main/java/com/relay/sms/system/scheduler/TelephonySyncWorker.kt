@@ -27,10 +27,14 @@ import com.relay.sms.data.mms.MmsSystemWriteback
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.data.voice.VoiceRecorder
+import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.categories.MessageClassifier
+import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.purge.MS_PER_DAY
 import com.relay.sms.domain.purge.SAFETY_NET_DAYS
 import com.relay.sms.domain.purge.purgeCutoffMs
 import com.relay.sms.domain.repository.BlockedNumberRepository
+import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.e2e.E2eFragmentStore
 import com.relay.sms.e2e.E2eMediaPrune
 import dagger.assisted.Assisted
@@ -67,6 +71,10 @@ class TelephonySyncWorker @AssistedInject constructor(
     private val phoneIdentity: com.relay.sms.data.sms.PhoneIdentity,
     private val mmsSystemWriteback: MmsSystemWriteback,
     private val eraser: com.relay.sms.data.repository.ConversationEraser,
+    // Round 62 — per-category 24-hour auto-delete: the worker
+    // resolves which conversations are currently in an enabled
+    // category (live classification, see below).
+    private val conversationRepo: ConversationRepository,
     // v1.26.1 (audit H9) — nécessaire pour rendre la purge automatique atomique, cf. plus bas.
     // v1.28.9 (F17) — pour replanifier la reprise des PDU gardés, cf. plus bas.
     private val pdusEnAttente: com.relay.sms.data.mms.PdusEnAttente,
@@ -209,6 +217,38 @@ class TelephonySyncWorker @AssistedInject constructor(
                     }
                 }
             }.onFailure { Timber.w(it, "Auto-purge failed") }
+            // Round 62 — per-category 24-hour auto-delete (the tab
+            // long-press sheet's toggle). Same 12-hour cadence as
+            // the prunes above, NOT the global purge's monthly gate:
+            // a 24-hour rule gated monthly would let messages linger
+            // up to 30 days. A message is eligible once
+            // `now - date > 24h` — a per-message clock on the stored
+            // `date` (arrival for received, send time for sent);
+            // starred stays exempt and the vault stays excluded
+            // inside the eraser's clause. The 5-day safety net does
+            // NOT apply here: it guards the global retention
+            // options, and applying it would silently turn the
+            // 24-hour rule into a 5-day one. Messages already older
+            // than 24h when the toggle is turned on go at the next
+            // pass (within ~12h); the toggle never purges
+            // immediately.
+            runCatching {
+                val enabled = snapshot.conversations.autoDelete24hCategories
+                if (enabled.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val rows = conversationRepo.observeAll(includeArchived = true).first()
+                    val ids = categoryAutoDeleteConversationIds(rows, enabled)
+                    if (ids.isNotEmpty()) {
+                        val purged = eraser.purgeHistoryInConversations(now - MS_PER_DAY, ids)
+                        if (purged > 0) {
+                            Timber.i(
+                                "Category auto-delete: %d messages older than 24h purged",
+                                purged,
+                            )
+                        }
+                    }
+                }
+            }.onFailure { Timber.w(it, "Category auto-delete failed") }
             Result.success()
         } catch (t: Throwable) {
             Timber.w(t, "TelephonySyncWorker failed")
@@ -360,4 +400,25 @@ class TelephonySyncWorker @AssistedInject constructor(
             )
         }
     }
+}
+
+/**
+ * Round 62 — the conversations whose messages the 24-hour
+ * auto-delete may purge: live classification (latest message +
+ * sticky, the same rule the tab row uses), restricted to the
+ * enabled categories. The vault is excluded here as well as in
+ * the eraser's clause — a vault conversation never reaches a
+ * category toggle, so it must never be purged by one. Archived
+ * conversations are NOT excluded: the toggle is about the
+ * category, not the archive state, like the global retention.
+ * Pure, so the membership rule is unit-testable without Room.
+ */
+internal fun categoryAutoDeleteConversationIds(
+    rows: List<Conversation>,
+    enabled: Set<MessageCategory>,
+): List<Long> {
+    if (enabled.isEmpty()) return emptyList()
+    return rows
+        .filter { !it.inVault && MessageClassifier.classifyConversation(it) in enabled }
+        .map { it.id }
 }

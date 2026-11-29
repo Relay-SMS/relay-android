@@ -144,6 +144,13 @@ enum class DataSmsKind(val failureTag: String) {
      * fragment of a GROUP_KEY_REQUEST payload, regular SMS only).
      */
     GROUP_KEY_REQUEST("e2e-group-key-request-send"),
+
+    /**
+     * Round 62 — a typing-indicator packet (a 7-byte data SMS on
+     * the handshake port). Its own kind so a failed typing send
+     * is separable from a failed probe in the error log.
+     */
+    TYPING("e2e-typing-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */

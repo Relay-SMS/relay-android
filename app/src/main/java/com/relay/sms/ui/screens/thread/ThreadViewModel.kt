@@ -42,6 +42,7 @@ import com.relay.sms.e2e.E2eWireFormat
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.PlainReason
+import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.sync.client.ClientSendManagerEntryPoint
 import com.relay.sms.sync.client.ClientSyncEngineEntryPoint
 import com.relay.sms.system.notifications.ActiveConversationTracker
@@ -95,6 +96,10 @@ class ThreadViewModel @Inject constructor(
     private val sendReaction: SendReactionUseCase,
     // v1.15.1 — Schedule a SMS for later via WorkManager (infra existait avant, UI nouvelle).
     private val scheduleMessage: com.relay.sms.domain.usecase.ScheduleMessageUseCase,
+    // Round 62 — delayed sending: cancelling a send inside its delay
+    // window cancels the scheduled row it rides on (same use case as
+    // Settings → Scheduled messages).
+    private val cancelScheduled: com.relay.sms.domain.usecase.CancelScheduledMessageUseCase,
     private val incomingShare: com.relay.sms.system.share.IncomingShareHolder,
     private val activeConversationTracker: ActiveConversationTracker,
     @ApplicationContext private val context: android.content.Context,
@@ -132,9 +137,37 @@ class ThreadViewModel @Inject constructor(
      * / [markReadNow]). `readMarked` is set once the write has actually run;
      * `deferredMarkReadJob` holds the pending delayed job so leaving the thread
      * early can cancel it and mark read immediately instead.
+     *
+     * Round 62 (item 16) — the "one-shot" is per VISIBILITY EPISODE, not per
+     * ViewModel lifetime: [onVisibilityChanged] re-arms it on every return
+     * to the thread. Without the re-arm, a notification posted while the
+     * thread was stopped (screen off, another app, split-screen tap-away)
+     * was never cancelled — returning to the same thread instance neither
+     * re-ran the deferred job (`readMarked` already true) nor marked on
+     * leave ([markReadNow] no-ops on it too) — so it sat in the shade even
+     * after the user read the message and replied.
      */
     private var readMarked = false
     private var deferredMarkReadJob: Job? = null
+
+    /**
+     * Round 62 — clears the delayed-send banner at fire time (see
+     * [sendDelayed]). Cancelled when the send is cancelled
+     * ([cancelDelayedSend]) or replaced by a newer delayed send.
+     */
+    private var delayedSendClearJob: Job? = null
+
+    /**
+     * Round 62 — typing indicators (send side): whether a START
+     * packet is currently out for this thread, the heartbeat job
+     * refreshing it, and when the last START went out (the
+     * heartbeat policy reads it). All three are touched only
+     * from [onTypingDraftChanged] / [stopTyping] /
+     * [armTypingHeartbeat].
+     */
+    private var typingActive = false
+    private var typingHeartbeatJob: Job? = null
+    private var typingLastSentAtMs: Long = 0L
 
     /**
      * v1.26.1 (audit H1, suite de revue) — `true` quand le Coffre s'est refermé alors que ce fil
@@ -583,11 +616,30 @@ class ThreadViewModel @Inject constructor(
         /** E2E — the peer was verified by comparing safety numbers. */
         val e2eVerified: Boolean = false,
         /**
+         * Round 62 — typing indicators: the peer is typing right
+         * now in this thread (1:1 only — groups never show it).
+         * Observed live from [com.relay.sms.e2e
+         * .TypingIndicatorManager]: the thread shows the animated
+         * bubble above the composer while this is true.
+         */
+        val isPeerTyping: Boolean = false,
+        /**
          * E2E — this conversation's in-thread notices (activation /
          * key change), oldest first. The screen interleaves them with
          * the messages by date ([com.relay.sms.e2e.E2eThreadNotices]).
          */
         val e2eNotices: List<E2eNoticeUi> = emptyList(),
+        /**
+         * Round 62 — delayed sending: the scheduled send currently
+         * waiting out its delay window (`null` = none). The thread
+         * shows a "Sending in Xs" banner with Cancel above the
+         * composer while it is set; cancelling cancels the scheduled
+         * row and restores the text to the composer. A second delayed
+         * send replaces the first in state — the first still fires
+         * via WorkManager (it was already scheduled); only the banner
+         * moves to the newest one.
+         */
+        val delayedSend: DelayedSend? = null,
     )
 
     /** Staged attachment awaiting user confirmation in the composer. */
@@ -596,6 +648,18 @@ class ThreadViewModel @Inject constructor(
         val mimeType: String,
         val displayName: String,
         val sizeBytes: Long,
+    )
+
+    /**
+     * Round 62 — a send waiting out its delay window (see
+     * [UiState.delayedSend]): the scheduled row's id, the instant it
+     * fires, and the text to restore to the composer if it is
+     * cancelled.
+     */
+    data class DelayedSend(
+        val id: Long,
+        val fireAtMillis: Long,
+        val body: String,
     )
 
     sealed interface Event {
@@ -1113,6 +1177,24 @@ class ThreadViewModel @Inject constructor(
                             e2eVerified = peer?.verified == true,
                         )
                     }
+                    // Round 62 — the session established while the
+                    // user was already typing: the draft is
+                    // non-empty but no START ever went out (the
+                    // send gate was closed), so start now.
+                    if (peer?.state == E2ePeerState.ENCRYPTED &&
+                        _state.value.draft.isNotBlank() && !typingActive
+                    ) {
+                        onTypingDraftChanged(draftEmpty = false)
+                    }
+                }
+                .launchIn(viewModelScope)
+            // Round 62 — typing indicators (receive side): the
+            // peer-typing set, mapped to this conversation. The
+            // thread shows the animated bubble above the composer
+            // while its id is in the set.
+            e2e.typingManager().typingConversationIds
+                .onEach { ids ->
+                    _state.update { it.copy(isPeerTyping = conversationId in ids) }
                 }
                 .launchIn(viewModelScope)
             convFlow.map { conv ->
@@ -1168,9 +1250,123 @@ class ThreadViewModel @Inject constructor(
     private var draftRevision = 0L
 
     fun updateDraft(text: String) {
+        updateDraftInternal(text, notifyTyping = true)
+    }
+
+    /**
+     * The shared draft write: bumps [draftRevision], updates the
+     * state, persists the draft. [notifyTyping] is true only for
+     * real keystrokes (the public [updateDraft], wired to the
+     * composer's `onValueChange`): programmatic sets — the
+     * delayed-send cancel restoring its text, the incoming-share
+     * merge — must NOT start the typing signal, or the peer would
+     * see "typing" when the user has not touched the keyboard.
+     * The next real keystroke starts it.
+     */
+    private fun updateDraftInternal(text: String, notifyTyping: Boolean) {
         draftRevision++
         _state.update { it.copy(draft = text, segments = segCounter.count(text), draftSeeded = true) }
         viewModelScope.launch { repo.setDraft(conversationId, text.ifBlank { null }) }
+        // Round 62 — typing indicators: every keystroke (and every
+        // clear) runs the send decision.
+        if (notifyTyping) onTypingDraftChanged(text.isBlank())
+    }
+
+    /**
+     * Round 62 — typing indicators (send side): the draft-change
+     * decision ([TypingIndicatorPolicy.typingAction]) plus the
+     * heartbeat. START goes out once, on the first keystroke
+     * after silence; the heartbeat job re-sends it every 5 s
+     * while the user keeps typing; STOP goes out once, when the
+     * draft empties. The send gate ([canSendTyping]) closes the
+     * whole thing when the toggle is off, the thread is a group,
+     * or the peer has no live session — a failed send leaves
+     * [typingActive] false, so the next keystroke retries.
+     */
+    private fun onTypingDraftChanged(draftEmpty: Boolean) {
+        when (TypingIndicatorPolicy.typingAction(typingActive, draftEmpty)) {
+            TypingIndicatorPolicy.TypingAction.START -> {
+                if (!canSendTyping()) return
+                if (sendTypingPacket(typing = true)) {
+                    typingActive = true
+                    typingLastSentAtMs = System.currentTimeMillis()
+                    armTypingHeartbeat()
+                }
+            }
+            TypingIndicatorPolicy.TypingAction.STOP -> stopTyping()
+            TypingIndicatorPolicy.TypingAction.NONE -> Unit
+        }
+    }
+
+    /**
+     * Round 62 — whether a typing packet may go out right now:
+     * the toggle is on, this is a 1:1 thread, and the peer has a
+     * live E2E session (Relay-to-Relay, proven — a peer without
+     * a session has not shown it runs Relay yet).
+     */
+    private fun canSendTyping(): Boolean {
+        val conv = _state.value.conversation
+        return conv != null &&
+            !conv.isGroup &&
+            cachedSettings.value.encryption.typingIndicators &&
+            _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+    }
+
+    /** Round 62 — one typing packet to this thread's peer, synchronously. */
+    private fun sendTypingPacket(typing: Boolean): Boolean {
+        val conv = _state.value.conversation ?: return false
+        val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
+        val sender = runCatching { e2eEntryPoint() }.getOrNull()?.typingSender() ?: return false
+        return runCatching {
+            sender.sendTyping(address, cachedSettings.value.sending.defaultSubId, typing)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Round 62 — stops the typing signal: cancels the heartbeat
+     * and sends STOP once, if a START is out. Synchronous (the
+     * radio call is synchronous), so [onCleared] can call it too.
+     * Called when the draft empties, when a message goes out, and
+     * when the thread is left.
+     */
+    private fun stopTyping() {
+        if (!typingActive) return
+        typingActive = false
+        typingHeartbeatJob?.cancel()
+        typingHeartbeatJob = null
+        sendTypingPacket(typing = false)
+    }
+
+    /**
+     * Round 62 — the heartbeat: a 1 s ticker that consults the
+     * policy ([TypingIndicatorPolicy.heartbeatDue]) and re-sends
+     * START when due. It also watches the gates — an emptied
+     * draft or a lost session stops the signal instead of
+     * heartbeating into the void.
+     */
+    private fun armTypingHeartbeat() {
+        typingHeartbeatJob?.cancel()
+        typingHeartbeatJob = viewModelScope.launch {
+            // No `break`: one exit flag keeps the loop to a single
+            // jump (Detekt LoopWithTooManyJumpStatements). The job is
+            // cancelled outright by [stopTyping], so the flag only
+            // covers the gates going away mid-typing.
+            var keepGoing = true
+            while (typingActive && keepGoing) {
+                delay(1_000L)
+                if (!typingActive || _state.value.draft.isBlank() || !canSendTyping()) {
+                    // The draft emptied or the session/toggle went away:
+                    // stop the signal instead of heartbeating into the void.
+                    stopTyping()
+                    keepGoing = false
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (TypingIndicatorPolicy.heartbeatDue(typingLastSentAtMs, now)) {
+                        if (sendTypingPacket(typing = true)) typingLastSentAtMs = now
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1311,17 +1507,21 @@ class ThreadViewModel @Inject constructor(
         // photo sans légende parcourait donc le sélecteur de date PUIS celui d'heure avant de se
         // voir refuser « Écrivez un message avant de programmer ».
         if (body.isEmpty() && _state.value.pendingAttachments.isEmpty()) {
-            _events.tryEmit(Event.ShowSnackbar(
-                context.getString(com.relay.sms.R.string.thread_schedule_empty_body),
-                isError = true,
-            ))
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.thread_schedule_empty_body),
+                    isError = true,
+                ),
+            )
             return
         }
         if (epochMillis <= System.currentTimeMillis()) {
-            _events.tryEmit(Event.ShowSnackbar(
-                context.getString(com.relay.sms.R.string.thread_schedule_invalid_past),
-                isError = true,
-            ))
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.thread_schedule_invalid_past),
+                    isError = true,
+                ),
+            )
             return
         }
         // E2E — the same 8,000-character refusal as the immediate send:
@@ -1332,60 +1532,161 @@ class ThreadViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            val conv = _state.value.conversation
-            // Les destinataires sont ceux de la conversation courante (cohérent avec sendSms).
-            // `conv.addresses` est la liste normalisée. Si conv est null (cas extrême : avant
-            // hydratation), on bail proprement.
-            val recipients = conv?.addresses ?: emptyList()
-            if (recipients.isEmpty()) {
-                _events.tryEmit(Event.ShowSnackbar(
-                    context.getString(com.relay.sms.R.string.thread_schedule_failed),
-                    isError = true,
-                ))
-                return@launch
-            }
-            val effectiveSubId = cachedSettings.value.sending.defaultSubId
-            // v1.26.0 — les pieces jointes en attente partent AVEC l'envoi programme.
-            //
-            // Elles etaient purement ignorees : on pouvait joindre une photo, programmer, et
-            // seul le texte partait a l'heure dite — la photo restant dans le composeur, ce qui
-            // laissait croire qu'elle suivrait. `ScheduleMessageUseCase` les rend durables avant
-            // d'enregistrer, sans quoi le fichier aurait disparu bien avant l'echeance.
             val pending = _state.value.pendingAttachments
-            val payloads = pending.map { p ->
-                SendMediaMmsUseCase.AttachmentPayload(file = p.file, mimeType = p.mimeType)
-            }
             val revisionEnvoyee = draftRevision
-            val r = scheduleMessage(
-                conversationId = conversationId,
-                addresses = recipients,
-                body = body,
-                whenEpochMillis = epochMillis,
-                subId = effectiveSubId,
-                attachments = payloads,
-            )
-            when (r) {
-                is com.relay.sms.core.result.Outcome.Success -> {
-                    // Vide le draft ET les pieces jointes retenues : elles appartiennent
-                    // desormais a l'envoi programme. Les laisser dans le composeur ferait croire
-                    // qu'elles sont encore a envoyer, et un envoi immediat les expedierait une
-                    // seconde fois.
-                    _state.update { it.copy(pendingAttachments = it.pendingAttachments - pending.toSet()) }
-                    // v1.28.3 (F22) — même garde que sur les deux chemins d'envoi : la fenêtre
-                    // est plus étroite ici (aucune attente radio), mais le motif est le même et
-                    // il ne doit pas rester un chemin qui efface sans regarder.
-                    // Round 32 — avec un bodyOverride, le draft n'a pas servi : on ne l'efface pas.
-                    if (bodyOverride == null) effacerBrouillonSiIntact(revisionEnvoyee)
-                    _events.tryEmit(Event.ShowSnackbar(
-                        context.getString(com.relay.sms.R.string.thread_schedule_success),
-                    ))
-                }
-                is com.relay.sms.core.result.Outcome.Failure -> {
-                    _events.tryEmit(Event.ShowSnackbar(
+            if (scheduleInternal(epochMillis, bodyOverride) == null) {
+                _events.tryEmit(
+                    Event.ShowSnackbar(
                         context.getString(com.relay.sms.R.string.thread_schedule_failed),
                         isError = true,
-                    ))
-                }
+                    ),
+                )
+                return@launch
+            }
+            // Vide le draft ET les pieces jointes retenues : elles appartiennent
+            // desormais a l'envoi programme. Les laisser dans le composeur ferait croire
+            // qu'elles sont encore a envoyer, et un envoi immediat les expedierait une
+            // seconde fois.
+            _state.update { it.copy(pendingAttachments = it.pendingAttachments - pending.toSet()) }
+            // v1.28.3 (F22) — même garde que sur les deux chemins d'envoi : la fenêtre
+            // est plus étroite ici (aucune attente radio), mais le motif est le même et
+            // il ne doit pas rester un chemin qui efface sans regarder.
+            // Round 32 — avec un bodyOverride, le draft n'a pas servi : on ne l'efface pas.
+            if (bodyOverride == null) {
+                effacerBrouillonSiIntact(revisionEnvoyee)
+                // Round 62 — the draft is gone: the typing signal stops.
+                stopTyping()
+            }
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.thread_schedule_success),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Round 62 — the shared scheduling core for [scheduleSend] and the
+     * delayed send: persists the message via [scheduleMessage] and
+     * returns the scheduled row id, or null when it fails (no
+     * conversation yet, no recipients, or the use case refused). The
+     * caller owns the UI side effects — the scheduled path clears the
+     * draft and staged attachments and shows a success snackbar, while
+     * the delayed path records the banner instead.
+     */
+    private suspend fun scheduleInternal(epochMillis: Long, bodyOverride: String?): Long? {
+        val body = (bodyOverride ?: _state.value.draft).trim()
+        val conv = _state.value.conversation ?: return null
+        // Les destinataires sont ceux de la conversation courante (cohérent avec sendSms).
+        // `conv.addresses` est la liste normalisée.
+        val recipients = conv.addresses
+        if (recipients.isEmpty()) return null
+        val effectiveSubId = cachedSettings.value.sending.defaultSubId
+        // v1.26.0 — les pieces jointes en attente partent AVEC l'envoi programme.
+        //
+        // Elles etaient purement ignorees : on pouvait joindre une photo, programmer, et
+        // seul le texte partait a l'heure dite — la photo restant dans le composeur, ce qui
+        // laissait croire qu'elle suivrait. `ScheduleMessageUseCase` les rend durables avant
+        // d'enregistrer, sans quoi le fichier aurait disparu bien avant l'echeance.
+        val pending = _state.value.pendingAttachments
+        val payloads = pending.map { p ->
+            SendMediaMmsUseCase.AttachmentPayload(file = p.file, mimeType = p.mimeType)
+        }
+        val r = scheduleMessage(
+            conversationId = conversationId,
+            addresses = recipients,
+            body = body,
+            whenEpochMillis = epochMillis,
+            subId = effectiveSubId,
+            attachments = payloads,
+        )
+        return (r as? Outcome.Success)?.value
+    }
+
+    /**
+     * Round 62 — delayed sending: schedules the send for `now + delay`
+     * (`SendingSettings.sendDelaySeconds`) via [scheduleInternal] and
+     * records it in [UiState.delayedSend] for the banner. The draft
+     * (and staged attachments) are cleared once scheduled — they
+     * belong to the scheduled send now, like in [scheduleSend]. The
+     * banner clears itself at fire time; cancelling goes through
+     * [cancelDelayedSend].
+     *
+     * Known limits (same as the scheduled path it rides on): the
+     * reply-to quote is dropped (ScheduleMessageUseCase carries no
+     * reply target), and cancelling a delayed MMS restores the text
+     * but not the attachments (the cancel use case deletes the
+     * scheduled send's files).
+     */
+    private suspend fun sendDelayed(body: String) {
+        val delaySeconds = cachedSettings.value.sending.sendDelaySeconds
+        val fireAt = System.currentTimeMillis() + delaySeconds * 1000L
+        val revisionEnvoyee = draftRevision
+        val pending = _state.value.pendingAttachments
+        val id = scheduleInternal(fireAt, body)
+        if (id == null) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.thread_schedule_failed),
+                    isError = true,
+                ),
+            )
+            return
+        }
+        _state.update {
+            it.copy(
+                pendingAttachments = it.pendingAttachments - pending.toSet(),
+                delayedSend = DelayedSend(id = id, fireAtMillis = fireAt, body = body),
+            )
+        }
+        effacerBrouillonSiIntact(revisionEnvoyee)
+        // Round 62 — the draft is gone: the typing signal stops.
+        stopTyping()
+        // The banner clears itself when the message fires; the job only
+        // clears if the state still holds THIS send — a newer delayed send
+        // replaces the banner, and the worker fires the older one without it.
+        delayedSendClearJob?.cancel()
+        delayedSendClearJob = viewModelScope.launch {
+            delay(fireAt - System.currentTimeMillis())
+            _state.update { if (it.delayedSend?.id == id) it.copy(delayedSend = null) else it }
+        }
+    }
+
+    /**
+     * Round 62 — cancels a delayed send inside its window: the
+     * scheduled row is cancelled (same use case as Settings →
+     * Scheduled messages) and the text goes back to the composer, so
+     * the message can be edited and re-sent — the "edit during the
+     * window" half of delayed sending. If the worker already claimed
+     * the send, the cancel reports false and the text is NOT restored
+     * (the message is already going out).
+     */
+    fun cancelDelayedSend() {
+        val delayed = _state.value.delayedSend ?: return
+        delayedSendClearJob?.cancel()
+        delayedSendClearJob = null
+        _state.update { it.copy(delayedSend = null) }
+        viewModelScope.launch {
+            val outcome = cancelScheduled(delayed.id)
+            val cancelled = (outcome as? Outcome.Success)?.value == true
+            if (cancelled) {
+                // Restores the text without starting the typing
+                // signal (no keystroke — see [updateDraftInternal]).
+                updateDraftInternal(delayed.body, notifyTyping = false)
+                _events.tryEmit(
+                    Event.ShowSnackbar(
+                        context.getString(com.relay.sms.R.string.thread_delayed_send_cancelled),
+                    ),
+                )
+            } else {
+                // Already in flight (or the cancel failed): the message
+                // goes out; saying "cancelled" would lie.
+                _events.tryEmit(
+                    Event.ShowSnackbar(
+                        context.getString(com.relay.sms.R.string.thread_schedule_failed),
+                        isError = true,
+                    ),
+                )
             }
         }
     }
@@ -1438,6 +1739,16 @@ class ThreadViewModel @Inject constructor(
     }
 
     private suspend fun doSend(body: String) {
+        // Round 62 — delayed sending: when the setting is on, the
+        // send waits out its delay window instead of going out now
+        // ([sendDelayed]). The reply target is dropped (the scheduled
+        // path carries no quote); everything else — the too-long
+        // refusal, the confirm dialog — already happened upstream in
+        // [send] / [confirmPendingSend].
+        if (cachedSettings.value.sending.sendDelaySeconds > 0) {
+            sendDelayed(body)
+            return
+        }
         val conv = _state.value.conversation ?: return
         val replyTargetId = _state.value.replyingTo?.id
         // v1.28.3 (F22) — capturée AVANT l'envoi : c'est elle qui dira, au retour, si le
@@ -1469,6 +1780,8 @@ class ThreadViewModel @Inject constructor(
                     // message qui vient de partir, pas à celui que l'utilisateur commence.
                     _state.update { it.copy(replyingTo = null) }
                     effacerBrouillonSiIntact(revisionEnvoyee)
+                    // Round 62 — the draft is gone: the typing signal stops.
+                    stopTyping()
                     // v1.28.3 (F21) — un envoi PARTIEL ne peut plus passer pour un envoi réussi.
                     //
                     // `Outcome.Success` était rendu dès qu'UN destinataire avait été remis à la
@@ -1868,6 +2181,15 @@ class ThreadViewModel @Inject constructor(
             return
         }
 
+        // Round 62 — delayed sending: the MMS waits out its delay
+        // window like a text send ([sendDelayed]) — same scheduled
+        // path, same banner. Placed after the payload-cap check so a
+        // delayed MMS keeps the same size guard as an immediate one.
+        if (cachedSettings.value.sending.sendDelaySeconds > 0) {
+            sendDelayed(textBody)
+            return
+        }
+
         val payloads = pending.map { p ->
             SendMediaMmsUseCase.AttachmentPayload(file = p.file, mimeType = p.mimeType)
         }
@@ -1898,6 +2220,8 @@ class ThreadViewModel @Inject constructor(
                 // v1.28.3 (F22) — le texte reçoit enfin le même traitement que les pièces
                 // jointes ci-dessus, qui l'avaient depuis la v1.3.4.
                 effacerBrouillonSiIntact(revisionEnvoyee)
+                // Round 62 — the draft is gone: the typing signal stops.
+                stopTyping()
                 // v1.28.3 (F21) — l'envoi partiel se dit ici AUSSI. Le succes annonce et le
                 // brouillon efface pendant qu'un destinataire n'a rien recu, c'est le meme
                 // silence que sur la voie SMS ; le corriger d'un seul cote serait reproduire le
@@ -2805,7 +3129,8 @@ class ThreadViewModel @Inject constructor(
      * the unread badge must already be clear when the conversation list
      * reappears, including when the user leaves before the deferred job in
      * [scheduleDeferredMarkRead] fires. Cancels the pending job so the Room
-     * write happens exactly once per thread lifetime.
+     * write happens exactly once per visibility episode (see
+     * [onVisibilityChanged]'s re-arm).
      */
     private fun markReadNow() {
         if (readMarked) return
@@ -2818,6 +3143,30 @@ class ThreadViewModel @Inject constructor(
     fun onVisibilityChanged(visible: Boolean) {
         if (visible) {
             activeConversationTracker.setActive(conversationId)
+            // Round 62 (item 16) — re-arm the one-shot mark-read for
+            // this visibility episode. A notification posted while the
+            // thread was stopped (screen off, another app,
+            // split-screen tap-away) was never cancelled: the relay
+            // correctly posts while the thread is inactive, but
+            // returning to the SAME thread instance neither re-ran
+            // the deferred job (`readMarked` already true) nor marked
+            // on leave ([markReadNow] no-ops on it too) — so the
+            // notification sat in the shade even after the user read
+            // the message and replied. Each return therefore gets
+            // its own deferred mark-read, which cancels that
+            // conversation's notifications ~600 ms after the thread
+            // is visible again. The first open is unaffected:
+            // `readMarked` starts false, so the window emission
+            // schedules the job exactly as before — the re-arm only
+            // fires on a return. Dropping the (finished) job
+            // reference matters: without it [scheduleDeferredMarkRead]'s
+            // `deferredMarkReadJob != null` guard would block the
+            // re-schedule.
+            if (readMarked) {
+                readMarked = false
+                deferredMarkReadJob = null
+                scheduleDeferredMarkRead()
+            }
         } else {
             activeConversationTracker.clearActive(conversationId)
             // Feedback round 6 — leaving the thread marks it read at once
@@ -2930,7 +3279,9 @@ class ThreadViewModel @Inject constructor(
                 } else {
                     "$existing\n${pending.text}"
                 }
-                updateDraft(merged)
+                // Merges without starting the typing signal (no
+                // keystroke — see [updateDraftInternal]).
+                updateDraftInternal(merged, notifyTyping = false)
             }
             // 2) Premier URI → attachement via le pipeline standard.
             val firstUri = pending.uris.firstOrNull() ?: return@launch
@@ -2958,6 +3309,10 @@ class ThreadViewModel @Inject constructor(
         recorderJob?.cancel()
         voiceRecorder.cancel()
         playbackController.stop()
+        // Round 62 — leaving the thread stops the typing signal
+        // (best effort: the receiver expires it after 10 s without
+        // a heartbeat even if this send is lost).
+        stopTyping()
         // v1.2.3 audit F13: an attachment staged in `media_outgoing/` but never confirmed or
         // cancelled (Activity recreated, user backed out) leaks until the TelephonySyncWorker's
         // 24 h prune sweeps it. Clean up the in-memory staged file synchronously here so the

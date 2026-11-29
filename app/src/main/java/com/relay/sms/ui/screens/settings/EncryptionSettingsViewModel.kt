@@ -90,6 +90,13 @@ class EncryptionSettingsViewModel @Inject constructor(
          * side initiates.
          */
         val autoDiscoverRelayContacts: Boolean = true,
+        /**
+         * Round 62 — typing indicators (Relay-to-Relay, data SMS),
+         * default ON. One toggle gates BOTH directions: OFF stops
+         * this phone sending its typing state AND hides incoming
+         * typing.
+         */
+        val typingIndicators: Boolean = true,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -133,7 +140,13 @@ class EncryptionSettingsViewModel @Inject constructor(
         viewModelScope.launch(io) {
             settings.flow.collect { appSettings ->
                 val autoDiscover = appSettings.encryption.autoDiscoverRelayContacts
-                _state.update { it.copy(autoDiscoverRelayContacts = autoDiscover) }
+                val typing = appSettings.encryption.typingIndicators
+                _state.update {
+                    it.copy(
+                        autoDiscoverRelayContacts = autoDiscover,
+                        typingIndicators = typing,
+                    )
+                }
             }
         }
     }
@@ -144,6 +157,17 @@ class EncryptionSettingsViewModel @Inject constructor(
             settings.update {
                 it.copy(
                     encryption = it.encryption.copy(autoDiscoverRelayContacts = enabled),
+                )
+            }
+        }
+    }
+
+    /** Round 62 — flips typing indicators (both directions). */
+    fun setTypingIndicators(enabled: Boolean) {
+        viewModelScope.launch(io) {
+            settings.update {
+                it.copy(
+                    encryption = it.encryption.copy(typingIndicators = enabled),
                 )
             }
         }

@@ -49,4 +49,18 @@ data class BubbleMenuToggles(
      * phone callback.
      */
     val onSmartAction: ((SmartAction) -> Unit)? = null,
+    /**
+     * Round 62 — the "Retry sending" pill on a FAILED bubble: `null`
+     * where the thread does not wire retry (previews, standalone
+     * bubbles). Rides the bundle for the same reason as the others —
+     * the media and audio bubbles sit at the Detekt 20-parameter limit
+     * and have no slot of their own. The thread wires it to the same
+     * tap-failed callback as the text bubble's whole-bubble tap, so a
+     * pill tap and a bubble tap retry the same way (and the same
+     * watchdog confirmation applies). Note the pill only makes the
+     * retry VISIBLE: for an MMS the underlying retry is still refused
+     * (RetrySendUseCase — MmsRetryUnsupported), so the tap
+     * surfaces the existing "can't be resent" message.
+     */
+    val onRetryFailed: (() -> Unit)? = null,
 )

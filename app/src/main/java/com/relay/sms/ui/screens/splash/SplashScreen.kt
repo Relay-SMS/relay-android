@@ -96,8 +96,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (cf. `MainActivity` + `ConversationsScreen`) : ils s'empilaient sur
  * l'animation du logo et l'utilisateur la ratait entièrement. Le gap
  * logo→"Relay" passe de 24 dp à 12 dp (demande utilisatrice), et l'icône
- * du splash système redevient transparente (`splash_transparent.xml`) :
- * à la première ouverture, seul le fond flashe avant l'animation.
+ * du splash système était alors transparente (`splash_transparent.xml`) :
+ * à la première ouverture, seul le fond flashait avant l'animation.
+ * Round 62 — l'icône statique est de retour (`ic_splash_logo`) : le
+ * logo s'affiche à chaque ouverture, avant l'animation de première
+ * ouverture comme avant le logo animé de chargement (qui, lui, ne
+ * s'affiche en pratique jamais — cf. `LoadingLogo`).
  *
  * **Couleur du logo** : l'animation d'origine est d'un blanc fixe ; le blanc
  * est invisible sur le thème clair (surface ≈ blanche), donc une seconde

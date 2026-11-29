@@ -170,8 +170,29 @@ CONVERSATION: `id`, `thread_id` (may be null), `addresses`,
 authoritative for display), `last_message_at`,
 `last_message_preview`, `unread`, `pinned`, `archived`, `muted`,
 `blocked`, `message_count`, `pinned_message_id`,
-`pinned_message_at`. Not synced: `draft`, bubble color, avatar.
+`pinned_message_at`. Not synced: `draft`, avatar.
 Vault conversations never leave the phone, by design.
+
+Round 62 adds the optional `chat_color` (CONVERSATION) — the
+per-chat accent as `"#RRGGBB"`, or absent when the conversation
+uses the default accent — see "Chat color sync" below. Like
+`encrypted` it defaults away and is omitted on the wire while
+absent, so a frame from an older hub still parses on a new client
+and a new frame still parses on an older client (unknown keys are
+ignored).
+
+Round 62 — the read/dismiss signal IS `conversation_updated`:
+there is no separate read frame. When a conversation is marked
+read on the phone — opening the thread, mark-all-read, archiving
+(item 14), or a linked device's `mark_read` frame applied on the
+hub — the hub's conversation feed re-emits the row with
+`unread: 0`, and the engine pushes a `conversation_updated`
+carrying it to every session. On receipt the desktop clears the
+row's unread badge and its share of the app-icon badge, and
+dismisses that conversation's OS notification popups (Tauri:
+`close_notification`; the plugin path has no close API, so only
+its click route is dropped). A linked Android client applies the
+same row to its mirror, which clears its own badge the same way.
 
 E2E adds the optional `encrypted` (CONVERSATION + MESSAGE) and
 `decrypt_failed` (MESSAGE) — fields, not frame types, so no new
@@ -1038,6 +1059,53 @@ malformed, never an undated write.
 Android clients ignore `maps_provider` for now (an unknown
 server frame is dropped, never an error) — applying the hub's
 choice on a linked tablet is a later round.
+
+## Chat color sync (round 62, protocol version 1)
+
+The per-chat accent — the bubble color a user picks for one
+conversation — syncs between the phone, the desktop, and
+client-mode tablets, in all directions. It follows the
+settings-sync pattern (the maps-provider sync above), except it
+carries NO write marker: a color change is a single
+conversation-row write, and the row's `conversation_updated` is
+the ordering — last write wins, and the phone's row is
+authoritative after the first sync. Same JSON envelope, same
+`type` field, same rules. No protocol bump: every addition is
+additive, and a round-61 client talking to a round-62 phone
+receives `conversation_updated` frames carrying a `chat_color` key
+it does not know and ignores it; a round-62 client talking to a
+round-61 phone never receives the field and keeps its local
+choice (mixed-version behavior, documented, not an error state).
+
+Two pieces carry the color:
+
+- Phone → clients: the optional `chat_color` field on CONVERSATION
+  (`"#RRGGBB"`, uppercase, no alpha — every color the phone's
+  palette and the desktop's picker can produce is fully opaque, so
+  the wire form is lossless). Absent means the conversation uses
+  the default accent. The hub recomputes it from
+  `bubble_color_argb` on every row build, so a color change on the
+  phone re-emits the conversation list and the engine pushes a
+  `conversation_updated` carrying the new color to every session.
+  The desktop applies it to its localStorage override
+  (`relay.chatColor.<id>`) and re-renders the thread; a linked
+  Android client applies it to its mirror row
+  (`bubble_color_argb`), so its thread renders from the row
+  exactly like the hub does. (Unlike `maps_provider`, which
+  clients ignore, clients DO apply `chat_color`.)
+- Clients → phone: the `set_chat_color` frame
+  (`{conversation_id, color}` — `color` null / absent clears back
+  to the default accent). The hub answers with `action_result`
+  (`ok: false` code `invalid_request` for a malformed color,
+  `unknown_conversation` for an unknown or vault conversation)
+  and the applied color rides back to every session on the next
+  `conversation_updated` — that push, not the ack, is the
+  confirmation, and what carries the color to the other linked
+  devices. A desktop pick applies optimistically and reverts to
+  the last phone-confirmed color on refusal; a tablet pick does
+  the same through its `ClientAction.SetChatColor` write-back
+  (optimistic local row + revert). `set_chat_color` before auth is
+  a protocol violation, like any other post-auth frame.
 
 ## E2E safety numbers + notices (round 42, protocol version 1)
 

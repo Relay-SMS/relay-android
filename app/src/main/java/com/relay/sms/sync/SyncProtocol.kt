@@ -1276,6 +1276,24 @@ object SyncProtocol {
         @SerialName("updated_at") val updatedAt: Long,
     )
 
+    /**
+     * Round 62 — client → server: set (or clear, with `color` null /
+     * absent) one conversation's per-chat accent. The color is the
+     * wire `"#RRGGBB"` of [com.relay.sms.sync.SyncedConversation.chatColor];
+     * the hub answers with `action_result` (`ok: false` code
+     * `invalid_request` for a malformed color) and the applied color
+     * rides back to every session on the next `conversation_updated`
+     * — which is the confirmation, and what carries the color to the
+     * other linked devices. Last write wins, no marker: a color
+     * change is a single conversation-row write, and the row's
+     * `conversation_updated` is the ordering.
+     */
+    @Serializable
+    data class SetChatColor(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("color") val color: String? = null,
+    )
+
     // -- Round 36 phase 2: notes sync (SYNC_PROTOCOL.md, Notes sync) --
 
     /** Server → client: one batch of the note snapshot (100 per batch). */
@@ -1605,6 +1623,7 @@ object SyncProtocol {
         sealed interface SettingsCommand : Parsed
         data class SetCategoryMuted(val value: SyncProtocol.SetCategoryMuted) : SettingsCommand
         data class SetMapsProvider(val value: SyncProtocol.SetMapsProvider) : SettingsCommand
+        data class SetChatColor(val value: SyncProtocol.SetChatColor) : SettingsCommand
         data class SetBlocked(val value: SyncProtocol.SetBlocked) : Parsed
         data class SetReaction(val value: SyncProtocol.SetReaction) : Parsed
         data class SetPinnedMessage(val value: SyncProtocol.SetPinnedMessage) : Parsed
@@ -1721,6 +1740,7 @@ object SyncProtocol {
     private fun parseSettingsFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "set_category_muted" -> decode<SetCategoryMuted>(obj)?.let(Parsed::SetCategoryMuted) ?: Parsed.Malformed
         "set_maps_provider" -> decode<SetMapsProvider>(obj)?.let(Parsed::SetMapsProvider) ?: Parsed.Malformed
+        "set_chat_color" -> decode<SetChatColor>(obj)?.let(Parsed::SetChatColor) ?: Parsed.Malformed
         else -> parseNoteFrames(type, obj)
     }
 

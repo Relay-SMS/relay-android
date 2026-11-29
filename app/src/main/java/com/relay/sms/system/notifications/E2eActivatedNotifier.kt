@@ -17,7 +17,9 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.relay.sms.MainActivity
 import com.relay.sms.R
 import com.relay.sms.data.local.datastore.SettingsRepository
@@ -47,12 +49,20 @@ import javax.inject.Singleton
  * NOT post: it repairs a past event while the user is already
  * looking at the thread.
  *
- * The notification carries the contact's avatar (large icon, from
- * [ContactRepository.openPhotoStream] — full-size photo first,
- * thumbnail fallback) and name, falling back to the number when
- * there is no contact. Tapping it opens the conversation, through
- * the same authenticated open intent as the incoming-message
- * notifier ([NotificationIntentToken]).
+ * The notification carries the contact's avatar and name, falling
+ * back to the number when there is no contact. Tapping it opens
+ * the conversation, through the same authenticated open intent as
+ * the incoming-message notifier ([NotificationIntentToken]).
+ *
+ * Round 62 — the avatar rides on the [androidx.core.app.Person]
+ * inside a [NotificationCompat.MessagingStyle], NOT on
+ * `setLargeIcon`: a large icon renders on the RIGHT of the popup
+ * while the circle on the left keeps the person's initials — the
+ * exact complaint ("the avatar image is on the right side of the
+ * popup"). The Person's icon renders INSIDE that circle, replacing
+ * the initials. No avatar is loaded at all for the anonymised
+ * verdict — a photo there would identify the contact the verdict
+ * hides.
  *
  * Channel fit: the incoming-messages channel, via
  * [canalDesMessages] — so the user's notification style governs
@@ -112,13 +122,20 @@ class E2eActivatedNotifier @Inject constructor(
 
         val displayName = runCatching { contacts.lookupByPhone(address) }
             .getOrNull()?.displayName?.takeIf { it.isNotBlank() } ?: address
-        val (title, body) = when (visibilite.verdictPour(address, conversationId)) {
+        val (title, body, named) = when (visibilite.verdictPour(address, conversationId)) {
             CorrespondentVisibilityPolicy.Verdict.TAIRE -> return@withContext
             CorrespondentVisibilityPolicy.Verdict.ANONYMISER ->
-                context.getString(R.string.app_name) to
-                    context.getString(R.string.e2e_activated_notif_body_anonymous)
+                Triple(
+                    context.getString(R.string.app_name),
+                    context.getString(R.string.e2e_activated_notif_body_anonymous),
+                    false,
+                )
             CorrespondentVisibilityPolicy.Verdict.NOMMER ->
-                displayName to context.getString(R.string.e2e_activated_notif_body, displayName)
+                Triple(
+                    displayName,
+                    context.getString(R.string.e2e_activated_notif_body, displayName),
+                    true,
+                )
         }
 
         val channelId = canalDesMessages(notifSettings?.style ?: NotificationStyle.HEADS_UP)
@@ -142,17 +159,38 @@ class E2eActivatedNotifier @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        // Round 62 — the avatar is the Person's icon inside a
+        // MessagingStyle, so it renders INSIDE the circle on the
+        // left, replacing the initials. `setLargeIcon` is gone: it
+        // put the photo on the right of the popup. No avatar loads
+        // for the anonymised verdict (see the class doc).
+        val avatar = if (named) loadAvatarBitmap(address) else null
+        val person = Person.Builder()
+            .setName(title)
+            .setKey(address)
+            .also { builder ->
+                avatar?.let { builder.setIcon(IconCompat.createWithBitmap(it)) }
+            }
+            .build()
+
         val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_message)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(
+                NotificationCompat.MessagingStyle(person).addMessage(
+                    NotificationCompat.MessagingStyle.Message(
+                        body,
+                        System.currentTimeMillis(),
+                        person,
+                    ),
+                ),
+            )
             .setVisibility(visibilite.ecranVerrouille().versNotificationCompat())
             .setAutoCancel(true)
             .setContentIntent(openIntent)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .also { builder ->
-                loadAvatarBitmap(address)?.let { builder.setLargeIcon(it) }
                 // BANNER style: cut the sound so Android does not
                 // infer a heads-up, like the message notifier.
                 if (notifSettings?.style == NotificationStyle.BANNER) {
@@ -169,11 +207,12 @@ class E2eActivatedNotifier @Inject constructor(
     }
 
     /**
-     * The contact's photo as a notification large icon, sampled
-     * down to [AVATAR_MAX_PX] on the long side (the shade shows it
-     * at ~64dp; the full-size photo would waste memory). Null when
-     * there is no contact, no photo, or the bytes cannot be read —
-     * the notification posts without an avatar then.
+     * The contact's photo for the [androidx.core.app.Person] icon
+     * (round 62 — it renders inside the notification's circle),
+     * sampled down to [AVATAR_MAX_PX] on the long side (the circle
+     * shows it at ~64dp; the full-size photo would waste memory).
+     * Null when there is no contact, no photo, or the bytes cannot
+     * be read — the notification posts with initials then.
      *
      * Guarded end to end: `BitmapFactory.Options()` itself throws
      * `Stub!` on plain JVM (cf. AGENTS.md), so a test classpath

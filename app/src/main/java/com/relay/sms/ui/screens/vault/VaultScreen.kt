@@ -55,12 +55,16 @@ import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.withResumed
 import com.relay.sms.R
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.repository.BlockedNumberRepository
+import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.LockMode
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
+import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.security.VaultManager
 import com.relay.sms.ui.components.ConversationRow
 import com.relay.sms.ui.components.RelayDialog
@@ -70,6 +74,7 @@ import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.showError
+import com.relay.sms.ui.screens.conversations.isConversationEncrypted
 import com.relay.sms.ui.security.StrongBiometrics
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
@@ -80,11 +85,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -99,9 +109,125 @@ class VaultViewModel @Inject constructor(
     // qui fait un DataStore.first() (I/O). Routé via `withContext(io)` pour ne
     // pas bloquer le Main thread pendant le cold-start.
     @com.relay.sms.di.IoDispatcher private val io: kotlinx.coroutines.CoroutineDispatcher,
+    /**
+     * Round 62 — the vault rows' avatars + lock badges, mirroring
+     * [com.relay.sms.ui.screens.conversations.ConversationsViewModel]:
+     * contact photos from the contacts provider, encrypted
+     * addresses from the E2E peer repository (minus blocked members
+     * for groups). Nullable with null defaults so existing tests
+     * keep compiling untouched; Hilt always provides the real
+     * collaborators. No contacts repo yields no photos (initials
+     * stay the fallback); no peer repo yields no badges.
+     */
+    private val contacts: ContactRepository? = null,
+    private val e2ePeers: E2ePeerRepository? = null,
+    private val blockedRepo: BlockedNumberRepository? = null,
 ) : ViewModel() {
     val state: StateFlow<List<Conversation>> =
         repo.observeVault().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /**
+     * Round 62 — contact photos for the vault rows, same shape as
+     * the list's [com.relay.sms.ui.screens.conversations
+     * .ConversationsViewModel.contactPhotos]: the per-conversation
+     * custom avatar ([Conversation.avatarUri]) still wins, groups
+     * are skipped (their member photos come from
+     * [groupMemberPhotos]), and a denied `READ_CONTACTS` just
+     * yields no photos. Until round 62 the vault passed nothing
+     * here, so every vault row fell back to initials even when the
+     * contact had a photo.
+     */
+    private val contactPhotoTick = MutableStateFlow(0L)
+
+    /** Re-resolves [contactPhotos] (call from ON_RESUME, like the list). */
+    fun refreshContactPhotos() {
+        contactPhotoTick.update { it + 1 }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val contactPhotos: StateFlow<Map<Long, String>> =
+        combine(state, contactPhotoTick) { rows, tick -> tick to rows }
+            .map { (tick, rows) ->
+                tick to rows
+                    .filter { !it.isGroup && it.avatarUri == null }
+                    .map { it.id to it.firstAddress?.raw }
+            }
+            .distinctUntilChanged()
+            .mapLatest { (_, keys) ->
+                val repo = contacts ?: return@mapLatest emptyMap()
+                withContext(io) {
+                    keys
+                        .mapNotNull { (id, phone) ->
+                            val raw = phone ?: return@mapNotNull null
+                            runCatching { repo.lookupByPhone(raw)?.photoUri }
+                                .getOrNull()?.let { id to it }
+                        }
+                        .toMap()
+                }
+            }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * Round 62 — contact photos of the first two members of each
+     * vault group, same shape as the list's
+     * [com.relay.sms.ui.screens.conversations
+     * .ConversationsViewModel.groupMemberPhotos].
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val groupMemberPhotos: StateFlow<Map<Long, List<String?>>> =
+        combine(state, contactPhotoTick) { rows, tick -> tick to rows }
+            .map { (tick, rows) ->
+                tick to rows
+                    .filter { it.isGroup && it.avatarUri == null }
+                    .map { it.id to it.addresses.take(2).map { addr -> addr.raw } }
+            }
+            .distinctUntilChanged()
+            .mapLatest { (_, keys) ->
+                val repo = contacts ?: return@mapLatest emptyMap()
+                withContext(io) {
+                    keys
+                        .mapNotNull { (id, phones) ->
+                            val photos = phones.map { raw ->
+                                runCatching { repo.lookupByPhone(raw)?.photoUri }
+                                    .getOrNull()
+                            }
+                            if (photos.any { it != null }) id to photos else null
+                        }
+                        .toMap()
+                }
+            }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * Round 62 — the addresses with a live encryption session,
+     * same source as the list's
+     * [com.relay.sms.ui.screens.conversations
+     * .ConversationsViewModel.encryptedAddresses]: the vault row
+     * shows its avatar lock badge when its address is in this set.
+     * Until round 62 the vault passed `isEncrypted = false` (the
+     * [ConversationRow] default), so no vault row ever showed the
+     * badge.
+     */
+    val encryptedAddresses: StateFlow<Set<String>> = (
+        e2ePeers?.observeEncryptedAddresses() ?: flowOf(emptySet())
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptySet())
+
+    /**
+     * Round 62 — the addresses that can take part in an encrypted
+     * group, same source as the list's
+     * [com.relay.sms.ui.screens.conversations
+     * .ConversationsViewModel.groupEncryptedAddresses] (blocked
+     * members subtracted).
+     */
+    val groupEncryptedAddresses: StateFlow<Set<String>> = combine(
+        e2ePeers?.observeGroupEncryptedAddresses() ?: flowOf(emptySet()),
+        blockedRepo?.observe() ?: flowOf(emptyList()),
+    ) { groupEncrypted, blocked ->
+        val blockedCanonical = blocked.map { it.normalizedNumber.canonicalPhone() }.toSet()
+        groupEncrypted - blockedCanonical
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptySet())
 
     /**
      * v1.25.4 — conditions d'entrée du Coffre, **ou `null` tant qu'elles ne sont pas lues**.
@@ -275,6 +401,13 @@ class VaultViewModel @Inject constructor(
 @Composable
 fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: VaultViewModel = hiltViewModel()) {
     val rows by viewModel.state.collectAsStateWithLifecycle()
+    // Round 62 — the vault rows' avatars + lock badges (see the
+    // ViewModel): photos resolved like the list's, badges from the
+    // same encrypted-address sets.
+    val contactPhotos by viewModel.contactPhotos.collectAsStateWithLifecycle()
+    val groupMemberPhotos by viewModel.groupMemberPhotos.collectAsStateWithLifecycle()
+    val encryptedAddresses by viewModel.encryptedAddresses.collectAsStateWithLifecycle()
+    val groupEncryptedAddresses by viewModel.groupEncryptedAddresses.collectAsStateWithLifecycle()
     // v1.25.4 — `null` tant que les réglages n'ont pas répondu. Voir [VaultViewModel.EntryGate].
     val entryGate by viewModel.entryGate.collectAsStateWithLifecycle()
     val gateResolved = entryGate != null
@@ -304,6 +437,12 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
     val navEntryOwner = LocalLifecycleOwner.current
     val navEntryState by navEntryOwner.lifecycle.currentStateAsState()
     val navEntryResumed = navEntryState.isAtLeast(Lifecycle.State.RESUMED)
+
+    // Round 62 — a contact photo changed while the vault was away
+    // shows on return, like the list's ON_RESUME refresh.
+    LaunchedEffect(navEntryResumed) {
+        if (navEntryResumed) viewModel.refreshContactPhotos()
+    }
 
     // v1.14.0 — wrap onBack pour verrouiller le coffre à CHAQUE sortie
     // explicite. PAS sur push ThreadScreen (composable ne quitte pas la nav
@@ -698,48 +837,21 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(rows, key = { it.id }) { c ->
-                                val isSelected = selectedIds.contains(c.id)
-                                // v1.13.0 — background tinted en selected + check overlay
-                                val rowBg = if (isSelected) cs.primaryContainer.copy(alpha = 0.35f) else cs.surface
-                                Box(modifier = Modifier.background(rowBg)) {
-                                    ConversationRow(
-                                        conversation = c,
-                                        // v1.13.0 — tap en sélection = toggle, sinon ouvre
-                                        // le thread comme avant.
-                                        onClick = {
-                                            if (selectionMode) viewModel.toggleSelection(c.id)
-                                            else onOpenThread(c.id)
-                                        },
-                                        // v1.13.1 — long-press : si en sélection, toggle
-                                        // (cohérent avec Gmail). Sinon, ouvre l'ActionsSheet
-                                        // legacy qui offre (a) "Sortir du coffre" quick action
-                                        // single-conv, (b) "Sélection multiple..." pour
-                                        // entrer en mode batch. Restaure le flow v1.12 que
-                                        // l'user attend, sans perdre le multi-select v1.13.
-                                        onLongClick = {
-                                            if (selectionMode) viewModel.toggleSelection(c.id)
-                                            else vaultSheetTarget = c.id
-                                        },
-                                    )
-                                    if (isSelected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterEnd)
-                                                .padding(end = 16.dp)
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(cs.primary),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_checkmark),
-                                                contentDescription = stringResource(R.string.selected),
-                                                tint = cs.onPrimary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
+                                VaultConversationRowItem(
+                                    conversation = c,
+                                    contactPhotoUri = contactPhotos[c.id],
+                                    groupMemberPhotos = groupMemberPhotos[c.id],
+                                    isEncrypted = isConversationEncrypted(
+                                        c,
+                                        encryptedAddresses,
+                                        groupEncryptedAddresses,
+                                    ),
+                                    isSelected = selectedIds.contains(c.id),
+                                    selectionMode = selectionMode,
+                                    onOpenThread = onOpenThread,
+                                    onToggleSelection = { viewModel.toggleSelection(it) },
+                                    onShowActions = { vaultSheetTarget = it },
+                                )
                             }
                         }
                     }
@@ -866,6 +978,81 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
                             modifier = Modifier.size(22.dp),
                         )
                     },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Round 62 — one vault row, extracted out of [VaultScreen] so the
+ * screen stays under Detekt's LongMethod ceiling (it was already
+ * near it before the vault avatars + lock badge landed): the row
+ * carries the avatar + badge inputs the list rows already have
+ * (contact photo with the custom avatar winning, group member
+ * minis, encrypted lock badge bottom-right on the avatar) plus the
+ * v1.13.0 selection behaviour (tap toggles in selection mode,
+ * long-press toggles or opens the actions sheet).
+ */
+@Composable
+private fun VaultConversationRowItem(
+    conversation: Conversation,
+    contactPhotoUri: String?,
+    groupMemberPhotos: List<String?>?,
+    isEncrypted: Boolean,
+    isSelected: Boolean,
+    selectionMode: Boolean,
+    onOpenThread: (Long) -> Unit,
+    onToggleSelection: (Long) -> Unit,
+    onShowActions: (Long) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    // v1.13.0 — background tinted en selected + check overlay
+    val rowBg = if (isSelected) cs.primaryContainer.copy(alpha = 0.35f) else cs.surface
+    Box(modifier = Modifier.background(rowBg)) {
+        ConversationRow(
+            conversation = conversation,
+            contactPhotoUri = contactPhotoUri,
+            groupMemberPhotos = groupMemberPhotos,
+            isEncrypted = isEncrypted,
+            // v1.13.0 — tap en sélection = toggle, sinon ouvre
+            // le thread comme avant.
+            onClick = {
+                if (selectionMode) {
+                    onToggleSelection(conversation.id)
+                } else {
+                    onOpenThread(conversation.id)
+                }
+            },
+            // v1.13.1 — long-press : si en sélection, toggle
+            // (cohérent avec Gmail). Sinon, ouvre l'ActionsSheet
+            // legacy qui offre (a) "Sortir du coffre" quick action
+            // single-conv, (b) "Sélection multiple..." pour
+            // entrer en mode batch. Restaure le flow v1.12 que
+            // l'user attend, sans perdre le multi-select v1.13.
+            onLongClick = {
+                if (selectionMode) {
+                    onToggleSelection(conversation.id)
+                } else {
+                    onShowActions(conversation.id)
+                }
+            },
+        )
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(cs.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_checkmark),
+                    contentDescription = stringResource(R.string.selected),
+                    tint = cs.onPrimary,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

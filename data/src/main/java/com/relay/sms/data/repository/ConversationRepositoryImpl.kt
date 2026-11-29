@@ -618,6 +618,24 @@ class ConversationRepositoryImpl @Inject constructor(
     }
 
     /**
+     * Round 62 — typing indicators: the 1:1 conversation id for a
+     * sender address, or null. Read-only (never creates): the
+     * local matchers from [findLocalByAddresses] restricted to a
+     * single address, so a group can never match — a typing frame
+     * carries no group id. Client mode resolves locally too: the
+     * synced rows are already in this database, and a typing
+     * signal must not round-trip to the hub.
+     */
+    override suspend fun findOneToOneConversationId(address: String): Long? = withContext(io) {
+        findLocalByAddresses(listOf(PhoneAddress.of(address)))?.takeIf { entity ->
+            // The group matcher can return a group row for a
+            // multi-address CSV; the single-address call must only
+            // ever resolve a 1:1 thread.
+            !entity.addressesCsv.contains(";")
+        }?.id
+    }
+
+    /**
      * Client mode C3 — the local-first match for [findOrCreateClient]:
      * the same three matchers the hub path replays inside its
      * transaction (canonical CSV, 1:1 suffix, group identity), without
@@ -774,6 +792,17 @@ class ConversationRepositoryImpl @Inject constructor(
             } else {
                 conversationDao.setArchived(id, archived)
             }
+            // Round 62, item 14 — archiving marks the conversation
+            // read, on the acting device and (through the mark-read
+            // path) on every linked device: on the hub this clears
+            // `unread_count`, so the engine pushes a
+            // `conversation_updated` with `unread: 0` — the item-2
+            // read/dismiss signal — and the desktop/tablet badges
+            // clear; in client mode it sends the `mark_read` frame
+            // to the hub, which applies it the same way. Unarchiving
+            // never touches read state. `markRead` is idempotent, so
+            // archiving an already-read conversation is a no-op.
+            if (archived) markRead(id)
         }
     }
     override suspend fun setMuted(id: Long, muted: Boolean) {
@@ -883,7 +912,31 @@ class ConversationRepositoryImpl @Inject constructor(
                 val scheme = android.net.Uri.parse(uri).scheme?.lowercase()
                 scheme == "content"
             }
-            conversationDao.setAppearance(id, bubbleColorArgb, safeAvatarUri)
+            // Round 62 — client mode: the avatar stays local-only
+            // (it defers to the V2 `set_contact_photo` frame), but
+            // the COLOR is a synced setting: an actual color change
+            // sends `set_chat_color` to the hub, with a revert to
+            // the previous color on refusal — the same optimistic +
+            // frame pattern as [setPinned]. The hub echoes the color
+            // back on `conversation_updated`, which confirms it on
+            // every linked device.
+            if (clientActions.isClientMode()) {
+                val previousColor = conversationDao.findById(id)?.bubbleColorArgb
+                conversationDao.setAppearance(id, bubbleColorArgb, safeAvatarUri)
+                if (previousColor != bubbleColorArgb) {
+                    val colorHex = bubbleColorArgb?.let { "#%06X".format(it and 0xFFFFFF) }
+                    clientActions.sendAction(ClientAction.SetChatColor(id, colorHex)) {
+                        conversationDao.setBubbleColor(id, previousColor)
+                    }
+                }
+            } else {
+                conversationDao.setAppearance(id, bubbleColorArgb, safeAvatarUri)
+            }
+        }
+
+    override suspend fun setChatColor(id: Long, bubbleColorArgb: Int?) =
+        withContext(io) {
+            conversationDao.setBubbleColor(id, bubbleColorArgb)
         }
     override suspend fun markRead(id: Long) = withContext(io) {
         // Client mode C3 — never touch `content://sms` here: this
@@ -898,13 +951,23 @@ class ConversationRepositoryImpl @Inject constructor(
                 messageDao.markConversationRead(id)
                 conversationDao.clearUnread(id)
             }
+            // Round 62 (item 16) — cancel the local notifications
+            // BEFORE the frame goes out, not after: the send below
+            // can fail, be refused, or hang on a dead link, and none
+            // of that may leave a notification the user has already
+            // read sitting in this device's shade. The hub branch has
+            // no fallible step before its cancel; the client branch
+            // must not either. (The revert still restores the unread
+            // BADGE on a refusal — the shade notification stays
+            // dismissed either way, which is correct: the user has
+            // seen the message on this device.)
+            notifier.cancelAllForConversation(id)
             clientActions.sendAction(ClientAction.MarkRead(id)) {
                 database.withTransaction {
                     for (messageId in unreadIds) messageDao.setRead(messageId, false)
                     conversationDao.recomputeUnreadCount(id)
                 }
             }
-            notifier.cancelAllForConversation(id)
             return@withContext
         }
         // v1.26.1 (audit B3) — les deux écritures Room sont ATOMIQUES. Une mort du processus
@@ -1034,6 +1097,27 @@ class ConversationRepositoryImpl @Inject constructor(
         // l'épingle part avec lui (la bannière ne doit pas survivre à son message).
         conversationDao.clearPinnedMessageIfMessage(messageId)
     }
+
+    override suspend fun deleteAllMessagesInConversations(conversationIds: List<Long>): Int =
+        withContext(io) {
+            // Round 62 — the category "Delete all messages": the
+            // per-message path, conversation by conversation, so a
+            // bulk delete cleans exactly like a single delete
+            // (system copy, attachment files, preview, pin).
+            // Starred messages are NOT spared here — unlike the
+            // auto-delete purge, this is an explicit user wipe of
+            // the whole category, and a starred message inside it
+            // is deleted with the rest.
+            var deleted = 0
+            for (conversationId in conversationIds) {
+                for (message in messageDao.findByConversation(conversationId)) {
+                    eraser.eraseMessage(message.id)
+                    conversationDao.clearPinnedMessageIfMessage(message.id)
+                    deleted++
+                }
+            }
+            deleted
+        }
 
     override suspend fun setReaction(messageId: Long, emoji: String?): SetReactionResult =
         withContext(io) {

@@ -465,12 +465,13 @@ fun NoteThreadScreen(
                             } else {
                                 null
                             },
-                            // Round 60 (h)/(i) — forward is text-only
-                            // (an attachment points at an encrypted
-                            // file, so staging it would forward
-                            // ciphertext): null when the entry has no
-                            // text, like onCopy/onTranslate.
-                            onForward = if (msg.body.isNotBlank()) {
+                            // Round 60 (h)/(i) — forward is text-first:
+                            // a text entry forwards its text; a media
+                            // entry forwards its first attachment (round
+                            // 62 — decrypted by `stageForward`, never the
+                            // ciphertext file). Null only when the entry
+                            // has neither text nor an attachment.
+                            onForward = if (msg.body.isNotBlank() || msg.attachments.isNotEmpty()) {
                                 { forwardingMessage = msg }
                             } else {
                                 null
@@ -584,14 +585,21 @@ private fun NoteThreadBubbleSheets(
             currentConversationId = -1L,
             onDismiss = { onForwardingMessageChange(null) },
             onPickConversation = { destId ->
-                viewModel.stageForward(msg)
-                onForwardingMessageChange(null)
-                onForwardToConversation(destId)
+                // Round 62 — `stageForward` is suspend (media
+                // decrypt): await it BEFORE navigating, or the
+                // destination thread consumes an empty holder.
+                scope.launch {
+                    viewModel.stageForward(msg)
+                    onForwardingMessageChange(null)
+                    onForwardToConversation(destId)
+                }
             },
             onPickNewContact = {
-                viewModel.stageForward(msg)
-                onForwardingMessageChange(null)
-                onForwardToNewContact()
+                scope.launch {
+                    viewModel.stageForward(msg)
+                    onForwardingMessageChange(null)
+                    onForwardToNewContact()
+                }
             },
         )
     }

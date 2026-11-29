@@ -238,6 +238,9 @@ internal class FakeConversationRepository(
     override suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?) =
         TODO("not needed by this test")
 
+    override suspend fun setChatColor(id: Long, bubbleColorArgb: Int?) =
+        TODO("not needed by this test")
+
     override suspend fun setCustomName(id: Long, name: String?) = TODO("not needed by this test")
     override suspend fun clearStaleDisplayName(conversationId: Long, address: String) =
         TODO("not needed by this test")
@@ -256,6 +259,10 @@ internal class FakeConversationRepository(
     ): VaultPurgeResult = TODO("not needed by this test")
 
     override suspend fun deleteMessage(messageId: Long) = TODO("not needed by this test")
+    override suspend fun deleteAllMessagesInConversations(conversationIds: List<Long>): Int =
+        TODO("not needed by this test")
+    override suspend fun findOneToOneConversationId(address: String): Long? =
+        TODO("not needed by this test")
     override suspend fun setMessageStarred(messageId: Long, starred: Boolean) =
         TODO("not needed by this test")
 

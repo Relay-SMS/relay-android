@@ -214,6 +214,15 @@ interface SyncMessageSource {
     suspend fun setMuted(conversationId: Long, muted: Boolean): ActionResult
     suspend fun setBlocked(conversationId: Long, blocked: Boolean): ActionResult
 
+    /**
+     * Round 62 — applies a `set_chat_color` write-back: sets the
+     * conversation's per-chat accent from the wire `"#RRGGBB"`
+     * ([color] null clears it back to the default accent). A
+     * malformed color answers `ok: false` code `invalid_request`;
+     * an unknown or vault conversation answers `unknown_conversation`.
+     */
+    suspend fun setChatColor(conversationId: Long, color: String?): ActionResult
+
     // -- Phase 2: scheduled sends --------------------------------------
 
     /**
@@ -595,6 +604,18 @@ sealed interface UploadResult {
  * composer placeholder). It defaults to `false`, so a frame from an
  * older hub still parses — and with `encodeDefaults = false` it is
  * omitted on the wire while false.
+ *
+ * Round 62 — [chatColor] is the conversation's per-chat accent as
+ * `"#RRGGBB"` (uppercase, no alpha: every color the phone's palette
+ * and the desktop's picker can produce is fully opaque), or null
+ * when the conversation uses the default accent. Like [encrypted]
+ * it has a default, so it is omitted on the wire while null and a
+ * frame from an older hub still parses; a newer client ignores the
+ * field when it is absent (`ignoreUnknownKeys`). The hub recomputes
+ * it from `bubbleColorArgb` on every `toSynced`, so a color change
+ * re-emits the conversation list and the engine pushes a
+ * `conversation_updated` carrying the new color to every session
+ * (desktop and client-mode tablets alike).
  */
 @Serializable
 data class SyncedConversation(
@@ -615,7 +636,33 @@ data class SyncedConversation(
     @SerialName("pinned_message_id") val pinnedMessageId: String?,
     @SerialName("pinned_message_at") val pinnedMessageAt: Long?,
     @SerialName("encrypted") val encrypted: Boolean = false,
+    @SerialName("chat_color") val chatColor: String? = null,
 )
+
+/**
+ * Round 62 — the wire form of a conversation's per-chat accent: the
+ * RGB half of an ARGB Int as an uppercase `"#RRGGBB"`. The alpha is
+ * dropped on purpose — every color the phone's palette
+ * ([BubbleColorPalette]) and the desktop's picker can produce is
+ * fully opaque, so the wire form is lossless for all of them.
+ */
+internal fun Int.toChatColorHex(): String = "#%06X".format(this and 0xFFFFFF)
+
+/**
+ * Round 62 — parses a wire `"#RRGGBB"` (or a `null` for "clear") into
+ * a fully-opaque ARGB Int, or null when the text is not a valid
+ * `#RRGGBB` color. The `#RGB` shorthand is NOT accepted: the wire
+ * only ever carries the six-digit form, and a short value is a
+ * malformed frame, not a color.
+ */
+internal fun String?.parseChatColorArgb(): Int? {
+    if (this == null) return null
+    if (!CHAT_COLOR_REGEX.matches(this)) return null
+    val rgb = this.substring(1).toInt(radix = 16)
+    return 0xFF000000.toInt() or rgb
+}
+
+private val CHAT_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
 
 /**
  * One message on the wire (§3.3 MESSAGE). [type] is `"sms"` | `"mms"`,

@@ -49,6 +49,7 @@ class ConversationRepositoryClientBranchTest {
     private class FakeGateway(
         private val clientMode: Boolean,
         var sendResult: Boolean = true,
+        var sendThrows: Boolean = false,
         var createResult: Outcome<Long> = Outcome.Success(42L),
     ) : ClientActionGateway {
         val actions = mutableListOf<ClientAction>()
@@ -60,6 +61,11 @@ class ConversationRepositoryClientBranchTest {
         override suspend fun sendAction(action: ClientAction, revert: (suspend () -> Unit)?): Boolean {
             actions += action
             reverts += revert
+            // Round 62 (item 16) — a dead link mid-send: the real
+            // sender's socket write throws an IOException instead of
+            // returning false, and the repository must not let that
+            // take the shade notification with it.
+            if (sendThrows) throw java.io.IOException("link dead")
             // Mirrors the real sender: a frame that cannot go out
             // runs the revert immediately.
             if (!sendResult) revert?.invoke()
@@ -95,6 +101,7 @@ class ConversationRepositoryClientBranchTest {
         muted: Boolean = false,
         pinnedMessageId: Long? = null,
         pinnedMessageAt: Long? = null,
+        bubbleColorArgb: Int? = null,
     ) = ConversationEntity(
         id = id,
         threadId = null,
@@ -109,6 +116,7 @@ class ConversationRepositoryClientBranchTest {
         pinnedMessageId = pinnedMessageId,
         pinnedMessageAt = pinnedMessageAt,
         hubConversationId = hubId,
+        bubbleColorArgb = bubbleColorArgb,
     )
 
     private fun msgRow(
@@ -142,12 +150,20 @@ class ConversationRepositoryClientBranchTest {
         val repo: ConversationRepositoryImpl,
     )
 
-    private fun harness(clientMode: Boolean, sendResult: Boolean = true): Harness {
+    private fun harness(
+        clientMode: Boolean,
+        sendResult: Boolean = true,
+        sendThrows: Boolean = false,
+    ): Harness {
         val conversationDao = mockk<ConversationDao>(relaxed = true)
         val messageDao = mockk<MessageDao>(relaxed = true)
         val telephonyReader = mockk<TelephonyReader>(relaxed = true)
         val notifier = mockk<ConversationNotificationCanceller>(relaxed = true)
-        val gateway = FakeGateway(clientMode = clientMode, sendResult = sendResult)
+        val gateway = FakeGateway(
+            clientMode = clientMode,
+            sendResult = sendResult,
+            sendThrows = sendThrows,
+        )
         val database = mockk<AppDatabase>()
         // Room 2.8's `withTransaction` (verified from the 2.8.5 jar)
         // does NOT consult `inTransaction()` on the database: it
@@ -217,6 +233,28 @@ class ConversationRepositoryClientBranchTest {
 
         coVerify { h.messageDao.setRead(11L, false) }
         coVerify { h.conversationDao.recomputeUnreadCount(7L) }
+    }
+
+    @Test
+    fun `client markRead still cancels local notifications when the frame send throws`() = runTest {
+        // Round 62 (item 16) — the cancel runs BEFORE the frame
+        // goes out: a dead link mid-send must not leave a
+        // notification the user has already read sitting in this
+        // device's shade. The throw still propagates (the caller
+        // learns the frame never went out); only the cancel is
+        // unconditional.
+        val h = harness(clientMode = true, sendThrows = true)
+        coEvery { h.messageDao.findUnreadIds(7L) } returns listOf(11L, 12L)
+
+        var threw: String? = null
+        try {
+            h.repo.markRead(7L)
+        } catch (e: java.io.IOException) {
+            threw = e.message
+        }
+
+        assertThat(threw).isEqualTo("link dead")
+        verify { h.notifier.cancelAllForConversation(7L) }
     }
 
     @Test
@@ -302,8 +340,13 @@ class ConversationRepositoryClientBranchTest {
         h.repo.setArchived(7L, true)
         h.repo.setMuted(7L, true)
 
+        // Round 62, item 14 — archiving also marks the conversation
+        // read, so `set_archived` is followed by a `mark_read` frame
+        // (the hub applies it, and the read converges on every
+        // linked device through the item-2 signal).
         assertThat(h.gateway.actions).containsExactly(
             ClientAction.SetArchived(7L, true),
+            ClientAction.MarkRead(7L),
             ClientAction.SetMuted(7L, true),
         ).inOrder()
     }
@@ -482,5 +525,82 @@ class ConversationRepositoryClientBranchTest {
 
         assertThat(h.gateway.actions).isEmpty()
         coVerify { h.conversationDao.setPinned(7L, true) }
+    }
+
+    // -- Round 62, item 14: archiving marks the conversation read --
+
+    @Test
+    fun `hub setArchived marks the conversation read`() = runTest {
+        val h = harness(clientMode = false)
+
+        h.repo.setArchived(7L, true)
+
+        assertThat(h.gateway.actions).isEmpty()
+        coVerify { h.conversationDao.setArchived(7L, true) }
+        coVerify { h.messageDao.markConversationRead(7L) }
+        coVerify { h.conversationDao.clearUnread(7L) }
+    }
+
+    @Test
+    fun `hub setArchived false never touches read state`() = runTest {
+        val h = harness(clientMode = false)
+
+        h.repo.setArchived(7L, false)
+
+        coVerify { h.conversationDao.setArchived(7L, false) }
+        coVerify(exactly = 0) { h.messageDao.markConversationRead(any()) }
+        coVerify(exactly = 0) { h.conversationDao.clearUnread(any()) }
+    }
+
+    @Test
+    fun `client setArchived marks locally and sends mark_read after set_archived`() = runTest {
+        val h = harness(clientMode = true)
+        coEvery { h.conversationDao.findById(7L) } returns convRow()
+
+        h.repo.setArchived(7L, true)
+
+        assertThat(h.gateway.actions).containsExactly(
+            ClientAction.SetArchived(7L, true),
+            ClientAction.MarkRead(7L),
+        ).inOrder()
+        coVerify { h.messageDao.markConversationRead(7L) }
+        coVerify { h.conversationDao.clearUnread(7L) }
+    }
+
+    // -- Round 62, item 13: per-chat accent write-back --------------
+
+    @Test
+    fun `hub setChatColor writes only the color, never the avatar`() = runTest {
+        val h = harness(clientMode = false)
+
+        h.repo.setChatColor(7L, 0xFFC2185B.toInt())
+
+        coVerify { h.conversationDao.setBubbleColor(7L, 0xFFC2185B.toInt()) }
+        coVerify(exactly = 0) { h.conversationDao.setAppearance(any(), any(), any()) }
+    }
+
+    @Test
+    fun `client setAppearance with a new color sends set_chat_color`() = runTest {
+        val h = harness(clientMode = true)
+        coEvery { h.conversationDao.findById(7L) } returns convRow()
+
+        h.repo.setAppearance(7L, 0xFFC2185B.toInt(), null)
+
+        assertThat(h.gateway.actions).containsExactly(
+            ClientAction.SetChatColor(7L, "#C2185B"),
+        )
+        coVerify { h.conversationDao.setAppearance(7L, 0xFFC2185B.toInt(), null) }
+    }
+
+    @Test
+    fun `client setAppearance with an unchanged color sends no frame`() = runTest {
+        val h = harness(clientMode = true)
+        coEvery { h.conversationDao.findById(7L) } returns
+            convRow(bubbleColorArgb = 0xFFC2185B.toInt())
+
+        h.repo.setAppearance(7L, 0xFFC2185B.toInt(), null)
+
+        assertThat(h.gateway.actions).isEmpty()
+        coVerify { h.conversationDao.setAppearance(7L, 0xFFC2185B.toInt(), null) }
     }
 }

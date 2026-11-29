@@ -43,17 +43,17 @@ class SharePendingActionTest {
     }
 
     @Test
-    fun `an external share while on a Thread is cleared`() {
+    fun `an external share while on a Thread routes to the Compose picker`() {
         assertThat(
             decideSharePendingAction(pending(), "com.relay.sms.ui.Thread", false, false),
-        ).isEqualTo(SharePendingAction.Clear)
+        ).isEqualTo(SharePendingAction.NavigateToCompose)
     }
 
     @Test
-    fun `an external share while on Compose is cleared`() {
+    fun `an external share while on Compose is left for the picked thread`() {
         assertThat(
             decideSharePendingAction(pending(), "com.relay.sms.ui.Compose", false, false),
-        ).isEqualTo(SharePendingAction.Clear)
+        ).isEqualTo(SharePendingAction.Ignore)
     }
 
     @Test

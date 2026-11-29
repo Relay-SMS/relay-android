@@ -41,6 +41,7 @@ import com.relay.sms.domain.settings.SortMode
 import com.relay.sms.domain.usecase.BlockNumberUseCase
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.sync.client.ClientSyncEngine
 import com.relay.sms.sync.client.ClientSyncUiState
@@ -142,6 +143,17 @@ class ConversationsViewModel @Inject constructor(
      */
     private val e2ePeers: E2ePeerRepository,
     /**
+     * Round 62 — typing indicators: the receive-side store, for
+     * the list's typing rows ([typingConversationIds]). Nullable
+     * with a null default, same precedent as [blockedRepo] above:
+     * Hilt provides it in production; the existing tests keep
+     * compiling untouched (a null manager means no conversation
+     * ever shows as typing — a display-only miss). Client mode:
+     * the hub never fans typing out (assessment, see the round
+     * notes), so a linked device's set stays empty.
+     */
+    private val typingManager: TypingIndicatorManager? = null,
+    /**
      * Round 49 — the blocklist, for the group lock badge: a group
      * with a blocked member never encrypts (design §13 — the
      * provider's MEMBER_BLOCKED reason), so the blocked
@@ -184,6 +196,18 @@ class ConversationsViewModel @Inject constructor(
     val encryptedAddresses: StateFlow<Set<String>> = e2ePeers
         .observeEncryptedAddresses()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    /**
+     * Round 62 — typing indicators: the conversation ids whose
+     * peer is typing right now, as a SEPARATE flow (the UiState
+     * combine is already at the 5-arg typed limit), mirroring
+     * [encryptedAddresses]. The list replaces the whole preview
+     * line of those rows with just the 3 animated dots. A null
+     * manager (tests) yields an empty set.
+     */
+    val typingConversationIds: StateFlow<Set<Long>> = (
+        typingManager?.typingConversationIds ?: flowOf(emptySet())
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     /**
      * Round 49 (E2E groups, design §13) — the addresses that can
@@ -411,6 +435,15 @@ class ConversationsViewModel @Inject constructor(
          */
         val categoryTabs: List<CategoryTab> = emptyList(),
         /**
+         * Round 62 — the conversation ids per category, computed
+         * from the same search-filtered list as [categoryTabs]
+         * (BEFORE the category filter, so every tab's ids are
+         * present whatever is selected). The category sheet's
+         * actions (Mark all as read, Delete all messages) run on
+         * these ids.
+         */
+        val categoryConversationIds: Map<MessageCategory, List<Long>> = emptyMap(),
+        /**
          * Round 11 — the selected tab (`null` = All). The list shows only
          * this category's conversations while set.
          */
@@ -505,6 +538,10 @@ class ConversationsViewModel @Inject constructor(
             s.conversations.showCategories,
             hasNotes,
         )
+        // Round 62 — the per-category ids for the sheet's actions,
+        // from the same pre-filter list as the tabs (see
+        // [categoryConversationIds]).
+        val categoryIds = categoryConversationIds(matched)
         val sorted = trierConversations(visible, s.conversations.sortMode)
         // Notes — the merged list: notes join when the effective
         // category is All or Personal (round 36 — notes are
@@ -583,6 +620,7 @@ class ConversationsViewModel @Inject constructor(
             showIAmOkChip = showChip,
             selectedIds = effectiveSelection,
             categoryTabs = tabs,
+            categoryConversationIds = categoryIds,
             selectedCategory = effectiveSelected,
         )
     }
@@ -922,6 +960,21 @@ class ConversationsViewModel @Inject constructor(
             it.copy(conversations = it.conversations.copy(mutedCategories = muted))
         }
     }
+
+    /**
+     * Round 62 — the category sheet's actions live in
+     * [CategoryActionsHandler] (Mark all as read, Delete all messages,
+     * Auto-delete 24h) so this ViewModel stays under Detekt's
+     * TooManyFunctions threshold. The handler launches on
+     * [viewModelScope] and reads the ids from [state], exactly as the
+     * methods did when they lived here.
+     */
+    val categoryActions = CategoryActionsHandler(
+        repo = repo,
+        settings = settings,
+        scope = viewModelScope,
+        categoryConversationIds = { state.value.categoryConversationIds },
+    )
 
     /**
      * Contacts-permission fix — persists the contacts-banner
@@ -1314,6 +1367,22 @@ internal fun effectiveSelectedCategory(
  */
 internal fun notesVisibleInCategory(selected: MessageCategory?): Boolean =
     selected == null || selected == MessageCategory.PERSONAL
+
+/**
+ * Round 62 — the conversation ids per category, from the same
+ * search-filtered list the tabs are built from (BEFORE the
+ * category filter, so every tab's ids are present whatever is
+ * selected). Pure, so the sheet's action targets are
+ * unit-testable without a ViewModel harness. Categories with no
+ * conversation are absent (an empty category has no action).
+ */
+internal fun categoryConversationIds(
+    matched: List<Conversation>,
+): Map<MessageCategory, List<Long>> {
+    return matched
+        .groupBy { MessageClassifier.classifyConversation(it) }
+        .mapValues { (_, conversations) -> conversations.map { it.id } }
+}
 
 /**
  * Round 11 — applies the selected category to the search-filtered list

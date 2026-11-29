@@ -241,6 +241,8 @@
     <string name="e2e_settings_verified_contacts">Verifizierte Kontakte</string>
     <string name="e2e_settings_auto_discover_title">Relay-Kontakte automatisch finden</string>
     <string name="e2e_settings_auto_discover_subtitle">Sendet eine kurze unsichtbare Nachricht, wenn du eine Unterhaltung öffnest, um zu prüfen, ob die andere Person Relay nutzt — höchstens 3 pro Kontakt und Monat.</string>
+    <string name="e2e_settings_typing_title">Tippindikatoren</string>
+    <string name="e2e_settings_typing_subtitle">Anzeigen, wenn die andere Person tippt, und sie sehen lassen, wenn Sie tippen.</string>
     <string name="e2e_settings_verified_count">%1$d Kontakte</string>
     <string name="e2e_settings_no_verified">Noch keine verifizierten Kontakte</string>
     <string name="e2e_settings_attribution">Die Ende-zu-Ende-Verschlüsselung von Relay nutzt vodozemac, die Open-Source-Verschlüsselungsbibliothek von Matrix, die 2022 von Least Authority unabhängig geprüft wurde.</string>
@@ -528,6 +530,10 @@
     <string name="settings_confirm_broadcast">Vor dem Senden bestätigen</string>
     <string name="settings_confirm_send_title">Diese Nachricht senden?</string>
     <string name="settings_delivery_reports">Zustellberichte</string>
+    <string name="settings_send_delay_title">Verzögertes Senden</string>
+    <string name="settings_send_delay_hint">Eine Nachricht nach dem Tippen auf „Senden“ einige Sekunden zurückhalten, damit du sie noch abbrechen kannst.</string>
+    <string name="settings_send_delay_off">Aus</string>
+    <string name="settings_send_delay_seconds">%1$d Sekunden</string>
     <string name="settings_group_mms">Gruppen-MMS</string>
     <string name="settings_group_mms_hint">Eine MMS an alle, und jede Antwort kommt an die Gruppe zurück. Nachrichten aus einer Gruppe gehen dann immer als MMS, auch reiner Text. Setzen Sie \"Meine Rufnummer\", damit empfangene Gruppennachrichten Sie aus der Mitgliederliste auslassen können.</string>
     <string name="settings_my_number">Meine Rufnummer</string>
@@ -785,6 +791,10 @@
     <string name="category_transactions">Transaktionen</string>
     <string name="category_other">Sonstige</string>
     <string name="category_mute_subtitle">Benachrichtigungen für diese Kategorie deaktivieren</string>
+    <string name="category_menu_delete_all">Alle Nachrichten löschen</string>
+    <string name="category_delete_all_title">Alle Nachrichten löschen?</string>
+    <string name="category_delete_all_body">Alle Nachrichten in %1$s werden gelöscht. Die Kategorie selbst bleibt bestehen. Dies kann nicht rückgängig gemacht werden.</string>
+    <string name="category_menu_auto_delete_24h">Nachrichten nach 24 Stunden automatisch löschen</string>
 
     <!-- v1.8.0 — bug 3 fix: exposes PreviewMode + NotificationStyle in the UI. -->
     <string name="settings_notif_preview">Vorschau auf dem Sperrbildschirm</string>
@@ -1066,6 +1076,10 @@
     <string name="thread_schedule_empty_body">Schreiben Sie eine Nachricht, bevor Sie planen</string>
     <string name="thread_schedule_success">Nachricht geplant</string>
     <string name="thread_schedule_failed">Die Nachricht konnte nicht geplant werden</string>
+    <string name="thread_retry_sending">Erneut senden</string>
+    <string name="thread_delayed_send_countdown">Wird in %1$d Sekunden gesendet</string>
+    <string name="thread_delayed_send_cancelled">Senden abgebrochen</string>
+    <string name="thread_scroll_to_bottom">Zu den neuesten Nachrichten scrollen</string>
     <string name="date_tomorrow">Morgen</string>
     <string name="schedule_preset_in_1_hour">In 1 Stunde · %1$s</string>
     <string name="schedule_preset_day_time">%1$s, %2$s</string>

@@ -34,6 +34,15 @@ sealed interface ClientAction {
     /** Blocks or unblocks every address of a conversation (`set_blocked`). */
     data class SetBlocked(val localConversationId: Long, val value: Boolean) : ClientAction
 
+    /**
+     * Round 62 — sets (or clears, with `color == null`) a
+     * conversation's per-chat accent (`set_chat_color`). [color] is
+     * the wire `"#RRGGBB"` (or null), exactly as the hub's
+     * `set_chat_color` frame carries it — the sender resolves only
+     * the conversation id to a hub id, never the color.
+     */
+    data class SetChatColor(val localConversationId: Long, val color: String?) : ClientAction
+
     /** Sets (or clears, with `emoji == null`) a message's reaction (`set_reaction`). */
     data class SetReaction(
         val localConversationId: Long,

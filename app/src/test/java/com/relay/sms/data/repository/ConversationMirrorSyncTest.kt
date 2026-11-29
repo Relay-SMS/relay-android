@@ -106,6 +106,22 @@ class ConversationMirrorSyncTest {
         assertThat(row?.unreadCount).isEqualTo(0)
     }
 
+    @Test fun `a re-sync applies the hub chat color and clears it when the hub clears it`() = runTest {
+        // Round 62 — the hub's per-chat accent lands on the mirror
+        // row, so the client's thread renders its bubbles from the
+        // row exactly like the hub does; a null on the re-sync
+        // clears a color the hub user removed (or one the client
+        // set optimistically and the hub refused).
+        val first = mirror.upsertSyncedConversation(
+            convData(7, bubbleColorArgb = 0xFFC2185B.toInt()),
+        )
+        assertThat(db.conversationDao().findById(first.localId)?.bubbleColorArgb)
+            .isEqualTo(0xFFC2185B.toInt())
+        val second = mirror.upsertSyncedConversation(convData(7, bubbleColorArgb = null))
+        assertThat(second.localId).isEqualTo(first.localId)
+        assertThat(db.conversationDao().findById(first.localId)?.bubbleColorArgb).isNull()
+    }
+
     @Test fun `upserting the same message twice keeps one row`() = runTest {
         val conv = mirror.upsertSyncedConversation(convData(7))
         val first = mirror.upsertSyncedMessage(msgData(50, 7))
@@ -450,6 +466,7 @@ class ConversationMirrorSyncTest {
         unread: Int = 0,
         pinnedHubId: Long? = null,
         pinnedAt: Long? = null,
+        bubbleColorArgb: Int? = null,
     ) = SyncedConversationData(
         hubConversationId = hubId,
         title = "Alice",
@@ -464,6 +481,7 @@ class ConversationMirrorSyncTest {
         archived = false,
         pinnedMessageHubId = pinnedHubId,
         pinnedMessageAt = pinnedAt,
+        bubbleColorArgb = bubbleColorArgb,
     )
 
     private fun msgData(

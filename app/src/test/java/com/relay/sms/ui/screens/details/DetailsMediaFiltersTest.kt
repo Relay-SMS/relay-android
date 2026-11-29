@@ -236,6 +236,60 @@ class DetailsMediaFiltersTest {
         assertThat(noDims.isPhotosTabItem()).isTrue()
     }
 
+    // Round 62 — the undecryptable-ciphertext hide (desktop
+    // round-60 (d), ported to the mobile Files tab): the exact
+    // `relay-media-<16 hex>.bin` name hides, anything else shows.
+    @Test
+    fun `an undecryptable relay-media bin hides`() {
+        val cipher = photo(
+            fileName = "relay-media-0123456789abcdef.bin",
+            mimeType = "application/octet-stream",
+        )
+        assertThat(cipher.isUndecryptableMedia()).isTrue()
+    }
+
+    @Test
+    fun `a relay-media name with the wrong hex length shows`() {
+        val short = photo(
+            fileName = "relay-media-0123456789abcde.bin",
+            mimeType = "application/octet-stream",
+        )
+        assertThat(short.isUndecryptableMedia()).isFalse()
+    }
+
+    @Test
+    fun `a relay-media name with uppercase hex shows`() {
+        val upper = photo(
+            fileName = "relay-media-0123456789ABCDEF.bin",
+            mimeType = "application/octet-stream",
+        )
+        assertThat(upper.isUndecryptableMedia()).isFalse()
+    }
+
+    @Test
+    fun `a relay-media name with a different extension shows`() {
+        val other = photo(
+            fileName = "relay-media-0123456789abcdef.jpg",
+            mimeType = "image/jpeg",
+        )
+        assertThat(other.isUndecryptableMedia()).isFalse()
+    }
+
+    @Test
+    fun `a real file merely starting with the prefix shows`() {
+        val real = photo(
+            fileName = "relay-media-vacation.bin",
+            mimeType = "application/octet-stream",
+        )
+        assertThat(real.isUndecryptableMedia()).isFalse()
+    }
+
+    @Test
+    fun `an attachment without a filename never hides`() {
+        val unnamed = photo(fileName = null, mimeType = "application/octet-stream")
+        assertThat(unnamed.isUndecryptableMedia()).isFalse()
+    }
+
     private fun photo(
         mimeType: String = "image/jpeg",
         fileName: String? = "a.jpg",

@@ -141,6 +141,16 @@ data class SyncedConversationData(
      * the same source on both devices.
      */
     val encrypted: Boolean = false,
+
+    /**
+     * Round 62 — the hub's per-chat accent as an ARGB Int (the
+     * wire `"#RRGGBB"` parsed at the mapper), or null when the
+     * conversation uses the default accent. Unlike [encrypted]
+     * this one IS stored on the mirror row
+     * (`ConversationEntity.bubbleColorArgb`): the client's thread
+     * renders its bubbles from the row, exactly like the hub does.
+     */
+    val bubbleColorArgb: Int? = null,
 )
 
 /**

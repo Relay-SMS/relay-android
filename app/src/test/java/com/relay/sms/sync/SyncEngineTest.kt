@@ -689,6 +689,64 @@ class SyncEngineTest {
         }
     }
 
+    @Test fun `set_chat_color dispatches the color and answers ok`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onSetChatColor(SyncProtocol.SetChatColor(conversationId = "123", color = "#C2185B"))
+            engine.onSetChatColor(SyncProtocol.SetChatColor(conversationId = "456", color = null))
+            advanceUntilIdle()
+            assertThat(source.actions).containsExactly(
+                ActionCall("set_chat_color", 123L, color = "#C2185B"),
+                ActionCall("set_chat_color", 456L, color = null),
+            ).inOrder()
+            val results = sent.filter { it.frameType() == "action_result" }.map { it.asObject() }
+            assertThat(results).hasSize(2)
+            assertThat(results.map { it["action"]?.jsonPrimitive?.content })
+                .containsExactly("set_chat_color", "set_chat_color").inOrder()
+            assertThat(results.map { it["ok"]?.jsonPrimitive?.content })
+                .containsExactly("true", "true")
+        }
+    }
+
+    @Test fun `set_chat_color with an unparseable id answers unknown_conversation`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onSetChatColor(SyncProtocol.SetChatColor(conversationId = "not-a-number", color = "#C2185B"))
+            advanceUntilIdle()
+            assertThat(source.actions).isEmpty()
+            val result = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(result["action"]?.jsonPrimitive?.content).isEqualTo("set_chat_color")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content)
+                .isEqualTo(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION)
+        }
+    }
+
+    @Test fun `live push sends conversation_updated with unread 0 when a conversation is read`() = runTest {
+        // Item 2 — the read/dismiss signal IS `conversation_updated`
+        // with `unread: 0`: no separate read frame exists. When the
+        // phone marks a conversation read, the conversation feed
+        // re-emits the row with `unread: 0`, and the engine pushes
+        // it to every session — that push is what clears the linked
+        // devices' badges and dismisses their popups.
+        val source = FakeSyncMessageSource()
+        val conv = sampleConversation(id = 1, lastMessageAt = 1000, messageCount = 1, unread = 3)
+        assertThat(source.conversationsFlow.tryEmit(listOf(conv))).isTrue()
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            assertThat(sent).isEmpty()
+
+            val read = conv.copy(unread = 0)
+            assertThat(source.conversationsFlow.tryEmit(listOf(read))).isTrue()
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).containsExactly("conversation_updated")
+            val pushed = sent.first().asObject()["conversation"]!!.jsonObject
+            assertThat(pushed["id"]?.jsonPrimitive?.content).isEqualTo("1")
+            assertThat(pushed["unread"]?.jsonPrimitive?.content).isEqualTo("0")
+        }
+    }
+
     @Test fun `set_reaction dispatches emoji and answers with the message id`() = runTest {
         val source = FakeSyncMessageSource()
         runEngine(source) { engine, sent ->

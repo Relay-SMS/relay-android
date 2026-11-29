@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -189,6 +190,7 @@ import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.ScheduleMenuActions
 import com.relay.sms.ui.components.SchedulePresetMenu
 import com.relay.sms.ui.components.SearchHighlight
+import com.relay.sms.ui.components.TypingIndicatorBubble
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.components.stickerSendUri
@@ -1200,6 +1202,25 @@ fun ThreadScreen(
                             onRemove = { id -> viewModel.removePendingAttachment(id) },
                         )
                     }
+                    // Round 62 — delayed sending: while a send waits out
+                    // its delay window, the banner above the composer
+                    // counts it down and offers Cancel (which restores
+                    // the text to the composer).
+                    state.delayedSend?.let { delayed ->
+                        DelayedSendBanner(
+                            delayed = delayed,
+                            onCancel = { viewModel.cancelDelayedSend() },
+                        )
+                    }
+                    // Round 62 — typing indicators: the peer is
+                    // typing — the animated 3-dots bubble above the
+                    // composer. A row, not a list item, so it never
+                    // touches the reversed-list index math.
+                    if (state.isPeerTyping) {
+                        TypingIndicatorBubble(
+                            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                        )
+                    }
                     ComposerBar(
                         voice = state.voice,
                         playback = playbackState,
@@ -1769,6 +1790,36 @@ fun ThreadScreen(
                 )
             }
         }
+                // Round 62 — scroll-down arrow: a floating button that appears
+                // when scrolled up in a thread and scrolls to the newest message
+                // (the bottom of the reversed list, index 0). Same spot and
+                // style as the unseen-messages chip and the pinned-latest button
+                // (BottomEnd, 16dp) — it only shows when neither of them does, so
+                // the three never stack on the same corner: the unseen chip wins
+                // while there are unseen messages, the pinned-latest button while
+                // the window is anchored on a pinned message.
+                val showScrollDownArrow = !isAtBottom && unseenCount == 0 &&
+                    state.messages.isNotEmpty() && !isPinAnchored
+                if (showScrollDownArrow) {
+                    FilledTonalButton(
+                        shape = RoundedCornerShape(50),
+                        onClick = {
+                            scope.launch {
+                                // Round 43 — the bottom of the reversed list is index 0.
+                                listState.animateScrollToItem(0)
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.thread_scroll_to_bottom),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
         }
         }
     }
@@ -2824,6 +2875,59 @@ private fun DestructiveConfirmDialog(
 // ─────────────────────────────────────────────────────────────────────────────
 //  Composer bar — three modes
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Round 62 — delayed sending: the banner above the composer while a
+ * send waits out its delay window. Counts down once a second from
+ * the fire instant (the ViewModel clears the state at fire time, so
+ * the banner disappearing on its own is only the fallback) and
+ * offers Cancel, which restores the text to the composer. Keyed on
+ * the scheduled id: a second delayed send restarts the countdown
+ * from its own window.
+ */
+@Composable
+private fun DelayedSendBanner(
+    delayed: ThreadViewModel.DelayedSend,
+    onCancel: () -> Unit,
+) {
+    var remainingSeconds by remember(delayed.id) {
+        mutableStateOf(
+            ((delayed.fireAtMillis - System.currentTimeMillis()) / 1000L)
+                .coerceAtLeast(0L).toInt(),
+        )
+    }
+    LaunchedEffect(delayed.id) {
+        while (true) {
+            val remaining = ((delayed.fireAtMillis - System.currentTimeMillis()) / 1000L)
+                .coerceAtLeast(0L).toInt()
+            remainingSeconds = remaining
+            if (remaining <= 0) break
+            kotlinx.coroutines.delay(1000L)
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Icon(
+            Icons.Outlined.Timer,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.thread_delayed_send_countdown, remainingSeconds),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onCancel, shape = RoundedCornerShape(50)) {
+            Text(stringResource(R.string.action_cancel))
+        }
+    }
+}
 
 /**
  * Round 13 — the composer's attachment actions, bundled like [ScheduleMenuActions]
@@ -4365,6 +4469,12 @@ private fun ThreadMessageItem(
                     // bubble is at the parameter limit). Not gated in
                     // client mode: it never writes, like the phone tap.
                     onSmartAction = actions.onSmartAction,
+                    // Round 62 — the "Retry sending" pill on the media and
+                    // audio bubbles rides the bundle (the text bubble
+                    // already has its own [onTapFailed] slot): the pill tap
+                    // retries exactly like a tap on a failed text bubble,
+                    // watchdog confirmation included.
+                    onRetryFailed = onTapFailed,
                 )
             }
             // Client mode C3 — the gated actions, one decision for the

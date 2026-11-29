@@ -115,6 +115,20 @@ class NoteThreadViewModel @Inject constructor(
      * never shows (tests).
      */
     private val settings: AppSettingsSource? = null,
+    /**
+     * Round 62 — how a decrypted forward file becomes a share
+     * URI. Default is the app FileProvider (same standard as
+     * [ThreadViewModel.stageForward]); the lambda exists so
+     * plain-JVM tests can stub the URI (`FileProvider.getUriForFile`
+     * needs the Android framework). Hilt always uses the default.
+     */
+    private val forwardUriForFile: (Context, File) -> Uri = { ctx, file ->
+        androidx.core.content.FileProvider.getUriForFile(
+            ctx,
+            "${ctx.packageName}.fileprovider",
+            file,
+        )
+    },
 ) : ViewModel() {
 
     val noteId: Long = savedStateHandle.get<Long>("noteId") ?: -1L
@@ -483,21 +497,46 @@ class NoteThreadViewModel @Inject constructor(
 
     /**
      * Round 60 (h) — stages one entry for forwarding to a
-     * conversation. Text only: a note attachment's `localUri`
-     * points at an ENCRYPTED file, so staging it would forward
-     * ciphertext — the screen offers Forward only on entries with
-     * text. The staged payload is consumed by the destination
-     * thread's ViewModel exactly like a thread forward.
+     * conversation. Text first; a media entry forwards its first
+     * attachment too (round 62 — image notes showed no Forward at
+     * all because the entry has no text to stage).
+     *
+     * A note attachment's `localUri` points at an ENCRYPTED file,
+     * so it is decrypted first ([NoteAttachmentResolver
+     * .decryptToPlaybackFile]) and the plaintext temp file is what
+     * gets staged — staging the encrypted file would forward
+     * ciphertext. The temp file is deliberately NOT registered for
+     * release on clear: the destination thread pops this screen
+     * (which would wipe it) BEFORE it consumes the payload — the
+     * destination copies it within seconds via `onAttachmentPicked`,
+     * and the resolver's 24 h stale purge is the backstop, the same
+     * transient-plaintext profile as a playback file. A decrypt
+     * failure stages text only (or nothing, when there is no text
+     * either) — a forward that cannot be read must not send
+     * ciphertext.
+     *
+     * Suspend: the decrypt is IO, and the caller awaits it BEFORE
+     * navigating so the payload is in the holder when the
+     * destination thread consumes it.
      */
-    fun stageForward(noteMessage: NoteMessage) {
-        val text = noteMessage.body.trim().takeIf { it.isNotBlank() } ?: return
+    suspend fun stageForward(noteMessage: NoteMessage) {
+        val text = noteMessage.body.trim().takeIf { it.isNotBlank() }
+        val attachment = noteMessage.attachments.firstOrNull()
+        val uri = attachment?.let { decryptForwardUri(it) }
         val pending = com.relay.sms.system.share.IncomingShareHolder.Pending(
-            uris = emptyList(),
-            mimeType = null,
+            uris = listOfNotNull(uri),
+            mimeType = attachment?.mimeType,
             text = text,
             isForward = true,
         )
         if (!pending.isEmpty) incomingShare?.set(pending)
+    }
+
+    /** Decrypts one note attachment to a shareable FileProvider URI, or null. */
+    private suspend fun decryptForwardUri(attachment: Attachment): Uri? {
+        val outcome = resolver.decryptToPlaybackFile(attachment)
+        if (outcome !is Outcome.Success) return null
+        return runCatching { forwardUriForFile(context, outcome.value) }.getOrNull()
     }
 
     /**

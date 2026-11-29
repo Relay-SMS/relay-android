@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
@@ -67,6 +68,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -273,6 +275,10 @@ fun ConversationsScreen(
     // it (blocked members already subtracted by the ViewModel).
     val encryptedAddresses by viewModel.encryptedAddresses.collectAsStateWithLifecycle()
     val groupEncryptedAddresses by viewModel.groupEncryptedAddresses.collectAsStateWithLifecycle()
+    // Round 62 — typing indicators: the ids whose peer is typing
+    // right now. Those rows replace their whole preview line with
+    // just the 3 animated dots (see [ConversationRow]).
+    val typingConversationIds by viewModel.typingConversationIds.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
     // Feedback round 10 — the app's locale (for the date-group week
     // boundary, which follows the locale's first day of week, like
@@ -419,6 +425,11 @@ fun ConversationsScreen(
     androidx.activity.compose.BackHandler(enabled = searchOpen) { closeSearch() }
     // v1.8.0 — dialog de confirmation pour "Tout marquer comme lu".
     var showMarkAllReadConfirm by remember { mutableStateOf(false) }
+    // Round 62 — the category long-press bottom sheet (Mute /
+    // Delete all / Mark all as read / 24h auto-delete) and the
+    // Delete-all confirmation dialog it opens.
+    var categoryMenuFor by remember { mutableStateOf<MessageCategory?>(null) }
+    var confirmDeleteAllCategory by remember { mutableStateOf<MessageCategory?>(null) }
 
     // v1.25.3 — état des deux actions propres aux conversations bloquées, qui restent
     // désormais dans la liste : suppression définitive et feuille Débloquer/Supprimer.
@@ -863,7 +874,10 @@ fun ConversationsScreen(
                 tabs = state.categoryTabs,
                 selectedCategory = state.selectedCategory,
                 onSelect = viewModel::selectCategory,
-                onToggleMute = viewModel::toggleCategoryMute,
+                // Round 62 — a long-press on a category pill opens the
+                // category menu (bottom sheet) instead of toggling mute
+                // directly; mute is one row inside the sheet.
+                onCategoryMenu = { categoryMenuFor = it },
             )
             // v1.23.x — noms de contact partagés par ≥2 conversations : le numéro n'est affiché
             // sous le nom que pour celles-là. v1.28.3 (audit global C-03) — calculé dans le
@@ -995,6 +1009,10 @@ fun ConversationsScreen(
                                 encryptedAddresses,
                                 groupEncryptedAddresses,
                             ),
+                            // Round 62 — typing indicators: the peer
+                            // is typing — the preview line becomes
+                            // just the 3 dots.
+                            isTyping = conv.id in typingConversationIds,
                             // Client mode C3 — the row gates what is
                             // not wired (right swipe = delete, rename,
                             // delete in the sheet); the rest is live
@@ -1116,6 +1134,10 @@ fun ConversationsScreen(
                                     encryptedAddresses,
                                     groupEncryptedAddresses,
                                 ),
+                                // Round 62 — typing indicators: the
+                                // peer is typing — the preview line
+                                // becomes just the 3 dots.
+                                isTyping = conv.id in typingConversationIds,
                                 // v1.25.3 — les lignes bloquées ne participent PAS au mode
                                 // sélection : elles utilisent `ConversationRow` nu, sans l'état
                                 // visuel de sélection de `SwipeableConversationRow`. Les y
@@ -1171,6 +1193,76 @@ fun ConversationsScreen(
         onConfirm = {
             viewModel.markAllAsRead()
             showMarkAllReadConfirm = false
+        },
+    )
+
+    // Round 62 — category menu overlays, extracted into
+    // [CategoryMenuOverlays] (Detekt complexity ceiling): the
+    // bottom sheet on long-press, plus the delete-all confirmation.
+    CategoryMenuOverlays(
+        viewModel = viewModel,
+        categoryTabs = state.categoryTabs,
+        autoDelete24hCategories = state.settings.conversations.autoDelete24hCategories,
+        categoryMenuFor = categoryMenuFor,
+        confirmDeleteAllCategory = confirmDeleteAllCategory,
+        onDismissMenu = { categoryMenuFor = null },
+        onDeleteAllRequested = { category ->
+            categoryMenuFor = null
+            confirmDeleteAllCategory = category
+        },
+        onDismissDeleteConfirm = { confirmDeleteAllCategory = null },
+        onConfirmDeleteAll = { viewModel.categoryActions.deleteAllMessagesInCategory(it) },
+    )
+}
+
+/**
+ * Round 62 — the category long-press menu overlays, extracted from
+ * [ConversationsScreen] (Detekt complexity ceiling): the bottom sheet
+ * ([CategoryActionsSheet]) on long-press, and the delete-all
+ * confirmation ([DeleteAllCategoryConfirmDialog]) — "Delete all
+ * messages" erases messages, in Room and in the system store, so it
+ * goes through its own confirmation.
+ */
+@Composable
+private fun CategoryMenuOverlays(
+    viewModel: ConversationsViewModel,
+    categoryTabs: List<CategoryTab>,
+    autoDelete24hCategories: Set<MessageCategory>,
+    categoryMenuFor: MessageCategory?,
+    confirmDeleteAllCategory: MessageCategory?,
+    onDismissMenu: () -> Unit,
+    onDeleteAllRequested: (MessageCategory) -> Unit,
+    onDismissDeleteConfirm: () -> Unit,
+    onConfirmDeleteAll: (MessageCategory) -> Unit,
+) {
+    val menuCategory = categoryMenuFor
+    if (menuCategory != null) {
+        CategoryActionsSheet(
+            category = menuCategory,
+            muted = categoryTabs.firstOrNull { it.category == menuCategory }?.muted
+                ?: false,
+            autoDeleteEnabled = autoDelete24hCategories.contains(menuCategory),
+            onDismiss = onDismissMenu,
+            onToggleMute = {
+                viewModel.toggleCategoryMute(menuCategory)
+                onDismissMenu()
+            },
+            onDeleteAllRequested = { onDeleteAllRequested(menuCategory) },
+            onMarkAllRead = {
+                viewModel.categoryActions.markCategoryAsRead(menuCategory)
+                onDismissMenu()
+            },
+            // The sheet stays open on a toggle tap, so the switch flip
+            // is visible — unlike the other rows, which dismiss.
+            onToggleAutoDelete = { viewModel.categoryActions.toggleCategoryAutoDelete24h(menuCategory) },
+        )
+    }
+    DeleteAllCategoryConfirmDialog(
+        category = confirmDeleteAllCategory,
+        onDismiss = onDismissDeleteConfirm,
+        onConfirm = {
+            confirmDeleteAllCategory?.let { onConfirmDeleteAll(it) }
+            onDismissDeleteConfirm()
         },
     )
 }
@@ -1357,14 +1449,14 @@ private fun CategoryTabsRowIfShown(
     tabs: List<CategoryTab>,
     selectedCategory: MessageCategory?,
     onSelect: (MessageCategory?) -> Unit,
-    onToggleMute: (MessageCategory) -> Unit,
+    onCategoryMenu: (MessageCategory) -> Unit,
 ) {
     if (!archived && !searchOpen && tabs.size > 1) {
         CategoryTabRow(
             tabs = tabs,
             selectedCategory = selectedCategory,
             onSelect = onSelect,
-            onToggleMute = onToggleMute,
+            onCategoryMenu = onCategoryMenu,
         )
         // Round 12 — the original 8dp gap, now below the tabs (the gap
         // above them doubled to 16dp in the search pill's bottom padding).
@@ -1947,6 +2039,13 @@ private fun SwipeableConversationRow(
      * row shows its avatar lock badge. Groups always pass `false`.
      */
     isEncrypted: Boolean = false,
+    /**
+     * Round 62 — typing indicators: the peer is typing right now.
+     * The row replaces its whole preview line with just the 3
+     * animated dots (see [ConversationRow]); the unread chip stays
+     * (it is not part of the preview line).
+     */
+    isTyping: Boolean = false,
     onOpenThread: () -> Unit,
     onDelete: () -> Unit,
     onBlock: () -> Unit,
@@ -2089,6 +2188,7 @@ private fun SwipeableConversationRow(
                 contactPhotoUri = contactPhotoUri,
                 groupMemberPhotos = groupMemberPhotos,
                 isEncrypted = isEncrypted,
+                isTyping = isTyping,
                 // v1.13.1 — long-press routing :
                 //  - en mode sélection multiple → toggle de l'item (pattern Gmail).
                 //  - sinon → ActionsSheet legacy (Block/Delete/Move to vault +
@@ -2703,6 +2803,142 @@ private fun MarkAllReadConfirmDialog(
                     text = stringResource(R.string.action_confirm),
                     onClick = onConfirm,
                     confirm = true,
+                )
+            },
+            dismissButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = onDismiss,
+                )
+            },
+        )
+    }
+}
+
+/**
+ * Round 62 — bottom-sheet menu shown on long-press of a category pill.
+ * Four rows, in Kristin's order: Mute, Delete all messages, Mark all as
+ * read, Auto delete messages after 24 hours (toggle). The mute and
+ * mark-read rows reuse the existing mechanisms ([ConversationsViewModel
+ * .toggleCategoryMute] / [CategoryActionsHandler.markCategoryAsRead] —
+ * the latter routes through `repo.markRead`, so the linked-device
+ * badge-clearing frame fires for these messages too once it lands).
+ * "Delete all messages" only opens the confirmation dialog — the
+ * caller erases. The auto-delete toggle flips the persisted
+ * per-category setting and keeps the sheet open, so the switch flip
+ * is visible.
+ */
+@Composable
+private fun CategoryActionsSheet(
+    category: MessageCategory,
+    muted: Boolean,
+    autoDeleteEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onToggleMute: () -> Unit,
+    onDeleteAllRequested: () -> Unit,
+    onMarkAllRead: () -> Unit,
+    onToggleAutoDelete: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    RelaySheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
+        ) {
+            Text(
+                text = categoryLabel(category),
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+            androidx.compose.material3.ListItem(
+                leadingContent = {
+                    Icon(Icons.Outlined.NotificationsOff, contentDescription = null)
+                },
+                headlineContent = {
+                    Text(
+                        stringResource(
+                            if (muted) R.string.action_unmute else R.string.action_mute,
+                        ),
+                    )
+                },
+                modifier = Modifier.clickable(onClick = onToggleMute),
+            )
+            androidx.compose.material3.ListItem(
+                leadingContent = {
+                    Icon(
+                        painterResource(R.drawable.ic_trash),
+                        contentDescription = null,
+                        tint = cs.error,
+                    )
+                },
+                headlineContent = {
+                    Text(
+                        stringResource(R.string.category_menu_delete_all),
+                        color = cs.error,
+                    )
+                },
+                modifier = Modifier.clickable(onClick = onDeleteAllRequested),
+            )
+            androidx.compose.material3.ListItem(
+                leadingContent = {
+                    Icon(Icons.Outlined.MarkEmailRead, contentDescription = null)
+                },
+                headlineContent = {
+                    Text(stringResource(R.string.action_mark_all_read))
+                },
+                modifier = Modifier.clickable(onClick = onMarkAllRead),
+            )
+            androidx.compose.material3.ListItem(
+                leadingContent = {
+                    Icon(Icons.Outlined.AutoDelete, contentDescription = null)
+                },
+                headlineContent = {
+                    Text(stringResource(R.string.category_menu_auto_delete_24h))
+                },
+                trailingContent = {
+                    Switch(
+                        checked = autoDeleteEnabled,
+                        onCheckedChange = { onToggleAutoDelete() },
+                    )
+                },
+                modifier = Modifier.clickable(onClick = onToggleAutoDelete),
+            )
+        }
+    }
+}
+
+/**
+ * Round 62 — confirmation for "Delete all messages" in a category.
+ * The category itself stays; only its messages are erased. Destructive
+ * confirm button, like the conversation-delete dialog.
+ */
+@Composable
+private fun DeleteAllCategoryConfirmDialog(
+    category: MessageCategory?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    if (category != null) {
+        RelayDialog(
+            onDismissRequest = onDismiss,
+            title = stringResource(R.string.category_delete_all_title),
+            content = {
+                Text(
+                    text = stringResource(
+                        R.string.category_delete_all_body,
+                        categoryLabel(category),
+                    ),
+                    style = RelayText.MessageBody,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            confirmButton = {
+                RelayDestructiveButton(
+                    text = stringResource(R.string.action_delete),
+                    onClick = onConfirm,
                 )
             },
             dismissButton = {

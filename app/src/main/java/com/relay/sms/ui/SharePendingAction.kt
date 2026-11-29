@@ -34,10 +34,17 @@ internal enum class SharePendingAction {
  *     → [SharePendingAction.Ignore]: the forward flow navigates itself
  *     (pop + open the destination thread, or the Compose flow for a new
  *     recipient), so the guard must not touch it;
- *   - an external share while already on Compose / Thread → [SharePendingAction.Clear]
- *     (v1.4.1 SEC-03: a lingering share could otherwise land in the wrong
- *     conversation's composer);
- *   - anything else → [SharePendingAction.NavigateToCompose].
+ *   - an external share while already on Compose → [SharePendingAction.Ignore]:
+ *     the picker is already open and the pending stays in the holder for
+ *     the thread the user picks next — clearing it here dropped the
+ *     share (round 62);
+ *   - an external share while already on a Thread (or anywhere else) →
+ *     [SharePendingAction.NavigateToCompose]: the user picks the target
+ *     in the picker, so the attachment can never land in the open
+ *     thread by accident (the v1.4.1 SEC-03 guard), but it is no
+ *     longer silently dropped either — Relay is almost always left
+ *     sitting on a thread, so the old Clear-everything rule dropped
+ *     nearly every Gallery share (round 62).
  */
 internal fun decideSharePendingAction(
     pending: IncomingShareHolder.Pending?,
@@ -45,13 +52,15 @@ internal fun decideSharePendingAction(
     showLock: Boolean,
     isPanicDecoy: Boolean,
 ): SharePendingAction {
-    val alreadyInFlow = route?.contains("Compose") == true ||
-        route?.contains("Thread") == true
+    val onCompose = route?.contains("Compose") == true
     return when {
         pending == null || showLock || isPanicDecoy -> SharePendingAction.Ignore
         pending.isExpired() -> SharePendingAction.Ignore
         pending.isForward -> SharePendingAction.Ignore
-        alreadyInFlow -> SharePendingAction.Clear
+        onCompose -> SharePendingAction.Ignore
+        // A Thread open (or anywhere else): route to the picker.
+        // [SharePendingAction.Clear] is no longer returned — see the
+        // KDoc above — but the value stays for the AppRoot `when`.
         else -> SharePendingAction.NavigateToCompose
     }
 }

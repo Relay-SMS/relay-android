@@ -1,0 +1,280 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.ui.screens.conversations
+
+import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.SettingsRepository
+import com.relay.sms.data.sync.TelephonySyncManager
+import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.model.MessageSearchHit
+import com.relay.sms.domain.model.Note
+import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.repository.ContactRepository
+import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.NoteRepository
+import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.security.AppLockManager
+import com.relay.sms.sync.client.ClientSyncEngine
+import com.relay.sms.system.scheduler.categoryAutoDeleteConversationIds
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+/**
+ * Round 62 — the category long-press menu: the pure membership rules
+ * ([categoryConversationIds], [categoryAutoDeleteConversationIds])
+ * and the ViewModel wiring for its three mutating rows (Mark all as
+ * read, Delete all messages, Auto delete after 24 hours). Mute reuses
+ * the existing [ConversationsViewModel.toggleCategoryMute] path and
+ * is covered by the mute tests.
+ */
+class CategoryMenuTest {
+
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    // — categoryConversationIds —
+
+    @Test
+    fun `categoryConversationIds groups by live classification`() {
+        val result = categoryConversationIds(listOf(personalConversation(), otpConversation()))
+        assertThat(result[MessageCategory.PERSONAL]).containsExactly(PERSONAL_ID)
+        assertThat(result[MessageCategory.OTP]).containsExactly(OTP_ID)
+    }
+
+    @Test
+    fun `categoryConversationIds is empty for no conversations`() {
+        assertThat(categoryConversationIds(emptyList())).isEmpty()
+    }
+
+    // — categoryAutoDeleteConversationIds —
+
+    @Test
+    fun `categoryAutoDelete returns nothing when nothing is enabled`() {
+        assertThat(
+            categoryAutoDeleteConversationIds(
+                listOf(personalConversation(), otpConversation()),
+                emptySet(),
+            ),
+        ).isEmpty()
+    }
+
+    @Test
+    fun `categoryAutoDelete returns only the enabled category ids`() {
+        assertThat(
+            categoryAutoDeleteConversationIds(
+                listOf(personalConversation(), otpConversation()),
+                setOf(MessageCategory.OTP),
+            ),
+        ).containsExactly(OTP_ID)
+    }
+
+    @Test
+    fun `categoryAutoDelete spares vault conversations`() {
+        assertThat(
+            categoryAutoDeleteConversationIds(
+                listOf(otpConversation().copy(inVault = true)),
+                setOf(MessageCategory.OTP),
+            ),
+        ).isEmpty()
+    }
+
+    @Test
+    fun `categoryAutoDelete keeps archived conversations`() {
+        // Archived is NOT excluded: the toggle is about the category,
+        // not the archive state, like the global retention.
+        assertThat(
+            categoryAutoDeleteConversationIds(
+                listOf(otpConversation().copy(archived = true)),
+                setOf(MessageCategory.OTP),
+            ),
+        ).containsExactly(OTP_ID)
+    }
+
+    // — ViewModel: Mark all as read —
+
+    @Test
+    fun `markCategoryAsRead marks every conversation of the category read`() = runTest(dispatcher) {
+        val harness = harness(
+            MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            backgroundScope,
+        )
+        harness.vm.state.first { !it.isLoading }
+        harness.vm.categoryActions.markCategoryAsRead(MessageCategory.OTP)
+        advanceUntilIdle()
+        coVerify { harness.repo.markRead(OTP_ID) }
+        coVerify(exactly = 0) { harness.repo.markRead(PERSONAL_ID) }
+    }
+
+    // — ViewModel: Delete all messages —
+
+    @Test
+    fun `deleteAllMessagesInCategory deletes the category's conversations`() = runTest(dispatcher) {
+        val harness = harness(
+            MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            backgroundScope,
+        )
+        harness.vm.state.first { !it.isLoading }
+        harness.vm.categoryActions.deleteAllMessagesInCategory(MessageCategory.OTP)
+        advanceUntilIdle()
+        coVerify { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) }
+    }
+
+    @Test
+    fun `deleteAllMessagesInCategory is a no-op for an empty category`() = runTest(dispatcher) {
+        val harness = harness(
+            MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            backgroundScope,
+        )
+        harness.vm.state.first { !it.isLoading }
+        harness.vm.categoryActions.deleteAllMessagesInCategory(MessageCategory.TRANSACTIONS)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { harness.repo.deleteAllMessagesInConversations(any()) }
+    }
+
+    // — ViewModel: Auto delete after 24 hours —
+
+    @Test
+    fun `toggleCategoryAutoDelete24h enables then disables the category`() = runTest(dispatcher) {
+        val harness = harness(
+            MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            backgroundScope,
+        )
+        harness.vm.state.first { !it.isLoading }
+        harness.vm.categoryActions.toggleCategoryAutoDelete24h(MessageCategory.OTP)
+        advanceUntilIdle()
+        assertThat(harness.settingsFlow.value.conversations.autoDelete24hCategories)
+            .containsExactly(MessageCategory.OTP)
+        harness.vm.categoryActions.toggleCategoryAutoDelete24h(MessageCategory.OTP)
+        advanceUntilIdle()
+        assertThat(harness.settingsFlow.value.conversations.autoDelete24hCategories).isEmpty()
+    }
+
+    private class Harness(
+        val vm: ConversationsViewModel,
+        val repo: ConversationRepository,
+        val settingsFlow: MutableStateFlow<AppSettings>,
+    )
+
+    private fun harness(
+        conversations: MutableStateFlow<List<Conversation>>,
+        appScope: CoroutineScope,
+    ): Harness {
+        val settingsFlow = MutableStateFlow(AppSettings())
+        val repo: ConversationRepository = mockk(relaxed = true) {
+            every { observeAll(any()) } returns conversations
+            every { observeMessageSearch(any(), any()) } returns
+                flowOf<List<MessageSearchHit>>(emptyList())
+        }
+        val settings: SettingsRepository = mockk(relaxed = true) {
+            every { flow } returns settingsFlow
+            every { state } returns settingsFlow
+            // Apply the transform to the flow, like the real DataStore
+            // repository, so a toggle is observable in the state.
+            coEvery { update(any()) } answers {
+                settingsFlow.value =
+                    firstArg<(AppSettings) -> AppSettings>().invoke(settingsFlow.value)
+            }
+        }
+        val syncManager: TelephonySyncManager = mockk(relaxed = true) {
+            every { state } returns
+                MutableStateFlow<TelephonySyncManager.State>(TelephonySyncManager.State.Idle)
+        }
+        val appLock: AppLockManager = mockk(relaxed = true) {
+            every { state } returns
+                MutableStateFlow<AppLockManager.LockState>(AppLockManager.LockState.Unlocked)
+        }
+        val noteRepo: NoteRepository = mockk(relaxed = true) {
+            every { observeAllNotes() } returns MutableStateFlow<List<Note>>(emptyList())
+        }
+        val vm = ConversationsViewModel(
+            savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+            repo = repo,
+            settings = settings,
+            toggle = mockk(relaxed = true),
+            mirror = mockk(relaxed = true),
+            contacts = mockk<ContactRepository>(relaxed = true),
+            syncManager = syncManager,
+            appLock = appLock,
+            blockNumber = mockk(relaxed = true),
+            unblockNumber = mockk(relaxed = true),
+            iAmOk = mockk(relaxed = true),
+            defaultAppManager = mockk(relaxed = true),
+            io = dispatcher,
+            appScope = appScope,
+            // Client mode C2 — hub-mode tests never touch the engine
+            // (the ViewModel only calls syncEngine.get() in client
+            // mode); a relaxed mock behind a Lazy is enough.
+            syncEngine = dagger.Lazy { mockk<ClientSyncEngine>(relaxed = true) },
+            noteRepo = noteRepo,
+            // E2E — the relaxed mock never emits an encrypted set, so no
+            // row shows a lock badge in these tests.
+            e2ePeers = mockk(relaxed = true),
+        )
+        return Harness(vm, repo, settingsFlow)
+    }
+
+    private fun personalConversation() = Conversation(
+        id = PERSONAL_ID,
+        threadId = PERSONAL_ID,
+        addresses = listOf(PhoneAddress.of("+15551234567")),
+        displayName = "Alice",
+        lastMessageAt = 1000L,
+        lastMessagePreview = "hello",
+        unreadCount = 0,
+        pinned = false,
+        archived = false,
+        muted = false,
+        inVault = false,
+        draft = null,
+    )
+
+    private fun otpConversation() = Conversation(
+        id = OTP_ID,
+        threadId = OTP_ID,
+        addresses = listOf(PhoneAddress.of("+15557654321")),
+        displayName = null,
+        lastMessageAt = 2000L,
+        lastMessagePreview = "Your verification code is 123456",
+        unreadCount = 0,
+        pinned = false,
+        archived = false,
+        muted = false,
+        inVault = false,
+        draft = null,
+    )
+
+    companion object {
+        private const val PERSONAL_ID: Long = 1L
+        private const val OTP_ID: Long = 2L
+    }
+}

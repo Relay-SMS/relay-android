@@ -264,6 +264,15 @@ interface ConversationDao {
     @Query("UPDATE conversations SET bubble_color_argb = :bubbleColorArgb, avatar_uri = :avatarUri WHERE id = :id")
     suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?)
 
+    /**
+     * Round 62 — color-only appearance write: the sync path must
+     * never touch the avatar, so it cannot reuse [setAppearance]
+     * (a null `avatarUri` there resets it). `null` clears the
+     * color back to the default brand blue.
+     */
+    @Query("UPDATE conversations SET bubble_color_argb = :bubbleColorArgb WHERE id = :id")
+    suspend fun setBubbleColor(id: Long, bubbleColorArgb: Int?)
+
     /** v1.28.3 — nom choisi d'un groupe ; `null` retire le nom. */
     @Query("UPDATE conversations SET custom_name = :name WHERE id = :id")
     suspend fun setCustomName(id: Long, name: String?)

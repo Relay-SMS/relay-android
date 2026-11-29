@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -489,6 +490,26 @@ fun MessageBubble(
                                 }
                             }
                         }
+                        // Round 62 — the "Retry sending" pill on a failed
+                        // send: the whole-bubble tap already retries (see
+                        // [onTap]), but nothing on the bubble said so — the
+                        // status line says "Failed — tap to retry" for SMS
+                        // and plain "Not sent" for MMS, so a failed message
+                        // read as a dead end. The pill is the visible
+                        // affordance, in the smart-action format, and taps
+                        // the same [onTap] (the watchdog confirmation still
+                        // applies). It sits below the text and above the
+                        // timestamp, like the smart pills; the smart pills
+                        // themselves are skipped on FAILED, so the two never
+                        // compete.
+                        if (message.showsRetryPill()) {
+                            SmartActionPill(
+                                icon = Icons.Outlined.Refresh,
+                                labelRes = R.string.thread_retry_sending,
+                                onClick = onTap,
+                                modifier = Modifier.padding(top = 12.dp).align(Alignment.Start),
+                            )
+                        }
                         // Relay — heure (+ statut sortant) en petit, en bas à droite,
                         // À L'INTÉRIEUR de la bulle, alignée sur la dernière ligne de texte.
                         // Feedback round 4 — la ligne ne s'étire plus sur toute la
@@ -744,3 +765,14 @@ private fun bubbleVerticalPadding(position: BurstPosition): PaddingValues = when
 /** v1.28.4 — un MMS sans texte ni pièce jointe : le cas d'une restauration, jamais d'une réception. */
 private fun com.relay.sms.domain.model.Message.estUnMmsSansContenu(): Boolean =
     type == com.relay.sms.domain.model.Message.Type.MMS && body.isBlank() && attachments.isEmpty()
+
+/**
+ * Round 62 — the "Retry sending" pill ([SmartActionPill] use sites in
+ * [MessageBubble], [MediaAttachmentBubble], [AudioMessageBubble]): a
+ * FAILED row always marks an outgoing send, so the status alone decides
+ * — the `isOutgoing` check is only a guard against a hypothetical
+ * incoming FAILED row, which must never show a retry. The pill makes
+ * the existing tap-to-retry visible; it does not add a new retry path.
+ */
+internal fun com.relay.sms.domain.model.Message.showsRetryPill(): Boolean =
+    status == com.relay.sms.domain.model.Message.Status.FAILED && isOutgoing

@@ -78,6 +78,18 @@ interface ConversationRepository {
     fun observeUnreadConversationCount(): Flow<Int>
 
     suspend fun findOrCreate(addresses: List<PhoneAddress>): Outcome<Conversation>
+
+    /**
+     * Round 62 — typing indicators: the 1:1 conversation id for a
+     * sender address, or null when no 1:1 conversation exists for
+     * it. Read-only — it never creates a conversation (a typing
+     * signal alone must not conjure a thread). The match is the
+     * same as the local half of [findOrCreate]: canonical CSV
+     * equality, then the 1:1 block-key fallback, so a national
+     * format finds the international thread and vice versa.
+     * Groups never match: a typing frame carries no group id.
+     */
+    suspend fun findOneToOneConversationId(address: String): Long?
     suspend fun setPinned(id: Long, pinned: Boolean)
     suspend fun setArchived(id: Long, archived: Boolean)
     suspend fun setMuted(id: Long, muted: Boolean)
@@ -113,6 +125,16 @@ interface ConversationRepository {
      * avatar contact natif). Voir [com.relay.sms.data.local.db.dao.ConversationDao.setAppearance].
      */
     suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?)
+
+    /**
+     * Round 62 — color-only appearance write (the sync path): sets
+     * just the bubble color, never touching the avatar — unlike
+     * [setAppearance], where a null `avatarUri` RESETS it. Used by
+     * the `set_chat_color` write-back and by the client-mode
+     * appearance send; the phone's own picker still goes through
+     * [setAppearance].
+     */
+    suspend fun setChatColor(id: Long, bubbleColorArgb: Int?)
 
     /** v1.28.3 — nom choisi d'un groupe, déjà normalisé par [com.relay.sms.domain.model.GroupName]. */
     suspend fun setCustomName(id: Long, name: String?)
@@ -181,6 +203,17 @@ interface ConversationRepository {
         apresPurge: suspend (VaultPurgeResult) -> Unit = {},
     ): VaultPurgeResult
     suspend fun deleteMessage(messageId: Long)
+
+    /**
+     * Round 62 — deletes EVERY message of the given conversations
+     * (the category long-press "Delete all messages"): the same
+     * per-message path as [deleteMessage] — system copy, attachment
+     * files, preview refresh, pinned-message clearing — so a bulk
+     * delete leaves no orphan behind. The conversations themselves
+     * stay (empty threads); their category is NOT deleted, only
+     * emptied. Returns the number of messages deleted.
+     */
+    suspend fun deleteAllMessagesInConversations(conversationIds: List<Long>): Int
 
     /**
      * v1.26.1 (audit F2) — marque ou démarque un message comme favori.

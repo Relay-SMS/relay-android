@@ -180,6 +180,7 @@ class ThreadViewModelForwardConsumeTest {
             contactRepo = FakeContacts(),
             sendReaction = mockk(relaxed = true),
             scheduleMessage = mockk(relaxed = true),
+            cancelScheduled = mockk(relaxed = true),
             incomingShare = incomingShare,
             activeConversationTracker = mockk(relaxed = true),
             context = context,

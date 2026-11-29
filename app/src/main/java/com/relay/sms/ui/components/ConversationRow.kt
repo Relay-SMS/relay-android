@@ -100,6 +100,13 @@ fun ConversationRow(
      */
     isEncrypted: Boolean = false,
     /**
+     * Round 62 — typing indicators: the peer is typing right now.
+     * The whole preview line (blocked prefix, draft, last-message
+     * preview) is replaced by just the 3 animated dots; the unread
+     * chip stays (it is not part of the preview line).
+     */
+    isTyping: Boolean = false,
+    /**
      * v1.23.x — numéro affiché sous le nom UNIQUEMENT pour lever l'ambiguïté quand plusieurs
      * conversations partagent le même nom de contact (ex. un contact avec un numéro FR et un
      * numéro étranger). `null` = rien affiché (cas normal). Calculé par l'écran liste.
@@ -249,86 +256,96 @@ fun ConversationRow(
                     }
                     Spacer(Modifier.size(3.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // v1.25.3 — « Bloqué » sur la ligne d'aperçu et non sur celle du titre : cette
-                        // dernière se termine par l'horodatage relatif (« jeu. », « 14:32 »), et le
-                        // titre prenant toute la largeur restante, le libellé s'y retrouvait collé à
-                        // la date, les deux se lisant comme un seul bloc.
-                        //
-                        // Il double le fond et la bordure : la couleur seule ne doit jamais porter une
-                        // information (daltonisme, contraste réduit), et TalkBack n'annonce pas un
-                        // fond coloré.
-                        if (conversation.blocked) {
-                            Text(
-                                text = androidx.compose.ui.res.stringResource(
-                                    id = com.relay.sms.R.string.conversation_blocked_label,
-                                ),
-                                style = previewStyle.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                // Phase 8 — l'orange [BrandBlocked] ne donnait que 3.79:1 sur
-                                // fond clair pour du texte ; voir [blockedTextColor]. Le fond
-                                // et la bordure gardent [BrandBlocked].
-                                color = blockedTextColor(cs),
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = " · ",
-                                style = previewStyle,
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
-                        val draftText = conversation.draft
-                        Text(
-                            text = if (!draftText.isNullOrBlank()) {
-                                androidx.compose.ui.res.stringResource(
-                                    id = com.relay.sms.R.string.conversations_draft_prefix,
-                                    draftText,
+                        // Round 62 — typing indicators: the whole
+                        // preview line goes away and just the 3
+                        // animated dots show there (blocked prefix,
+                        // draft and last-message preview included).
+                        // The unread chip below stays — it is not
+                        // part of the preview line.
+                        if (isTyping) {
+                            TypingIndicatorDots(modifier = Modifier.weight(1f))
+                        } else {
+                            // v1.25.3 — « Bloqué » sur la ligne d'aperçu et non sur celle du titre : cette
+                            // dernière se termine par l'horodatage relatif (« jeu. », « 14:32 »), et le
+                            // titre prenant toute la largeur restante, le libellé s'y retrouvait collé à
+                            // la date, les deux se lisant comme un seul bloc.
+                            //
+                            // Il double le fond et la bordure : la couleur seule ne doit jamais porter une
+                            // information (daltonisme, contraste réduit), et TalkBack n'annonce pas un
+                            // fond coloré.
+                            if (conversation.blocked) {
+                                Text(
+                                    text = androidx.compose.ui.res.stringResource(
+                                        id = com.relay.sms.R.string.conversation_blocked_label,
+                                    ),
+                                    style = previewStyle.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    // Phase 8 — l'orange [BrandBlocked] ne donnait que 3.79:1 sur
+                                    // fond clair pour du texte ; voir [blockedTextColor]. Le fond
+                                    // et la bordure gardent [BrandBlocked].
+                                    color = blockedTextColor(cs),
+                                    maxLines = 1,
                                 )
-                            } else {
-                                // v1.27.2 (relecture Codex 2026-08-04) — repli quand l'aperçu est
-                                // vide alors qu'un dernier message existe.
-                                //
-                                // `conversations.last_message_preview` se reconstruit depuis
-                                // `messages.body`, or le corps d'un MMS SANS LÉGENDE est vide : son
-                                // libellé utile (« 🖼️ … », sujet) n'est posé qu'à l'insertion et
-                                // aucune colonne ne le porte par message. Tout recalcul d'aperçu le
-                                // perd donc — à la suppression d'un message, à la purge d'historique
-                                // comme à la réconciliation de synchro. La ligne devenait alors
-                                // MUETTE, sans rien dire de ce qu'elle contenait.
-                                //
-                                // Corrigé ici plutôt qu'en base : une colonne supplémentaire
-                                // imposerait une migration Room sur une base chiffrée contenant tous
-                                // les messages, pour un défaut d'affichage. Le repli couvre les
-                                // trois chemins d'un coup.
-                                //
-                                // `lastMessageAt > 0` distingue « message sans texte » de
-                                // « conversation sans aucun message » — cette dernière reste muette,
-                                // ce qui est exact.
-                                //
-                                // E2E — when the latest message is an undecryptable
-                                // placeholder, its stored body is empty: the row says
-                                // so instead of falling back to the attachment label
-                                // (the message is not an attachment, it just could
-                                // not be decrypted). The stored body is untouched.
-                                val preview = conversation.lastMessagePreview.orEmpty()
-                                if (conversation.lastMessageDecryptFailed) {
+                                Text(
+                                    text = " · ",
+                                    style = previewStyle,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                            val draftText = conversation.draft
+                            Text(
+                                text = if (!draftText.isNullOrBlank()) {
                                     androidx.compose.ui.res.stringResource(
-                                        id = com.relay.sms.R.string.e2e_decrypt_failed,
-                                    )
-                                } else if (preview.isBlank() && conversation.lastMessageAt > 0L) {
-                                    androidx.compose.ui.res.stringResource(
-                                        id = com.relay.sms.R.string.conversations_preview_attachment,
+                                        id = com.relay.sms.R.string.conversations_draft_prefix,
+                                        draftText,
                                     )
                                 } else {
-                                    preview
-                                }
-                            },
-                            style = previewStyle,
-                            color = cs.onSurfaceVariant,
-                            maxLines = previewLines,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                                    // v1.27.2 (relecture Codex 2026-08-04) — repli quand l'aperçu est
+                                    // vide alors qu'un dernier message existe.
+                                    //
+                                    // `conversations.last_message_preview` se reconstruit depuis
+                                    // `messages.body`, or le corps d'un MMS SANS LÉGENDE est vide : son
+                                    // libellé utile (« 🖼️ … », sujet) n'est posé qu'à l'insertion et
+                                    // aucune colonne ne le porte par message. Tout recalcul d'aperçu le
+                                    // perd donc — à la suppression d'un message, à la purge d'historique
+                                    // comme à la réconciliation de synchro. La ligne devenait alors
+                                    // MUETTE, sans rien dire de ce qu'elle contenait.
+                                    //
+                                    // Corrigé ici plutôt qu'en base : une colonne supplémentaire
+                                    // imposerait une migration Room sur une base chiffrée contenant tous
+                                    // les messages, pour un défaut d'affichage. Le repli couvre les
+                                    // trois chemins d'un coup.
+                                    //
+                                    // `lastMessageAt > 0` distingue « message sans texte » de
+                                    // « conversation sans aucun message » — cette dernière reste muette,
+                                    // ce qui est exact.
+                                    //
+                                    // E2E — when the latest message is an undecryptable
+                                    // placeholder, its stored body is empty: the row says
+                                    // so instead of falling back to the attachment label
+                                    // (the message is not an attachment, it just could
+                                    // not be decrypted). The stored body is untouched.
+                                    val preview = conversation.lastMessagePreview.orEmpty()
+                                    if (conversation.lastMessageDecryptFailed) {
+                                        androidx.compose.ui.res.stringResource(
+                                            id = com.relay.sms.R.string.e2e_decrypt_failed,
+                                        )
+                                    } else if (preview.isBlank() && conversation.lastMessageAt > 0L) {
+                                        androidx.compose.ui.res.stringResource(
+                                            id = com.relay.sms.R.string.conversations_preview_attachment,
+                                        )
+                                    } else {
+                                        preview
+                                    }
+                                },
+                                style = previewStyle,
+                                color = cs.onSurfaceVariant,
+                                maxLines = previewLines,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                         if (unread) {
                             Spacer(Modifier.width(8.dp))
                             UnreadChip(count = conversation.unreadCount)

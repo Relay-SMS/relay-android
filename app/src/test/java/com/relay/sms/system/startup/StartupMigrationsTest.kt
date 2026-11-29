@@ -18,7 +18,10 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.repository.GroupConversationRepair
 import com.relay.sms.data.repository.MissingMmsRepair
+import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.e2e.MissedEncryptedRepair
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -56,6 +59,8 @@ class StartupMigrationsTest {
     private val stickyCategories = mockk<StickyCategoryStore>(relaxed = true)
     private val groupRepair = mockk<GroupConversationRepair>()
     private val missingMmsRepair = mockk<MissingMmsRepair>()
+    private val missedEncryptedRepair = mockk<MissedEncryptedRepair>()
+    private val defaultSmsAppChecker = mockk<DefaultSmsAppChecker>()
 
     /**
      * 🔴 v1.27.2 — SANS CECI, LES COMPTES DE MOCK S ACCUMULENT ENTRE LES TESTS.
@@ -78,11 +83,15 @@ class StartupMigrationsTest {
             stickyCategories,
             groupRepair,
             missingMmsRepair,
+            missedEncryptedRepair,
+            defaultSmsAppChecker,
             answers = false,
         )
         coEvery { attachmentDao.findByLocalUriPrefix(any()) } returns emptyList()
         coEvery { groupRepair.repair() } returns GroupConversationRepair.Result(0, 0, true)
         coEvery { missingMmsRepair.repair() } returns MissingMmsRepair.Result(0, true)
+        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(0, true)
+        every { defaultSmsAppChecker.isDefault() } returns true
     }
 
     private fun context(): Context = mockk {
@@ -112,6 +121,8 @@ class StartupMigrationsTest {
         stickyCategories = dagger.Lazy { stickyCategories },
         groupRepair = dagger.Lazy { groupRepair },
         missingMmsRepair = dagger.Lazy { missingMmsRepair },
+        missedEncryptedRepair = dagger.Lazy { missedEncryptedRepair },
+        defaultSmsAppChecker = defaultSmsAppChecker,
         context = context(),
         io = Dispatchers.Unconfined,
     )
@@ -467,5 +478,93 @@ class StartupMigrationsTest {
         migrations(settings).run()
 
         coVerify(exactly = 0) { missingMmsRepair.repair() }
+    }
+
+    // Round 62 — the missed-encrypted repair: ciphertext fragments
+    // that arrived while another app was the default SMS app are
+    // re-fed through the live decrypt path on the first cold start
+    // after Relay regains default. Same one-shot shape as the
+    // round-60 MMS repair, plus the default-app + hub gates.
+
+    @Test
+    fun missedEncryptedRepairRunsOnce_andRecordsItsFlagOnACompletePass() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(2, true)
+        val (settings, state) = fakeSettings(importedSettings())
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { missedEncryptedRepair.repair() }
+        assertThat(state.first().advanced.missedEncryptedRepairedV62).isTrue()
+    }
+
+    @Test
+    fun missedEncryptedRepairIncomplete_doesNotRecordItsFlag_soItRetriesNextColdStart() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(0, false)
+        val (settings, state) = fakeSettings(importedSettings())
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { missedEncryptedRepair.repair() }
+        assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
+    }
+
+    @Test
+    fun missedEncryptedRepairSkippedBeforeImport_soAnEmptyDatabaseNeverConsumesItsFlag() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        // AppSettings() has mmsImportCompleted = false: a fresh
+        // install whose database is empty — and which holds no
+        // sessions, so every old fragment would decrypt-fail.
+        val (settings, state) = fakeSettings(AppSettings())
+
+        migrations(settings).run()
+
+        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
+    }
+
+    @Test
+    fun missedEncryptedRepairSkippedWhileAnotherAppIsDefault() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        every { defaultSmsAppChecker.isDefault() } returns false
+        val (settings, state) = fakeSettings(importedSettings())
+
+        migrations(settings).run()
+
+        // The scenario IS the regain: while Google Messages (or any
+        // other app) is default, nothing is recovered — the pass
+        // runs on the first cold start after the user switches back.
+        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
+    }
+
+    @Test
+    fun missedEncryptedRepairSkippedInClientMode() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        val (settings, state) = fakeSettings(
+            importedSettings().copy(mode = DeviceMode.CLIENT),
+        )
+
+        migrations(settings).run()
+
+        // A linked device must never hold an E2E identity; the
+        // live path drops fragments there anyway.
+        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+        assertThat(state.first().advanced.missedEncryptedRepairedV62).isFalse()
+    }
+
+    @Test
+    fun missedEncryptedRepairAlreadyDone_isNotReRun() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        val (settings, _) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(missedEncryptedRepairedV62 = true),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
     }
 }

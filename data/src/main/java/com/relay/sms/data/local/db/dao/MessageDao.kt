@@ -1005,6 +1005,22 @@ interface MessageDao {
     suspend fun listMirroredTelephonyUris(): List<String>
 
     /**
+     * Round 62 — every mirrored `telephony_uri`, vault rows
+     * included. [listMirroredTelephonyUris] filters vault rows out
+     * (deletion reconciliation must not drop them); the
+     * missed-encrypted repair needs them, or a recovered vault
+     * message would be re-fed on a retry pass and re-notified.
+     */
+    @Query(
+        """
+        SELECT m.telephony_uri FROM messages m
+        WHERE m.telephony_uri IS NOT NULL
+        ORDER BY m.telephony_uri
+        """,
+    )
+    suspend fun listMirroredTelephonyUrisIncludingVault(): List<String>
+
+    /**
      * Bulk-deletes Room rows whose [MessageEntity.telephonyUri] is in [uris]. Used by the sync
      * manager's deletion-reconciliation pass. SQLite caps `IN (…)` at 999 host parameters; the
      * caller chunks larger inputs.
@@ -1155,6 +1171,27 @@ interface MessageDao {
     suspend fun purgeOlderThan(olderThan: Long): Int
 
     /**
+     * Round 62 — the scoped twin of [purgeOlderThan] for the
+     * per-category 24-hour auto-delete: the same clause, plus the
+     * conversation filter. The caller passes the ids of the
+     * conversations currently in an auto-delete category (resolved
+     * live, see [com.relay.sms.system.scheduler.TelephonySyncWorker]).
+     * Starred stays exempt and the vault stays excluded, exactly
+     * like the global retention. The four sibling queries below
+     * share this clause word for word — the same invariant as the
+     * global family (see [findRefsOlderThan]).
+     */
+    @Query(
+        """
+        DELETE FROM messages
+         WHERE date < :olderThan AND starred = 0
+           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
+           AND conversation_id IN (:conversationIds)
+        """,
+    )
+    suspend fun purgeOlderThanInConversations(olderThan: Long, conversationIds: List<Long>): Int
+
+    /**
      * v1.28.7 — ce que [purgeOlderThan] va effacer, désigné sans contenu, à lire DANS la même
      * transaction et AVANT elle. La clause est celle du `DELETE`, mot pour mot : deux critères
      * qui divergeraient annuleraient la notification d'un message conservé, ou oublieraient celle
@@ -1168,6 +1205,20 @@ interface MessageDao {
         """,
     )
     suspend fun findRefsOlderThan(olderThan: Long): List<MessageRef>
+
+    /** Round 62 — the scoped twin of [findRefsOlderThan] (see [purgeOlderThanInConversations]). */
+    @Query(
+        """
+        SELECT id, conversation_id FROM messages
+         WHERE date < :olderThan AND starred = 0
+           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
+           AND conversation_id IN (:conversationIds)
+        """,
+    )
+    suspend fun findRefsOlderThanInConversations(
+        olderThan: Long,
+        conversationIds: List<Long>,
+    ): List<MessageRef>
 
     /**
      * v1.28.9 (septième note d'Andrew, constat 3) — les chemins des pièces jointes que
@@ -1187,6 +1238,21 @@ interface MessageDao {
         """,
     )
     suspend fun findAttachmentUrisOlderThan(olderThan: Long): List<String>
+
+    /** Round 62 — the scoped twin of [findAttachmentUrisOlderThan] (see [purgeOlderThanInConversations]). */
+    @Query(
+        """
+        SELECT a.local_uri FROM attachments a
+          JOIN messages m ON m.id = a.message_id
+         WHERE m.date < :olderThan AND m.starred = 0
+           AND m.conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
+           AND m.conversation_id IN (:conversationIds)
+        """,
+    )
+    suspend fun findAttachmentUrisOlderThanInConversations(
+        olderThan: Long,
+        conversationIds: List<Long>,
+    ): List<String>
 
     /**
      * v1.28.9 (F17) — le message qui porte cette clé de transaction, s'il existe. Lue DANS la
@@ -1218,6 +1284,21 @@ interface MessageDao {
         """,
     )
     suspend fun findTransactionKeysOlderThan(olderThan: Long): List<String>
+
+    /** Round 62 — the scoped twin of [findTransactionKeysOlderThan] (see [purgeOlderThanInConversations]). */
+    @Query(
+        """
+        SELECT mms_transaction_key FROM messages
+         WHERE date < :olderThan AND starred = 0
+           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
+           AND conversation_id IN (:conversationIds)
+           AND mms_transaction_key IS NOT NULL
+        """,
+    )
+    suspend fun findTransactionKeysOlderThanInConversations(
+        olderThan: Long,
+        conversationIds: List<Long>,
+    ): List<String>
 
     /** v1.28.9 (F17) — le nombre de pièces d'un message, réécrit quand la reprise complète un MMS reçu. */
     @Query("UPDATE messages SET attachments_count = :nombre WHERE id = :id")
@@ -1266,6 +1347,25 @@ interface MessageDao {
         """,
     )
     suspend fun findMirroredOlderThan(olderThan: Long, apresId: Long, limite: Int): List<MessageEntity>
+
+    /** Round 62 — the scoped twin of [findMirroredOlderThan] (see [purgeOlderThanInConversations]). */
+    @Query(
+        """
+        SELECT * FROM messages
+         WHERE date < :olderThan AND starred = 0 AND id > :apresId
+           AND (telephony_uri IS NOT NULL OR mms_system_id IS NOT NULL)
+           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
+           AND conversation_id IN (:conversationIds)
+         ORDER BY id
+         LIMIT :limite
+        """,
+    )
+    suspend fun findMirroredOlderThanInConversations(
+        olderThan: Long,
+        apresId: Long,
+        limite: Int,
+        conversationIds: List<Long>,
+    ): List<MessageEntity>
 
     /**
      * v1.3.3 G1 audit fix — après une purge, refresh `last_message_at` +

@@ -305,6 +305,10 @@ object ClientFrames {
     fun encodeSetBlocked(value: SyncProtocol.SetBlocked): String =
         withType(value, "set_blocked").toString()
 
+    /** Round 62 — encodes a `set_chat_color` (a null color clears). */
+    fun encodeSetChatColor(value: SyncProtocol.SetChatColor): String =
+        withType(value, "set_chat_color").toString()
+
     /** Client mode C3 — encodes a `set_reaction` (a null emoji removes the reaction). */
     fun encodeSetReaction(value: SyncProtocol.SetReaction): String =
         withType(value, "set_reaction").toString()

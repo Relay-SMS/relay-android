@@ -149,6 +149,12 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return actionResult
     }
 
+    override suspend fun setChatColor(conversationId: Long, color: String?): ActionResult {
+        actionError?.let { throw it }
+        actions += ActionCall("set_chat_color", conversationId, color = color)
+        return actionResult
+    }
+
     override suspend fun setReaction(conversationId: Long, messageId: Long, emoji: String?): ActionResult {
         actionError?.let { throw it }
         actions += ActionCall("set_reaction", conversationId, messageId = messageId, emoji = emoji)
@@ -484,6 +490,7 @@ internal data class ActionCall(
     val messageId: Long? = null,
     val value: Boolean? = null,
     val emoji: String? = null,
+    val color: String? = null,
 )
 
 /** A minimal conversation for tests; override what the test cares about. */

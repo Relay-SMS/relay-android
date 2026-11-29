@@ -193,6 +193,23 @@ class ClientActionSenderTest {
         }
     }
 
+    @Test fun `set_chat_color sends the hub id and the color, or nothing to clear`() = runTest {
+        val h = harness()
+
+        assertThat(h.sender.sendAction(ClientAction.SetChatColor(7L, "#C2185B"))).isTrue()
+        assertThat(h.sender.sendAction(ClientAction.SetChatColor(7L, null))).isTrue()
+
+        assertThat(h.channel.sent).hasSize(2)
+        val set = h.channel.sent[0].asActionObject()
+        assertThat(set.actionType()).isEqualTo("set_chat_color")
+        assertThat(set["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
+        assertThat(set["color"]?.jsonPrimitive?.content).isEqualTo("#C2185B")
+        val clear = h.channel.sent[1].asActionObject()
+        assertThat(clear.actionType()).isEqualTo("set_chat_color")
+        assertThat(clear["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
+        assertThat(clear.containsKey("color")).isFalse()
+    }
+
     @Test fun `set_reaction sends hub ids and the emoji`() = runTest {
         val h = harness()
 

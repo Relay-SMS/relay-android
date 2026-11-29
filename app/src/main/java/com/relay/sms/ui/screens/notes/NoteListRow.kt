@@ -152,6 +152,22 @@ fun NoteRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(end = 8.dp),
                         )
+                        // Round 62 — a pinned note shows its pin: until
+                        // now pinning one changed nothing visible (no
+                        // icon, only the sort order), so a pin tap read
+                        // as "never pins". Same tiny outline icon the
+                        // conversation row uses for mute, next to the
+                        // title; decorative (the row is announced by
+                        // its title).
+                        if (note.pinned) {
+                            Icon(
+                                imageVector = Icons.Outlined.PushPin,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = cs.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                         val sortKey = note.lastMessageAt ?: note.createdAt
                         val dateLabel = remember(sortKey) {
                             formatters.relativeRowLabel(sortKey)

@@ -42,4 +42,10 @@ interface E2eThreadEntryPoint {
 
     /** Round 49 — the group encryption state provider (design §13). */
     fun groupStateProvider(): E2eGroupStateProvider
+
+    /** Round 62 — the typing-indicator sender (data SMS, 1:1). */
+    fun typingSender(): TypingIndicatorSender
+
+    /** Round 62 — the typing-indicator store (receive side). */
+    fun typingManager(): TypingIndicatorManager
 }

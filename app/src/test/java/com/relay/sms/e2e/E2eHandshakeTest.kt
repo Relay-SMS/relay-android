@@ -139,7 +139,7 @@ class E2eHandshakeTest {
     @Test
     fun `decode rejects an unknown type`() {
         val bytes = E2eHandshake.encodeProbe(curveKey, edKey)
-        bytes[5] = 0x04
+        bytes[5] = 0x05 // 0x04 is the typing type since round 62
         assertThat(E2eHandshake.decode(bytes)).isNull()
     }
 
@@ -228,7 +228,7 @@ class E2eHandshakeTest {
     @Test
     fun `decodeWithReason names an unknown type`() {
         val bytes = E2eHandshake.encodeProbe(curveKey, edKey)
-        bytes[5] = 0x04
+        bytes[5] = 0x05 // 0x04 is the typing type since round 62
 
         assertThat(E2eHandshake.decodeWithReason(bytes))
             .isEqualTo(
@@ -273,5 +273,69 @@ class E2eHandshakeTest {
         assertThrows(IllegalArgumentException::class.java) {
             E2eHandshake.encodeBundle(curveKey, edKey, ByteArray(33))
         }
+    }
+
+    // ──────────────────── typing (round 62) ────────────────────
+
+    @Test
+    fun `a typing START encodes to 7 bytes and decodes back as typing`() {
+        val bytes = E2eHandshake.encodeTyping(typing = true)
+        assertThat(bytes.size).isEqualTo(E2eHandshake.TYPING_SIZE)
+        assertThat(bytes.size).isEqualTo(7)
+        assertThat(E2eHandshake.decode(bytes))
+            .isEqualTo(HandshakePacket.Typing(typing = true))
+    }
+
+    @Test
+    fun `a typing STOP encodes to 7 bytes and decodes back as stopped`() {
+        val bytes = E2eHandshake.encodeTyping(typing = false)
+        assertThat(bytes.size).isEqualTo(7)
+        assertThat(E2eHandshake.decode(bytes))
+            .isEqualTo(HandshakePacket.Typing(typing = false))
+    }
+
+    @Test
+    fun `decodeWithReason accepts a typing packet`() {
+        val result = E2eHandshake.decodeWithReason(E2eHandshake.encodeTyping(typing = true))
+        assertThat(result)
+            .isEqualTo(E2eHandshake.DecodeResult.Packet(HandshakePacket.Typing(typing = true)))
+    }
+
+    @Test
+    fun `decode rejects a typing packet of the wrong length`() {
+        val short = E2eHandshake.encodeTyping(typing = true).copyOfRange(0, 6)
+        assertThat(E2eHandshake.decodeWithReason(short))
+            .isEqualTo(
+                E2eHandshake.DecodeResult.Failure(
+                    E2eHandshake.DecodeFailureReason.WRONG_LENGTH,
+                ),
+            )
+        // A probe-length packet carrying the typing type is neither packet.
+        val mistyped = E2eHandshake.encodeProbe(curveKey, edKey)
+        mistyped[5] = 0x04
+        assertThat(E2eHandshake.decodeWithReason(mistyped))
+            .isEqualTo(
+                E2eHandshake.DecodeResult.Failure(
+                    E2eHandshake.DecodeFailureReason.WRONG_LENGTH,
+                ),
+            )
+    }
+
+    @Test
+    fun `decode treats any non-01 typing byte as stopped`() {
+        val bytes = E2eHandshake.encodeTyping(typing = true)
+        // A stray / future state byte must never read as "typing":
+        // only 0x01 means typing, everything else is STOP.
+        bytes[6] = 0x02
+        assertThat(E2eHandshake.decode(bytes))
+            .isEqualTo(HandshakePacket.Typing(typing = false))
+    }
+
+    @Test
+    fun `a typing packet shares the RLYH magic and version`() {
+        val bytes = E2eHandshake.encodeTyping(typing = true)
+        assertThat(bytes.copyOfRange(0, 4)).isEqualTo(byteArrayOf(0x52, 0x4C, 0x59, 0x48))
+        assertThat(bytes[4]).isEqualTo(0x01)
+        assertThat(bytes[5]).isEqualTo(0x04)
     }
 }

@@ -146,6 +146,7 @@ class SyncSessionHandler(
         when (parsed) {
             is SyncProtocol.Parsed.SetCategoryMuted -> onSetCategoryMuted(parsed.value)
             is SyncProtocol.Parsed.SetMapsProvider -> onSetMapsProvider(parsed.value)
+            is SyncProtocol.Parsed.SetChatColor -> onSetChatColor(parsed.value)
         }
     }
 
@@ -302,6 +303,16 @@ class SyncSessionHandler(
      */
     private suspend fun onSetMapsProvider(request: SyncProtocol.SetMapsProvider) {
         withEngine { it.onSetMapsProvider(request) }
+    }
+
+    /**
+     * Round 62 — chat color: the write frame needs auth too: an
+     * unauthenticated frame is a protocol violation, like an
+     * unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop.
+     */
+    private suspend fun onSetChatColor(request: SyncProtocol.SetChatColor) {
+        withEngine { it.onSetChatColor(request) }
     }
 
     private suspend fun onSetBlocked(request: SyncProtocol.SetBlocked) {

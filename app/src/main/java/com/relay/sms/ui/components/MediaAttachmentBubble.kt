@@ -392,6 +392,25 @@ fun MediaAttachmentBubble(
                     )
                 }
             }
+            // Round 62 — the "Retry sending" pill on a failed send: a
+            // failed MMS (the common case — a shared image, like the one
+            // Kristin reported with just "Not sent" and no way to retry)
+            // has NO tap retry at all — a tap opens the viewer or the
+            // menu, never [toggles.onRetryFailed] — so the pill is the
+            // first retry affordance on this bubble. It sits below the
+            // image / caption, on the bubble's side, in the smart-action
+            // format. Note the pill only makes the retry VISIBLE: the
+            // underlying MMS retry is still refused (see
+            // [BubbleMenuToggles.onRetryFailed]), so the tap surfaces
+            // the existing "can't be resent" message.
+            if (message.showsRetryPill()) {
+                SmartActionPill(
+                    icon = Icons.Outlined.Refresh,
+                    labelRes = R.string.thread_retry_sending,
+                    onClick = { toggles?.onRetryFailed?.invoke() },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
             BubbleMenu(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },

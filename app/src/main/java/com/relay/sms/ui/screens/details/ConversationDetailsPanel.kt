@@ -622,7 +622,11 @@ private fun DetailsPanelContent(
                     // re-imported file and the tab read empty.
                     // DetailsFileRow already guards its size line
                     // with `sizeBytes > 0`, so no "0 B" shows.
-                    val fileRows = files
+                    // Round 62 — undecryptable ciphertext hides:
+                    // a `relay-media-<16 hex>.bin` row is a dead
+                    // download that only reads as a glitch (the
+                    // desktop round-60 (d) rule, ported here).
+                    val fileRows = files?.filter { !it.isUndecryptableMedia() }
                     when {
                         fileRows == null -> Unit
                         fileRows.isEmpty() -> item(key = "empty-files") {

@@ -14,6 +14,7 @@ import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.BlockedNumberRepository
+import com.relay.sms.domain.repository.ConversationRepository
 import timber.log.Timber
 import java.util.Base64
 import javax.inject.Inject
@@ -118,13 +119,19 @@ class E2eHandshakeHandler @Inject constructor(
     // [handleBundle]). Same nullable-default precedent as the
     // notifier above; Hilt always provides the real fallback.
     private val autoFallback: E2eAutoFallback? = null,
+    // Round 62 — typing indicators: the receive-side store and
+    // the address → 1:1 conversation lookup for the typing
+    // branch (see [handlePacket]). Same nullable-default
+    // precedent; Hilt always provides the real ones.
+    private val typingManager: TypingIndicatorManager? = null,
+    private val conversationRepo: ConversationRepository? = null,
 ) {
 
     /**
      * Handles one received data SMS. Returns `true` when the packet was
-     * one of ours (probe or bundle) and was processed; `false` when it
-     * was dropped (not our packet, blocked sender, or a failed bundle
-     * build). Never throws.
+     * one of ours (probe, bundle, capability or typing) and was processed;
+     * `false` when it was dropped (not our packet, blocked sender, or a
+     * failed bundle build). Never throws.
      */
     suspend fun handleDataSms(
         address: String,
@@ -236,6 +243,34 @@ class E2eHandshakeHandler @Inject constructor(
                 )
                 true
             }
+            // Round 62 — typing indicator: resolve the sender's
+            // 1:1 conversation and hand the state to the typing
+            // store, which shows it (thread bubble + list dots)
+            // and expires it without a heartbeat. No message, no
+            // notification, no notice — a transient presence
+            // signal, like a media key. A sender with no 1:1
+            // thread (or a group sender — the frame carries no
+            // group id) has nothing to show the indicator on, so
+            // the packet is dropped silently: not an error, and a
+            // log line per heartbeat would spam the error log
+            // while the peer types. A null manager / repo (a
+            // hand-constructed handler in a test) drops the same
+            // way — typing is best-effort.
+            is E2eHandshake.HandshakePacket.Typing -> {
+                val manager = typingManager
+                val repo = conversationRepo
+                if (manager != null && repo != null) {
+                    val conversationId = runCatching {
+                        repo.findOneToOneConversationId(address)
+                    }.getOrNull()
+                    if (conversationId != null) {
+                        manager.onTypingReceived(conversationId, packet.typing, now)
+                    } else {
+                        Timber.i("E2E: typing packet from %s has no 1:1 conversation", address)
+                    }
+                }
+                true
+            }
         }
     }
 
@@ -245,6 +280,7 @@ class E2eHandshakeHandler @Inject constructor(
             is E2eHandshake.HandshakePacket.Probe -> "probe"
             is E2eHandshake.HandshakePacket.Bundle -> "bundle"
             is E2eHandshake.HandshakePacket.Capability -> "capability"
+            is E2eHandshake.HandshakePacket.Typing -> "typing"
         }
 
     /**

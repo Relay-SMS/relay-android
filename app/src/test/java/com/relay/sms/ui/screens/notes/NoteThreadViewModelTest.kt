@@ -163,6 +163,9 @@ class NoteThreadViewModelTest {
         incomingShare: IncomingShareHolder? = null,
         sharedImageUri: Uri? = null,
         settings: AppSettingsSource? = null,
+        // Round 62 — the forward-URI seam: defaults to a mock URI
+        // (the real `FileProvider.getUriForFile` needs Android).
+        forwardUriForFile: ((Context, File) -> Uri)? = null,
     ): Harness {
         val repo = FakeNoteRepository(initialNote)
         val resolver = mockk<NoteAttachmentResolver>(relaxed = true)
@@ -190,6 +193,7 @@ class NoteThreadViewModelTest {
             io = dispatcher,
             incomingShare = incomingShare,
             settings = settings,
+            forwardUriForFile = forwardUriForFile ?: { _, _ -> mockk() },
         )
         return Harness(vm, repo, resolver, exportPdf, voiceRecorder, playbackController, context, contentResolver)
     }
@@ -552,17 +556,66 @@ class NoteThreadViewModelTest {
         assertThat(pending.uris).isEmpty()
     }
 
-    @Test fun `stageForward ignores a text-less entry`() = runTest(dispatcher) {
+    @Test fun `stageForward ignores a text-less entry with no attachment`() = runTest(dispatcher) {
         val holder = IncomingShareHolder()
         val h = harness(incomingShare = holder)
         advanceUntilIdle()
 
-        h.vm.stageForward(
-            message(id = 1L, body = "", attachments = listOf(attachment())),
-        )
+        h.vm.stageForward(message(id = 1L, body = ""))
 
         assertThat(holder.pending.value).isNull()
     }
+
+    @Test fun `stageForward forwards a media entry by decrypting its attachment`() =
+        runTest(dispatcher) {
+            val holder = IncomingShareHolder()
+            val forwardedUri = mockk<Uri>()
+            val h = harness(
+                incomingShare = holder,
+                forwardUriForFile = { _, _ -> forwardedUri },
+            )
+            advanceUntilIdle()
+            val decrypted = File(tempDir, "decrypted.jpg")
+            coEvery { h.resolver.decryptToPlaybackFile(any()) } returns
+                Outcome.Success(decrypted)
+
+            h.vm.stageForward(
+                message(
+                    id = 1L,
+                    body = "",
+                    attachments = listOf(attachment(mimeType = "image/jpeg")),
+                ),
+            )
+
+            val pending = holder.pending.value
+            assertThat(pending).isNotNull()
+            assertThat(pending!!.uris).containsExactly(forwardedUri)
+            assertThat(pending.mimeType).isEqualTo("image/jpeg")
+            assertThat(pending.text).isNull()
+            assertThat(pending.isForward).isTrue()
+        }
+
+    @Test fun `stageForward on decrypt failure stages text only, never ciphertext`() =
+        runTest(dispatcher) {
+            val holder = IncomingShareHolder()
+            val h = harness(incomingShare = holder)
+            advanceUntilIdle()
+            coEvery { h.resolver.decryptToPlaybackFile(any()) } returns
+                Outcome.Failure(AppError.Storage(RuntimeException("boom")))
+
+            h.vm.stageForward(
+                message(
+                    id = 1L,
+                    body = "caption",
+                    attachments = listOf(attachment(mimeType = "image/jpeg")),
+                ),
+            )
+
+            val pending = holder.pending.value
+            assertThat(pending).isNotNull()
+            assertThat(pending!!.text).isEqualTo("caption")
+            assertThat(pending.uris).isEmpty()
+        }
 
     @Test fun `maps provider flows from settings into state`() = runTest(dispatcher) {
         val settings = FakeAppSettingsSource(

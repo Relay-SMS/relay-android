@@ -320,6 +320,10 @@ class SettingsRepository(
                 mutedCategories = (p[K.mutedCategories] ?: emptySet())
                     .mapNotNull { runCatching { MessageCategory.valueOf(it) }.getOrNull() }
                     .toSet(),
+                // Round 62 — same pattern as mutedCategories above.
+                autoDelete24hCategories = (p[K.autoDelete24hCategories] ?: emptySet())
+                    .mapNotNull { runCatching { MessageCategory.valueOf(it) }.getOrNull() }
+                    .toSet(),
                 // Round 13 — unknown name reads back as null (All).
                 selectedCategory = p[K.selectedCategory]?.let {
                     runCatching { MessageCategory.valueOf(it) }.getOrNull()
@@ -332,6 +336,9 @@ class SettingsRepository(
                 convertToMmsAfterSegments = p[K.convertMmsAfter] ?: 3,
                 mmsImageQuality = enumOr(p, K.mmsQuality, MmsImageQuality.BALANCED, MmsImageQuality::valueOf),
                 deliveryReports = p[K.deliveryReports] ?: true,
+                // Round 62 — an unknown stored value falls back to 0
+                // (off): a delay must never be invented by a bad read.
+                sendDelaySeconds = (p[K.sendDelaySeconds] ?: 0).takeIf { it in 0..10 } ?: 0,
                 defaultSubId = p[K.defaultSubId],
                 userMsisdn = p[K.userMsisdn],
                 groupMms = p[K.groupMms] ?: true,
@@ -450,6 +457,10 @@ class SettingsRepository(
             ),
             encryption = EncryptionSettings(
                 autoDiscoverRelayContacts = p[K.autoDiscoverRelayContacts] ?: true,
+                // Round 62 — absent reads as true, so existing
+                // installs keep typing indicators until the user
+                // turns them off.
+                typingIndicators = p[K.typingIndicators] ?: true,
             ),
             blocking = BlockingSettings(
                 blockUnknown = p[K.blockUnknown] ?: false,
@@ -519,6 +530,8 @@ class SettingsRepository(
         this[K.showDuplicateNameNumber] = s.conversations.showDuplicateNameNumber
         s.conversations.signature?.let { this[K.signature] = it } ?: remove(K.signature)
         this[K.mutedCategories] = s.conversations.mutedCategories.map { it.name }.toSet()
+        this[K.autoDelete24hCategories] =
+            s.conversations.autoDelete24hCategories.map { it.name }.toSet()
         s.conversations.selectedCategory?.let { this[K.selectedCategory] = it.name }
             ?: remove(K.selectedCategory)
         // Contacts-permission fix — the banner dismissal persists.
@@ -528,6 +541,7 @@ class SettingsRepository(
         this[K.convertMmsAfter] = s.sending.convertToMmsAfterSegments
         this[K.mmsQuality] = s.sending.mmsImageQuality.name
         this[K.deliveryReports] = s.sending.deliveryReports
+        this[K.sendDelaySeconds] = s.sending.sendDelaySeconds
         s.sending.defaultSubId?.let { this[K.defaultSubId] = it } ?: remove(K.defaultSubId)
         s.sending.userMsisdn?.takeIf { it.isNotBlank() }?.let { this[K.userMsisdn] = it } ?: remove(K.userMsisdn)
         this[K.groupMms] = s.sending.groupMms
@@ -557,6 +571,8 @@ class SettingsRepository(
         this[K.vaultPurgeFailedOnce] = s.security.vaultPurgeFailedOnce
         // Round 40 — automatic Relay discovery (outbound probing only).
         this[K.autoDiscoverRelayContacts] = s.encryption.autoDiscoverRelayContacts
+        // Round 62 — typing indicators (one toggle, both directions).
+        this[K.typingIndicators] = s.encryption.typingIndicators
         // v1.9.0 — Safety call. La config est éclatée en 5 clés flat (cf.
         // doc [SecuritySettings.safetyCall]). Seuls [contacts] passent par un
         // codec pipe-separated, le reste est trivialement scalaire.
@@ -697,6 +713,10 @@ class SettingsRepository(
         // "never set" read the same.
         val mutedCategories = stringSetPreferencesKey("conv.mutedCategories")
 
+        // Round 62 — categories on 24-hour auto-delete, stored as enum
+        // names, same pattern as mutedCategories above.
+        val autoDelete24hCategories = stringSetPreferencesKey("conv.autoDelete24hCategories")
+
         // Round 13 — the selected category tab, stored as the enum name;
         // absent (or unknown) reads back as null (All).
         val selectedCategory = stringPreferencesKey("conv.selectedCategory")
@@ -708,6 +728,9 @@ class SettingsRepository(
         val convertMmsAfter = intPreferencesKey("send.convertMmsAfter")
         val mmsQuality = stringPreferencesKey("send.mmsQuality")
         val deliveryReports = booleanPreferencesKey("send.delivery")
+
+        // Round 62 — delayed sending, in seconds (0 = off).
+        val sendDelaySeconds = intPreferencesKey("send.sendDelaySeconds")
         val defaultSubId = intPreferencesKey("send.subId")
         val userMsisdn = stringPreferencesKey("send.userMsisdn")
         val groupMms = booleanPreferencesKey("send.groupMms")
@@ -799,6 +822,9 @@ class SettingsRepository(
         // default ON. Absent reads as true, so existing installs keep
         // probing until the user turns it off.
         val autoDiscoverRelayContacts = booleanPreferencesKey("e2e.autoDiscoverRelayContacts")
+
+        // Round 62 — typing indicators, default ON (same absent-reads-true rule).
+        val typingIndicators = booleanPreferencesKey("e2e.typingIndicators")
         val blockUnknown = booleanPreferencesKey("block.unknown")
         val blockShort = booleanPreferencesKey("block.short")
 

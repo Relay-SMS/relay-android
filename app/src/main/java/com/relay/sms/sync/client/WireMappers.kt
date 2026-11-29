@@ -21,6 +21,7 @@ import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.SyncedNote
 import com.relay.sms.sync.SyncedNoteMessage
+import com.relay.sms.sync.parseChatColorArgb
 
 /**
  * Client mode — wire → mirror mapping. Pure functions, unit-tested.
@@ -132,6 +133,11 @@ fun SyncedConversation.toData(): SyncedConversationData? {
         pinnedMessageHubId = pinnedMessageId?.let(::parseHubId),
         pinnedMessageAt = pinnedMessageAt,
         encrypted = encrypted,
+        // Round 62 — the hub's per-chat accent, parsed to the ARGB
+        // the mirror row stores. An invalid wire value parses to
+        // null (default accent) rather than failing the whole row:
+        // a corrupt color must never drop the conversation.
+        bubbleColorArgb = chatColor?.parseChatColorArgb(),
     )
 }
 

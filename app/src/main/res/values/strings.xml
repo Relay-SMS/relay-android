@@ -241,6 +241,8 @@
     <string name="e2e_settings_verified_contacts">Verified contacts</string>
     <string name="e2e_settings_auto_discover_title">Find Relay contacts automatically</string>
     <string name="e2e_settings_auto_discover_subtitle">Sends a short invisible message when you open a conversation to see if the other person uses Relay, at most 3 per contact per month.</string>
+    <string name="e2e_settings_typing_title">Typing indicators</string>
+    <string name="e2e_settings_typing_subtitle">Show when the other person is typing, and let them see when you are typing.</string>
     <string name="e2e_settings_verified_count">%1$d contacts</string>
     <string name="e2e_settings_no_verified">No verified contacts yet</string>
     <string name="e2e_settings_attribution">Relay\'s end-to-end encryption uses vodozemac, the open-source encryption library from Matrix, independently audited by Least Authority in 2022.</string>
@@ -527,6 +529,10 @@
     <string name="settings_confirm_broadcast">Confirm before sending</string>
     <string name="settings_confirm_send_title">Send this message?</string>
     <string name="settings_delivery_reports">Delivery reports</string>
+    <string name="settings_send_delay_title">Delayed sending</string>
+    <string name="settings_send_delay_hint">Hold a message for a few seconds after you tap Send, so you can still cancel it.</string>
+    <string name="settings_send_delay_off">Off</string>
+    <string name="settings_send_delay_seconds">%1$d seconds</string>
     <string name="settings_group_mms">Group MMS</string>
     <string name="settings_group_mms_hint">One MMS to everyone, and every reply comes back to the group. Messages sent from a group then always go as MMS, text included. Set \"My phone number\" so received group messages can leave you out of the member list.</string>
     <string name="settings_my_number">My phone number</string>
@@ -785,6 +791,10 @@
     <string name="category_transactions">Transactions</string>
     <string name="category_other">Other</string>
     <string name="category_mute_subtitle">Turn off notifications for this category</string>
+    <string name="category_menu_delete_all">Delete all messages</string>
+    <string name="category_delete_all_title">Delete all messages?</string>
+    <string name="category_delete_all_body">All messages in %1$s will be deleted. The category itself stays. This cannot be undone.</string>
+    <string name="category_menu_auto_delete_24h">Auto delete messages after 24 hours</string>
 
     <!-- v1.8.0 — bug 3 fix: exposes PreviewMode + NotificationStyle in the UI. -->
     <string name="settings_notif_preview">Lock-screen preview</string>
@@ -1065,6 +1075,10 @@
     <string name="thread_schedule_empty_body">Type a message before scheduling</string>
     <string name="thread_schedule_success">Message scheduled</string>
     <string name="thread_schedule_failed">Failed to schedule the message</string>
+    <string name="thread_retry_sending">Retry sending</string>
+    <string name="thread_delayed_send_countdown">Sending in %1$d seconds</string>
+    <string name="thread_delayed_send_cancelled">Send cancelled</string>
+    <string name="thread_scroll_to_bottom">Scroll to latest messages</string>
     <string name="date_tomorrow">Tomorrow</string>
     <string name="schedule_preset_in_1_hour">In 1 hour · %1$s</string>
     <string name="schedule_preset_day_time">%1$s, %2$s</string>
