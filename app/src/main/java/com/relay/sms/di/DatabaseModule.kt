@@ -17,6 +17,7 @@ import com.relay.sms.data.local.db.dao.ClientConversationStateDao
 import com.relay.sms.data.local.db.dao.ClientSyncStateDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.CustomCategoryDao
+import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
 import com.relay.sms.data.local.db.dao.E2eAccountDao
 import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
@@ -85,6 +86,13 @@ object DatabaseModule {
 
     // Round 64 — the user-created categories + their assignments.
     @Provides fun customCategoryDao(db: AppDatabase): CustomCategoryDao = db.customCategoryDao()
+
+    // Round 67 item 14 — the tablet's mirror-replace for the hub's
+    // category state (split from CustomCategoryDao so that DAO stays
+    // under Detekt's TooManyFunctions interface threshold).
+    @Provides
+    fun customCategorySyncDao(db: AppDatabase): CustomCategorySyncDao =
+        db.customCategorySyncDao()
 
     // E2E encryption (schema v22) — the Account, peer, session, fragment, notice tables.
     @Provides fun e2eAccountDao(db: AppDatabase): E2eAccountDao = db.e2eAccountDao()

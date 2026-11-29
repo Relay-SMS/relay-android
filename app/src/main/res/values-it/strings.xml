@@ -245,6 +245,8 @@
     <string name="e2e_settings_auto_discover_subtitle">Invia un breve messaggio invisibile quando apri una conversazione per vedere se l’altra persona usa Relay, al massimo 3 per contatto al mese.</string>
     <string name="e2e_settings_typing_title">Indicatori di digitazione</string>
     <string name="e2e_settings_typing_subtitle">Mostra quando l’altra persona sta scrivendo e falle vedere quando scrivi tu.</string>
+    <string name="e2e_settings_presence_title">Presenza e ultimo accesso</string>
+    <string name="e2e_settings_presence_subtitle">Mostra quando sei attivo e quando sei stato attivo l’ultima volta, e vedi lo stesso per gli altri. Copre anche le conferme di lettura quando arriveranno.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -252,6 +254,16 @@
     <!-- Round 65 — the group typing label above the composer ("Alice is typing"). -->
     <string name="typing_sender_single">%1$s sta scrivendo</string>
     <string name="typing_senders_multiple">%1$s stanno scrivendo</string>
+    <!-- Round 67 — the last-active / presence header status ("Active now" / "Last seen …"),
+         shown instead of the phone number on a Relay-to-Relay conversation. -->
+    <string name="presence_active_now">Attivo ora</string>
+    <string name="presence_last_seen_just_now">Ultimo accesso proprio ora</string>
+    <string name="presence_last_seen_minutes">Ultimo accesso %1$d min fa</string>
+    <string name="presence_last_seen_hour">Ultimo accesso un\'ora fa</string>
+    <string name="presence_last_seen_hours">Ultimo accesso %1$d ore fa</string>
+    <string name="presence_last_seen_yesterday">Ultimo accesso ieri</string>
+    <string name="presence_last_seen_days">Ultimo accesso %1$d giorni fa</string>
+    <string name="presence_last_seen_long_ago">Ultimo accesso molto tempo fa</string>
     <string name="e2e_settings_verified_count">%1$d contatti</string>
     <string name="e2e_settings_no_verified">Ancora nessun contatto verificato</string>
     <string name="e2e_settings_attribution">La crittografia end-to-end di Relay usa vodozemac, la libreria di crittografia open source di Matrix, verificata in modo indipendente da Least Authority nel 2022.</string>
@@ -808,6 +820,11 @@
     <string name="category_promotional">Promozioni</string>
     <string name="category_transactions">Transazioni</string>
     <string name="category_other">Altri</string>
+    <string name="category_personal_desc">Messaggi da persone</string>
+    <string name="category_otp_desc">Codici OTP</string>
+    <string name="category_promotional_desc">Messaggi promozionali</string>
+    <string name="category_transactions_desc">Messaggi di transazioni</string>
+    <string name="category_other_desc">Altri messaggi</string>
     <string name="category_mute_subtitle">Disattiva le notifiche per questa categoria</string>
     <string name="category_menu_delete_all">Elimina tutti i messaggi</string>
     <string name="category_delete_all_title">Eliminare tutti i messaggi?</string>
@@ -817,10 +834,7 @@
     <!-- Round 64 — custom categories: management screen, assign sheet, tab row -->
     <string name="custom_categories_title">Categorie</string>
     <string name="custom_categories_manage">Gestisci</string>
-    <string name="custom_categories_empty">Ancora nessuna categoria</string>
-    <string name="custom_categories_empty_body">Crea la tua prima categoria per organizzare le conversazioni come preferisci.</string>
     <string name="custom_category_assign">Categorie</string>
-    <string name="custom_category_assign_empty">Ancora nessuna categoria. Creane una qui sotto per assegnare questa conversazione.</string>
     <string name="custom_category_new">Nuova categoria</string>
     <string name="custom_category_name_hint">Nome della categoria</string>
     <string name="custom_category_color">Colore</string>
@@ -858,7 +872,6 @@
     <string name="notifications_off_messages">I nuovi messaggi arrivano senza notifica.</string>
 
     <!-- Round 53 — smart actions: the section + the maps-provider picker + the map preview card. -->
-    <string name="settings_section_smart_actions">Azioni intelligenti</string>
     <string name="settings_maps_app_title">App di mappe</string>
     <string name="settings_maps_app_system">Predefinita di sistema</string>
     <string name="settings_maps_app_system_hint">Lascia che Android scelga l\'app di mappe.</string>
@@ -1411,6 +1424,7 @@
     <string name="linked_devices_removed">%1$s rimosso</string>
     <string name="linked_devices_scan_title">Scansiona il codice di abbinamento</string>
     <string name="linked_devices_scan_hint">Punta la fotocamera verso il codice QR mostrato sull\'altro dispositivo.</string>
+    <string name="linked_devices_scan_not_recognized">Codice non riconosciuto: tenere fermo il telefono e avvicinarsi un po\'.</string>
     <string name="linked_devices_scan_camera_needed">L\'accesso alla fotocamera è necessario per scansionare il codice di abbinamento.</string>
     <string name="linked_devices_scan_allow_camera">Consenti fotocamera</string>
     <string name="linked_devices_scan_camera_error">Impossibile aprire la fotocamera. Riprova.</string>

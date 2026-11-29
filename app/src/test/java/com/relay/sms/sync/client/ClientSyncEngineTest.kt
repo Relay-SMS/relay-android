@@ -10,10 +10,14 @@ package com.relay.sms.sync.client
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.ClientConversationStateEntity
 import com.relay.sms.data.local.db.entity.ClientSyncStateEntity
+import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
+import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationEntity
+import com.relay.sms.data.local.db.entity.CustomCategoryEntity
 import com.relay.sms.data.repository.FichiersDePiecesJointes
 import com.relay.sms.data.repository.SyncedConversationResult
 import com.relay.sms.data.repository.SyncedMessageResult
@@ -252,6 +256,10 @@ class ClientSyncEngineTest {
         // Client mode C5 — same for the attachment downloader + uploader.
         val downloader: ClientAttachmentDownloader,
         val uploader: ClientAttachmentUploader,
+        // Round 67 item 14 — the local category tables the
+        // `custom_categories` frames mirror into (null by default:
+        // the engine drops the frames without it).
+        val customCategorySyncDao: CustomCategorySyncDao?,
     )
 
     private fun TestScope.harness(
@@ -260,6 +268,10 @@ class ClientSyncEngineTest {
         // (null by default: the existing tests never pass one,
         // and the engine drops `typing` frames without it).
         typingManager: TypingIndicatorManager? = null,
+        // Round 67 item 14 — the category tables the
+        // `custom_categories` frames mirror into (a relaxed mock
+        // by default: the engine drops the frames without it).
+        customCategorySyncDao: CustomCategorySyncDao? = null,
     ): Harness {
         val channel = FakeChannel()
         val mirror = FakeMirror()
@@ -345,7 +357,10 @@ class ClientSyncEngineTest {
             pauseStore,
             idleMonitor,
             wakelock,
-            typingManager,
+            displaySeams = ClientDisplaySeams(
+                typingManager = typingManager,
+                customCategorySyncDao = customCategorySyncDao,
+            ),
         )
         engine.stallWatchdogTimeoutMs = 0L
         engine.start()
@@ -364,6 +379,7 @@ class ClientSyncEngineTest {
             contactSync,
             downloader,
             uploader,
+            customCategorySyncDao,
         )
     }
 
@@ -955,6 +971,143 @@ class ClientSyncEngineTest {
 
         // No assertion on state: the test fails if this throws.
         h.channel.emit(typingFrame("123", "+14845551234", typing = true))
+        runCurrent()
+    }
+
+    // -- Round 67 item 14: custom categories ------------------------
+
+    private fun customCategoriesFrame(): ServerFrame.CustomCategories =
+        ServerFrame.CustomCategories(
+            SyncProtocol.CustomCategories(
+                categories = listOf(
+                    SyncProtocol.SyncedCustomCategory(
+                        id = "12",
+                        name = "Family",
+                        color = "#1E4FD8",
+                        sortOrder = 0,
+                    ),
+                    SyncProtocol.SyncedCustomCategory(
+                        id = "7",
+                        name = "Work",
+                        color = null,
+                        sortOrder = 1,
+                    ),
+                ),
+                assignments = listOf(
+                    SyncProtocol.SyncedCategoryAssignment(
+                        conversationId = "123",
+                        categories = listOf("builtin:otp", "custom:12"),
+                    ),
+                    SyncProtocol.SyncedCategoryAssignment(
+                        conversationId = "456",
+                        categories = listOf("custom:7"),
+                    ),
+                ),
+            ),
+        )
+
+    @Test fun `a custom_categories frame mirrors the hub state into the local tables`() = runTest {
+        val dao = mockk<CustomCategorySyncDao>(relaxed = true)
+        val h = harness(customCategorySyncDao = dao)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        coEvery { h.conversationDao.findByHubConversationId(456L) } returns
+            typingRow(localId = 22L, hubId = 456L, addressesCsv = "+15557654321")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(customCategoriesFrame())
+        runCurrent()
+
+        coVerify {
+            dao.replaceSynced(
+                listOf(
+                    CustomCategoryEntity(
+                        id = 12L,
+                        name = "Family",
+                        sortOrder = 0,
+                        colorArgb = 0xFF1E4FD8L.toInt(),
+                    ),
+                    CustomCategoryEntity(
+                        id = 7L,
+                        name = "Work",
+                        sortOrder = 1,
+                        colorArgb = null,
+                    ),
+                ),
+                listOf(
+                    ConversationCategoryCrossRef(11L, 12L),
+                    ConversationCategoryCrossRef(22L, 7L),
+                ),
+                listOf(ConversationBuiltinCategoryCrossRef(11L, "OTP")),
+            )
+        }
+    }
+
+    @Test fun `a custom_categories frame drops rows for unknown conversations and unknown keys`() = runTest {
+        val dao = mockk<CustomCategorySyncDao>(relaxed = true)
+        val h = harness(customCategorySyncDao = dao)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.CustomCategories(
+                SyncProtocol.CustomCategories(
+                    categories = listOf(
+                        SyncProtocol.SyncedCustomCategory(
+                            id = "12",
+                            name = "Family",
+                            color = null,
+                            sortOrder = 0,
+                        ),
+                    ),
+                    assignments = listOf(
+                        SyncProtocol.SyncedCategoryAssignment(
+                            conversationId = "123",
+                            categories = listOf("builtin:spam", "custom:99", "custom:12"),
+                        ),
+                        SyncProtocol.SyncedCategoryAssignment(
+                            conversationId = "999",
+                            categories = listOf("custom:12"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        runCurrent()
+
+        // The unknown builtin ("spam") and the unknown custom id
+        // (99) drop; the unknown conversation (999) drops whole.
+        coVerify {
+            dao.replaceSynced(
+                listOf(
+                    CustomCategoryEntity(
+                        id = 12L,
+                        name = "Family",
+                        sortOrder = 0,
+                        colorArgb = null,
+                    ),
+                ),
+                listOf(ConversationCategoryCrossRef(11L, 12L)),
+                emptyList(),
+            )
+        }
+    }
+
+    @Test fun `a custom_categories frame without a DAO is dropped`() = runTest {
+        // The harness with an explicit null DAO (the engine's
+        // nullable seam): the frame must not throw.
+        val h = harness(customCategorySyncDao = null)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(customCategoriesFrame())
         runCurrent()
     }
 

@@ -14,7 +14,6 @@ import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.BlockedNumberRepository
-import com.relay.sms.domain.repository.ConversationRepository
 import timber.log.Timber
 import java.util.Base64
 import javax.inject.Inject
@@ -119,24 +118,19 @@ class E2eHandshakeHandler @Inject constructor(
     // [handleBundle]). Same nullable-default precedent as the
     // notifier above; Hilt always provides the real fallback.
     private val autoFallback: E2eAutoFallback? = null,
-    // Round 62 — typing indicators: the receive-side store and
-    // the address → 1:1 conversation lookup for the typing
-    // branch (see [handlePacket]). Same nullable-default
-    // precedent; Hilt always provides the real ones.
-    private val typingManager: TypingIndicatorManager? = null,
-    private val conversationRepo: ConversationRepository? = null,
-    // Round 66 — typing indicators on linked devices: the sink
-    // that forwards PEER typing state to the sync server, so a
-    // tablet can display it. Same nullable-default precedent;
-    // Hilt binds it to the server-backed forwarder. A null sink
-    // (a hand-constructed handler in a test) forwards nothing —
-    // the hub's own display path is unaffected.
-    private val typingSyncSink: TypingSyncSink? = null,
+    // Round 67 — the peer-activity dependencies ([PeerActivityDeps]:
+    // typing store + 1:1 lookup + typing forward sink + presence
+    // store). Grouped so this constructor stays under Detekt's
+    // LongParameterList threshold (the presence manager pushed it
+    // to 20). Defaults to an empty deps (a hand-constructed handler
+    // in a test drops typing/presence the same way the nullable
+    // seams did); Hilt provides the real stores in production.
+    private val peerActivity: PeerActivityDeps = PeerActivityDeps(),
 ) {
 
     /**
      * Handles one received data SMS. Returns `true` when the packet was
-     * one of ours (probe, bundle, capability or typing) and was processed;
+     * one of ours (probe, bundle, capability, typing or presence) and was processed;
      * `false` when it was dropped (not our packet, blocked sender, or a
      * failed bundle build). Never throws.
      */
@@ -146,6 +140,15 @@ class E2eHandshakeHandler @Inject constructor(
         subId: Int?,
         now: Long = System.currentTimeMillis(),
     ): Boolean {
+        // Round 67 — presence first: the `0x06` type is unknown to
+        // the handshake codec, which would fail it as UNKNOWN_TYPE
+        // below — so the presence packet is decoded here, before
+        // the handshake decode runs. Presence is data-SMS-only by
+        // design (see [PresencePacket]), so the text path
+        // ([handleSms]) never sees one.
+        PresencePacket.decode(data)?.let { viewing ->
+            return handlePresence(address, viewing, now)
+        }
         val packet = when (val result = E2eHandshake.decodeWithReason(data)) {
             is E2eHandshake.DecodeResult.Packet -> result.packet
             is E2eHandshake.DecodeResult.Failure -> {
@@ -264,8 +267,8 @@ class E2eHandshakeHandler @Inject constructor(
             // hand-constructed handler in a test) drops the same
             // way — typing is best-effort.
             is E2eHandshake.HandshakePacket.Typing -> {
-                val manager = typingManager
-                val repo = conversationRepo
+                val manager = peerActivity.typingManager
+                val repo = peerActivity.conversationRepo
                 if (manager != null && repo != null) {
                     val conversationId = runCatching {
                         repo.findOneToOneConversationId(address)
@@ -298,7 +301,7 @@ class E2eHandshakeHandler @Inject constructor(
             // row yet). A null manager (a hand-constructed
             // handler in a test) drops the same way.
             is E2eHandshake.HandshakePacket.GroupTyping -> {
-                val manager = typingManager
+                val manager = peerActivity.typingManager
                 if (manager != null) {
                     val conversationId = runCatching {
                         groupSessions.conversationIdForGroup(packet.groupIdHex, members = null)
@@ -334,8 +337,53 @@ class E2eHandshakeHandler @Inject constructor(
         typing: Boolean,
         now: Long,
     ) {
-        val sink = typingSyncSink ?: return
+        val sink = peerActivity.typingSyncSink ?: return
         runCatching { sink.forwardTyping(conversationId, senderAddress, typing, now) }
+    }
+
+    /**
+     * Round 67 — last active / presence: resolve the sender's
+     * 1:1 conversation and hand the viewing state to the presence
+     * store, which shows it (thread header "Active now" / "Last
+     * seen …") and expires the active mark without a heartbeat.
+     * No message, no notification, no notice — a transient
+     * presence signal, like typing. A sender with no 1:1 thread
+     * has nothing to show the status on, so the packet is dropped
+     * silently: not an error, and a log line per heartbeat would
+     * spam the error log while the peer views the thread. A null
+     * manager / repo (a hand-constructed handler in a test) drops
+     * the same way — presence is best-effort. Blocked senders
+     * are dropped like every other handshake packet (the blocked
+     * check lives here, not in [handlePacket], because presence
+     * is decoded before the handshake dispatch). Returns `true`
+     * — the packet was ours — even when dropped for lack of a
+     * conversation, like the typing branch.
+     */
+    private suspend fun handlePresence(
+        address: String,
+        viewing: Boolean,
+        now: Long,
+    ): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return false
+        }
+        val manager = peerActivity.presenceManager
+        val repo = peerActivity.conversationRepo
+        if (manager != null && repo != null) {
+            val conversationId = runCatching {
+                repo.findOneToOneConversationId(address)
+            }.getOrNull()
+            if (conversationId != null) {
+                manager.onPresenceReceived(conversationId, viewing, now)
+            } else {
+                Timber.i("E2E: presence packet from %s has no 1:1 conversation", address)
+            }
+        }
+        return true
     }
 
     /** Short name for a decoded packet, for the receipt log line. */

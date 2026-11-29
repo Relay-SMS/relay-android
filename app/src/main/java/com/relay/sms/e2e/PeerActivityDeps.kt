@@ -1,0 +1,33 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import com.relay.sms.domain.repository.ConversationRepository
+import javax.inject.Inject
+
+/**
+ * Round 67 — the peer-activity dependencies (typing + presence):
+ * the receive-side typing store, the 1:1 conversation lookup the
+ * typing and presence branches resolve through, the sink that
+ * forwards peer typing to linked devices, and the receive-side
+ * presence store. Grouped so [E2eHandshakeHandler]'s constructor
+ * stays under Detekt's LongParameterList threshold (the presence
+ * manager pushed it to 20).
+ *
+ * All nullable with null defaults, same precedent as the handler's
+ * other optional seams: Hilt provides the real stores; a
+ * hand-constructed handler in a test passes null (or a built deps)
+ * and the signals drop the same way typing does — presence and
+ * typing are best-effort.
+ */
+class PeerActivityDeps @Inject constructor(
+    val typingManager: TypingIndicatorManager? = null,
+    val conversationRepo: ConversationRepository? = null,
+    val typingSyncSink: TypingSyncSink? = null,
+    val presenceManager: PresenceManager? = null,
+)

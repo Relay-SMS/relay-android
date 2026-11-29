@@ -95,6 +95,7 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `messages_batch` | `{"type":"messages_batch","conversation_id":"123","messages":[MESSAGE, "…"],"has_more":true,"next_before_id":"456"}` |
 | Server → client | `sync_complete` | `{"type":"sync_complete","cursor_message_id":"98765"}` |
 | Server → client | `category_mutes` | `{"type":"category_mutes","muted_categories":["otp","promotional"]}` |
+| Server → client | `custom_categories` | `{"type":"custom_categories","categories":[{"id":"12","name":"Family","color":"#1E4FD8","sort_order":0}],"assignments":[{"conversation_id":"123","categories":["builtin:otp","custom:12"]}]}` |
 | Server → client | `e2e_safety_numbers` | `{"type":"e2e_safety_numbers","peers":[{"address":"+33612345678","state":"encrypted","safety_number":"12345 67890 …","verified":false}]}` |
 | Server → client | `e2e_notices` | `{"type":"e2e_notices","notices":[{"id":"12","conversation_id":"123","kind":"activated","date":1793000000000},{"id":"13","conversation_id":"124","kind":"group_key_changed","subject":"+33612345678","date":1793000001000}]}` |
 | Client → server | `set_e2e_verified` | `{"type":"set_e2e_verified","address":"+33612345678","verified":true}` |
@@ -987,6 +988,56 @@ any other post-auth frame.
 Android clients ignore `category_mutes` for now (an unknown
 server frame is dropped, never an error) — applying the hub's
 set on a linked tablet is a later round.
+
+## Custom category sync (round 67 item 14, protocol version 1)
+
+The phone syncs its user-created categories — the tabs added on
+mobile — plus which conversations belong in them, to every linked
+device, so the desktop and a linked tablet show the same tabs in
+the same order, with the same conversations under them. The phone
+is the source of truth: the client replaces its own state with
+the phone's state wholesale. View-only on the client: there is no
+client → server write for categories in this round. Same JSON
+envelope, same `type` field, same rules. No protocol bump: every
+addition is additive.
+
+| Direction | Message | Shape |
+|---|---|---|
+| Server → client | `custom_categories` | `{"type":"custom_categories","categories":[{"id":"12","name":"Family","color":"#1E4FD8","sort_order":0}],"assignments":[{"conversation_id":"123","categories":["builtin:otp","custom:12"]}]}` |
+
+`custom_categories` carries the FULL state. `categories` is every
+custom category in the user's order (`id` is the hub's Room id as
+a decimal string; `color` is the wire `"#RRGGBB"` of the
+category's ARGB colour, or absent when the category has none;
+`sort_order` is the dense position — the list is in this order, so
+the tabs render in the same order as the phone's). `assignments`
+is the per-conversation EFFECTIVE membership — the categories the
+phone's list shows the conversation in, as computed on the hub:
+the explicitly assigned built-ins plus the explicitly assigned
+customs, as storage keys (`"builtin:personal"` /
+`"custom:<id>"`, the same keys as
+`conversations.categoryOrder`). Only conversations WITH an
+explicit assignment appear here, so the frame stays small; a
+conversation with no explicit assignment is absent, and the
+client falls back to its own classifier for it. A conversation
+assigned only to custom categories carries no `builtin:` key and
+shows in no built-in tab. The client renders the membership
+verbatim and never re-derives the override.
+
+The phone sends it after every snapshot — immediately after
+`sync_complete`, last (after the category mutes, the maps
+provider, and the E2E sets) — and whenever anything in it changes
+on the phone: a create / rename / reorder / delete, or an assign /
+unassign. A reorder on mobile re-sends the same categories in the
+new order, and the desktop re-renders its tabs in that order. An
+empty state (no custom categories) means the client clears its
+tabs. A linked tablet mirrors the frame wholesale into its own
+category tables (hub wins, like the conversation snapshot prune),
+so its list renders the same tabs + assignments as the phone's
+through the tables it already reads; hub conversation ids resolve
+to local rows, and rows for conversations the tablet has not
+mirrored yet are dropped (the next frame re-sends the full
+state).
 
 ## Maps provider sync (round 57, protocol version 1)
 

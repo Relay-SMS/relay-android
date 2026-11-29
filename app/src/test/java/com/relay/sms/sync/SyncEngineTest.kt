@@ -59,6 +59,10 @@ class SyncEngineTest {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes.
                 "maps_provider",
+                // Round 67 item 14 — the custom-category state rides
+                // last, after the maps provider (empty here: the fake
+                // has no custom categories).
+                "custom_categories",
             ).inOrder()
 
             val started = sent.first { it.frameType() == "sync_started" }.asObject()
@@ -161,6 +165,9 @@ class SyncEngineTest {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes, in both modes.
                 "maps_provider",
+                // Round 67 item 14 — the custom-category state rides
+                // last, after the maps provider, in both modes.
+                "custom_categories",
             ).inOrder()
             val started = sent.first { it.frameType() == "sync_started" }.asObject()
             assertThat(started["mode"]?.jsonPrimitive?.content).isEqualTo("new_only")

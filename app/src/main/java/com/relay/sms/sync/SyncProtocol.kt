@@ -96,6 +96,14 @@ import kotlinx.serialization.serializer
  * envelope: the hub forwards peer typing state to linked devices
  * (display only — a linked device never sends typing). The
  * protocol version stays 1.
+ *
+ * Round 67 item 14 adds the custom-category sync type
+ * (`custom_categories`) in the same envelope: the hub sends its
+ * full custom-category state — every custom category in the
+ * user's order plus every explicitly assigned conversation's
+ * effective membership — after every snapshot and on every change
+ * (display only — a linked device never writes categories). The
+ * protocol version stays 1.
  */
 object SyncProtocol {
 
@@ -1246,6 +1254,67 @@ object SyncProtocol {
         @SerialName("muted") val muted: Boolean,
     )
 
+    // -- Round 67 item 14: custom category sync (SYNC_PROTOCOL.md, Custom category sync) --
+
+    /**
+     * Server → client: one user-created category, as the desktop /
+     * tablet renders its tab. [id] is the hub's Room id as a
+     * decimal string (the wire carries ids as strings, like
+     * conversation ids); [color] is the wire `"#RRGGBB"` of the
+     * category's ARGB colour, or null when the category has none
+     * (the tab renders in the theme colours); [sortOrder] is the
+     * dense position in the user's order — the list is in this
+     * order, so the tabs render in the same order as the phone's.
+     */
+    @Serializable
+    data class SyncedCustomCategory(
+        @SerialName("id") val id: String,
+        @SerialName("name") val name: String,
+        @SerialName("color") val color: String? = null,
+        @SerialName("sort_order") val sortOrder: Int,
+    )
+
+    /**
+     * Server → client: one conversation's EFFECTIVE category
+     * membership — the categories the phone's list shows it in,
+     * as computed on the hub. [categories] holds storage keys
+     * (`"builtin:personal"` / `"custom:<id>"`, the same keys as
+     * `conversations.categoryOrder`): the explicitly assigned
+     * built-ins plus the explicitly assigned customs for this
+     * conversation. Only conversations WITH an explicit
+     * assignment appear in [CustomCategories.assignments], so the
+     * frame stays small; a conversation with no explicit
+     * assignment is absent, and the client falls back to its own
+     * classifier for it. A conversation assigned only to custom
+     * categories carries no `builtin:` key and shows in no
+     * built-in tab. The client renders the membership verbatim
+     * and never re-derives the override.
+     */
+    @Serializable
+    data class SyncedCategoryAssignment(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("categories") val categories: List<String>,
+    )
+
+    /**
+     * Server → client: the FULL custom-category state — every
+     * custom category in the user's order plus every explicitly
+     * assigned conversation's effective membership. Sent after
+     * every snapshot (right after `sync_complete`, next to
+     * `category_mutes`) and whenever anything in it changes on
+     * the phone — a create / rename / reorder / delete, or an
+     * assign / unassign. The phone is the source of truth, so
+     * the client replaces its own state with this one wholesale
+     * (an empty list means no custom categories exist).
+     * View-only on the client: there is no client → server
+     * write for categories in this round.
+     */
+    @Serializable
+    data class CustomCategories(
+        @SerialName("categories") val categories: List<SyncedCustomCategory>,
+        @SerialName("assignments") val assignments: List<SyncedCategoryAssignment>,
+    )
+
     // -- Round 57: maps provider sync (SYNC_PROTOCOL.md, Maps provider sync) --
 
     /**
@@ -1866,6 +1935,10 @@ object SyncProtocol {
 
     fun encodeCategoryMutes(value: CategoryMutes): String =
         withType(value, "category_mutes").toString()
+
+    /** Round 67 item 14 — encodes a `custom_categories` frame (hub → client). */
+    fun encodeCustomCategories(value: CustomCategories): String =
+        withType(value, "custom_categories").toString()
 
     fun encodeMapsProvider(value: MapsProvider): String =
         withType(value, "maps_provider").toString()

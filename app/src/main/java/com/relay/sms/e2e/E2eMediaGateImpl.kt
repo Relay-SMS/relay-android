@@ -41,6 +41,14 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  *   need the key before the part lands, and a key that goes out
  *   after its part is a race. Only after every key is accepted
  *   does the caller dispatch the parts.
+ * - **Retention (round 67):** each key is retained after its key
+ *   message is accepted ([E2eMediaKeyStore.storeSent]) so a later
+ *   MEDIA_KEY_REQUEST from the receiver can be answered with the
+ *   SAME key (same id — see [E2eMediaKeyRequester]). A key whose
+ *   message was refused is never retained (the send falls back
+ *   to plain, so no encrypted part exists to ask about), and a
+ *   key retained for a send that later fails to dispatch is an
+ *   orphan the 24-hour prune drops.
  * - **Cap:** the CIPHERTEXT total must fit the caller's cap (the
  *   use case's 300 KB — the envelope adds 29 bytes per file, so
  *   the check runs on the encrypted sizes). Over the cap, the
@@ -74,6 +82,11 @@ class E2eMediaGateImpl @Inject constructor(
     private val preparer: E2eMediaFilePreparer,
     private val mediaCapability: E2eMediaCapabilityManager,
     private val failureRecorder: E2eFailureRecorder,
+    // Round 67 — the sent-key store (retention for the
+    // MEDIA_KEY_REQUEST recovery: a key is kept after its key
+    // message is accepted, so the receiver can ask for it back
+    // by file id).
+    private val mediaKeys: E2eMediaKeyStore,
 ) : E2eMediaGate {
 
     override suspend fun prepareMediaSend(
@@ -147,6 +160,13 @@ class E2eMediaGateImpl @Inject constructor(
                 if (sent is Outcome.Failure) {
                     return fallback(prepared, "the media key could not be sent")
                 }
+                // Round 67 — retain the key we just sent, so a
+                // later MEDIA_KEY_REQUEST for this file can be
+                // answered with the SAME key (same id). Only
+                // after the key message was accepted: a refused
+                // key means a plain fallback, and no encrypted
+                // part exists to ask about.
+                mediaKeys.storeSent(item.key)
             }
             E2eMediaGate.PrepareResult.Encrypted(
                 prepared.map {

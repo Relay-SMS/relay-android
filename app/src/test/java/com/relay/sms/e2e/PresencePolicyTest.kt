@@ -1,0 +1,101 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+
+/**
+ * Round 67 — last active / presence: the timing policy. The
+ * heartbeat is due every 20 s, the active window is 45 s, and
+ * the last-seen buckets step through Telegram-style wording
+ * boundaries.
+ */
+class PresencePolicyTest {
+
+    @Test
+    fun `a heartbeat is due at 20 seconds, not before`() {
+        assertThat(PresencePolicy.heartbeatDue(lastSentAtMs = 1_000L, nowMs = 20_999L)).isFalse()
+        assertThat(PresencePolicy.heartbeatDue(lastSentAtMs = 1_000L, nowMs = 21_000L)).isTrue()
+    }
+
+    @Test
+    fun `active holds for 45 seconds, then drops`() {
+        assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 46_000L)).isTrue()
+        assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 46_001L)).isFalse()
+    }
+
+    @Test
+    fun `a heartbeat inside the window keeps the peer active`() {
+        // Heartbeat at 20 s, window from there: still active at 60 s.
+        assertThat(PresencePolicy.isActive(lastSeenMs = 21_000L, nowMs = 60_000L)).isTrue()
+        assertThat(PresencePolicy.isActive(lastSeenMs = 21_000L, nowMs = 66_001L)).isFalse()
+    }
+
+    @Test
+    fun `under a minute is just now`() {
+        assertThat(PresencePolicy.lastSeenBucket(1_000L, 60_999L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.JustNow)
+    }
+
+    @Test
+    fun `one to 59 minutes are the minutes bucket`() {
+        assertThat(PresencePolicy.lastSeenBucket(0L, 60_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Minutes(1))
+        assertThat(PresencePolicy.lastSeenBucket(0L, 5 * 60_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Minutes(5))
+        assertThat(PresencePolicy.lastSeenBucket(0L, 59 * 60_000L + 59_999L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Minutes(59))
+    }
+
+    @Test
+    fun `the second hour is an hour ago`() {
+        assertThat(PresencePolicy.lastSeenBucket(0L, 60 * 60_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.AnHour)
+        assertThat(PresencePolicy.lastSeenBucket(0L, 119 * 60_000L + 59_999L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.AnHour)
+    }
+
+    @Test
+    fun `two to 23 hours are the hours bucket`() {
+        assertThat(PresencePolicy.lastSeenBucket(0L, 2 * 3_600_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Hours(2))
+        assertThat(PresencePolicy.lastSeenBucket(0L, 23 * 3_600_000L + 3_599_999L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Hours(23))
+    }
+
+    @Test
+    fun `the second day is yesterday`() {
+        assertThat(PresencePolicy.lastSeenBucket(0L, 24 * 3_600_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Yesterday)
+        assertThat(PresencePolicy.lastSeenBucket(0L, 47 * 3_600_000L + 3_599_999L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Yesterday)
+    }
+
+    @Test
+    fun `two to six days are the days bucket`() {
+        assertThat(PresencePolicy.lastSeenBucket(0L, 2 * 86_400_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Days(2))
+        assertThat(PresencePolicy.lastSeenBucket(0L, 6 * 86_400_000L + 86_399_999L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.Days(6))
+    }
+
+    @Test
+    fun `a week or more is a long time ago`() {
+        assertThat(PresencePolicy.lastSeenBucket(0L, 7 * 86_400_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.LongAgo)
+        assertThat(PresencePolicy.lastSeenBucket(0L, 365 * 86_400_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.LongAgo)
+    }
+
+    @Test
+    fun `a future timestamp reads as just now`() {
+        assertThat(PresencePolicy.lastSeenBucket(60_000L, 1_000L))
+            .isEqualTo(PresencePolicy.LastSeenBucket.JustNow)
+    }
+}

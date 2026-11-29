@@ -22,6 +22,18 @@ import kotlinx.coroutines.flow.Flow
 interface ConversationRepository {
     fun observeAll(includeArchived: Boolean = false): Flow<List<Conversation>>
     fun observeVault(): Flow<List<Conversation>>
+
+    /**
+     * Round 67 — the number of conversations in the Vault, as a
+     * Flow. Unlike [observeVault] (which carries content and is
+     * gated on the Vault session AND the panic-decoy state), this
+     * carries only a count — no content to leak — so the
+     * conversation list may read it to decide whether the bottom
+     * menu shows its Vault entry. The screen still hides the menu
+     * in a panic-decoy session (defense in depth, audit H18).
+     */
+    fun observeVaultCount(): Flow<Int>
+
     fun observeOne(id: Long): Flow<Conversation?>
 
     /**

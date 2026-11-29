@@ -14,12 +14,15 @@ package com.relay.sms.domain.categories
  *
  * Unlike [MessageCategory] (a fixed enum computed by the classifier),
  * a custom category is user data: the user names it, orders it, and
- * assigns conversations to it by hand. The built-in classifier category
- * is unchanged — a conversation still shows in its classifier tab, and
- * the custom categories are additional tabs it appears in.
+ * assigns conversations to it by hand. Round 67 — the built-in
+ * classifier category is unchanged UNTIL the user assigns a
+ * conversation by hand: an explicit assignment (to custom categories,
+ * to built-ins, or both) overrides the classifier, and the
+ * conversation then shows only in its assigned categories. With no
+ * explicit assignment it still shows in its classifier tab.
  *
  * [colorArgb] is a nullable ARGB int (`null` = no colour, the pill
- * renders without a dot), the same representation as the per-chat
+ * renders in the theme colours), the same representation as the per-chat
  * bubble colour.
  */
 data class CustomCategory(

@@ -13,6 +13,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
 import kotlinx.coroutines.flow.Flow
@@ -95,4 +96,52 @@ interface CustomCategoryDao {
             insertCrossRef(ConversationCategoryCrossRef(conversationId, categoryId))
         }
     }
+
+    /**
+     * Round 67 — every explicit built-in assignment row, for the
+     * list's effective-category computation (the explicit assignment
+     * overrides the classifier-derived category).
+     */
+    @Query("SELECT * FROM conversation_builtin_category_cross_ref")
+    fun observeAllBuiltinCrossRefs(): Flow<List<ConversationBuiltinCategoryCrossRef>>
+
+    /**
+     * Round 67 — the built-in category names one conversation is
+     * explicitly assigned to (empty = no explicit built-in
+     * assignment; the caller still checks the custom cross-ref —
+     * an explicit assignment to a custom category alone also
+     * overrides the classifier).
+     */
+    @Query(
+        "SELECT builtin_category FROM conversation_builtin_category_cross_ref " +
+            "WHERE conversation_id = :conversationId",
+    )
+    fun observeBuiltinCategoriesForConversation(conversationId: Long): Flow<List<String>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertBuiltinCrossRef(crossRef: ConversationBuiltinCategoryCrossRef)
+
+    @Query(
+        "DELETE FROM conversation_builtin_category_cross_ref " +
+            "WHERE conversation_id = :conversationId",
+    )
+    suspend fun deleteBuiltinCrossRefsForConversation(conversationId: Long)
+
+    /**
+     * Round 67 — replaces one conversation's explicit built-in
+     * assignments wholesale, in a single transaction (the twin of
+     * [setAssignments] for the built-ins). The caller replaces the
+     * custom assignments in the same repository transaction, so the
+     * two halves of one explicit assignment never land apart.
+     */
+    @Transaction
+    suspend fun setBuiltinAssignments(conversationId: Long, categories: List<String>) {
+        deleteBuiltinCrossRefsForConversation(conversationId)
+        for (category in categories) {
+            insertBuiltinCrossRef(
+                ConversationBuiltinCategoryCrossRef(conversationId, category),
+            )
+        }
+    }
+
 }

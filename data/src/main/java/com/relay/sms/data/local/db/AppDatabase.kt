@@ -17,6 +17,7 @@ import com.relay.sms.data.local.db.dao.ClientConversationStateDao
 import com.relay.sms.data.local.db.dao.ClientSyncStateDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.CustomCategoryDao
+import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
 import com.relay.sms.data.local.db.dao.E2eAccountDao
 import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
@@ -37,6 +38,7 @@ import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.BlockedNumberEntity
 import com.relay.sms.data.local.db.entity.ClientConversationStateEntity
 import com.relay.sms.data.local.db.entity.ClientSyncStateEntity
+import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
@@ -84,6 +86,7 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         E2eGroupDistributionEntity::class,
         CustomCategoryEntity::class,
         ConversationCategoryCrossRef::class,
+        ConversationBuiltinCategoryCrossRef::class,
     ],
 )
 // v1.16.0 — TypeConverters pour les 3 enums MessageStatus/Type/Direction ↔ Int.
@@ -112,6 +115,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun e2eGroupKeyDao(): E2eGroupKeyDao
     abstract fun e2eGroupDistributionDao(): E2eGroupDistributionDao
     abstract fun customCategoryDao(): CustomCategoryDao
+    abstract fun customCategorySyncDao(): CustomCategorySyncDao
 
     companion object {
         const val DATABASE_NAME = "relay.db"
@@ -264,6 +268,12 @@ abstract class AppDatabase : RoomDatabase() {
         //   and `conversation_category_cross_ref` (the many-to-many
         //   assignment, both foreign keys CASCADE so a category delete only
         //   unassigns). Strictly additive: both tables are born empty.
-        const val SCHEMA_VERSION = 30
+        // v31 (2026-11-29, round 67): one table neuve —
+        //   `conversation_builtin_category_cross_ref` (the explicit
+        //   assignment of a conversation to built-in filter categories,
+        //   the twin of the custom cross-ref for the enum side).
+        //   Strictly additive: born empty, so every conversation keeps
+        //   its classifier category until the user assigns it by hand.
+        const val SCHEMA_VERSION = 31
     }
 }

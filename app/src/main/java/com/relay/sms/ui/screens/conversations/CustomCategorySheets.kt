@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -45,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelaySheet
@@ -183,23 +185,40 @@ fun DeleteAllCustomCategoryConfirmDialog(
 }
 
 /**
- * Round 64 — the assign sheet: a conversation's custom categories.
- * A checkbox row per custom category (checked = assigned), tapping a
- * row toggles the assignment immediately. The "New category" row
- * opens the create dialog; confirming it creates the category AND
- * assigns this conversation to it in one step. The sheet stays open
- * while toggling (the checkboxes show the change); it closes from
- * the sheet's own dismiss.
+ * Round 67 — the assign sheet: a conversation's categories, now
+ * multi-select across BOTH kinds — the built-in filter categories
+ * (in the user's order, with renamed labels) and the custom ones.
+ * The checkboxes start from the conversation's EFFECTIVE categories
+ * (its explicit assignment, or its classifier category when it has
+ * none), and Save writes the whole set at once as the new explicit
+ * assignment: the conversation then shows ONLY in the checked
+ * categories. Saving nothing checked clears the assignment, and the
+ * conversation falls back to its classifier category. The "New
+ * category" row creates the category and checks it here; the
+ * assignment itself still lands on Save, like the rest.
  */
 @Composable
 fun CategoryAssignSheet(
+    conversationId: Long,
     categories: List<CustomCategory>,
     assignedIds: Set<Long>,
-    onToggleAssignment: (categoryId: Long, assign: Boolean) -> Unit,
-    onCreateCategory: (name: String, colorArgb: Int?) -> Unit,
+    initialBuiltinCategories: Set<MessageCategory>,
+    builtinDisplayNames: Map<MessageCategory, String>,
+    builtinOrder: List<MessageCategory>,
+    onSaveAssignment: (builtinCategories: Set<MessageCategory>, customCategoryIds: List<Long>) -> Unit,
+    onCreateCategory: (name: String, colorArgb: Int?, onCreated: (Long) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var createOpen by remember { mutableStateOf(false) }
+    // The sheet is keyed on the conversation: a new long-press target
+    // resets the local checkboxes to that conversation's effective
+    // categories instead of keeping the previous target's edits.
+    var checkedBuiltins by remember(conversationId) {
+        mutableStateOf(initialBuiltinCategories)
+    }
+    var checkedCustoms by remember(conversationId) {
+        mutableStateOf(assignedIds)
+    }
     val cs = MaterialTheme.colorScheme
     RelaySheet(onDismissRequest = onDismiss) {
         Column(
@@ -214,41 +233,55 @@ fun CategoryAssignSheet(
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
             )
-            if (categories.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.custom_category_assign_empty),
-                    style = RelayText.MessageBody,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            for (category in builtinOrder) {
+                val checked = category in checkedBuiltins
+                ListItem(
+                    headlineContent = {
+                        Text(builtinDisplayNames[category] ?: categoryLabel(category))
+                    },
+                    trailingContent = {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = {
+                                checkedBuiltins = if (checked) {
+                                    checkedBuiltins - category
+                                } else {
+                                    checkedBuiltins + category
+                                }
+                            },
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        checkedBuiltins = if (checked) {
+                            checkedBuiltins - category
+                        } else {
+                            checkedBuiltins + category
+                        }
+                    },
                 )
             }
             for (category in categories) {
-                val assigned = category.id in assignedIds
+                val assigned = category.id in checkedCustoms
                 ListItem(
-                    leadingContent = {
-                        // A cross-module public property does not
-                        // smart-cast: capture it in a local first.
-                        val colorArgb = category.colorArgb
-                        if (colorArgb != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(colorArgb)),
-                            )
-                        }
-                    },
                     headlineContent = { Text(category.name) },
                     trailingContent = {
                         Checkbox(
                             checked = assigned,
                             onCheckedChange = {
-                                onToggleAssignment(category.id, !assigned)
+                                checkedCustoms = if (assigned) {
+                                    checkedCustoms - category.id
+                                } else {
+                                    checkedCustoms + category.id
+                                }
                             },
                         )
                     },
                     modifier = Modifier.clickable {
-                        onToggleAssignment(category.id, !assigned)
+                        checkedCustoms = if (assigned) {
+                            checkedCustoms - category.id
+                        } else {
+                            checkedCustoms + category.id
+                        }
                     },
                 )
             }
@@ -257,6 +290,23 @@ fun CategoryAssignSheet(
                 headlineContent = { Text(stringResource(R.string.custom_category_new)) },
                 modifier = Modifier.clickable { createOpen = true },
             )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = onDismiss,
+                )
+                RelayTextButton(
+                    text = stringResource(R.string.action_save),
+                    onClick = {
+                        onSaveAssignment(checkedBuiltins, checkedCustoms.toList())
+                        onDismiss()
+                    },
+                    confirm = true,
+                )
+            }
         }
     }
     if (createOpen) {
@@ -265,7 +315,9 @@ fun CategoryAssignSheet(
             currentColorArgb = null,
             onDismiss = { createOpen = false },
             onConfirm = { name, colorArgb ->
-                onCreateCategory(name, colorArgb)
+                onCreateCategory(name, colorArgb) { id ->
+                    checkedCustoms = checkedCustoms + id
+                }
                 createOpen = false
             },
         )
@@ -287,6 +339,9 @@ fun CustomCategoryEditDialog(
     currentColorArgb: Int?,
     onDismiss: () -> Unit,
     onConfirm: (name: String, colorArgb: Int?) -> Unit,
+    // Round 67 — a built-in rename has no colour: the palette hides
+    // and the returned colour is ignored by the caller.
+    showColor: Boolean = true,
 ) {
     var name by remember { mutableStateOf(currentName.orEmpty()) }
     var selectedColor by remember { mutableStateOf<Color?>(currentColorArgb?.let { Color(it) }) }
@@ -305,33 +360,35 @@ fun CustomCategoryEditDialog(
                     placeholder = stringResource(R.string.custom_category_name_hint),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    text = stringResource(R.string.custom_category_color),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // The palette row wraps: 11 swatches at 32dp would
-                // overflow a narrow dialog in a single Row.
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // "No colour" — the first swatch, an empty ring.
-                    ColorSwatch(
-                        color = null,
-                        selected = selectedColor == null,
-                        contentDescription = stringResource(
-                            R.string.custom_category_no_color,
-                        ),
-                        onClick = { selectedColor = null },
+                if (showColor) {
+                    Text(
+                        text = stringResource(R.string.custom_category_color),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    for (option in BubbleColorPalette.OPTIONS) {
+                    // The palette row wraps: 11 swatches at 32dp would
+                    // overflow a narrow dialog in a single Row.
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // "No colour" — the first swatch, an empty ring.
                         ColorSwatch(
-                            color = option.color,
-                            selected = selectedColor == option.color,
-                            contentDescription = stringResource(option.nameRes),
-                            onClick = { selectedColor = option.color },
+                            color = null,
+                            selected = selectedColor == null,
+                            contentDescription = stringResource(
+                                R.string.custom_category_no_color,
+                            ),
+                            onClick = { selectedColor = null },
                         )
+                        for (option in BubbleColorPalette.OPTIONS) {
+                            ColorSwatch(
+                                color = option.color,
+                                selected = selectedColor == option.color,
+                                contentDescription = stringResource(option.nameRes),
+                                onClick = { selectedColor = option.color },
+                            )
+                        }
                     }
                 }
             }

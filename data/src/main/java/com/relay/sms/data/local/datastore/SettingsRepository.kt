@@ -342,6 +342,28 @@ class SettingsRepository(
                 autoDelete24hCustomCategoryIds = (p[K.autoDelete24hCustomCategoryIds] ?: emptySet())
                     .mapNotNull { it.toLongOrNull() }
                     .toSet(),
+                // Round 67 — renamed built-in categories, entries
+                // `NAME=display`; split on the FIRST `=` so a display
+                // name may itself contain one. Unknown names and blank
+                // displays are dropped, like every stored enum.
+                builtinCategoryNames = (p[K.builtinCategoryNames] ?: emptySet())
+                    .mapNotNull { entry ->
+                        val split = entry.indexOf('=')
+                        if (split <= 0) return@mapNotNull null
+                        val category = runCatching {
+                            MessageCategory.valueOf(entry.substring(0, split))
+                        }.getOrNull() ?: return@mapNotNull null
+                        val display = entry.substring(split + 1).trim()
+                            .takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                        category to display
+                    }
+                    .toMap(),
+                // Round 67 — the management-screen order, comma-joined
+                // storage keys; blank segments are dropped.
+                categoryOrder = (p[K.categoryOrder] ?: "")
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() },
                 // Contacts-permission fix — the dismissed banner stays dismissed.
                 contactsBannerDismissed = p[K.contactsBannerDismissed] ?: false,
             ),
@@ -487,6 +509,9 @@ class SettingsRepository(
                 // installs keep typing indicators until the user
                 // turns them off.
                 typingIndicators = p[K.typingIndicators] ?: true,
+                // Round 67 — presence / last-active, same
+                // absent-reads-true rule as typing indicators.
+                presenceIndicators = p[K.presenceIndicators] ?: true,
             ),
             blocking = BlockingSettings(
                 blockUnknown = p[K.blockUnknown] ?: false,
@@ -566,6 +591,12 @@ class SettingsRepository(
             s.conversations.mutedCustomCategoryIds.map { it.toString() }.toSet()
         this[K.autoDelete24hCustomCategoryIds] =
             s.conversations.autoDelete24hCustomCategoryIds.map { it.toString() }.toSet()
+        // Round 67 — renamed built-ins, entries `NAME=display`;
+        // the order, comma-joined storage keys.
+        this[K.builtinCategoryNames] = s.conversations.builtinCategoryNames
+            .map { (category, display) -> "${category.name}=$display" }
+            .toSet()
+        this[K.categoryOrder] = s.conversations.categoryOrder.joinToString(",")
         // Contacts-permission fix — the banner dismissal persists.
         this[K.contactsBannerDismissed] = s.conversations.contactsBannerDismissed
 
@@ -606,6 +637,8 @@ class SettingsRepository(
         this[K.autoDiscoverRelayContacts] = s.encryption.autoDiscoverRelayContacts
         // Round 62 — typing indicators (one toggle, both directions).
         this[K.typingIndicators] = s.encryption.typingIndicators
+        // Round 67 — presence / last-active (one toggle, both directions).
+        this[K.presenceIndicators] = s.encryption.presenceIndicators
         // v1.9.0 — Safety call. La config est éclatée en 5 clés flat (cf.
         // doc [SecuritySettings.safetyCall]). Seuls [contacts] passent par un
         // codec pipe-separated, le reste est trivialement scalaire.
@@ -768,6 +801,16 @@ class SettingsRepository(
         val autoDelete24hCustomCategoryIds =
             stringSetPreferencesKey("conv.autoDelete24hCustomCategoryIds")
 
+        // Round 67 — renamed built-in categories, entries
+        // `NAME=display` (the classifier still files by the enum;
+        // only the display name changes). Unknown names and blank
+        // displays are dropped at read time.
+        val builtinCategoryNames = stringSetPreferencesKey("conv.builtinCategoryNames")
+
+        // Round 67 — the management-screen order, comma-joined
+        // storage keys (`builtin:NAME` / `custom:<id>`).
+        val categoryOrder = stringPreferencesKey("conv.categoryOrder")
+
         // Contacts-permission fix — the conversation-list contacts
         // banner, dismissed once by the user; absent reads as false.
         val contactsBannerDismissed = booleanPreferencesKey("conv.contactsBannerDismissed")
@@ -877,6 +920,10 @@ class SettingsRepository(
 
         // Round 62 — typing indicators, default ON (same absent-reads-true rule).
         val typingIndicators = booleanPreferencesKey("e2e.typingIndicators")
+
+        // Round 67 — presence / last-active, default ON (same
+        // absent-reads-true rule as typing indicators).
+        val presenceIndicators = booleanPreferencesKey("e2e.presenceIndicators")
         val blockUnknown = booleanPreferencesKey("block.unknown")
         val blockShort = booleanPreferencesKey("block.short")
 

@@ -182,6 +182,34 @@ class E2eSendManager @Inject constructor(
     )
 
     /**
+     * Round 67 — sends one 1:1 media key request
+     * ([E2eMediaKeyRequestMessage]: the file id, as JSON) to the
+     * sender of a keyless relay-media part, as encrypted
+     * fragments with payload type MEDIA_KEY_REQUEST. [requestJson]
+     * is the already-encoded JSON plaintext; [date] is the
+     * undecryptable part's timestamp, written on the fragment
+     * rows in the system sent box. Same shape as [sendMediaKey]:
+     * no message row, random fragment-set id, diagnostic-only
+     * sent intent. Fire-and-forget — the caller ignores the
+     * result (a failed request just means this part stays
+     * pending until the next thread open re-triggers it).
+     */
+    suspend fun sendMediaKeyRequest(
+        address: String,
+        requestJson: String,
+        date: Long,
+        subId: Int?,
+    ): Outcome<Unit> = sendControlMessage(
+        address = address,
+        body = requestJson,
+        date = date,
+        subId = subId,
+        payloadType = E2ePayloadType.MEDIA_KEY_REQUEST,
+        kind = DataSmsKind.MEDIA_KEY_REQUEST,
+        logLabel = "media key request",
+    )
+
+    /**
      * Round 49 — sends one sender-key distribution
      * ([E2eGroupSenderKeyMessage]: our per-group AES key + the
      * member list, as JSON) to one group member as encrypted
@@ -460,6 +488,7 @@ class E2eSendManager @Inject constructor(
         E2ePayloadType.MEDIA_KEY -> E2eWireFormat.PayloadType.MEDIA_KEY
         E2ePayloadType.SENDER_KEY -> E2eWireFormat.PayloadType.SENDER_KEY
         E2ePayloadType.GROUP_KEY_REQUEST -> E2eWireFormat.PayloadType.GROUP_KEY_REQUEST
+        E2ePayloadType.MEDIA_KEY_REQUEST -> E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST
     }
 
     /**

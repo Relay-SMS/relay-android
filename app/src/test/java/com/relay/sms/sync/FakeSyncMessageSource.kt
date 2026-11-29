@@ -359,6 +359,31 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return categoryMuteResult
     }
 
+    // -- Round 67 item 14: custom category sync --------------------
+    // Same shape as the category-mute surface: the flow is the live
+    // feed (a SharedFlow, so a test can re-emit an EQUAL state and
+    // prove the engine dedupes it), the one-shot is the same state
+    // (never null — an empty state is a real state, so the engine
+    // always sends the frame after the snapshot).
+
+    /** Live custom-category state; the engine collects this. */
+    val customCategoriesFlow =
+        MutableSharedFlow<SyncProtocol.CustomCategories>(replay = 1)
+
+    /** What [customCategories] answers. */
+    var customCategoriesSnapshot: SyncProtocol.CustomCategories =
+        SyncProtocol.CustomCategories(emptyList(), emptyList())
+
+    init {
+        customCategoriesFlow.tryEmit(customCategoriesSnapshot)
+    }
+
+    override fun observeCustomCategories(): Flow<SyncProtocol.CustomCategories> =
+        customCategoriesFlow
+
+    override suspend fun customCategories(): SyncProtocol.CustomCategories =
+        customCategoriesSnapshot
+
     // -- Round 57: maps provider sync --------------------------------
     // Same shape as the category-mute surface: the flow is the live
     // settings feed (a SharedFlow, so a test can re-emit an EQUAL

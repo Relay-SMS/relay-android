@@ -166,7 +166,6 @@ class E2eReceiveManagerGroupTest {
         suspend fun feed(
             fragments: List<String>,
             subId: Int? = 3,
-            suppressDecryptFailureNotification: Boolean = false,
         ) {
             for (text in fragments) {
                 val fragment = E2eWireFormat.parseFragment(text)
@@ -178,7 +177,6 @@ class E2eReceiveManagerGroupTest {
                     NOW,
                     subId,
                     NOW,
-                    suppressDecryptFailureNotification,
                 )
             }
         }
@@ -324,7 +322,7 @@ class E2eReceiveManagerGroupTest {
     // ──────────────────────────── Undecryptable group messages ────────────────────────────
 
     @Test
-    fun `an undecryptable group message becomes a placeholder plus a key request`() = runTest {
+    fun `an undecryptable group message becomes a silent placeholder plus a key request`() = runTest {
         val harness = Harness()
         coEvery {
             harness.groupSessions.decryptGroupMessage(any(), any())
@@ -350,53 +348,15 @@ class E2eReceiveManagerGroupTest {
             )
         }
         coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(MSG_ID, any()) }
-        coVerify(exactly = 1) {
-            harness.notifier.notifyIncoming(
-                BOB,
-                "This message couldn't be decrypted.",
-                MSG_ID,
-                CONV_ID,
-            )
-        }
+        // Round 67 — silent: the placeholder is written, but it
+        // never notifies. The key request still goes out, and the
+        // set does not count as recovered.
+        coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
+        assertThat(harness.manager.isSetProcessed(BOB, FRAG_ID)).isFalse()
         // No 1:1 re-probe: a group decrypt failure is a missing
         // sender key, not a broken Olm session.
         coVerify(exactly = 0) { harness.probeManager.reprobeAfterDecryptFailure(any(), any()) }
-    }
-
-    @Test
-    fun `a repair-fed undecryptable group message inserts a silent placeholder plus a key request`() = runTest {
-        val harness = Harness()
-        coEvery {
-            harness.groupSessions.decryptGroupMessage(any(), any())
-        } returns null
-        coEvery {
-            harness.groupSessions.conversationIdForGroup(GROUP_ID, null)
-        } returns CONV_ID
-        coEvery { harness.groupSessions.requestSenderKey(any(), any(), any(), any()) } just Runs
-
-        harness.feed(
-            harness.groupFragments(harness.envelope(), E2eWireFormat.PayloadType.GROUP_TEXT),
-            suppressDecryptFailureNotification = true,
-        )
-
-        coVerify(exactly = 1) {
-            harness.mirror.upsertIncomingGroupSms(
-                conversationId = CONV_ID,
-                senderAddress = BOB,
-                body = "",
-                date = NOW,
-                telephonyUri = "content://sms/1",
-                subId = 3,
-                encrypted = true,
-            )
-        }
-        coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(MSG_ID, any()) }
-        // Silent: the placeholder is written, but it never notifies.
-        coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
-        // And it does not count as recovered.
-        assertThat(harness.manager.isSetProcessed(BOB, FRAG_ID)).isFalse()
     }
 
     @Test

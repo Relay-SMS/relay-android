@@ -223,6 +223,46 @@ class CategoryFilterNotesTest {
         }
     }
 
+    // — The ViewModel wiring: the vault count —
+
+    @Test
+    fun `vaultHasContent is true when the vault holds conversations`() {
+        runTest(dispatcher) {
+            val vm = viewModel(
+                MutableStateFlow(listOf(personalConversation())),
+                MutableStateFlow(emptyList()),
+                backgroundScope,
+                vaultCount = 2,
+            )
+            vm.vaultHasContent.test {
+                var current = awaitItem()
+                while (!current) current = awaitItem()
+                assertThat(current).isTrue()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+    }
+
+    @Test
+    fun `vaultHasContent is false when the vault is empty`() {
+        runTest(dispatcher) {
+            val vm = viewModel(
+                MutableStateFlow(listOf(personalConversation())),
+                MutableStateFlow(emptyList()),
+                backgroundScope,
+                vaultCount = 0,
+            )
+            vm.vaultHasContent.test {
+                // Round 67 — the count flow, not the gated vault
+                // flow: a locked Vault session must not hide the
+                // bottom menu. The first item is the initial false;
+                // the count of zero keeps it false (no second item).
+                assertThat(awaitItem()).isFalse()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+    }
+
     private suspend fun ReceiveTurbine<ConversationsViewModel.UiState>.awaitLoaded(): ConversationsViewModel.UiState {
         var current = awaitItem()
         while (current.isLoading) current = awaitItem()
@@ -233,12 +273,16 @@ class CategoryFilterNotesTest {
         conversations: MutableStateFlow<List<Conversation>>,
         notes: MutableStateFlow<List<Note>>,
         appScope: CoroutineScope,
+        // Round 67 — the ungated vault count behind
+        // [ConversationsViewModel.vaultHasContent].
+        vaultCount: Int = 0,
     ): ConversationsViewModel {
         val settingsFlow = MutableStateFlow(AppSettings())
         val repo: ConversationRepository = mockk(relaxed = true) {
             every { observeAll(any()) } returns conversations
             every { observeMessageSearch(any(), any()) } returns
                 flowOf<List<MessageSearchHit>>(emptyList())
+            every { observeVaultCount() } returns flowOf(vaultCount)
         }
         val settings: SettingsRepository = mockk(relaxed = true) {
             every { flow } returns settingsFlow

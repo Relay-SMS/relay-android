@@ -1297,6 +1297,9 @@ fun ConversationsScreen(
         assignTarget = assignCategoriesFor,
         customCategoryConversationIds = state.customCategoryConversationIds,
         customCategories = state.customCategories,
+        builtinAssignments = state.builtinAssignments,
+        builtinDisplayNames = state.settings.conversations.builtinCategoryNames,
+        builtinOrder = orderedBuiltinCategories(state.settings.conversations.categoryOrder),
         selection = viewModel.customCategorySelection,
         onDismiss = { assignCategoriesFor = null },
     )
@@ -1333,14 +1336,22 @@ private fun ConversationsBottomBar(
  * "Categories"), extracted from [ConversationsScreen] so its branch
  * does not push that function over Detekt's complexity threshold.
  * The conversation's current assignments are the category ids whose
- * id list holds this conversation. "New category" creates AND assigns
- * in one step.
+ * id list holds this conversation. Round 67 — the sheet is
+ * multi-select across built-ins and customs, save-based: the
+ * checkboxes start from the conversation's EFFECTIVE built-in
+ * categories (its explicit assignment, or its classifier category),
+ * and Save writes the whole set as the new explicit assignment.
+ * "New category" creates the category and checks it in the sheet;
+ * the assignment itself still lands on Save.
  */
 @Composable
 private fun CustomCategoryAssignSheetHost(
     assignTarget: Conversation?,
     customCategoryConversationIds: Map<Long, List<Long>>,
     customCategories: List<CustomCategory>,
+    builtinAssignments: Map<Long, Set<MessageCategory>>,
+    builtinDisplayNames: Map<MessageCategory, String>,
+    builtinOrder: List<MessageCategory>,
     selection: CustomCategorySelectionHandler,
     onDismiss: () -> Unit,
 ) {
@@ -1350,14 +1361,24 @@ private fun CustomCategoryAssignSheetHost(
                 .filterValues { assignTarget.id in it }
                 .keys
         }
+        val explicitCustomIds = remember(customCategoryConversationIds) {
+            customCategoryConversationIds.values.flatten().toSet()
+        }
+        val initialBuiltins = remember(assignTarget, builtinAssignments, explicitCustomIds) {
+            effectiveBuiltinCategories(assignTarget, builtinAssignments, explicitCustomIds)
+        }
         CategoryAssignSheet(
+            conversationId = assignTarget.id,
             categories = customCategories,
             assignedIds = assignedIds,
-            onToggleAssignment = { categoryId, assign ->
-                selection.setCustomCategoryAssignment(assignTarget.id, categoryId, assign)
+            initialBuiltinCategories = initialBuiltins,
+            builtinDisplayNames = builtinDisplayNames,
+            builtinOrder = builtinOrder,
+            onSaveAssignment = { builtins, customIds ->
+                selection.setExplicitAssignment(assignTarget.id, builtins, customIds)
             },
-            onCreateCategory = { name, colorArgb ->
-                selection.createCustomCategoryAndAssign(assignTarget.id, name, colorArgb)
+            onCreateCategory = { name, colorArgb, onCreated ->
+                selection.createCustomCategory(name, colorArgb, onCreated)
             },
             onDismiss = onDismiss,
         )

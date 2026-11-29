@@ -92,6 +92,23 @@ class EncryptionSettingsViewModel @Inject constructor(
          * encryption still starts when the other side initiates.
          */
         val autoDiscoverRelayContacts: Boolean = false,
+        /**
+         * Round 62 — typing indicators (Relay-to-Relay, data SMS),
+         * ON by default. One toggle gates BOTH directions (see
+         * [com.relay.sms.domain.settings.EncryptionSettings
+         * .typingIndicators]). Round 67 — back here from Settings →
+         * Sending (round 65 moved it there; typing only works
+         * Relay-to-Relay, so Encryption is the clearer home).
+         */
+        val typingIndicators: Boolean = true,
+        /**
+         * Round 67 — presence / last-active (Relay-to-Relay, data
+         * SMS), ON by default. One toggle gates BOTH directions,
+         * like typing — and it also gates read indication when that
+         * lands (see [com.relay.sms.domain.settings
+         * .EncryptionSettings.presenceIndicators]).
+         */
+        val presenceIndicators: Boolean = true,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -135,8 +152,14 @@ class EncryptionSettingsViewModel @Inject constructor(
         viewModelScope.launch(io) {
             settings.flow.collect { appSettings ->
                 val autoDiscover = appSettings.encryption.autoDiscoverRelayContacts
+                val typing = appSettings.encryption.typingIndicators
+                val presence = appSettings.encryption.presenceIndicators
                 _state.update {
-                    it.copy(autoDiscoverRelayContacts = autoDiscover)
+                    it.copy(
+                        autoDiscoverRelayContacts = autoDiscover,
+                        typingIndicators = typing,
+                        presenceIndicators = presence,
+                    )
                 }
             }
         }
@@ -148,6 +171,28 @@ class EncryptionSettingsViewModel @Inject constructor(
             settings.update {
                 it.copy(
                     encryption = it.encryption.copy(autoDiscoverRelayContacts = enabled),
+                )
+            }
+        }
+    }
+
+    /** Flips typing indicators (both directions). */
+    fun setTypingIndicators(enabled: Boolean) {
+        viewModelScope.launch(io) {
+            settings.update {
+                it.copy(
+                    encryption = it.encryption.copy(typingIndicators = enabled),
+                )
+            }
+        }
+    }
+
+    /** Flips presence / last-active (both directions; read indication too, when it lands). */
+    fun setPresenceIndicators(enabled: Boolean) {
+        viewModelScope.launch(io) {
+            settings.update {
+                it.copy(
+                    encryption = it.encryption.copy(presenceIndicators = enabled),
                 )
             }
         }

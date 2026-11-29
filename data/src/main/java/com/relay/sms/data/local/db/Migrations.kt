@@ -1080,6 +1080,34 @@ object Migrations {
         }
     }
 
+    /**
+     * Round 67 — one new table: `conversation_builtin_category_cross_ref`
+     * (the explicit assignment of a conversation to built-in filter
+     * categories: conversation id + enum name, the foreign key CASCADEs
+     * so deleting a conversation drops its rows). Strictly additive:
+     * the table is born empty, so every conversation keeps its
+     * classifier category until the user assigns it by hand (see
+     * [com.relay.sms.data.local.db.entity
+     * .ConversationBuiltinCategoryCrossRef]).
+     */
+    val MIGRATION_30_31: Migration = object : Migration(30, 31) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `conversation_builtin_category_cross_ref` (" +
+                    "`conversation_id` INTEGER NOT NULL, " +
+                    "`builtin_category` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`conversation_id`, `builtin_category`), " +
+                    "FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS " +
+                    "`index_conversation_builtin_category_cross_ref_builtin_category` " +
+                    "ON `conversation_builtin_category_cross_ref` (`builtin_category`)",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1111,5 +1139,6 @@ object Migrations {
         MIGRATION_27_28,
         MIGRATION_28_29,
         MIGRATION_29_30,
+        MIGRATION_30_31,
     )
 }

@@ -34,14 +34,20 @@ import com.relay.sms.ui.theme.bubbleIncomingColor
 /**
  * Round 62 — typing indicators: the animated 3-dots bubble, as
  * Kristin described it — "just the 3 dots slightly moving up/down
- * and slightly flashing", inside a bubble. Shown above the
- * composer while the peer types (1:1 only), and its dots-only
- * sibling ([TypingIndicatorDots]) replaces the preview line in
- * the conversation list.
+ * and slightly flashing", inside a bubble. Shown at the bottom of
+ * the thread while the peer types (1:1 only) — round 67 moved it
+ * into the list (the first item, below the newest message) so it
+ * scrolls away with the messages instead of staying pinned above
+ * the composer — and its dots-only sibling ([TypingIndicatorDots])
+ * replaces the preview line in the conversation list.
  *
  * Round 65 — a little taller: the vertical padding is 14dp
  * (was 12dp), +2dp top and bottom, so the bubble reads less
  * cramped on device.
+ *
+ * Round 67 — taller again: the vertical padding is 17dp
+ * (+3dp top and bottom), as Kristin asked — the bubble keeps
+ * growing with the thread's breathing room.
  *
  * One shared infinite transition per dot, phase-shifted by the
  * dot's index so the dots rise and fall in sequence: a 900 ms
@@ -57,7 +63,7 @@ fun TypingIndicatorBubble(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .background(bubbleIncomingColor(cs), RoundedCornerShape(18.dp))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 17.dp),
         contentAlignment = Alignment.Center,
     ) {
         TypingIndicatorDots(dotSize = 8.dp)

@@ -307,6 +307,9 @@ class E2eGroupSessionManager @Inject constructor(
             E2ePayloadType.MEDIA_KEY,
             E2ePayloadType.SENDER_KEY,
             E2ePayloadType.GROUP_KEY_REQUEST,
+            // Round 67 — a 1:1 media-key request is never a group
+            // message either.
+            E2ePayloadType.MEDIA_KEY_REQUEST,
             -> return Outcome.Failure(
                 AppError.Validation("this payload type cannot be a group message"),
             )

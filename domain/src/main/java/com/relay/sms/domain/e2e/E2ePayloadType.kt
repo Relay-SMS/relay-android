@@ -28,6 +28,9 @@ package com.relay.sms.domain.e2e
  * - [GROUP_KEY_REQUEST] — round 49: a key request (the group id, as
  *   JSON), sent 1:1 over the pairwise session when a group message
  *   arrives under an unknown key. Never a message row.
+ * - [MEDIA_KEY_REQUEST] — round 67: a 1:1 media-key request (one
+ *   file id, as JSON), sent 1:1 over the pairwise session when a
+ *   relay-media part has no key. Never a message row.
  */
 enum class E2ePayloadType {
     TEXT,
@@ -35,4 +38,5 @@ enum class E2ePayloadType {
     MEDIA_KEY,
     SENDER_KEY,
     GROUP_KEY_REQUEST,
+    MEDIA_KEY_REQUEST,
 }

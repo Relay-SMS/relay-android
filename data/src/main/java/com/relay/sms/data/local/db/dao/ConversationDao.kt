@@ -144,6 +144,19 @@ interface ConversationDao {
     suspend fun countInVault(): Int
 
     /**
+     * Round 67 — the Flow twin of [countInVault]: the number of
+     * conversations in the Vault, re-emitted on every table change.
+     * The conversation list reads ONLY this count (never the
+     * content) to decide whether the bottom menu shows its Vault
+     * entry: [observeVault] stays gated on the Vault session, so a
+     * count is the only Vault signal the list may hold. A count
+     * leaks nothing but existence — and the screen still hides the
+     * menu in a panic-decoy session.
+     */
+    @Query("SELECT COUNT(*) FROM conversations WHERE in_vault = 1")
+    fun observeVaultCount(): Flow<Int>
+
+    /**
      * v1.27.10 — identifiants des conversations du coffre, pour la porte de sortie destructive
      * « PIN du coffre oublie ». On rend des IDENTIFIANTS et non un `DELETE` de masse : la
      * suppression doit passer par `ConversationRepository.delete`, qui propage d'abord au

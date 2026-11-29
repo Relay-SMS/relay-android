@@ -207,6 +207,7 @@ internal class FakeConversationRepository(
     val markUnreadIds = mutableListOf<Long>()
     override fun observeAll(includeArchived: Boolean): Flow<List<Conversation>> = flowOf(emptyList())
     override fun observeVault(): Flow<List<Conversation>> = flowOf(emptyList())
+    override fun observeVaultCount(): Flow<Int> = flowOf(0)
     override fun observeOne(id: Long): Flow<Conversation?> = flowOf(conversationsById[id])
     override fun observeVaultHidden(id: Long): Flow<Boolean> = flowOf(false)
     override fun observeMessages(conversationId: Long): Flow<List<Message>> = flowOf(emptyList())

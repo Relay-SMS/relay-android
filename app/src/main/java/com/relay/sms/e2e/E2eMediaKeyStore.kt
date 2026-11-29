@@ -76,7 +76,29 @@ class E2eMediaKeyStore @Inject constructor(
      * existed (first key wins — the duplicate is dropped, not
      * an error). A fresh insert emits on [keyArrivals].
      */
-    suspend fun store(key: MediaKey, now: Long = System.currentTimeMillis()): Boolean {
+    suspend fun store(key: MediaKey, now: Long = System.currentTimeMillis()): Boolean =
+        insert(key, now, emitArrival = true)
+
+    /**
+     * Round 67 — stores a key WE sent, retained at send time
+     * ([E2eMediaGateImpl]) so a later MEDIA_KEY_REQUEST from
+     * the receiver can be answered with the SAME key (same id).
+     * Same row, same first-wins rule as [store] — but it does
+     * NOT emit on [keyArrivals]: nothing local flips on a
+     * sent key (our own parts are never relay-media named
+     * locally, and the thread renders from the plaintext
+     * original), so no re-push and no pending → decryptable
+     * flip must fire. The row is read only by the request
+     * responder ([E2eMediaKeyRequester]) and by the prune,
+     * which treats it as orphaned after 24 h (no local
+     * attachment carries the name) — the same lifetime as the
+     * receiver's pending window, so a key that outlives it
+     * could never be asked for anyway.
+     */
+    suspend fun storeSent(key: MediaKey, now: Long = System.currentTimeMillis()): Boolean =
+        insert(key, now, emitArrival = false)
+
+    private suspend fun insert(key: MediaKey, now: Long, emitArrival: Boolean): Boolean {
         val inserted = dao.insert(
             E2eMediaKeyEntity(
                 fileId = key.id,
@@ -88,7 +110,7 @@ class E2eMediaKeyStore @Inject constructor(
                 receivedAt = now,
             ),
         ) != -1L
-        if (inserted) _keyArrivals.tryEmit(key.id)
+        if (inserted && emitArrival) _keyArrivals.tryEmit(key.id)
         return inserted
     }
 

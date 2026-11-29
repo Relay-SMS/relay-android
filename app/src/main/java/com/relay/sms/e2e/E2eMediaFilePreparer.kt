@@ -19,10 +19,15 @@ import javax.inject.Singleton
 
 /**
  * One prepared file: the ciphertext temp file + its key-message
- * JSON. The JSON is sent (all files) before the caller dispatches
- * (all parts) — keys first, parts second.
+ * JSON + the key itself. The JSON is sent (all files) before the
+ * caller dispatches (all parts) — keys first, parts second. The
+ * key rides along so the sender can RETAIN it
+ * ([E2eMediaKeyStore.storeSent], round 67): a receiver whose key
+ * SMS never arrived asks for this file's key by id, and the
+ * answer must be this same key — re-encrypting would mint a new
+ * id that does not match the part already on the receiver.
  */
-data class PreparedMediaFile(val file: File, val keyJson: String)
+data class PreparedMediaFile(val file: File, val keyJson: String, val key: E2eMediaKeyMessage.MediaKey)
 
 /**
  * The per-file encryption half of media sending (round 54,
@@ -84,17 +89,16 @@ class E2eMediaFilePreparer @Inject constructor(
                         if (!staged) {
                             PrepareOneResult.Failed("could not stage the encrypted file")
                         } else {
-                            val keyJson = E2eMediaKeyMessage.encode(
-                                E2eMediaKeyMessage.MediaKey(
-                                    id = id,
-                                    key = key,
-                                    mime = input.mimeType,
-                                    sizeBytes = plaintext.size.toLong(),
-                                    sha256Hex = sha256Hex(plaintext),
-                                    fileName = input.file.name,
-                                ),
+                            val mediaKey = E2eMediaKeyMessage.MediaKey(
+                                id = id,
+                                key = key,
+                                mime = input.mimeType,
+                                sizeBytes = plaintext.size.toLong(),
+                                sha256Hex = sha256Hex(plaintext),
+                                fileName = input.file.name,
                             )
-                            PrepareOneResult.Ok(PreparedMediaFile(outFile, keyJson))
+                            val keyJson = E2eMediaKeyMessage.encode(mediaKey)
+                            PrepareOneResult.Ok(PreparedMediaFile(outFile, keyJson, mediaKey))
                         }
                     }
                     is Outcome.Failure -> PrepareOneResult.Failed("encryption failed")

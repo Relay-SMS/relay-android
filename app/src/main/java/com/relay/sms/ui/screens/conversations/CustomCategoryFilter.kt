@@ -8,7 +8,64 @@
 package com.relay.sms.ui.screens.conversations
 
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.model.Conversation
+
+/**
+ * Round 67 — the built-in categories a conversation EFFECTIVELY
+ * belongs to. With no explicit assignment (no rows for this
+ * conversation in either the built-in or the custom cross-ref) it
+ * is the single classifier category, as before. With an explicit
+ * assignment it is exactly the explicitly assigned built-ins — which
+ * may be empty (assigned to custom categories only) or several
+ * (assigned to OTP and Transactions at once). The classifier is
+ * ignored either way: a conversation moved from Personal to a custom
+ * "test" no longer shows in Personal too.
+ *
+ * [explicitBuiltins] maps conversation id → explicitly assigned
+ * built-ins; [explicitCustomIds] is the set of conversation ids
+ * holding at least one custom cross-ref row.
+ */
+internal fun effectiveBuiltinCategories(
+    conversation: Conversation,
+    explicitBuiltins: Map<Long, Set<MessageCategory>>,
+    explicitCustomIds: Set<Long>,
+): Set<MessageCategory> {
+    val assignedBuiltins = explicitBuiltins[conversation.id].orEmpty()
+    val hasExplicit = assignedBuiltins.isNotEmpty() || conversation.id in explicitCustomIds
+    return if (hasExplicit) {
+        assignedBuiltins
+    } else {
+        setOf(MessageClassifier.classifyConversation(conversation))
+    }
+}
+
+/**
+ * Round 67 — the conversation ids per EFFECTIVE built-in category,
+ * from the search-filtered list (BEFORE the category filter, so
+ * every tab's ids are present whatever is selected). A conversation
+ * explicitly assigned to two built-ins counts in both; one assigned
+ * only to a custom category counts in none. The map drives the tabs'
+ * unread sums and the sheet actions' targets.
+ */
+internal fun effectiveBuiltinCategoryMap(
+    matched: List<Conversation>,
+    explicitBuiltins: Map<Long, Set<MessageCategory>>,
+    explicitCustomIds: Set<Long>,
+): Map<MessageCategory, List<Long>> {
+    val map = LinkedHashMap<MessageCategory, MutableList<Long>>()
+    for (conversation in matched) {
+        for (category in effectiveBuiltinCategories(
+            conversation,
+            explicitBuiltins,
+            explicitCustomIds,
+        )) {
+            map.getOrPut(category) { ArrayList() } += conversation.id
+        }
+    }
+    return map
+}
 
 /**
  * Round 64 — the stored custom tab stays effective only while its
@@ -53,9 +110,11 @@ internal fun customCategoryConversationIds(
  * Round 64 — the visible conversations when a custom tab is selected:
  * exactly the conversations assigned to that category, in the list's
  * existing order (each category keeps its encounter order in
- * [matched]). The built-in classifier category is unchanged — a
- * conversation still shows in its classifier tab; the custom tab is an
- * additional view onto the same conversations.
+ * [matched]). Round 67 — the custom tab is still an additional view,
+ * but the explicit assignment behind it now also removes the
+ * conversation from its classifier tab (see
+ * [effectiveBuiltinCategories]): assigning to "test" no longer
+ * leaves the conversation in Personal as well.
  */
 internal fun applyCustomCategoryFilter(
     matched: List<Conversation>,

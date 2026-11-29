@@ -146,11 +146,26 @@ enum class DataSmsKind(val failureTag: String) {
     GROUP_KEY_REQUEST("e2e-group-key-request-send"),
 
     /**
+     * Round 67 — one fragment of a 1:1 media key request (an
+     * `RLY1:` fragment of a MEDIA_KEY_REQUEST payload, regular
+     * SMS only).
+     */
+    MEDIA_KEY_REQUEST("e2e-media-key-request-send"),
+
+    /**
      * Round 62 — a typing-indicator packet (a 7-byte data SMS on
      * the handshake port). Its own kind so a failed typing send
      * is separable from a failed probe in the error log.
      */
     TYPING("e2e-typing-send"),
+
+    /**
+     * Round 67 — a presence packet (a 7-byte data SMS on the
+     * handshake port, type `0x06` — see [PresencePacket]). Its own
+     * kind so a failed presence send is separable from a failed
+     * typing send in the error log.
+     */
+    PRESENCE("e2e-presence-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */

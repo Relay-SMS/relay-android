@@ -160,6 +160,32 @@ data class ConversationSettings(
      */
     val autoDelete24hCustomCategoryIds: Set<Long> = emptySet(),
     /**
+     * Round 67 — the user-chosen display names for the built-in
+     * filter categories ([MessageCategory]), by enum. A rename
+     * changes ONLY the display name: the classifier still files
+     * the conversation under the enum, so renaming OTP to
+     * "Codes" never changes which conversations land there.
+     * Persisted by enum name (`conv.builtinCategoryNames`,
+     * entries `NAME=display`); unknown names are dropped at read
+     * time, like every other stored enum. Absent = the default
+     * label from the strings.
+     */
+    val builtinCategoryNames: Map<MessageCategory, String> = emptyMap(),
+    /**
+     * Round 67 — the user's category order for the Categories
+     * management screen, as storage keys (`builtin:NAME` for a
+     * built-in filter category, `custom:<id>` for a user-created
+     * one). The list covers BOTH kinds, so built-ins sort
+     * alongside customs; the tab row keeps its two groups
+     * (built-ins first, then customs) but each group follows this
+     * order. Keys for deleted custom categories are dropped at
+     * merge time, and categories missing from the list (built-ins
+     * on first run, a newly created custom) append at the end in
+     * enum / creation order — so the existing custom order is
+     * preserved. Persisted comma-joined (`conv.categoryOrder`).
+     */
+    val categoryOrder: List<String> = emptyList(),
+    /**
      * Contacts-permission fix — the user dismissed the "names and
      * photos need the contact permission" banner on the conversation
      * list. Persisted (`conv.contactsBannerDismissed`) so the banner
@@ -539,6 +565,17 @@ data class EncryptionSettings(
      * ([com.relay.sms.e2e.TypingIndicatorManager]).
      */
     val typingIndicators: Boolean = true,
+    /**
+     * Round 67 — presence / last-active (Relay-to-Relay, data
+     * SMS), ON by default. One toggle gates BOTH directions,
+     * like [typingIndicators]: when OFF this phone neither
+     * broadcasts its own activity nor shows the other person's
+     * presence or last-seen time — and it also gates read
+     * indication when that lands. Toggled on the Encryption
+     * settings screen, right below typing indicators; read by
+     * [com.relay.sms.e2e.PresenceManager].
+     */
+    val presenceIndicators: Boolean = true,
 )
 
 enum class LockMode { OFF, PIN, PATTERN, BIOMETRIC }

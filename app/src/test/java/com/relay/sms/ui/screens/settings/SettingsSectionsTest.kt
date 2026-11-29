@@ -25,13 +25,12 @@ import org.junit.jupiter.api.Test
 class SettingsSectionsTest {
 
     @Test
-    fun `landing order is exactly the eleven sections in Kristin's order`() {
+    fun `landing order is exactly the ten sections in Kristin's order`() {
         assertThat(SettingsSection.entries).containsExactly(
             SettingsSection.LINKED_DEVICES,
             SettingsSection.APPEARANCE,
             SettingsSection.SENDING,
             SettingsSection.NOTIFICATIONS,
-            SettingsSection.SMART_ACTIONS,
             SettingsSection.SECURITY_PRIVACY,
             SettingsSection.BACKUP,
             SettingsSection.APP_LANGUAGE,
@@ -49,8 +48,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 53 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(53)
+    fun `total item count is 55 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(55)
     }
 
     @Test
@@ -62,7 +61,7 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `appearance holds exactly its eight rows`() {
+    fun `appearance holds exactly its nine rows`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.APPEARANCE))
             .containsExactly(
                 SettingsItem.APPEARANCE_THEME_MODE,
@@ -73,6 +72,9 @@ class SettingsSectionsTest {
                 SettingsItem.APPEARANCE_SHOW_DUPLICATE_NUMBER,
                 SettingsItem.APPEARANCE_SHOW_CATEGORIES,
                 SettingsItem.APPEARANCE_SIGNATURE,
+                // Round 67 — Smart actions moved here from its own
+                // first-level section.
+                SettingsItem.APPEARANCE_SMART_ACTIONS_MAPS_PROVIDER,
             ).inOrder()
     }
 
@@ -105,13 +107,7 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `smart actions holds exactly its one maps-provider row`() {
-        assertThat(SettingsSectionMapping.itemsFor(SettingsSection.SMART_ACTIONS))
-            .containsExactly(SettingsItem.SMART_ACTIONS_MAPS_PROVIDER)
-    }
-
-    @Test
-    fun `security and privacy holds exactly its twenty-one rows`() {
+    fun `security and privacy holds exactly its twenty-three rows`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.SECURITY_PRIVACY))
             .containsExactly(
                 SettingsItem.SECURITY_APP_LOCK,
@@ -135,6 +131,8 @@ class SettingsSectionsTest {
                 SettingsItem.SECURITY_MANAGE_BLOCKED,
                 SettingsItem.SECURITY_ENCRYPTION,
                 SettingsItem.SECURITY_E2E_AUTO_DISCOVER,
+                SettingsItem.SECURITY_E2E_TYPING_INDICATORS,
+                SettingsItem.SECURITY_E2E_PRESENCE_INDICATORS,
             ).inOrder()
     }
 
@@ -179,8 +177,6 @@ class SettingsSectionsTest {
             .isEqualTo(SettingsDestination.SUB_SCREEN)
         assertThat(SettingsSection.NOTIFICATIONS.destination)
             .isEqualTo(SettingsDestination.SUB_SCREEN)
-        assertThat(SettingsSection.SMART_ACTIONS.destination)
-            .isEqualTo(SettingsDestination.SUB_SCREEN)
         assertThat(SettingsSection.SECURITY_PRIVACY.destination)
             .isEqualTo(SettingsDestination.SUB_SCREEN)
         assertThat(SettingsSection.BACKUP.destination)
@@ -205,8 +201,6 @@ class SettingsSectionsTest {
             .isEqualTo(R.string.settings_section_sending)
         assertThat(SettingsSection.NOTIFICATIONS.titleRes)
             .isEqualTo(R.string.settings_section_notifications)
-        assertThat(SettingsSection.SMART_ACTIONS.titleRes)
-            .isEqualTo(R.string.settings_section_smart_actions)
         assertThat(SettingsSection.SECURITY_PRIVACY.titleRes)
             .isEqualTo(R.string.settings_section_security)
         assertThat(SettingsSection.BACKUP.titleRes)

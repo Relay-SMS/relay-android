@@ -181,6 +181,14 @@ object E2eMediaKeyMessage {
     fun partFileName(fileId: String): String = "$MEDIA_PART_PREFIX$fileId$MEDIA_PART_SUFFIX"
 
     /**
+     * Whether [fileId] is a well-formed file id (16 lowercase
+     * hex chars). The shared shape check for the key message
+     * itself and for the round-67 key request, which carries a
+     * bare file id.
+     */
+    fun isValidFileId(fileId: String): Boolean = fileId.matches(fileIdRegex)
+
+    /**
      * The file id carried by a ciphertext part filename, or null
      * when the name is not a Relay media part (a plain attachment,
      * or a part another app named). The receiver's matcher.

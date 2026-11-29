@@ -17,6 +17,7 @@ import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.mms.RelayMediaFilename
+import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Contact
@@ -28,6 +29,7 @@ import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactPhotoWriteResult
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.repository.SetReactionResult
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
@@ -158,6 +160,17 @@ import com.relay.sms.domain.model.MessageState as DomainMessageState
  * `name.lowercase()` (locale). An unknown wire category is
  * refused with `invalid_request`, never a crash.
  *
+ * Round 67 item 14 adds [observeCustomCategories] and
+ * [customCategories]: the phone's custom categories (from
+ * [CustomCategoryRepository]) plus the per-conversation EFFECTIVE
+ * membership — the explicit built-in rows plus the explicit custom
+ * rows, restricted to conversations that exist (the vault rows
+ * never sync, by construction). A conversation with no explicit
+ * assignment is absent from the payload: the client falls back to
+ * its own classifier for it, so the frame carries no classifier
+ * input at all. The wire keys are the storage keys
+ * (`builtin:<wire>` / `custom:<id>`).
+ *
  * Round 57 adds [observeMapsProvider], [mapsProvider] and
  * [setMapsProvider]: the phone's own AppSettings holds the maps
  * choice + its write marker, the glue only maps the domain enum
@@ -211,6 +224,10 @@ class RepositorySyncMessageSource @Inject constructor(
     // never encrypts (design §13), so the blocked addresses are
     // subtracted from the group-encrypted set.
     private val blockedRepo: BlockedNumberRepository? = null,
+    // Round 67 item 14 — the custom-category store, or null in
+    // tests (which never sync custom categories — the frame then
+    // carries an empty state, never a crash).
+    private val customCategoryRepo: CustomCategoryRepository? = null,
 ) : SyncMessageSource {
 
     /** Serializes all send handling — see the class KDoc. */
@@ -1322,6 +1339,93 @@ class RepositorySyncMessageSource @Inject constructor(
         "transactions" -> MessageCategory.TRANSACTIONS
         "other" -> MessageCategory.OTHER
         else -> null
+    }
+
+    // -- Round 67 item 14: custom category sync ---------------------
+
+    override fun observeCustomCategories(): Flow<SyncProtocol.CustomCategories> {
+        val repo = customCategoryRepo
+            ?: return flowOf(SyncProtocol.CustomCategories(emptyList(), emptyList()))
+        return combine(
+            repo.observeAll(),
+            repo.observeAllAssignments(),
+            repo.observeAllBuiltinAssignments(),
+            allConversations(),
+        ) { categories, customAssignments, builtinAssignments, conversations ->
+            buildCustomCategories(
+                categories,
+                customAssignments,
+                builtinAssignments,
+                conversations.map { it.id }.toSet(),
+            )
+        }
+    }
+
+    override suspend fun customCategories(): SyncProtocol.CustomCategories {
+        val repo = customCategoryRepo
+            ?: return SyncProtocol.CustomCategories(emptyList(), emptyList())
+        return buildCustomCategories(
+            categories = repo.observeAll().first(),
+            customAssignments = repo.observeAllAssignments().first(),
+            builtinAssignments = repo.observeAllBuiltinAssignments().first(),
+            conversationIds = allConversations().first().map { it.id }.toSet(),
+        )
+    }
+
+    /**
+     * Round 67 item 14 — builds the `custom_categories` payload
+     * from the category tables + the conversation list. The
+     * categories ride in the user's order (sort order, then id);
+     * the assignments hold only conversations WITH an explicit
+     * assignment, each with its effective membership keys —
+     * built-ins first in enum order, then customs in the user's
+     * order. Rows naming a deleted category or a conversation
+     * that no longer exists (vault rows never sync) are dropped,
+     * never sent. A conversation with rows in neither table is
+     * absent: the client falls back to its own classifier.
+     */
+    private fun buildCustomCategories(
+        categories: List<CustomCategory>,
+        customAssignments: Map<Long, List<Long>>,
+        builtinAssignments: Map<Long, Set<MessageCategory>>,
+        conversationIds: Set<Long>,
+    ): SyncProtocol.CustomCategories {
+        val ordered = categories.sortedWith(compareBy({ it.sortOrder }, { it.id }))
+        val byId = ordered.associateBy { it.id }
+        val customByConversation = HashMap<Long, MutableList<Long>>()
+        for ((categoryId, ids) in customAssignments) {
+            if (categoryId !in byId) continue
+            for (id in ids) {
+                if (id in conversationIds) {
+                    customByConversation.getOrPut(id) { ArrayList() } += categoryId
+                }
+            }
+        }
+        val explicitIds = (builtinAssignments.keys + customByConversation.keys)
+            .filter { it in conversationIds }.toSortedSet()
+        val assignments = explicitIds.map { conversationId ->
+            val keys = ArrayList<String>()
+            val builtins = builtinAssignments[conversationId].orEmpty().sortedBy { it.ordinal }
+            for (category in builtins) keys += "builtin:${category.toWire()}"
+            val customs = customByConversation[conversationId].orEmpty()
+                .sortedWith(compareBy({ byId[it]?.sortOrder ?: Int.MAX_VALUE }, { it }))
+            for (categoryId in customs) keys += "custom:$categoryId"
+            SyncProtocol.SyncedCategoryAssignment(
+                conversationId = conversationId.toString(),
+                categories = keys,
+            )
+        }
+        return SyncProtocol.CustomCategories(
+            categories = ordered.map {
+                SyncProtocol.SyncedCustomCategory(
+                    id = it.id.toString(),
+                    name = it.name,
+                    color = it.colorArgb?.toChatColorHex(),
+                    sortOrder = it.sortOrder,
+                )
+            },
+            assignments = assignments,
+        )
     }
 
     // -- Round 57: maps provider sync ------------------------------

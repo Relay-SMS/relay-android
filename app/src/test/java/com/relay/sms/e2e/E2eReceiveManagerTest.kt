@@ -86,6 +86,10 @@ class E2eReceiveManagerTest {
         // default to null (hub behavior, no log), like the manager.
         settings: AppSettingsSource? = null,
         recorder: E2eFailureRecorder? = null,
+        // Round 67 — the media-key request responder: the
+        // MEDIA_KEY_REQUEST test passes a mock; the rest default
+        // to null (requests dropped), like the manager.
+        mediaKeyRequester: E2eMediaKeyRequester? = null,
     ) {
         val aliceCrypto = FakeE2eCrypto("alice")
         val bobCrypto = FakeE2eCrypto("bob")
@@ -144,6 +148,7 @@ class E2eReceiveManagerTest {
             context = context,
             settings = settings,
             recorder = recorder,
+            mediaKeyRequester = mediaKeyRequester,
         )
 
         private var nextMsgId = 100L
@@ -223,7 +228,6 @@ class E2eReceiveManagerTest {
         suspend fun feed(
             fragments: List<String>,
             subId: Int? = 3,
-            suppressDecryptFailureNotification: Boolean = false,
         ) {
             for (text in fragments) {
                 val fragment = E2eWireFormat.parseFragment(text)
@@ -235,7 +239,6 @@ class E2eReceiveManagerTest {
                     NOW,
                     subId,
                     NOW,
-                    suppressDecryptFailureNotification,
                 )
             }
         }
@@ -451,7 +454,7 @@ class E2eReceiveManagerTest {
     // ──────────────────────────── Placeholders ────────────────────────────
 
     @Test
-    fun `an undecryptable message becomes a placeholder and triggers a re-probe`() = runTest {
+    fun `an undecryptable message becomes a silent placeholder and triggers a re-probe`() = runTest {
         val harness = Harness()
         // A NORMAL message for a session alice never saw: bob encrypts
         // twice (pre-key, then normal) and only the normal half arrives.
@@ -484,42 +487,42 @@ class E2eReceiveManagerTest {
         assertThat(bodySlot.captured).isEmpty()
         coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(100L, capture(cipherSlot)) }
         assertThat(cipherSlot.captured).isNotEmpty()
-        // The notification names the failure, never the ciphertext.
-        coVerify(exactly = 1) {
-            harness.notifier.notifyIncoming(BOB, "This message couldn't be decrypted.", 100L, CONV_ID)
-        }
-        // And the re-probe goes out (the peer probably reinstalled).
+        // Round 67 — silent: the placeholder is written, but it
+        // never notifies (the message is unrecoverable either way,
+        // so the popup was pure noise). The re-probe still goes
+        // out (the peer probably reinstalled).
+        coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(BOB, 3) }
+        // And it does not count as recovered.
+        assertThat(harness.manager.isSetProcessed(BOB, MSG_ID)).isFalse()
         assertThat(harness.fragmentDao.fragments).isEmpty()
     }
 
     @Test
-    fun `a repair-fed decrypt failure inserts a silent placeholder and does not count as processed`() = runTest {
-        val harness = Harness()
-        // Same undecryptable setup as the live test above: a NORMAL
-        // message for a session alice never saw.
-        val otk = harness.aliceCrypto.nextOneTimeKey()!!
-        val bobSession = harness.bobCrypto.createOutboundSession(
-            harness.aliceCrypto.identityKeys().curve25519,
-            otk,
+    fun `a media key request hands off to the requester, silently`() = runTest {
+        val requester = mockk<E2eMediaKeyRequester>()
+        coEvery { requester.onMediaKeyRequestReceived(any(), any(), any(), any()) } just Runs
+        val harness = Harness(mediaKeyRequester = requester)
+        val requestJson = E2eMediaKeyRequestMessage.encode(MEDIA_FILE_ID)
+
+        harness.feed(
+            harness.bobFragments(
+                requestJson,
+                payloadType = E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST,
+            ),
         )
-        harness.bobCrypto.encrypt(bobSession, "unseen pre-key".toByteArray(Charsets.UTF_8))
-        val normal = harness.bobCrypto.encrypt(bobSession, "undecryptable".toByteArray(Charsets.UTF_8))
-        assertThat(normal.type).isEqualTo(OlmMessageType.NORMAL)
-        val fragments = E2eWireFormat.encode(MSG_ID, normal, E2eWireFormat.PayloadType.TEXT)
 
-        harness.feed(fragments, suppressDecryptFailureNotification = true)
-
-        // The placeholder row is still written (the ciphertext is
-        // kept for a later retry) …
-        coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(100L, any()) }
-        // … but it never notifies …
+        // The request is a control message: no thread message, no
+        // notification, no placeholder — just the handoff.
+        coVerify(exactly = 1) {
+            requester.onMediaKeyRequestReceived(BOB, requestJson, 3, NOW)
+        }
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any())
+        }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
-        // … and it does not count as recovered.
-        assertThat(harness.manager.isSetProcessed(BOB, MSG_ID)).isFalse()
-        // The re-probe still goes out: suppression covers the
-        // notification only, not the recovery mechanism.
-        verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(BOB, 3) }
+        coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
+        verify(exactly = 0) { harness.probeManager.reprobeAfterDecryptFailure(any(), any()) }
     }
 
     @Test
@@ -550,6 +553,8 @@ class E2eReceiveManagerTest {
             )
         }
         coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(any(), any()) }
+        // Round 67 — silent like any other decrypt failure.
+        coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(BOB, 3) }
     }
 

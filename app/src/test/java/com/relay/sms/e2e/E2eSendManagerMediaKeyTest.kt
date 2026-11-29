@@ -205,6 +205,23 @@ class E2eSendManagerMediaKeyTest {
     }
 
     @Test
+    fun `sendMediaKeyRequest encrypts a MEDIA_KEY_REQUEST payload bob can decrypt`() = runTest {
+        val harness = Harness()
+        harness.seedPeer()
+        harness.establishSession()
+        val json = E2eMediaKeyRequestMessage.encode("0123456789abcdef")
+
+        val result = harness.manager.sendMediaKeyRequest(BOB, json, NOW, SUB_ID)
+
+        assertThat(result).isInstanceOf(Outcome.Success::class.java)
+        val (type, plaintext) = harness.bobDecrypts(harness.dataSmsSender.sentTexts.map { it.text })
+        assertThat(type).isEqualTo(E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST)
+        assertThat(plaintext).isEqualTo(json)
+        assertThat(harness.dataSmsSender.sentTexts.map { it.kind }.toSet())
+            .containsExactly(DataSmsKind.MEDIA_KEY_REQUEST)
+    }
+
+    @Test
     fun `two key messages use different fragment-set ids`() = runTest {
         val harness = Harness()
         harness.seedPeer()

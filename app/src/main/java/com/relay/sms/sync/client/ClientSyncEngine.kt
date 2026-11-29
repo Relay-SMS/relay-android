@@ -12,14 +12,18 @@ import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.ClientConversationStateEntity
 import com.relay.sms.data.local.db.entity.ClientSyncStateEntity
+import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
+import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
+import com.relay.sms.data.local.db.entity.CustomCategoryEntity
 import com.relay.sms.data.repository.SyncedConversationResult
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.PhoneAddress
-import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncWakelock
 import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
+import com.relay.sms.sync.parseChatColorArgb
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
@@ -217,17 +221,18 @@ class ClientSyncEngine @Inject constructor(
     /** Pause/resume — the bounded wakelock held while a run streams. */
     private val wakelock: SyncWakelock,
     /**
-     * Round 66 — typing indicators on linked devices: the
-     * receive-side store the `typing` frames feed, so the thread
-     * (bubble + "Name is typing") and the list (dots) render peer
-     * typing exactly like the phone does. Nullable with a null
-     * default, same precedent as the nullable seams elsewhere in
-     * this codebase: Hilt provides the real store in production;
-     * the existing engine tests keep compiling untouched (a null
-     * manager means `typing` frames are dropped — a display-only
-     * miss). Display only: the client never sends typing.
+     * Round 67 — the linked tablet's optional display-only seams
+     * ([ClientDisplaySeams]: the typing store the `typing` frames
+     * feed, and the category tables the `custom_categories` frames
+     * mirror into). Grouped so this constructor stays under
+     * Detekt's LongParameterList threshold (the category DAO pushed
+     * it to 20). The seams default to empty (a hand-constructed
+     * engine in a test drops both frame kinds — a display-only
+     * miss); Hilt provides the real stores in production. Display
+     * only: the client never sends typing and never writes
+     * categories back to the hub.
      */
-    private val typingManager: TypingIndicatorManager? = null,
+    private val displaySeams: ClientDisplaySeams = ClientDisplaySeams(),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1226,6 +1231,13 @@ class ClientSyncEngine @Inject constructor(
             // like the phone's own receive path.
             is ServerFrame.Typing -> onTyping(frame.value)
 
+            // Round 67 item 14 — custom categories on linked
+            // devices: the hub's full custom-category state; the
+            // tablet mirrors it into its local category tables,
+            // so its list renders the same tabs + assignments as
+            // the phone's.
+            is ServerFrame.CustomCategories -> onCustomCategories(frame.value)
+
             // Client mode — tablet calls: one branch for all three
             // call frames (keeps this `when` under the complexity
             // cap); the split lives in [onCallFrame].
@@ -1872,7 +1884,7 @@ class ClientSyncEngine @Inject constructor(
         val hubId = value.conversationId.toLongOrNull() ?: return
         val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
             ?: return
-        val manager = typingManager ?: return
+        val manager = displaySeams.typingManager ?: return
         runCatching {
             if (PhoneAddress.list(row.addressesCsv).size > 1) {
                 manager.onGroupTypingReceived(row.id, value.sender, value.typing)
@@ -1880,6 +1892,100 @@ class ClientSyncEngine @Inject constructor(
                 manager.onTypingReceived(row.id, value.typing)
             }
         }
+    }
+
+    // -- Round 67 item 14: custom categories -----------------------
+
+    /**
+     * Round 67 item 14 — one `custom_categories` frame from the
+     * hub: the full custom-category state, mirrored wholesale
+     * into the tablet's local category tables (hub wins — the
+     * same mirror rule as the conversation snapshot prune), so
+     * the tablet's list renders the same tabs + assignments as
+     * the phone's, through the tables it already reads. The hub
+     * conversation ids resolve to LOCAL rows through the mirror's
+     * join key ([ConversationDao.findByHubConversationId]); the
+     * hub category ids land verbatim as the local ids (they are
+     * just keys). Best-effort throughout: a non-numeric id, an
+     * unknown conversation, an unknown category key, or a missing
+     * DAO drops that row / the frame silently — the next frame
+     * re-sends the full state. The snapshot sends this frame
+     * after `sync_complete`, so the conversations are mirrored
+     * by the time it lands; a frame arriving before its
+     * conversations drops those rows only.
+     */
+    private suspend fun onCustomCategories(value: SyncProtocol.CustomCategories) {
+        val dao = displaySeams.customCategorySyncDao ?: return
+        val categories = value.categories.mapNotNull { category ->
+            val id = category.id.toLongOrNull() ?: return@mapNotNull null
+            CustomCategoryEntity(
+                id = id,
+                name = category.name,
+                sortOrder = category.sortOrder,
+                colorArgb = category.color.parseChatColorArgb(),
+            )
+        }
+        val knownCategoryIds = categories.map { it.id }.toSet()
+        val customRefs = ArrayList<ConversationCategoryCrossRef>()
+        val builtinRefs = ArrayList<ConversationBuiltinCategoryCrossRef>()
+        for (assignment in value.assignments) {
+            collectCategoryRefs(assignment, knownCategoryIds, customRefs, builtinRefs)
+        }
+        runCatching { dao.replaceSynced(categories, customRefs, builtinRefs) }
+    }
+
+    /**
+     * Round 67 item 14 — one assignment's cross-ref rows. A helper
+     * (early `return`s, no loop) so [onCustomCategories] keeps a
+     * single jump-free loop for Detekt's LoopWithTooManyJumpStatements:
+     * a bad hub id or an unresolvable conversation drops that one
+     * assignment silently, never the whole frame.
+     */
+    private suspend fun collectCategoryRefs(
+        assignment: SyncProtocol.SyncedCategoryAssignment,
+        knownCategoryIds: Set<Long>,
+        customRefs: MutableList<ConversationCategoryCrossRef>,
+        builtinRefs: MutableList<ConversationBuiltinCategoryCrossRef>,
+    ) {
+        val hubConvId = assignment.conversationId.toLongOrNull() ?: return
+        val row = runCatching {
+            conversationDao.findByHubConversationId(hubConvId)
+        }.getOrNull() ?: return
+        for (key in assignment.categories) {
+            when {
+                key.startsWith("custom:") -> {
+                    val categoryId = key.removePrefix("custom:").toLongOrNull()
+                    if (categoryId != null && categoryId in knownCategoryIds) {
+                        customRefs += ConversationCategoryCrossRef(row.id, categoryId)
+                    }
+                }
+                key.startsWith("builtin:") -> {
+                    val category = key.removePrefix("builtin:").toBuiltinCategory()
+                    if (category != null) {
+                        builtinRefs += ConversationBuiltinCategoryCrossRef(
+                            row.id,
+                            category.name,
+                        )
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * Round 67 item 14 — the wire builtin name back to the enum:
+     * explicit, never `uppercase()` (locale). Unknown strings are
+     * null (dropped, never a crash) — the stored form is the enum
+     * name, like the hub's own table.
+     */
+    private fun String.toBuiltinCategory(): MessageCategory? = when (this) {
+        "personal" -> MessageCategory.PERSONAL
+        "otp" -> MessageCategory.OTP
+        "promotional" -> MessageCategory.PROMOTIONAL
+        "transactions" -> MessageCategory.TRANSACTIONS
+        "other" -> MessageCategory.OTHER
+        else -> null
     }
 
     // -- Shared frame helpers ---------------------------------------

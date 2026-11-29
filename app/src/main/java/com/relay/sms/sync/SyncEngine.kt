@@ -93,6 +93,14 @@ import java.util.concurrent.ConcurrentHashMap
  * mutes this is last-write-wins, not phone-wins-always: the
  * apply rule lives in the source ([SyncMessageSource]).
  *
+ * Round 67 item 14 adds the custom-category sync: no handler
+ * (view-only — a linked device never writes categories), plus a
+ * live collector ([collectCustomCategories]) that pushes the full
+ * state whenever anything in it changes on the phone, and the
+ * same full state after every snapshot in [runStream]. The frame
+ * carries the per-conversation EFFECTIVE membership, so the
+ * client renders it verbatim and never re-derives the override.
+ *
  * Slice 5 adds the contact-sync handlers ([onContactsRequest],
  * [onAvatarRequest]) in the same shape, plus the contact snapshot
  * inside [runStream] (read once before `sync_started`, streamed
@@ -195,6 +203,7 @@ class SyncEngine(
         scope.launch { collectMessageStates() }
         scope.launch { collectCategoryMutes() }
         scope.launch { collectMapsProvider() }
+        scope.launch { collectCustomCategories() }
         scope.launch { collectE2eSafetyNumbers() }
         scope.launch { collectE2eNotices() }
         scope.launch { collectMediaKeyArrivals() }
@@ -771,6 +780,15 @@ class SyncEngine(
         // the safety numbers, verified flags and in-thread notices
         // without waiting for a change.
         sendE2eSnapshot()
+        // Round 67 item 14 — custom categories: the full state
+        // rides right after the snapshot, next to the category
+        // mutes, so a fresh connection learns the tabs +
+        // assignments without waiting for a change. Never null —
+        // an empty state is a real state (no custom categories:
+        // the client clears its tabs), so the frame always goes
+        // out — it is the last post-snapshot frame, after the
+        // E2E sets.
+        send(SyncProtocol.encodeCustomCategories(source.customCategories()))
     }
 
     /**
@@ -1185,6 +1203,22 @@ class SyncEngine(
                     SyncProtocol.MapsProvider(provider = state.provider, updatedAt = state.updatedAt),
                 ),
             )
+        }
+    }
+
+    /**
+     * Round 67 item 14 — custom-category collector: the first
+     * emission is the baseline — silent (the snapshot sends the
+     * full state itself) — and every later change pushes a
+     * `custom_categories` with the full state, so the client
+     * replaces its tabs + assignments wholesale.
+     * `distinctUntilChanged` swallows the re-emissions an unrelated
+     * conversation / settings write causes upstream (the flow
+     * re-emits on every conversation-row change, assigned or not).
+     */
+    private suspend fun collectCustomCategories() {
+        source.observeCustomCategories().drop(1).distinctUntilChanged().collect { state ->
+            send(SyncProtocol.encodeCustomCategories(state))
         }
     }
 

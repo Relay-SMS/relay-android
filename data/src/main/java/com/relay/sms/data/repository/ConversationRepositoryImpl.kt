@@ -478,6 +478,18 @@ class ConversationRepositoryImpl @Inject constructor(
     override fun observeUnreadConversationCount(): Flow<Int> =
         conversationDao.observeUnreadConversationCount().flowOn(io)
 
+    /**
+     * Round 67 — the Vault count, ungated: it carries no content,
+     * only a number, so neither the Vault session nor the
+     * panic-decoy state applies here (the screen hides the menu
+     * itself in a decoy). Deliberately NOT derived from
+     * [observeVault]: that flow is empty whenever the session is
+     * locked, which is exactly why the bottom menu never appeared
+     * after a move to Vault.
+     */
+    override fun observeVaultCount(): Flow<Int> =
+        conversationDao.observeVaultCount().flowOn(io)
+
     /** Nom de contact d'une adresse, assaini (Bidi/invisibles) ; `null` si inconnu ou illisible. */
     private suspend fun nomDuContact(adresse: PhoneAddress): String? =
         runCatching { contactRepo.lookupByPhone(adresse.raw)?.displayName }

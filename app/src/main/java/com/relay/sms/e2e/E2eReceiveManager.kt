@@ -99,6 +99,23 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * they decrypt here like any 1:1 payload, then hand off to the
  * group session manager — silently, like media keys.
  *
+ * Round 67 — two changes:
+ * - Decrypt failures are SILENT everywhere now: the live path
+ *   used to notify ("This message couldn't be decrypted.") for
+ *   every genuinely new fragment that failed to decrypt, but
+ *   the message is unrecoverable either way (a stale session
+ *   after a reinstall) and the re-probe already fires — the
+ *   popup was pure noise. The placeholder bubble still renders
+ *   in the thread, the re-probe still fires, and the unread
+ *   badge is untouched (decrypt-failed placeholders still count
+ *   as unread). The round-63 `suppressDecryptFailureNotification`
+ *   flag is gone with the notification itself.
+ * - A MEDIA_KEY_REQUEST payload ([E2eMediaKeyRequestMessage])
+ *   is the 1:1 media-key recovery half: it decrypts here like
+ *   any 1:1 payload, then hands off to
+ *   [E2eMediaKeyRequester], which re-sends the sender's retained
+ *   key for the requested file — silently, like a media key.
+ *
  * Error-log rules (§8.3): message ids (6 hex chars, meaningless alone)
  * and error classes only — never plaintext, ciphertext, or addresses.
  */
@@ -140,6 +157,12 @@ class E2eReceiveManager @Inject constructor(
     // behavior), like the other gates' unreadable-store path.
     private val settings: AppSettingsSource? = null,
     private val recorder: E2eFailureRecorder? = null,
+    // Round 67 — the 1:1 media-key request responder (the
+    // MEDIA_KEY_REQUEST payload branch hands off here).
+    // Nullable with a null default, same reason as
+    // [activatedNotifier]; Hilt always provides the real
+    // requester. A null requester drops requests silently.
+    private val mediaKeyRequester: E2eMediaKeyRequester? = null,
 ) {
     private val processedLock = Any()
     private val processedSets = LinkedHashSet<Pair<String, String>>()
@@ -158,14 +181,14 @@ class E2eReceiveManager @Inject constructor(
      * row the receiver just wrote for this fragment SMS; the decrypted
      * message links to the completing fragment's row.
      *
-     * Round 63 — [suppressDecryptFailureNotification]: the missed-
-     * encrypted repair feeds old fragments through this same path,
-     * and a repair-fed decrypt failure must never notify (the
-     * ciphertext is stale — the keys are gone — so the popup only
-     * repeats a loss the user cannot act on). It suppresses ONLY the
-     * decrypt-failure notification; a successfully decrypted
-     * repair-fed message still notifies like a live one. The live
-     * path never passes it, so live failures are untouched.
+     * Round 67 — decrypt failures are silent on EVERY path now:
+     * a failure inserts its placeholder and fires the re-probe,
+     * but never notifies (the message is unrecoverable either
+     * way, so the popup was pure noise). The round-63
+     * `suppressDecryptFailureNotification` flag — which silenced
+     * only the repair-fed failures — is gone with the
+     * notification itself; the repair and the live receiver call
+     * this the same way.
      */
     suspend fun handleFragment(
         address: String,
@@ -174,7 +197,6 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long = System.currentTimeMillis(),
-        suppressDecryptFailureNotification: Boolean = false,
     ) {
         // Round 59 — client mode drops RLY1: fragments before any
         // state changes: a linked device must never hold an E2E
@@ -195,7 +217,7 @@ class E2eReceiveManager @Inject constructor(
             )
             return
         }
-        handleFragmentHub(address, fragment, telephonyUri, dateMs, subId, now, suppressDecryptFailureNotification)
+        handleFragmentHub(address, fragment, telephonyUri, dateMs, subId, now)
     }
 
     /**
@@ -211,7 +233,6 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long,
-        suppressDecryptFailureNotification: Boolean,
     ) {
         // The fragment store is 0-based; the wire format is 1-based.
         fragments.insert(address, fragment.messageId, fragment.index - 1, fragment.total, fragment.chunk, now)
@@ -227,7 +248,7 @@ class E2eReceiveManager @Inject constructor(
         val payload = decodePayload(base64)
         if (payload == null) {
             Timber.i("E2E: fragment set %s is not a valid payload", fragment.messageId)
-            insertPlaceholder(address, base64, telephonyUri, dateMs, subId, suppressDecryptFailureNotification)
+            insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
             probeManager.reprobeAfterDecryptFailure(address, subId)
             return
         }
@@ -245,7 +266,6 @@ class E2eReceiveManager @Inject constructor(
                 dateMs,
                 subId,
                 now,
-                suppressDecryptFailureNotification,
             )
             return
         }
@@ -286,6 +306,12 @@ class E2eReceiveManager @Inject constructor(
                         groupSessions.onSenderKeyReceived(address, plaintext, subId, now)
                     E2eWireFormat.PayloadType.GROUP_KEY_REQUEST ->
                         groupSessions.onKeyRequestReceived(address, plaintext, subId, now)
+                    // Round 67 — a 1:1 media-key request: hand off
+                    // to the requester, silently, like a media key.
+                    // A malformed request or an unknown file id is
+                    // dropped there — it is not a message.
+                    E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST ->
+                        mediaKeyRequester?.onMediaKeyRequestReceived(address, plaintext, subId, now)
                     // Round 49 — GROUP payloads never reach the
                     // 1:1 decryptor: GROUP messages branch off
                     // above (handleGroupMessage). Listed so the
@@ -301,7 +327,7 @@ class E2eReceiveManager @Inject constructor(
             }
             E2eSessionDecryptor.Outcome.Failed -> {
                 Timber.i("E2E: fragment set %s could not be decrypted", fragment.messageId)
-                insertPlaceholder(address, base64, telephonyUri, dateMs, subId, suppressDecryptFailureNotification)
+                insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
                 probeManager.reprobeAfterDecryptFailure(address, subId)
             }
         }
@@ -479,7 +505,6 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long,
-        suppressDecryptFailureNotification: Boolean = false,
     ) {
         val decrypted = groupSessions.decryptGroupMessage(address, payload.message.bytes)
         if (decrypted == null) {
@@ -492,7 +517,6 @@ class E2eReceiveManager @Inject constructor(
                 subId,
                 now,
                 withPlaceholder = payload.payloadType != E2eWireFormat.PayloadType.GROUP_MEDIA_KEY,
-                suppressDecryptFailureNotification = suppressDecryptFailureNotification,
             )
             return
         }
@@ -541,6 +565,7 @@ class E2eReceiveManager @Inject constructor(
             E2eWireFormat.PayloadType.MEDIA_KEY,
             E2eWireFormat.PayloadType.SENDER_KEY,
             E2eWireFormat.PayloadType.GROUP_KEY_REQUEST,
+            E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST,
             -> Unit
         }
     }
@@ -624,7 +649,6 @@ class E2eReceiveManager @Inject constructor(
         subId: Int?,
         now: Long,
         withPlaceholder: Boolean = true,
-        suppressDecryptFailureNotification: Boolean = false,
     ) {
         val envelope = E2eGroupWireFormat.parseEnvelope(payload.message.bytes)
         if (envelope == null) {
@@ -643,14 +667,9 @@ class E2eReceiveManager @Inject constructor(
                 encrypted = true,
             )
             messageDao.markDecryptFailed(msgId, base64)
-            if (!suppressDecryptFailureNotification) {
-                notifier.notifyIncoming(
-                    address = address,
-                    body = context.getString(R.string.e2e_decrypt_failed_notif),
-                    messageId = msgId,
-                    conversationId = conversationId,
-                )
-            }
+            // Round 67 — no notification: a decrypt failure is
+            // silent on every path now (the placeholder still
+            // renders, the key request below still goes out).
         }
         groupSessions.requestSenderKey(envelope.groupIdHex, address, subId, now)
     }
@@ -777,6 +796,11 @@ class E2eReceiveManager @Inject constructor(
      * row with `encrypted = 1` / `decrypt_failed = 1` and the raw base64
      * kept for a later retry. The thread renders it as "This message
      * couldn't be decrypted." — the ciphertext is never shown.
+     *
+     * Round 67 — the placeholder is silent: no notification on any
+     * path (live or repair-fed). The re-probe still fires at the
+     * call sites, and the row still counts as unread — the badge
+     * behavior is unchanged.
      */
     private suspend fun insertPlaceholder(
         address: String,
@@ -784,7 +808,6 @@ class E2eReceiveManager @Inject constructor(
         telephonyUri: String?,
         dateMs: Long,
         subId: Int?,
-        suppressDecryptFailureNotification: Boolean = false,
     ) {
         val msgId = mirror.upsertIncomingSms(
             address = address,
@@ -795,15 +818,6 @@ class E2eReceiveManager @Inject constructor(
             encrypted = true,
         )
         messageDao.markDecryptFailed(msgId, base64Ciphertext)
-        if (suppressDecryptFailureNotification) return
-        val conversationId = conversationRepo.findMessageForResend(msgId)?.conversationId
-            ?: return
-        notifier.notifyIncoming(
-            address = address,
-            body = context.getString(R.string.e2e_decrypt_failed_notif),
-            messageId = msgId,
-            conversationId = conversationId,
-        )
     }
 
     /** Records a set as handled; `false` when it was already handled. Bounded, oldest-first eviction. */

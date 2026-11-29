@@ -57,6 +57,10 @@ class SyncEngineSlice5Test {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes.
                 "maps_provider",
+                // Round 67 item 14 — the custom-category state rides
+                // last, after the maps provider (empty here: the fake
+                // has no custom categories).
+                "custom_categories",
             ).inOrder()
 
             val started = sent.first { it.frameType() == "sync_started" }.asObject()
@@ -194,6 +198,10 @@ class SyncEngineSlice5Test {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes.
                 "maps_provider",
+                // Round 67 item 14 — the custom-category state rides
+                // last, after the maps provider (empty here: the fake
+                // has no custom categories).
+                "custom_categories",
             ).inOrder()
             val started = sent.first { it.frameType() == "sync_started" }.asObject()
             assertThat(started.containsKey("total_contacts")).isFalse()

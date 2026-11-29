@@ -9,10 +9,13 @@ package com.relay.sms.ui.screens.linkeddevices
 
 import android.Manifest
 import android.os.SystemClock
+import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -93,6 +96,7 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import com.relay.sms.R
 import com.relay.sms.domain.settings.DeviceMode
@@ -1158,6 +1162,15 @@ private fun QrScannerScreen(
     onClose: () -> Unit,
 ) {
     val camera = rememberPermissionCamera()
+    // Shown once the scanner has run a while without decoding
+    // anything, so the user knows the scanner is alive but the code
+    // is not being recognised — hold steady, move closer, or show
+    // the code again. Reset on every new attempt (a code scanned, an
+    // error shown, or scanning paused), so it never lingers.
+    var showNotRecognized by remember { mutableStateOf(false) }
+    LaunchedEffect(scanError, scannerEnabled) {
+        showNotRecognized = false
+    }
     Scaffold(
         containerColor = Color.Black,
         topBar = {
@@ -1193,6 +1206,7 @@ private fun QrScannerScreen(
                 CameraQrPreview(
                     enabled = scannerEnabled,
                     onQrText = onQrScanned,
+                    onNoDecode = { showNotRecognized = true },
                     modifier = Modifier.fillMaxSize(),
                 )
                 // The aim frame: a bordered square in the middle of the
@@ -1225,6 +1239,15 @@ private fun QrScannerScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                     )
+                    if (showNotRecognized) {
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            text = stringResource(R.string.linked_devices_scan_not_recognized),
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             } else {
                 Column(
@@ -1391,11 +1414,18 @@ private fun rememberPermissionCamera(): CameraPermission {
  * running (and draining the battery) after the user closes the
  * scanner. Decoding pauses while [enabled] is false (a code is already
  * waiting for the user's confirm), and resumes when it is dismissed.
+ * The analysis stream runs at 1280x720, not CameraX's 640x480
+ * default: the dense pairing QR (version 9, 53x53 modules) is only
+ * ~3.5 px per module at 640x480, below what ZXing reliably decodes
+ * off a monitor — at 1280x720 it is ~7 px. [onNoDecode] fires once
+ * the scanner has run a while without decoding anything, so the
+ * screen can tell the user to hold steady.
  */
 @Composable
 private fun CameraQrPreview(
     enabled: Boolean,
     onQrText: (String) -> Unit,
+    onNoDecode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1408,6 +1438,7 @@ private fun CameraQrPreview(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val enabledState = rememberUpdatedState(enabled)
     val onQrTextState = rememberUpdatedState(onQrText)
+    val onNoDecodeState = rememberUpdatedState(onNoDecode)
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var bindFailed by remember { mutableStateOf(false) }
     val disposed = remember { AtomicBoolean(false) }
@@ -1435,6 +1466,16 @@ private fun CameraQrPreview(
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(ANALYSIS_WIDTH, ANALYSIS_HEIGHT),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build(),
+                    )
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                     .also {
@@ -1443,6 +1484,7 @@ private fun CameraQrPreview(
                             QrCodeAnalyzer(
                                 isEnabled = { enabledState.value },
                                 onQrText = { text -> onQrTextState.value(text) },
+                                onNoDecode = { onNoDecodeState.value() },
                             ),
                         )
                     }
@@ -1454,6 +1496,8 @@ private fun CameraQrPreview(
                         preview,
                         analysis,
                     )
+                }.onSuccess {
+                    Timber.d("QR scanner bound, analysis target ${ANALYSIS_WIDTH}x$ANALYSIS_HEIGHT")
                 }.onFailure {
                     bindFailed = true
                 }
@@ -1525,25 +1569,55 @@ internal fun rotateYuv90CounterClockwise(
  * does NOT support `rotateCounterClockwise()` — it inherits the base
  * method, which unconditionally throws — so the source must be built
  * from already-upright bytes.
+ *
+ * The hints are honoured only because decoding goes through
+ * `decodeWithState`: plain `decode()` clears them — ZXing 3.5.4's
+ * `MultiFormatReader.decode` calls `setHints(null)` on every frame,
+ * which would drop TRY_HARDER and the QR-only format list and leave
+ * the reader trying every format with no hints at all.
  */
 private class QrCodeAnalyzer(
     private val isEnabled: () -> Boolean,
     private val onQrText: (String) -> Unit,
+    private val onNoDecode: () -> Unit = {},
 ) : ImageAnalysis.Analyzer {
 
     private val reader = MultiFormatReader().apply {
-        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+        setHints(
+            mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                DecodeHintType.TRY_HARDER to true,
+            ),
+        )
     }
+
+    /** True once the first frame's size has been logged. */
+    private var resolutionLogged = false
+
+    /** Elapsed-realtime ms of the first undecodable frame of the current run, 0 when none. */
+    private var noDecodeSinceMs = 0L
+
+    /** Elapsed-realtime ms the no-decode log and hint last fired, 0 when never. */
+    private var lastNoDecodeLogMs = 0L
 
     override fun analyze(image: ImageProxy) {
         try {
-            if (isEnabled()) {
-                // A bad frame must never kill the app: the analyzer
-                // runs on a background executor thread, where an
-                // uncaught exception kills the whole process. A
-                // failed frame is just skipped — the next frame
-                // follows in milliseconds.
-                runCatching { decode(image) }.getOrNull()?.let(onQrText)
+            logFrameResolutionOnce(image)
+            if (!isEnabled()) {
+                resetNoDecodeTracking()
+                return
+            }
+            // A bad frame must never kill the app: the analyzer
+            // runs on a background executor thread, where an
+            // uncaught exception kills the whole process. A
+            // failed frame is just skipped — the next frame
+            // follows in milliseconds.
+            val text = runCatching { decode(image) }.getOrNull()
+            if (text != null) {
+                resetNoDecodeTracking()
+                onQrText(text)
+            } else {
+                trackNoDecode()
             }
         } finally {
             // Every frame must be closed, decoded or not — a leaked
@@ -1551,6 +1625,54 @@ private class QrCodeAnalyzer(
             image.close()
         }
     }
+
+    /**
+     * Logs the real analysis resolution once, from the first frame
+     * that arrives: the bound resolution is what decides whether a
+     * dense code is decodable, and the requested target alone does
+     * not prove what the device actually delivered.
+     */
+    private fun logFrameResolutionOnce(image: ImageProxy) {
+        if (resolutionLogged) return
+        resolutionLogged = true
+        Timber.d("QR scanner: analysing frames at ${image.width}x${image.height}")
+    }
+
+    /**
+     * Tracks a run of frames that decoded nothing. Once the run
+     * passes [NO_DECODE_HINT_DELAY_MS], logs (at most every
+     * [NO_DECODE_LOG_INTERVAL_MS]) and reports it, so a scanner
+     * that is alive but cannot read the code leaves on-device
+     * evidence instead of failing silently — and the screen can
+     * tell the user to hold steady. A decode, or scanning being
+     * paused, resets the run.
+     */
+    private fun trackNoDecode() {
+        val now = SystemClock.elapsedRealtime()
+        if (noDecodeSinceMs == 0L) {
+            noDecodeSinceMs = now
+            return
+        }
+        if (now - noDecodeSinceMs < NO_DECODE_HINT_DELAY_MS) return
+        if (now - lastNoDecodeLogMs < NO_DECODE_LOG_INTERVAL_MS) return
+        lastNoDecodeLogMs = now
+        Timber.d("QR scanner: no code decoded after ${(now - noDecodeSinceMs) / 1000}s of frames")
+        onNoDecode()
+    }
+
+    private fun resetNoDecodeTracking() {
+        noDecodeSinceMs = 0L
+        lastNoDecodeLogMs = 0L
+    }
+
+    /**
+     * One decode attempt against [bitmap]. Uses `decodeWithState`,
+     * not `decode`: `decode()` clears the hints set in the
+     * constructor (see the class doc), which would drop TRY_HARDER
+     * and the QR-only format list on the first frame.
+     */
+    private fun decodeBitmap(bitmap: BinaryBitmap): String? =
+        runCatching { reader.decodeWithState(bitmap).text }.getOrNull()
 
     private fun decode(image: ImageProxy): String? {
         val plane = image.planes[0]
@@ -1594,14 +1716,26 @@ private class QrCodeAnalyzer(
             frameHeight,
             false,
         )
-        return runCatching {
-            reader.decode(BinaryBitmap(HybridBinarizer(source))).text
-        }.getOrNull()
+        // HybridBinarizer first (best on clean frames); a frame it
+        // cannot binarize — glare or moiré off a monitor — gets a
+        // second chance with the global threshold before giving up.
+        return decodeBitmap(BinaryBitmap(HybridBinarizer(source)))
+            ?: decodeBitmap(BinaryBitmap(GlobalHistogramBinarizer(source)))
     }
 }
 
 /** Side of the square aim frame in the scanner, in dp. */
 private const val SCAN_FRAME_SIZE_DP = 264
+
+/** Analysis-stream target: 1280x720, not CameraX's 640x480 default (see [CameraQrPreview]). */
+private const val ANALYSIS_WIDTH = 1280
+private const val ANALYSIS_HEIGHT = 720
+
+/** No-decode run length before the scanner reports it (log + "hold steady" hint). */
+private const val NO_DECODE_HINT_DELAY_MS = 5_000L
+
+/** Minimum gap between repeated no-decode logs while the run continues. */
+private const val NO_DECODE_LOG_INTERVAL_MS = 10_000L
 
 /**
  * A dialog shown and refused by a human takes far longer than this —

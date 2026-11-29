@@ -267,4 +267,32 @@ class E2eWireFormatTest {
             E2eWireFormat.parsePayload(byteArrayOf(0x01, 0x02, 0x08, 0x00))
         }
     }
+
+    @Test
+    fun `PRE_KEY and NORMAL pair with MEDIA_KEY_REQUEST and round-trip`() {
+        val preKey = EncryptedMessage(OlmMessageType.PRE_KEY, byteArrayOf(1, 2, 3))
+        val decoded = E2eWireFormat.parsePayload(
+            E2eWireFormat.encodePayload(preKey, PayloadType.MEDIA_KEY_REQUEST),
+        )
+        assertThat(decoded.message).isEqualTo(preKey)
+        assertThat(decoded.payloadType).isEqualTo(PayloadType.MEDIA_KEY_REQUEST)
+        assertThat(E2eWireFormat.isValidPairing(OlmMessageType.PRE_KEY, PayloadType.MEDIA_KEY_REQUEST)).isTrue()
+        assertThat(E2eWireFormat.isValidPairing(OlmMessageType.NORMAL, PayloadType.MEDIA_KEY_REQUEST)).isTrue()
+    }
+
+    @Test
+    fun `GROUP never pairs with MEDIA_KEY_REQUEST`() {
+        assertThat(E2eWireFormat.isValidPairing(OlmMessageType.GROUP, PayloadType.MEDIA_KEY_REQUEST)).isFalse()
+        assertThrows(IllegalArgumentException::class.java) {
+            E2eWireFormat.encodePayload(
+                EncryptedMessage(OlmMessageType.GROUP, byteArrayOf(1, 2, 3, 4)),
+                PayloadType.MEDIA_KEY_REQUEST,
+            )
+        }
+        // A crossed MEDIA_KEY_REQUEST (0x09) arriving as a GROUP
+        // payload is rejected at parse time.
+        assertThrows(IllegalArgumentException::class.java) {
+            E2eWireFormat.parsePayload(byteArrayOf(0x01, 0x03, 0x09, 0x00))
+        }
+    }
 }

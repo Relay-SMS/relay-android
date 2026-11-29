@@ -8,6 +8,7 @@
 package com.relay.sms.domain.repository
 
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.MessageCategory
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -35,6 +36,38 @@ interface CustomCategoryRepository {
 
     /** The custom category ids one conversation is assigned to. */
     fun observeCategoryIdsForConversation(conversationId: Long): Flow<List<Long>>
+
+    /**
+     * Round 67 — every EXPLICIT built-in assignment, as a map from
+     * conversation id to the built-in categories the user assigned
+     * it to. The twin of [observeAllAssignments] for the enum side:
+     * a conversation with rows here (or in the custom cross-ref)
+     * has an explicit assignment and shows ONLY in its assigned
+     * categories — the classifier-derived category is ignored.
+     * Unknown stored names are dropped.
+     */
+    fun observeAllBuiltinAssignments(): Flow<Map<Long, Set<MessageCategory>>>
+
+    /** Round 67 — the built-in categories one conversation is explicitly assigned to. */
+    fun observeBuiltinAssignmentsForConversation(
+        conversationId: Long,
+    ): Flow<Set<MessageCategory>>
+
+    /**
+     * Round 67 — replaces one conversation's EXPLICIT assignment
+     * wholesale, both halves at once: the built-in categories and
+     * the custom category ids, in a single transaction. An empty
+     * [builtinCategories] AND an empty [customCategoryIds] clears
+     * the explicit assignment entirely — the conversation falls
+     * back to its classifier category. Saving exactly the
+     * classifier category is harmless: the stored rows simply
+     * restate what the classifier would have derived.
+     */
+    suspend fun setExplicitAssignment(
+        conversationId: Long,
+        builtinCategories: Set<MessageCategory>,
+        customCategoryIds: List<Long>,
+    )
 
     /** Creates a category (appended at the end of the user's order) and returns its id. */
     suspend fun create(name: String, colorArgb: Int?): Long

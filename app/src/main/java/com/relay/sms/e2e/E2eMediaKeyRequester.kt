@@ -1,0 +1,146 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import com.relay.sms.core.ext.canonicalPhone
+import timber.log.Timber
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * The 1:1 media-key request / recovery pair (round 67), the
+ * mirror of the group sender-key request
+ * ([E2eGroupSessionManager.requestSenderKey] /
+ * `onKeyRequestReceived`).
+ *
+ * The problem: the media key travels as a separate E2E data SMS
+ * and the MMS part via the carrier, linked only by file id. When
+ * the key SMS is lost in transit — or arrives but fails to
+ * decrypt (a stale session after a reinstall) — the receiver has
+ * a ciphertext part and no key, and 1:1 had no recovery: the
+ * re-probe re-establishes the session but never re-sends the key,
+ * so the image stuck on "Waiting to decrypt…" until the 24-hour
+ * prune. The sender keeps the plaintext file, but it did NOT
+ * retain the key (prepare generated, sent, discarded), and
+ * re-encrypting would mint a new id that does not match the part
+ * already on the receiver.
+ *
+ * The two halves:
+ * - **Requester** ([requestMediaKey]): the receiver asks the
+ *   sender to re-send the key for one file id, as a
+ *   MEDIA_KEY_REQUEST control message. Triggered when a pending
+ *   part is first rendered — opening a thread that contains one,
+ *   or a part arriving while the thread is open (see
+ *   [com.relay.sms.ui.screens.thread.EncryptedMediaBubble]).
+ *   Rate-limited to one request per (sender, file) per hour, in
+ *   memory, like the group request: a part that stays keyless
+ *   must not spam the sender on every thread open. Skipped when
+ *   the key is already stored (it may have landed between the
+ *   render and the request).
+ * - **Responder** ([onMediaKeyRequestReceived]): the sender
+ *   looks the retained key up by file id
+ *   ([E2eMediaKeyStore.get] — retained at send time by
+ *   [E2eMediaGateImpl]) and re-sends the SAME key (same id) via
+ *   [E2eSendManager.sendMediaKey]. An unknown file id — we never
+ *   sent that file — or a malformed request is ignored silently.
+ *   Rate-limited the same way (one re-send per (requester, file)
+ *   per hour, in memory): the requester already limits itself,
+ *   so this is the backstop against a buggy or hostile peer.
+ *   Fire-and-forget — a failed re-send just means the part stays
+ *   pending until the next request.
+ *
+ * Both sides are best-effort and never throw: a recovery trigger
+ * must not crash the thread render or the fragment path.
+ */
+@Singleton
+class E2eMediaKeyRequester @Inject constructor(
+    private val sendManager: E2eSendManager,
+    private val mediaKeys: E2eMediaKeyStore,
+) {
+
+    // In-memory request clocks: (canonical sender, file id) →
+    // last request time, and (canonical requester, file id) →
+    // last re-send time. Requester-side and responder-side
+    // limits, each one per hour — the group pair's shape (see
+    // E2eGroupSessionManager.KEY_REQUEST_INTERVAL_MS), kept
+    // in memory here: a restart re-arms the clock, and a single
+    // extra request after a restart is harmless (the responder
+    // re-sends an idempotent key). Guarded by their own monitors;
+    // the requester is a singleton and the receive path can run
+    // on several threads.
+    private val requests = mutableMapOf<Pair<String, String>, Long>()
+    private val resends = mutableMapOf<Pair<String, String>, Long>()
+
+    /**
+     * Asks [address] to re-send the media key for [fileId].
+     * Silent when rate-limited (a request went out for this
+     * (sender, file) within the hour) or when the key has
+     * arrived since the caller checked.
+     */
+    suspend fun requestMediaKey(address: String, fileId: String, subId: Int?, now: Long = System.currentTimeMillis()) {
+        runCatching {
+            val sender = address.canonicalPhone()
+            if (isRateLimited(requests, sender, fileId, now)) return
+            if (mediaKeys.get(fileId) != null) return
+            markRequested(requests, sender, fileId, now)
+            sendManager.sendMediaKeyRequest(
+                sender,
+                E2eMediaKeyRequestMessage.encode(fileId),
+                now,
+                subId,
+            )
+        }.onFailure { Timber.w(it, "E2E: media key request failed") }
+    }
+
+    /**
+     * Handles a received media-key request (payload type `0x09`,
+     * after Olm decryption): re-sends our retained key for the
+     * requested file to the requester. Silent unless every check
+     * passes — an unknown file id, a malformed request, or a
+     * re-send inside the hourly window is ignored.
+     */
+    suspend fun onMediaKeyRequestReceived(
+        address: String,
+        plaintext: String,
+        subId: Int?,
+        now: Long,
+    ) {
+        runCatching {
+            val fileId = E2eMediaKeyRequestMessage.decode(plaintext) ?: return
+            val requester = address.canonicalPhone()
+            if (isRateLimited(resends, requester, fileId, now)) return
+            val key = mediaKeys.get(fileId) ?: return
+            markRequested(resends, requester, fileId, now)
+            sendManager.sendMediaKey(requester, E2eMediaKeyMessage.encode(key), now, subId)
+        }.onFailure { Timber.w(it, "E2E: media key re-send failed") }
+    }
+
+    private fun isRateLimited(
+        clock: Map<Pair<String, String>, Long>,
+        address: String,
+        fileId: String,
+        now: Long,
+    ): Boolean = synchronized(clock) {
+        val last = clock[address to fileId] ?: return false
+        now - last < KEY_REQUEST_INTERVAL_MS
+    }
+
+    private fun markRequested(
+        clock: MutableMap<Pair<String, String>, Long>,
+        address: String,
+        fileId: String,
+        now: Long,
+    ) {
+        synchronized(clock) { clock[address to fileId] = now }
+    }
+
+    companion object {
+        /** Requester- and responder-side limit: one per (peer, file) per hour. */
+        const val KEY_REQUEST_INTERVAL_MS: Long = 3_600_000L
+    }
+}

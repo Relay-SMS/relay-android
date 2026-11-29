@@ -28,7 +28,6 @@ import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.data.voice.VoiceRecorder
 import com.relay.sms.domain.categories.MessageCategory
-import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.domain.purge.MS_PER_DAY
@@ -38,6 +37,7 @@ import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.e2e.E2eFragmentStore
 import com.relay.sms.e2e.E2eMediaPrune
+import com.relay.sms.ui.screens.conversations.effectiveBuiltinCategories
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
@@ -241,7 +241,22 @@ class TelephonySyncWorker @AssistedInject constructor(
                 if (enabled.isNotEmpty()) {
                     val now = System.currentTimeMillis()
                     val rows = conversationRepo.observeAll(includeArchived = true).first()
-                    val ids = categoryAutoDeleteConversationIds(rows, enabled)
+                    // Round 67 — the explicit assignment (if any)
+                    // overrides the classifier for the purge too: a
+                    // conversation moved out of a built-in category
+                    // must not be purged by that category's toggle.
+                    val builtinAssignments = customCategoryRepo
+                        .observeAllBuiltinAssignments().first()
+                    val customAssignments = customCategoryRepo
+                        .observeAllAssignments().first()
+                    val explicitCustomIds = customAssignments.values
+                        .flatten().toSet()
+                    val ids = categoryAutoDeleteConversationIds(
+                        rows,
+                        enabled,
+                        builtinAssignments,
+                        explicitCustomIds,
+                    )
                     if (ids.isNotEmpty()) {
                         val purged = eraser.purgeHistoryInConversations(now - MS_PER_DAY, ids)
                         if (purged > 0) {
@@ -485,14 +500,30 @@ class TelephonySyncWorker @AssistedInject constructor(
  * category toggle, so it must never be purged by one. Archived
  * conversations are NOT excluded: the toggle is about the
  * category, not the archive state, like the global retention.
- * Pure, so the membership rule is unit-testable without Room.
+ * Round 67 — the membership is the EFFECTIVE one: an explicit
+ * assignment (the long-press Categories sheet) overrides the
+ * classifier, so a conversation moved out of Personal into a
+ * custom category is no longer purged by Personal's toggle —
+ * it lives in the custom category's toggle now. [explicitBuiltins]
+ * is the builtin-assignment map (conversation id → assigned
+ * built-ins); [explicitCustomIds] is the set of conversation ids
+ * with any custom assignment (an explicit assignment to customs
+ * only still counts as explicit — the effective built-ins are
+ * empty, not the classifier's). Pure, so the membership rule is
+ * unit-testable without Room.
  */
 internal fun categoryAutoDeleteConversationIds(
     rows: List<Conversation>,
     enabled: Set<MessageCategory>,
+    explicitBuiltins: Map<Long, Set<MessageCategory>> = emptyMap(),
+    explicitCustomIds: Set<Long> = emptySet(),
 ): List<Long> {
     if (enabled.isEmpty()) return emptyList()
     return rows
-        .filter { !it.inVault && MessageClassifier.classifyConversation(it) in enabled }
+        .filter { !it.inVault }
+        .filter { conversation ->
+            effectiveBuiltinCategories(conversation, explicitBuiltins, explicitCustomIds)
+                .any { it in enabled }
+        }
         .map { it.id }
 }

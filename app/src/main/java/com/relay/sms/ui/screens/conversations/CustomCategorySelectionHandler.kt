@@ -117,6 +117,45 @@ class CustomCategorySelectionHandler(
     }
 
     /**
+     * Round 67 — creates a custom category WITHOUT assigning it, for
+     * the assign sheet's "New category" row: the sheet is save-based
+     * now, so the new category joins the sheet's checked set and the
+     * assignment lands on Save with the rest. The id comes back
+     * through [onCreated] (on [scope], so the sheet can update its
+     * local state directly). Paid-gate hook point 1, same as
+     * [createCustomCategoryAndAssign].
+     */
+    fun createCustomCategory(name: String, colorArgb: Int?, onCreated: (Long) -> Unit) {
+        scope.launch {
+            val repo = repo ?: return@launch
+            if (!repo.isCustomCategoriesAllowed()) return@launch
+            onCreated(repo.create(name, colorArgb))
+        }
+    }
+
+    /**
+     * Round 67 — saves one conversation's EXPLICIT assignment: the
+     * built-in categories and the custom category ids, both halves
+     * at once (see
+     * [CustomCategoryRepository.setExplicitAssignment]). Saving an
+     * empty set on both sides clears the assignment — the
+     * conversation falls back to its classifier category. The paid
+     * gate applies when custom categories are involved (hook point
+     * 2); a built-in-only assignment is never gated.
+     */
+    fun setExplicitAssignment(
+        conversationId: Long,
+        builtinCategories: Set<MessageCategory>,
+        customCategoryIds: List<Long>,
+    ) {
+        scope.launch {
+            val repo = repo ?: return@launch
+            if (customCategoryIds.isNotEmpty() && !repo.isCustomCategoriesAllowed()) return@launch
+            repo.setExplicitAssignment(conversationId, builtinCategories, customCategoryIds)
+        }
+    }
+
+    /**
      * The paid gate's predicate, for the management-screen entry
      * points (hook point 3): a null repo (tests) reads as allowed,
      * like the rest of the custom-category behaviour.

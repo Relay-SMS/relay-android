@@ -43,7 +43,9 @@ import java.nio.file.Files
  * state (instead of a silently missing row, as in round 38)
  * and records it in the local error log. Round 40: the
  * discovery toggle (outbound probing, default ON) is read from
- * settings and written back on flip.
+ * settings and written back on flip. Round 67: the typing and
+ * presence toggles join it on this screen (typing moved back
+ * from Sending; presence is new), both default ON.
  */
 class EncryptionSettingsViewModelTest {
 
@@ -184,5 +186,53 @@ class EncryptionSettingsViewModelTest {
         vm.setAutoDiscoverRelayContacts(false)
 
         assertThat(appSettings.current.encryption.autoDiscoverRelayContacts).isFalse()
+    }
+
+    @Test
+    fun `typing and presence default on`() {
+        val state = viewModel().state.value
+
+        assertThat(state.typingIndicators).isTrue()
+        assertThat(state.presenceIndicators).isTrue()
+    }
+
+    @Test
+    fun `typing off in settings shows the toggle off`() {
+        appSettings = FakeAppSettingsSource(
+            AppSettings(encryption = EncryptionSettings(typingIndicators = false)),
+        )
+
+        val state = viewModel().state.value
+
+        assertThat(state.typingIndicators).isFalse()
+    }
+
+    @Test
+    fun `presence off in settings shows the toggle off`() {
+        appSettings = FakeAppSettingsSource(
+            AppSettings(encryption = EncryptionSettings(presenceIndicators = false)),
+        )
+
+        val state = viewModel().state.value
+
+        assertThat(state.presenceIndicators).isFalse()
+    }
+
+    @Test
+    fun `flipping the typing toggle writes the setting`() {
+        val vm = viewModel()
+
+        vm.setTypingIndicators(false)
+
+        assertThat(appSettings.current.encryption.typingIndicators).isFalse()
+    }
+
+    @Test
+    fun `flipping the presence toggle writes the setting`() {
+        val vm = viewModel()
+
+        vm.setPresenceIndicators(false)
+
+        assertThat(appSettings.current.encryption.presenceIndicators).isFalse()
     }
 }

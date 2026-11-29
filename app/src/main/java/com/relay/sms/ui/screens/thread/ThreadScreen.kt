@@ -190,7 +190,6 @@ import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.ScheduleMenuActions
 import com.relay.sms.ui.components.SchedulePresetMenu
 import com.relay.sms.ui.components.SearchHighlight
-import com.relay.sms.ui.components.TypingIndicatorBubble
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.components.stickerSendUri
@@ -629,10 +628,16 @@ fun ThreadScreen(
     // Round 43 — the trailing E2E notice item (notices newer than
     // every message) renders BELOW the newest message, so it leads
     // the reversed list at index 0 when present and the messages
-    // shift by one — `trailingNoticeCount` is that shift, and the
-    // newest message's LazyColumn index. [ThreadListIndexing] maps
-    // between chronological message indices and LazyColumn indices.
+    // shift by one. Round 67 — the typing row leads too, below the
+    // notices when both show: it is the first item (index 0) while
+    // someone types. [leadingItemCount] is the combined shift —
+    // the newest message's LazyColumn index — and
+    // [ThreadListIndexing] maps between chronological message
+    // indices and LazyColumn indices through it.
     val trailingNoticeCount = if (e2eNoticePlacement.trailing.isNotEmpty()) 1 else 0
+    val typingItemCount =
+        if (state.isPeerTyping || state.typingSenderNames.isNotEmpty()) 1 else 0
+    val leadingItemCount = trailingNoticeCount + typingItemCount
     val messageCount = state.messages.size
     // The LazyColumn feed, newest first: `asReversed` is a view, not
     // a copy. `itemsIndexed` below maps each position back to its
@@ -653,7 +658,7 @@ fun ThreadScreen(
                 ThreadListIndexing.lazyIndexForMessage(
                     match.messageIndex,
                     messageCount,
-                    trailingNoticeCount,
+                    leadingItemCount,
                 ),
             )
         } else {
@@ -677,7 +682,7 @@ fun ThreadScreen(
                 ThreadListIndexing.lazyIndexForMessage(
                     index,
                     messageCount,
-                    trailingNoticeCount,
+                    leadingItemCount,
                 ),
             )
             viewModel.clearPinJumpTarget()
@@ -694,17 +699,18 @@ fun ThreadScreen(
         pendingJumpToBottom = false
     }
     // Round 43 — reversed: the bottom of the thread is LazyColumn
-    // index 0, and the newest message sits at `trailingNoticeCount`
-    // (0, or 1 when the trailing E2E notice item leads). At the bottom
-    // when the lowest visible index is at or below it — the notice
-    // item is small, so seeing it means the newest message is visible
-    // too. The remember key matters: without it the derived state
-    // would capture the first trailing count and go stale when a
-    // notice appears or disappears.
-    val isAtBottom by remember(trailingNoticeCount) {
+    // index 0, and the newest message sits at `leadingItemCount`
+    // (0, 1 with a trailing E2E notice item, 1 with the typing
+    // row, 2 with both). At the bottom when the lowest visible
+    // index is at or below it — the notice item is small, so seeing
+    // it means the newest message is visible too. The remember key
+    // matters: without it the derived state would capture the first
+    // leading count and go stale when a notice appears or
+    // disappears, or when typing starts or stops.
+    val isAtBottom by remember(leadingItemCount) {
         androidx.compose.runtime.derivedStateOf {
             val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            first == null || first.index <= trailingNoticeCount
+            first == null || first.index <= leadingItemCount
         }
     }
     // Round 44 — pre-insertion snapshot of `isAtBottom` for the
@@ -1004,6 +1010,11 @@ fun ThreadScreen(
     val headerSubtitleNumber = state.conversation
         ?.takeIf { it.displayName != null && it.addresses.size == 1 }
         ?.addresses?.firstOrNull()?.raw?.formatPhoneNumberForDisplay()
+    // Round 67 — last active / presence: the header status for a
+    // Relay-to-Relay (1:1 ENCRYPTED) conversation — "Active now"
+    // or "Last seen …" — which replaces the number below the name.
+    // Null everywhere else, and the number shows as today.
+    val presenceStatus = rememberPresenceStatus(state.peerPresence)
     val canCall = state.conversation?.addresses?.size == 1
 
     // Client mode — tablet calls: the outgoing call for THIS
@@ -1072,6 +1083,11 @@ fun ThreadScreen(
             ThreadHeader(
                 title = title,
                 subtitleNumber = headerSubtitleNumber,
+                // Round 67 — presence replaces the number under the
+                // name on a Relay-to-Relay conversation (null
+                // elsewhere). The whole name/number/status area
+                // stays tappable for the Details panel (item 7).
+                presenceStatus = presenceStatus,
                 isGroup = state.conversation?.isGroup == true,
                 // Feedback round 7 — contact photo fallback: the custom
                 // avatar still wins; the contact photo is resolved in
@@ -1214,42 +1230,12 @@ fun ThreadScreen(
                             onCancel = { viewModel.cancelDelayedSend() },
                         )
                     }
-                    // Round 62 — typing indicators: the peer is
-                    // typing — the animated 3-dots bubble above the
-                    // composer. A row, not a list item, so it never
-                    // touches the reversed-list index math. Round
-                    // 65 — groups: the bubble is preceded by the
-                    // sender name(s) — "Alice is typing" / "Alice,
-                    // Bob are typing" — resolved from the same
-                    // member names the bubbles use.
-                    if (state.isPeerTyping) {
-                        TypingIndicatorBubble(
-                            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-                        )
-                    } else if (state.typingSenderNames.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (state.typingSenderNames.size == 1) {
-                                    stringResource(
-                                        R.string.typing_sender_single,
-                                        state.typingSenderNames.first(),
-                                    )
-                                } else {
-                                    stringResource(
-                                        R.string.typing_senders_multiple,
-                                        state.typingSenderNames.joinToString(", "),
-                                    )
-                                },
-                                style = RelayText.Timestamp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            TypingIndicatorBubble()
-                        }
-                    }
+                    // Round 67 — the typing row moved INTO the list
+                    // (the first LazyColumn item, below the newest
+                    // message — see [ThreadTypingRow]): it scrolls
+                    // away with the thread instead of staying
+                    // pinned above the composer. Nothing renders
+                    // here any more.
                     ComposerBar(
                         voice = state.voice,
                         playback = playbackState,
@@ -1402,7 +1388,7 @@ fun ThreadScreen(
         // The fully-visible check is the same under either offset
         // convention, so it does not depend on how LazyColumn measures
         // offsets in a reversed list.
-        val stickyDateLabel by remember(daySeparatorLabels, trailingNoticeCount) {
+        val stickyDateLabel by remember(daySeparatorLabels, leadingItemCount) {
             derivedStateOf {
                 val info = listState.layoutInfo
                 val visible = info.visibleItemsInfo
@@ -1412,7 +1398,7 @@ fun ThreadScreen(
                     val chrono = ThreadListIndexing.chronoIndexForLazy(
                         lazy,
                         messageCount,
-                        trailingNoticeCount,
+                        leadingItemCount,
                     )
                     chrono?.takeIf { daySeparatorLabels.getOrNull(it) != null }
                 } ?: return@derivedStateOf null
@@ -1421,7 +1407,7 @@ fun ThreadScreen(
                 val boundaryLazyIndex = ThreadListIndexing.lazyIndexForMessage(
                     boundaryChronoIndex,
                     messageCount,
-                    trailingNoticeCount,
+                    leadingItemCount,
                 )
                 val boundaryItem = visible.firstOrNull { it.index == boundaryLazyIndex }
                 val fullyVisible = boundaryItem != null &&
@@ -1551,12 +1537,28 @@ fun ThreadScreen(
             // viewport, where the composer starts.
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
+            // Round 67 — the typing row: the FIRST item of the
+            // reversed list (index 0, below the newest message),
+            // so it scrolls away with the thread instead of staying
+            // pinned above the composer. It leads even the trailing
+            // notices when both show. [leadingItemCount] is the
+            // shift both items add to every message's LazyColumn
+            // index. The item only exists while someone types, so
+            // it never shifts the message indices otherwise.
+            if (typingItemCount > 0) {
+                item(key = "typing-indicator", contentType = "typing-indicator") {
+                    ThreadTypingRow(
+                        isPeerTyping = state.isPeerTyping,
+                        typingSenderNames = state.typingSenderNames,
+                    )
+                }
+            }
             // E2E — notices newer than the last message (usually the
             // activation notice, recorded before the first encrypted
             // reply). They render BELOW the newest message, at the
             // very bottom of the thread — so in the reversed list
-            // they are the FIRST item (index 0), before the newest
-            // message. [trailingNoticeCount] is the shift they add
+            // they lead the messages (index 0, or 1 when the typing
+            // row shows). [leadingItemCount] is the shift they add
             // to every message's LazyColumn index.
             if (e2eNoticePlacement.trailing.isNotEmpty()) {
                 item(key = "e2e-trailing-notices", contentType = "e2e-notices") {
@@ -1860,24 +1862,42 @@ fun ThreadScreen(
                 }
                 val showScrollDownArrow = scrolledUpAtLeastOneScreen && unseenCount == 0 &&
                     state.messages.isNotEmpty() && !isPinAnchored
-                if (showScrollDownArrow) {
-                    FilledTonalButton(
-                        shape = RoundedCornerShape(12.dp),
-                        onClick = {
-                            scope.launch {
-                                // Round 43 — the bottom of the reversed list is index 0.
-                                listState.animateScrollToItem(0)
-                            }
-                        },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(16.dp),
+                // Round 67 — the arrow FADES in and out (no pop), and
+                // it is SQUARE at last: the button's 40dp minimum
+                // height is kept and the width matches it. The
+                // rectangle came from the default 24dp content
+                // padding (18dp icon + 48dp padding = 66 wide, 40
+                // tall), so the padding is zeroed and the size is
+                // fixed at 40dp — the 18dp icon centres in the
+                // square. (The 40dp minimum lives on the button's
+                // inner row, so the outer fixed size still wins.)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp),
+                ) {
+                    AnimatedVisibility(
+                        visible = showScrollDownArrow,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
                     ) {
-                        Icon(
-                            Icons.Outlined.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.thread_scroll_to_bottom),
-                            modifier = Modifier.size(18.dp),
-                        )
+                        FilledTonalButton(
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            onClick = {
+                                scope.launch {
+                                    // Round 43 — the bottom of the reversed list is index 0.
+                                    listState.animateScrollToItem(0)
+                                }
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.thread_scroll_to_bottom),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
         }
@@ -2601,12 +2621,23 @@ private fun PinnedMessageBanner(
  * on-surface-variant, and the ⋮ uses `ic_more_vert_tall` so its DRAWN height
  * (19.4dp) matches the search and call glyphs. The 36dp hit areas leave the
  * ⋮ centre 27dp from the edge, like the home screen. Tapping the avatar,
- * the name, or the ⋮ opens the details side panel.
+ * the name, the number, or the active status (round 67 presence) opens
+ * the details side panel — the whole middle area is one click target —
+ * as does the ⋮. The back arrow, search and call stay separate actions.
  */
 @Composable
 private fun ThreadHeader(
     title: String,
     subtitleNumber: String?,
+    /**
+     * Round 67 — last active / presence: the peer's activity
+     * status ("Active now" / "Last seen …"), shown INSTEAD of the
+     * phone number on a Relay-to-Relay conversation. Null
+     * everywhere else — the number shows as today. The status
+     * sits inside the same tappable name area, so tapping it
+     * opens the Details panel like tapping the name or number.
+     */
+    presenceStatus: PresenceStatus? = null,
     isGroup: Boolean,
     avatarUri: String?,
     /** Feedback round 10 — 1-to-1 thread with a non-contact: grey person avatar. */
@@ -2686,7 +2717,13 @@ private fun ThreadHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (subtitleNumber != null) {
+                    // Round 67 — presence replaces the number under
+                    // the name on a Relay-to-Relay conversation (the
+                    // dot + "Active now" / "Last seen …", same 12sp
+                    // as the number); the number shows otherwise.
+                    if (presenceStatus != null) {
+                        PresenceSubtitle(status = presenceStatus)
+                    } else if (subtitleNumber != null) {
                         Text(
                             text = subtitleNumber,
                             // Feedback round 5 — 13sp -> 12sp, matching the

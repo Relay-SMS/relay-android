@@ -84,14 +84,12 @@ import javax.inject.Singleton
  *     scenario this repair exists for. A set whose payload
  *     cannot be classified (incomplete, corrupt) falls back
  *     to the session rule.
- *   - SILENT REPAIR FAILURES: sets are fed with
- *     `suppressDecryptFailureNotification = true`, so a
- *     repair-fed decrypt failure inserts its placeholder
- *     silently — the user cannot act on a stale ciphertext,
- *     and the popup only repeats a loss. The flag defaults
- *     to false and the live path never passes it, so live
- *     failures still notify exactly as before; a
- *     successfully decrypted repair-fed message still
+ *   - SILENT REPAIR FAILURES: a repair-fed decrypt failure
+ *     inserts its placeholder silently — the user cannot act
+ *     on a stale ciphertext, and the popup only repeats a loss.
+ *     Round 67 made decrypt failures silent on EVERY path
+ *     (live and repair-fed alike), so there is no flag to pass
+ *     anymore; a successfully decrypted repair-fed message still
  *     notifies like a live one.
  *   - RECOVERED MEANS DECRYPTED: [Result.repaired] counts
  *     only sets that decrypted ([E2eReceiveManager
@@ -185,7 +183,6 @@ class MissedEncryptedRepair @Inject constructor(
                             telephonyUri = row.telephonyUri,
                             dateMs = row.dateMs,
                             subId = row.subId,
-                            suppressDecryptFailureNotification = true,
                         )
                     }
                     if (receiveManager.isSetProcessed(first.address, first.fragment.messageId)) {

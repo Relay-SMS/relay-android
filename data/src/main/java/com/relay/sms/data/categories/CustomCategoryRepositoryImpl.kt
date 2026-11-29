@@ -13,6 +13,7 @@ import com.relay.sms.data.local.db.dao.CustomCategoryDao
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +57,42 @@ class CustomCategoryRepositoryImpl @Inject constructor(
 
     override fun observeCategoryIdsForConversation(conversationId: Long): Flow<List<Long>> =
         dao.observeCategoryIdsForConversation(conversationId).flowOn(io)
+
+    override fun observeAllBuiltinAssignments(): Flow<Map<Long, Set<MessageCategory>>> =
+        dao.observeAllBuiltinCrossRefs()
+            .map { refs ->
+                refs.groupBy(
+                    { it.conversationId },
+                    { runCatching { MessageCategory.valueOf(it.builtinCategory) }.getOrNull() },
+                ).mapValues { (_, categories) -> categories.filterNotNull().toSet() }
+                    .filterValues { it.isNotEmpty() }
+            }
+            .flowOn(io)
+
+    override fun observeBuiltinAssignmentsForConversation(
+        conversationId: Long,
+    ): Flow<Set<MessageCategory>> =
+        dao.observeBuiltinCategoriesForConversation(conversationId)
+            .map { names ->
+                names.mapNotNull {
+                    runCatching { MessageCategory.valueOf(it) }.getOrNull()
+                }.toSet()
+            }
+            .flowOn(io)
+
+    override suspend fun setExplicitAssignment(
+        conversationId: Long,
+        builtinCategories: Set<MessageCategory>,
+        customCategoryIds: List<Long>,
+    ) {
+        database.withTransaction {
+            dao.setBuiltinAssignments(
+                conversationId,
+                builtinCategories.map { it.name },
+            )
+            dao.setAssignments(conversationId, customCategoryIds)
+        }
+    }
 
     override suspend fun create(name: String, colorArgb: Int?): Long {
         val trimmed = name.trim()

@@ -47,7 +47,6 @@ import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
@@ -72,9 +71,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -520,17 +516,21 @@ fun SettingsScreen(
                         onOpenCustomCategories = {
                             if (viewModel.isCustomCategoriesAllowed()) onOpenCustomCategories()
                         },
+                        // Round 67 — Smart actions lives here now (it
+                        // was a first-level section; the maps-provider
+                        // row is an appearance choice in spirit — which
+                        // map opens — not a section of its own).
+                        smartActions = state.smartActions,
+                        onOpenMapsProviderPicker = { mapsProviderPickerOpen = true },
                     )
                 }
                 SettingsSection.SENDING -> SettingsPageColumn(padding) {
                     SendingSectionContent(
                         sending = state.sending,
-                        typingIndicators = state.encryption.typingIndicators,
                         onUpdate = viewModel::update,
                         onOpenDefaultRegionPicker = { defaultRegionPickerOpen = true },
                         onOpenReactionFormatPicker = { reactionFormatPickerOpen = true },
                         onOpenSendDelayPicker = { sendDelayPickerOpen = true },
-                        onSetVerificationCodeRetention = viewModel::setVerificationCodeRetention,
                     )
                 }
                 SettingsSection.NOTIFICATIONS -> SettingsPageColumn(padding) {
@@ -540,12 +540,6 @@ fun SettingsScreen(
                         onUpdate = viewModel::update,
                         onOpenPreviewPicker = { previewModePickerOpen = true },
                         onOpenStylePicker = { notifStylePickerOpen = true },
-                    )
-                }
-                SettingsSection.SMART_ACTIONS -> SettingsPageColumn(padding) {
-                    SmartActionsSectionContent(
-                        smartActions = state.smartActions,
-                        onOpenMapsProviderPicker = { mapsProviderPickerOpen = true },
                     )
                 }
                 SettingsSection.SECURITY_PRIVACY -> SettingsPageColumn(padding) {
@@ -1110,6 +1104,10 @@ private fun AppearanceSectionContent(
     // Round 64 — the categories management screen (create / rename /
     // reorder / delete). The gate check lives at the call site.
     onOpenCustomCategories: () -> Unit = {},
+    // Round 67 — Smart actions (the maps provider) lives under
+    // Appearance now, not as a first-level section.
+    smartActions: com.relay.sms.domain.settings.SmartActionSettings,
+    onOpenMapsProviderPicker: () -> Unit = {},
 ) {
     RelaySettingsGroup {
         item {
@@ -1204,6 +1202,12 @@ private fun AppearanceSectionContent(
             )
         }
     }
+    // Round 67 — Smart actions under Appearance: the maps provider
+    // for "Get directions". Same rows as before, one section down.
+    SmartActionsSectionContent(
+        smartActions = smartActions,
+        onOpenMapsProviderPicker = onOpenMapsProviderPicker,
+    )
 }
 
 /**
@@ -1213,21 +1217,12 @@ private fun AppearanceSectionContent(
 @Composable
 private fun SendingSectionContent(
     sending: com.relay.sms.domain.settings.SendingSettings,
-    // Round 65 — the typing-indicators toggle lives here now
-    // (moved from the Encryption screen): it gates both sending
-    // and seeing the indicators, and it is a Sending setting in
-    // spirit — it decides what goes out with every keystroke.
-    typingIndicators: Boolean,
     onUpdate: (
         transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings,
     ) -> Unit,
     onOpenDefaultRegionPicker: () -> Unit,
     onOpenReactionFormatPicker: () -> Unit,
     onOpenSendDelayPicker: () -> Unit,
-    // Round 64 — the verification-code retention setter (a dedicated
-    // ViewModel method, not `onUpdate`: choosing Keep must also
-    // cancel the pending one-shot purges).
-    onSetVerificationCodeRetention: (com.relay.sms.domain.settings.VerificationCodeRetention) -> Unit,
 ) {
     // Round 12 — the group's conditional rows (Reaction format,
     // Sender name) are `if`-guarded inside the group's content
@@ -1334,28 +1329,6 @@ private fun SendingSectionContent(
                     infoText = stringResource(R.string.settings_send_reactions_desc),
                 )
             }
-            // Round 65 — typing indicators, moved here from the
-            // Encryption screen (this is where Kristin looked for
-            // it). The tap-for-popup pattern is the same as
-            // "Private screen" below: the chevron before the
-            // switch opens a dialog with the info text, which
-            // explains that typing sends a tiny invisible data
-            // message — not a visible text — and only to people
-            // on Relay. The setting itself is unchanged
-            // ([AppSettings.encryption.typingIndicators], default
-            // ON) and still gates both sending and display.
-            item {
-                RelaySwitchRow(
-                    icon = Icons.Outlined.MoreHoriz,
-                    title = stringResource(R.string.e2e_settings_typing_title),
-                    subtitle = stringResource(R.string.e2e_settings_typing_subtitle),
-                    checked = typingIndicators,
-                    onCheckedChange = { v ->
-                        onUpdate { it.copy(encryption = it.encryption.copy(typingIndicators = v)) }
-                    },
-                    infoText = stringResource(R.string.settings_typing_indicators_info),
-                )
-            }
             // v1.8.0 (bug 5 fix) — format du SMS de réaction. 3 options
             // (anciennement boolean reactionEmojiOnly à 2 valeurs) :
             //  - READABLE_FR (nouveau défaut) : "J'ai réagi par ❤️ à : «…»"
@@ -1399,59 +1372,6 @@ private fun SendingSectionContent(
                         },
                     )
                 }
-            }
-        }
-        // Round 64 — verification codes: how long a verification-code
-        // message is kept before it is deleted (Relay DB + system
-        // store). Seca Messages' LAYOUT pattern only — a heading plus
-        // four side-by-side options, single-select, the selected one
-        // highlighted; Relay's own implementation, never their code.
-        // The choice goes through the dedicated setter: Keep also
-        // cancels the pending one-shot purges.
-        RelaySettingsGroup {
-            item {
-                Text(
-                    text = stringResource(R.string.settings_verification_codes_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                )
-            }
-            item {
-                // Round 64 — the four retention options, in order.
-                val retentions = com.relay.sms.domain.settings.VerificationCodeRetention.entries
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    for ((index, retention) in retentions.withIndex()) {
-                        SegmentedButton(
-                            selected = sending.verificationCodeRetention == retention,
-                            onClick = { onSetVerificationCodeRetention(retention) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = retentions.size,
-                            ),
-                            label = {
-                                Text(
-                                    text = stringResource(
-                                        verificationCodeRetentionLabel(retention),
-                                    ),
-                                    maxLines = 1,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-            item {
-                Text(
-                    text = stringResource(R.string.settings_verification_codes_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                )
             }
         }
     }
@@ -1500,8 +1420,9 @@ private fun BackupSectionContent(
 }
 
 /**
- * Round 53 — the Smart actions sub-screen: the maps provider for
- * "Get directions". One row; the picker lists the four providers with
+ * Round 53 — the Smart actions section (round 67: under Appearance,
+ * not a first-level section anymore): the maps provider for "Get
+ * directions". One row; the picker lists the four providers with
  * hints. The choice drives every directions open — the pill, the
  * address span tap, and the notification action.
  */

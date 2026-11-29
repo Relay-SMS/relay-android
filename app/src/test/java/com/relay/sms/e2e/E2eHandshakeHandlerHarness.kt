@@ -53,6 +53,10 @@ internal class E2eHandshakeHandlerHarness(
     // packet without it).
     typingSyncSink: TypingSyncSink? = null,
     conversationRepo: ConversationRepository? = null,
+    // Round 67 — the real presence store for the presence tests
+    // (null by default: the existing suites never pass one, and
+    // the handler drops presence packets without it).
+    presenceManager: PresenceManager? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -102,9 +106,12 @@ internal class E2eHandshakeHandlerHarness(
         mediaCapability = mediaCapability,
         groupSessions = groupSessions,
         autoFallback = autoFallback,
-        typingManager = typingManager,
-        conversationRepo = conversationRepo,
-        typingSyncSink = typingSyncSink,
+        peerActivity = PeerActivityDeps(
+            typingManager = typingManager,
+            conversationRepo = conversationRepo,
+            typingSyncSink = typingSyncSink,
+            presenceManager = presenceManager,
+        ),
     )
 
     init {

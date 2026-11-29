@@ -43,6 +43,9 @@ import com.relay.sms.e2e.E2eWireFormat
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.PlainReason
+import com.relay.sms.e2e.PresenceEntryPoint
+import com.relay.sms.e2e.PresenceManager
+import com.relay.sms.e2e.PresencePolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.sync.client.ClientSendManagerEntryPoint
@@ -170,6 +173,22 @@ class ThreadViewModel @Inject constructor(
     private var typingActive = false
     private var typingHeartbeatJob: Job? = null
     private var typingLastSentAtMs: Long = 0L
+
+    /**
+     * Round 67 — last active / presence (send side): whether a
+     * VIEWING packet is currently out for this thread, the
+     * heartbeat job refreshing it, and when the last VIEWING
+     * went out (the heartbeat policy reads it). All three are
+     * touched only from [startPresence] / [stopPresence] /
+     * [armPresenceHeartbeat]. [threadVisible] is the visibility
+     * episode ([onVisibilityChanged]): the session can establish
+     * after the thread opened, so the peer-state observer starts
+     * presence on the ENCRYPTED flip only while visible.
+     */
+    private var presenceActive = false
+    private var presenceHeartbeatJob: Job? = null
+    private var presenceLastSentAtMs: Long = 0L
+    private var threadVisible = false
 
     /**
      * v1.26.1 (audit H1, suite de revue) — `true` quand le Coffre s'est refermé alors que ce fil
@@ -647,6 +666,18 @@ class ThreadViewModel @Inject constructor(
          */
         val typingSenderNames: List<String> = emptyList(),
         /**
+         * Round 67 — last active / presence: what the thread
+         * header shows under the name on a Relay-to-Relay (1:1
+         * ENCRYPTED) conversation — the peer viewing the thread
+         * right now ([PeerPresence.Active]), or when they were
+         * last seen ([PeerPresence.LastSeen]). [PeerPresence.None]
+         * everywhere else (not encrypted, a group, no signal yet,
+         * or the toggle off): the header keeps showing the phone
+         * number as today. Observed live from [PresenceManager]
+         * (see [refreshPeerPresence]).
+         */
+        val peerPresence: PeerPresence = PeerPresence.None,
+        /**
          * E2E — this conversation's in-thread notices (activation /
          * key change), oldest first. The screen interleaves them with
          * the messages by date ([com.relay.sms.e2e.E2eThreadNotices]).
@@ -664,6 +695,25 @@ class ThreadViewModel @Inject constructor(
          */
         val delayedSend: DelayedSend? = null,
     )
+
+    /**
+     * Round 67 — last active / presence: the peer's activity as
+     * the thread header shows it. [None] is the header's normal
+     * state (phone number); [Active] is "Active now" with the
+     * green dot; [LastSeen] is "Last seen …" from the last
+     * activity timestamp, bucketed by [PresencePolicy
+     * .lastSeenBucket] at the header.
+     */
+    sealed interface PeerPresence {
+        /** No presence to show — the header shows the number. */
+        data object None : PeerPresence
+
+        /** The peer is viewing this thread right now. */
+        data object Active : PeerPresence
+
+        /** The peer is not viewing; last activity at [lastSeenMs]. */
+        data class LastSeen(val lastSeenMs: Long) : PeerPresence
+    }
 
     /** Staged attachment awaiting user confirmation in the composer. */
     data class PendingAttachment(
@@ -969,6 +1019,12 @@ class ThreadViewModel @Inject constructor(
             // delete hook did not cover — auto-purge, resync) self-heals:
             // the pin is cleared so no banner points at a ghost.
             resolvePinnedMessage(conv?.pinnedMessageId)
+            // Round 67 — presence: the conversation just hydrated (or
+            // re-emitted) — if the peer is already ENCRYPTED and the
+            // thread is visible, the VIEWING can go out now.
+            // Idempotent ([presenceActive] guard), so the per-message
+            // re-emissions are no-ops.
+            if (threadVisible) startPresence()
             // Client mode C2 — fetch-on-open: on the first conversation
             // emission, walk this thread's history from its stored
             // frontier (the engine no-ops when the thread is complete
@@ -1209,6 +1265,17 @@ class ThreadViewModel @Inject constructor(
                     ) {
                         onTypingDraftChanged(draftEmpty = false)
                     }
+                    // Round 67 — the session established while the
+                    // thread was already open: no VIEWING ever went
+                    // out (the send gate was closed), so start now
+                    // — but only while the thread is visible. The
+                    // header status is re-derived too: a presence
+                    // signal recorded before the session existed
+                    // becomes displayable now.
+                    if (peer?.state == E2ePeerState.ENCRYPTED && threadVisible) {
+                        startPresence()
+                    }
+                    refreshPeerPresence()
                 }
                 .launchIn(viewModelScope)
             // Round 62 — typing indicators (receive side): the
@@ -1261,6 +1328,20 @@ class ThreadViewModel @Inject constructor(
                         )
                     }
                 }
+                .launchIn(viewModelScope)
+        }
+
+        // Round 67 — last active / presence (receive side): the
+        // peer-activity store, mapped to this conversation. Either
+        // flow re-derives the header status (see
+        // [refreshPeerPresence]): the active set flips "Active
+        // now" on and off, the timestamps feed "Last seen …".
+        runCatching { presenceEntryPoint() }.getOrNull()?.let { presence ->
+            presence.presenceManager().activeConversationIds
+                .onEach { refreshPeerPresence() }
+                .launchIn(viewModelScope)
+            presence.presenceManager().lastSeenMs
+                .onEach { refreshPeerPresence() }
                 .launchIn(viewModelScope)
         }
 
@@ -1440,6 +1521,131 @@ class ThreadViewModel @Inject constructor(
                     val now = System.currentTimeMillis()
                     if (TypingIndicatorPolicy.heartbeatDue(typingLastSentAtMs, now)) {
                         if (sendTypingNow(typing = true)) typingLastSentAtMs = now
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Round 67 — last active / presence: the thread's presence
+     * status as the header shows it, re-derived from the store's
+     * current values. Shown only on a 1:1 ENCRYPTED conversation
+     * (a group has no single peer; a non-encrypted peer has not
+     * proven it runs Relay — a spoofed packet must not conjure a
+     * status there): active while the peer's id is in the active
+     * set, "Last seen" from the timestamp once it drops out,
+     * nothing when no signal was ever recorded. Called from the
+     * presence-flow collectors and from the peer-state observer
+     * (the session flip is what makes a recorded signal
+     * displayable). A failed entry-point resolution (JVM tests)
+     * leaves the header on the number: presence is additive.
+     */
+    private fun refreshPeerPresence() {
+        val manager = presenceManagerOrNull() ?: return
+        _state.update { it.copy(peerPresence = peerPresenceFrom(manager)) }
+    }
+
+    /** Round 67 — the header status for the current state + store values. */
+    private fun peerPresenceFrom(manager: PresenceManager): PeerPresence {
+        val conv = _state.value.conversation
+        if (conv == null || conv.isGroup || _state.value.e2ePeerState != E2ePeerState.ENCRYPTED) {
+            return PeerPresence.None
+        }
+        if (manager.isActive(conversationId)) return PeerPresence.Active
+        val lastSeen = manager.lastSeenMsFor(conversationId) ?: return PeerPresence.None
+        return PeerPresence.LastSeen(lastSeen)
+    }
+
+    /**
+     * Round 67 — last active / presence (send side): VIEWING goes
+     * out once, when the thread becomes visible with a live
+     * session; the heartbeat job re-sends it every 20 s while the
+     * thread stays open; STOP goes out once, when the thread is
+     * left. The send gate ([canSendPresence]) closes the whole
+     * thing when the toggle is off, the thread is a group, or
+     * there is no live session — a failed send leaves
+     * [presenceActive] false, so the next visibility episode
+     * retries. Idempotent: a VIEWING already out is a no-op, so
+     * the conversation, peer-state and visibility triggers below
+     * can all call it freely.
+     */
+    private fun startPresence() {
+        if (presenceActive) return
+        if (!canSendPresence()) return
+        if (sendPresenceNow(viewing = true)) {
+            presenceActive = true
+            presenceLastSentAtMs = System.currentTimeMillis()
+            armPresenceHeartbeat()
+        }
+    }
+
+    /**
+     * Round 67 — stops the presence signal: cancels the heartbeat
+     * and sends STOP once, if a VIEWING is out. Called when the
+     * thread stops being visible, and when the ViewModel clears.
+     * A STOP launched from [onCleared] may be cancelled before it
+     * runs — the receiver's 45 s active window is the safety net
+     * there, and the last-seen timestamp keeps the header honest
+     * either way.
+     */
+    private fun stopPresence() {
+        if (!presenceActive) return
+        presenceActive = false
+        presenceHeartbeatJob?.cancel()
+        presenceHeartbeatJob = null
+        sendPresenceNow(viewing = false)
+    }
+
+    /**
+     * Round 67 — whether a presence packet may go out right now:
+     * the toggle is on, the thread is 1:1, and it has a live E2E
+     * session (Relay-to-Relay, proven — a peer without a session
+     * has not shown it runs Relay yet).
+     */
+    private fun canSendPresence(): Boolean {
+        val conv = _state.value.conversation ?: return false
+        if (conv.isGroup) return false
+        if (!cachedSettings.value.encryption.presenceIndicators) return false
+        return _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+    }
+
+    /** Round 67 — one presence packet to this thread's peer, synchronously. */
+    private fun sendPresenceNow(viewing: Boolean): Boolean {
+        val conv = _state.value.conversation ?: return false
+        val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
+        val sender = runCatching { presenceEntryPoint() }.getOrNull()?.presenceSender()
+            ?: return false
+        return runCatching {
+            sender.sendPresence(address, cachedSettings.value.sending.defaultSubId, viewing)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Round 67 — the heartbeat: a 1 s ticker that consults the
+     * policy ([PresencePolicy.heartbeatDue]) and re-sends VIEWING
+     * when due. It also watches the gates — a lost session stops
+     * the signal instead of heartbeating into the void.
+     */
+    private fun armPresenceHeartbeat() {
+        presenceHeartbeatJob?.cancel()
+        presenceHeartbeatJob = viewModelScope.launch {
+            // No `break`: one exit flag keeps the loop to a single
+            // jump (Detekt LoopWithTooManyJumpStatements). The job is
+            // cancelled outright by [stopPresence], so the flag only
+            // covers the gates going away mid-viewing.
+            var keepGoing = true
+            while (presenceActive && keepGoing) {
+                delay(1_000L)
+                if (!presenceActive || !canSendPresence()) {
+                    // The session/toggle went away: stop the signal
+                    // instead of heartbeating into the void.
+                    stopPresence()
+                    keepGoing = false
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (PresencePolicy.heartbeatDue(presenceLastSentAtMs, now)) {
+                        if (sendPresenceNow(viewing = true)) presenceLastSentAtMs = now
                     }
                 }
             }
@@ -2586,6 +2792,22 @@ class ThreadViewModel @Inject constructor(
         )
 
     /**
+     * Round 67 — presence: the sender and the store, via the
+     * entry point (the constructor is at the Detekt 20-parameter
+     * cap). Throws when Hilt cannot serve it (JVM unit tests with
+     * a mocked context) — callers catch.
+     */
+    private fun presenceEntryPoint(): PresenceEntryPoint =
+        dagger.hilt.android.EntryPointAccessors.fromApplication(
+            context,
+            PresenceEntryPoint::class.java,
+        )
+
+    /** Round 67 — the presence store, or null when Hilt cannot serve it. */
+    private fun presenceManagerOrNull(): PresenceManager? =
+        runCatching { presenceEntryPoint() }.getOrNull()?.presenceManager()
+
+    /**
      * E2E — manual probe retry from the Details panel (round 41): the
      * user asked to retry the key exchange, so one probe goes out now
      * (bypassing the budget and the discovery toggle — the tap is
@@ -3279,7 +3501,13 @@ class ThreadViewModel @Inject constructor(
 
     fun onVisibilityChanged(visible: Boolean) {
         if (visible) {
+            threadVisible = true
             activeConversationTracker.setActive(conversationId)
+            // Round 67 — becoming visible starts the presence
+            // signal (a no-op until the conversation hydrates and
+            // the session is live — the conversation and peer-state
+            // observers retry it when their gates open).
+            startPresence()
             // Round 62 (item 16) — re-arm the one-shot mark-read for
             // this visibility episode. A notification posted while the
             // thread was stopped (screen off, another app,
@@ -3305,7 +3533,12 @@ class ThreadViewModel @Inject constructor(
                 scheduleDeferredMarkRead()
             }
         } else {
+            threadVisible = false
             activeConversationTracker.clearActive(conversationId)
+            // Round 67 — leaving the thread stops the presence
+            // signal (best effort: the receiver expires it after
+            // 45 s without a heartbeat even if this send is lost).
+            stopPresence()
             // Feedback round 6 — leaving the thread marks it read at once
             // (see [markReadNow]): the deferred job may not have fired yet.
             markReadNow()
@@ -3450,6 +3683,10 @@ class ThreadViewModel @Inject constructor(
         // (best effort: the receiver expires it after 10 s without
         // a heartbeat even if this send is lost).
         stopTyping()
+        // Round 67 — leaving the thread stops the presence signal
+        // too (best effort, same safety net: the receiver expires
+        // the active mark after 45 s).
+        stopPresence()
         // v1.2.3 audit F13: an attachment staged in `media_outgoing/` but never confirmed or
         // cancelled (Activity recreated, user backed out) leaks until the TelephonySyncWorker's
         // 24 h prune sweeps it. Clean up the in-memory staged file synchronously here so the

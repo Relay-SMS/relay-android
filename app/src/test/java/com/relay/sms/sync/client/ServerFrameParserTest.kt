@@ -106,6 +106,30 @@ class ServerFrameParserTest {
         assertThat(frame).isEqualTo(ServerFrame.Malformed)
     }
 
+    @Test fun `custom_categories parses with categories and assignments`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"custom_categories","categories":""" +
+                """[{"id":"12","name":"Family","color":"#1E4FD8","sort_order":0}],""" +
+                """"assignments":[{"conversation_id":"123","categories":["builtin:otp","custom:12"]}]}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.CustomCategories::class.java)
+        val value = (frame as ServerFrame.CustomCategories).value
+        assertThat(value.categories).hasSize(1)
+        assertThat(value.categories[0].id).isEqualTo("12")
+        assertThat(value.categories[0].name).isEqualTo("Family")
+        assertThat(value.categories[0].color).isEqualTo("#1E4FD8")
+        assertThat(value.categories[0].sortOrder).isEqualTo(0)
+        assertThat(value.assignments).hasSize(1)
+        assertThat(value.assignments[0].conversationId).isEqualTo("123")
+        assertThat(value.assignments[0].categories)
+            .containsExactly("builtin:otp", "custom:12").inOrder()
+    }
+
+    @Test fun `wrongly shaped custom_categories frame is Malformed`() {
+        val frame = ServerFrameParser.parse("""{"type":"custom_categories","categories":"nope"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
     @Test fun `unknown type is Unknown not Malformed`() {
         val frame = ServerFrameParser.parse("""{"type":"future_frame","x":1}""")
         assertThat(frame).isEqualTo(ServerFrame.Unknown("future_frame"))

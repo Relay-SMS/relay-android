@@ -26,8 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,13 +64,13 @@ import com.relay.sms.domain.categories.MessageCategory
  * least one conversation (All always shows).
  *
  * Round 64 — the user's custom categories render as pills after the
- * built-ins, in the user's order, with the category's colour as a dot
- * before the name (no dot = no colour). A custom pill long-press opens
- * the custom category menu (Mute, Delete all, Mark all as read,
- * Auto-delete 24h), like the built-in one. A trailing "Manage" pill
- * opens the categories management screen (create / rename / reorder /
- * delete); it shows whenever the row shows, so the first category can
- * be created from here too.
+ * built-ins, in the user's order, with the category's colour as the
+ * pill's whole background (round 67 — the little colour dot is gone).
+ * A custom pill long-press opens the custom category menu (Mute,
+ * Delete all, Mark all as read, Auto-delete 24h), like the built-in
+ * one. A trailing "+" circle opens the categories management screen
+ * (create / rename / reorder / delete); it shows whenever the row
+ * shows, so the first category can be created from here too.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -93,7 +93,8 @@ fun CategoryTabRow(
     ) {
         items(tabs, key = { it.category?.name ?: "All" }) { tab ->
             CategoryPill(
-                label = categoryLabel(tab.category),
+                // Round 67 — a renamed built-in shows its new name.
+                label = tab.displayName ?: categoryLabel(tab.category),
                 unreadCount = tab.unreadCount,
                 muted = tab.muted,
                 selected = tab.category == selectedCategory,
@@ -121,36 +122,28 @@ fun CategoryTabRow(
 }
 
 /**
- * Round 64 — the trailing "Manage" pill: same 48dp pill, same 24dp
- * radius, unselected colours, a Tune icon + "Manage". It opens the
- * categories management screen.
+ * Round 67 — the trailing "+" circle: a 48dp circle (the row's full
+ * height) with a + in it, signifying adding another category. It
+ * opens the categories management screen. It replaces the round-64
+ * "Manage" pill (Tune icon + text).
  */
 @Composable
 private fun ManageCategoriesPill(onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(24.dp))
+            .size(48.dp)
+            .clip(CircleShape)
             .background(cs.surfaceContainerHigh)
-            .combinedClickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .combinedClickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Outlined.Tune,
-                contentDescription = null,
-                tint = cs.onSurface,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.custom_categories_manage),
-                style = MaterialTheme.typography.labelLarge,
-                color = cs.onSurface,
-            )
-        }
+        Icon(
+            imageVector = Icons.Outlined.Add,
+            contentDescription = stringResource(R.string.custom_categories_manage),
+            tint = cs.onSurface,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -166,12 +159,29 @@ private fun CategoryPill(
     onLongPress: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    // Round 67 — the whole-background colour: when the category has a
+    // colour, the ENTIRE pill takes it (selected = the full colour,
+    // unselected = the same colour at low alpha, so the selected /
+    // unselected distinction survives). The little colour dot is gone.
+    // The palette is WCAG AA against white text, so the selected pill
+    // reads white-on-colour; the tinted pill reads the theme's
+    // onSurface. Without a colour, the pill keeps the theme colours.
+    val customColor = colorArgb?.let { Color(it) }
     val containerColor by animateColorAsState(
-        targetValue = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
+        targetValue = when {
+            customColor != null && selected -> customColor
+            customColor != null -> customColor.copy(alpha = 0.28f)
+            selected -> cs.primaryContainer
+            else -> cs.surfaceContainerHigh
+        },
         label = "categoryPillContainer",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) cs.onPrimaryContainer else cs.onSurface,
+        targetValue = when {
+            customColor != null && selected -> Color.White
+            selected -> cs.onPrimaryContainer
+            else -> cs.onSurface
+        },
         label = "categoryPillContent",
     )
     Box(
@@ -188,17 +198,6 @@ private fun CategoryPill(
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // Round 64 — the custom category's colour dot, before the
-            // name (no dot = no colour).
-            if (colorArgb != null) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(Color(colorArgb)),
-                )
-                Spacer(Modifier.width(6.dp))
-            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,

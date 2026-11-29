@@ -27,7 +27,6 @@ import com.relay.sms.di.ApplicationScope
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
-import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.MessageSearchHit
 import com.relay.sms.domain.model.Note
@@ -79,12 +78,15 @@ import javax.inject.Inject
  * Round 11 — one tab in the category row: `null` is All, otherwise the
  * category. [unreadCount] is the summed unread of that category's
  * conversations (total unread for All); [muted] comes from
- * `conversations.mutedCategories`.
+ * `conversations.mutedCategories`. Round 67 — [displayName] is the
+ * user-chosen rename of a built-in category (`null` = the default
+ * label from the strings); the classifier still files by [category].
  */
 data class CategoryTab(
     val category: MessageCategory?,
     val unreadCount: Int,
     val muted: Boolean,
+    val displayName: String? = null,
 )
 
 /**
@@ -253,13 +255,18 @@ class ConversationsViewModel @Inject constructor(
      * Round 64 — whether the Vault holds at least one conversation, as
      * a SEPARATE flow (the UiState combine is already at the 5-arg
      * typed limit). The bottom menu's visibility reads this: the menu
-     * shows only when the Vault has content. The repository already
-     * gates `observeVault` in a panic-decoy session (it renders empty
-     * there), so this is false in decoy too — the screen still gates
-     * on `isPanicDecoy` directly (defense in depth, audit H18).
+     * shows only when the Vault has content. Round 67 — the count
+     * comes from [ConversationRepository.observeVaultCount], NOT from
+     * [observeVault]: the gated flow renders empty whenever the Vault
+     * session is locked (which is always, on the list — the session
+     * only unlocks inside VaultScreen, and the move-to-Vault path
+     * deliberately does not arm it), so the menu never appeared after
+     * a move to Vault. The count carries no content, so no gate
+     * applies here; the screen still hides the menu in a panic-decoy
+     * session (defense in depth, audit H18).
      */
-    val vaultHasContent: StateFlow<Boolean> = repo.observeVault()
-        .map { it.isNotEmpty() }
+    val vaultHasContent: StateFlow<Boolean> = repo.observeVaultCount()
+        .map { it > 0 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Client mode C2 — re-issues the sync request after an error (the Retry affordance). */
@@ -527,6 +534,15 @@ class ConversationsViewModel @Inject constructor(
          * conversation and its tab.
          */
         val customCategories: List<CustomCategory> = emptyList(),
+        /**
+         * Round 67 — the explicit built-in assignments (conversation
+         * id → assigned built-ins), for the assign sheet: the
+         * sheet's initial checkboxes are the conversation's
+         * EFFECTIVE categories, which need these rows (plus the
+         * custom assignments above) to tell an explicit assignment
+         * from the classifier-derived one.
+         */
+        val builtinAssignments: Map<Long, Set<MessageCategory>> = emptyMap(),
     ) {
         val selectionMode: Boolean get() = selectedIds.isNotEmpty()
     }
@@ -572,12 +588,17 @@ class ConversationsViewModel @Inject constructor(
      * nests one level deeper (the same packing pattern as the outer
      * arm). A null custom-category repo (tests) yields empty lists,
      * so the list behaves exactly as before.
+     *
+     * Round 67 — [builtinAssignments] joins the arm: the explicit
+     * built-in assignments, which the effective-category computation
+     * needs on every emission.
      */
     private data class NotesAndCategories(
         val notes: List<Note>,
         val customCategories: List<CustomCategory>,
         val assignments: Map<Long, List<Long>>,
         val selectedCustomCategoryId: Long?,
+        val builtinAssignments: Map<Long, Set<MessageCategory>>,
     )
 
     val state: StateFlow<UiState> = combine(
@@ -603,8 +624,9 @@ class ConversationsViewModel @Inject constructor(
                 customCategoryRepo?.observeAll() ?: flowOf(emptyList()),
                 customCategoryRepo?.observeAllAssignments() ?: flowOf(emptyMap()),
                 selectedCustomCategoryFlow,
-            ) { notes, cats, assigns, customSel ->
-                NotesAndCategories(notes, cats, assigns, customSel)
+                customCategoryRepo?.observeAllBuiltinAssignments() ?: flowOf(emptyMap()),
+            ) { notes, cats, assigns, customSel, builtinAssigns ->
+                NotesAndCategories(notes, cats, assigns, customSel, builtinAssigns)
             },
         ) { _, lockState, sel, cat, notesAndCategories ->
             PackedInputs(lockState, sel, cat, notesAndCategories)
@@ -617,6 +639,12 @@ class ConversationsViewModel @Inject constructor(
         val customCategories = notesAndCategories.customCategories
         val assignments = notesAndCategories.assignments
         val selectedCustom = notesAndCategories.selectedCustomCategoryId
+        // Round 67 — the explicit assignments: the built-in rows plus
+        // the conversation ids holding any custom row. Together they
+        // decide whether the classifier still applies to a
+        // conversation (see [effectiveBuiltinCategories]).
+        val builtinAssignments = notesAndCategories.builtinAssignments
+        val explicitCustomIds = assignments.values.flatten().toSet()
         val matched = filterConversations(rows, q)
         // Round 11 — category filter AFTER search, BEFORE sort: the tabs
         // are computed from `matched` (search-filtered, not yet
@@ -651,6 +679,8 @@ class ConversationsViewModel @Inject constructor(
                 selected,
                 s.conversations.showCategories,
                 hasNotes,
+                builtinAssignments,
+                explicitCustomIds,
             )
         }
         // Round 64 — the custom tabs and their per-category ids, from
@@ -675,6 +705,10 @@ class ConversationsViewModel @Inject constructor(
             s.conversations.mutedCategories,
             s.conversations.showCategories,
             hasNotes,
+            builtinAssignments,
+            explicitCustomIds,
+            orderedBuiltinCategories(s.conversations.categoryOrder),
+            s.conversations.builtinCategoryNames,
         )
         // Round 64 — a selected custom tab filters by assignment
         // instead of by the built-in classifier category.
@@ -685,8 +719,10 @@ class ConversationsViewModel @Inject constructor(
         }
         // Round 62 — the per-category ids for the sheet's actions,
         // from the same pre-filter list as the tabs (see
-        // [categoryConversationIds]).
-        val categoryIds = categoryConversationIds(matched)
+        // [categoryConversationIds]). Round 67 — the EFFECTIVE ids:
+        // a conversation explicitly assigned elsewhere is not in its
+        // classifier category's action set either.
+        val categoryIds = categoryConversationIds(matched, builtinAssignments, explicitCustomIds)
         val sorted = trierConversations(visible, s.conversations.sortMode)
         // Notes — the merged list: notes join when the effective
         // category is All or Personal (round 36 — notes are
@@ -775,6 +811,7 @@ class ConversationsViewModel @Inject constructor(
             customCategoryConversationIds = customIds,
             selectedCustomCategoryId = effectiveSelectedCustom,
             customCategories = customCategories,
+            builtinAssignments = builtinAssignments,
         )
     }
         // v1.6.1 (audit QUAL-02) — `defaultAppManager.isDefault()` est un IPC Binder
@@ -1558,9 +1595,11 @@ internal fun effectiveSelectedCategory(
     selected: MessageCategory?,
     showCategories: Boolean,
     hasNotes: Boolean = false,
+    explicitBuiltins: Map<Long, Set<MessageCategory>> = emptyMap(),
+    explicitCustomIds: Set<Long> = emptySet(),
 ): MessageCategory? {
     if (!showCategories || selected == null) return null
-    val hasAny = rows.any { MessageClassifier.classifyConversation(it) == selected } ||
+    val hasAny = rows.any { selected in effectiveBuiltinCategories(it, explicitBuiltins, explicitCustomIds) } ||
         (hasNotes && selected == MessageCategory.PERSONAL)
     return if (hasAny) selected else null
 }
@@ -1581,13 +1620,19 @@ internal fun notesVisibleInCategory(selected: MessageCategory?): Boolean =
  * selected). Pure, so the sheet's action targets are
  * unit-testable without a ViewModel harness. Categories with no
  * conversation are absent (an empty category has no action).
+ *
+ * Round 67 — the ids follow the EFFECTIVE categories (see
+ * [effectiveBuiltinCategories]): a conversation explicitly assigned
+ * elsewhere counts in its assigned categories, not its classifier
+ * one — so "Mark all as read" and "Delete all messages" act on the
+ * conversations the tab actually shows.
  */
 internal fun categoryConversationIds(
     matched: List<Conversation>,
+    explicitBuiltins: Map<Long, Set<MessageCategory>> = emptyMap(),
+    explicitCustomIds: Set<Long> = emptySet(),
 ): Map<MessageCategory, List<Long>> {
-    return matched
-        .groupBy { MessageClassifier.classifyConversation(it) }
-        .mapValues { (_, conversations) -> conversations.map { it.id } }
+    return effectiveBuiltinCategoryMap(matched, explicitBuiltins, explicitCustomIds)
 }
 
 /**
@@ -1601,8 +1646,13 @@ internal fun categoryConversationIds(
  * tab exist even with no Personal conversation (the notes themselves
  * join later, at the list merge — they are not conversations).
  *
+ * Round 67 — the grouping follows the EFFECTIVE categories (see
+ * [effectiveBuiltinCategories]) and the tabs follow [builtinOrder]
+ * (the user's order from the Categories screen; enum order when no
+ * order is stored yet).
+ *
  * Returns the visible conversations and the tabs (All first, then each
- * non-empty category in enum order).
+ * non-empty category in the user's order).
  */
 internal fun applyCategoryFilter(
     matched: List<Conversation>,
@@ -1610,12 +1660,32 @@ internal fun applyCategoryFilter(
     muted: Set<MessageCategory>,
     showCategories: Boolean,
     hasNotes: Boolean = false,
+    explicitBuiltins: Map<Long, Set<MessageCategory>> = emptyMap(),
+    explicitCustomIds: Set<Long> = emptySet(),
+    builtinOrder: List<MessageCategory> = MessageCategory.entries,
+    displayNames: Map<MessageCategory, String> = emptyMap(),
 ): Pair<List<Conversation>, List<CategoryTab>> {
     // Round 12 — categories hidden: the full list, no tabs, no filter —
     // even if a category was selected before the toggle went off.
     if (!showCategories) return matched to emptyList()
-    val byCategory = matched.groupBy { MessageClassifier.classifyConversation(it) }
-    val tabs = buildCategoryTabs(byCategory, matched.sumOf { it.unreadCount }, muted, hasNotes)
+    val byCategory = LinkedHashMap<MessageCategory, MutableList<Conversation>>()
+    for (conversation in matched) {
+        for (category in effectiveBuiltinCategories(
+            conversation,
+            explicitBuiltins,
+            explicitCustomIds,
+        )) {
+            byCategory.getOrPut(category) { ArrayList() } += conversation
+        }
+    }
+    val tabs = buildCategoryTabs(
+        byCategory,
+        matched.sumOf { it.unreadCount },
+        muted,
+        hasNotes,
+        builtinOrder,
+        displayNames,
+    )
     val visible = if (selected == null) matched else byCategory[selected].orEmpty()
     return visible to tabs
 }
@@ -1627,16 +1697,23 @@ internal fun applyCategoryFilter(
  * Round 36 — notes live in Personal: [hasNotes] gives Personal a tab
  * even with no Personal conversation (notes are always read, so they
  * add no unread count).
+ *
+ * Round 67 — the tabs follow [builtinOrder] (the user's order from
+ * the Categories screen; enum order when nothing is stored yet),
+ * and a tab carries its renamed display name in [displayNames]
+ * when the user renamed the built-in (absent = the default label).
  */
 internal fun buildCategoryTabs(
     byCategory: Map<MessageCategory, List<Conversation>>,
     totalUnread: Int,
     muted: Set<MessageCategory>,
     hasNotes: Boolean = false,
+    builtinOrder: List<MessageCategory> = MessageCategory.entries,
+    displayNames: Map<MessageCategory, String> = emptyMap(),
 ): List<CategoryTab> {
     val tabs = ArrayList<CategoryTab>(MessageCategory.entries.size + 1)
     tabs += CategoryTab(category = null, unreadCount = totalUnread, muted = false)
-    for (category in MessageCategory.entries) {
+    for (category in builtinOrder) {
         val inCategory = byCategory[category].orEmpty()
         val hasNoteItems = hasNotes && category == MessageCategory.PERSONAL
         if (inCategory.isNotEmpty() || hasNoteItems) {
@@ -1644,6 +1721,7 @@ internal fun buildCategoryTabs(
                 category = category,
                 unreadCount = inCategory.sumOf { it.unreadCount },
                 muted = category in muted,
+                displayName = displayNames[category],
             )
         }
     }

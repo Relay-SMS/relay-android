@@ -13,7 +13,7 @@ import com.relay.sms.R
 /**
  * Round 24 — where a landing row takes the user.
  *
- * Six sections open a sub-screen inside Settings ([SUB_SCREEN]); the other
+ * Five sections open a sub-screen inside Settings ([SUB_SCREEN]); the other
  * five open a screen that already exists (or, for [SYSTEM_LANGUAGE], the
  * Android per-app language page). The landing routes on this, so the
  * navigation and the [SettingsItem] mapping below can never disagree about
@@ -40,14 +40,15 @@ enum class SettingsDestination {
 }
 
 /**
- * Round 24 — the eleven Settings sections, in landing order.
+ * Round 24 — the ten Settings sections, in landing order.
  *
  * The enum order IS the landing order: the landing renders
  * [SettingsSection.entries] top to bottom, and [SettingsSectionsTest]
  * pins that order so a reorder is a deliberate, reviewed change. Every
  * title reuses a string that already exists in all five locales — no new
  * strings were needed for the restructure. (Round 53 added one new
- * string for the Smart actions title.)
+ * string for the Smart actions title; round 67 moved Smart actions
+ * under Appearance, so the section is gone but its row lives on.)
  */
 enum class SettingsSection(
     @StringRes val titleRes: Int,
@@ -57,7 +58,6 @@ enum class SettingsSection(
     APPEARANCE(R.string.settings_section_appearance, SettingsDestination.SUB_SCREEN),
     SENDING(R.string.settings_section_sending, SettingsDestination.SUB_SCREEN),
     NOTIFICATIONS(R.string.settings_section_notifications, SettingsDestination.SUB_SCREEN),
-    SMART_ACTIONS(R.string.settings_section_smart_actions, SettingsDestination.SUB_SCREEN),
     SECURITY_PRIVACY(R.string.settings_section_security, SettingsDestination.SUB_SCREEN),
     BACKUP(R.string.settings_section_backup, SettingsDestination.SUB_SCREEN),
     APP_LANGUAGE(R.string.settings_language, SettingsDestination.SYSTEM_LANGUAGE),
@@ -113,6 +113,13 @@ enum class SettingsItem(
     APPEARANCE_SHOW_CATEGORIES("conversations.showCategories", SettingsSection.APPEARANCE),
     APPEARANCE_SIGNATURE("conversations.signature", SettingsSection.APPEARANCE),
 
+    // Appearance — Smart actions (round 67: moved here from its own
+    // first-level section): the maps provider for "Get directions".
+    APPEARANCE_SMART_ACTIONS_MAPS_PROVIDER(
+        "smartActions.mapsProvider",
+        SettingsSection.APPEARANCE,
+    ),
+
     // Sending.
     SENDING_DELIVERY_REPORTS("sending.deliveryReports", SettingsSection.SENDING),
     SENDING_CONFIRM_BEFORE_BROADCAST(
@@ -139,12 +146,6 @@ enum class SettingsItem(
     NOTIFICATIONS_OPEN_SYSTEM(
         "action.openSystemNotifications",
         SettingsSection.NOTIFICATIONS,
-    ),
-
-    // Smart actions — the maps provider for "Get directions".
-    SMART_ACTIONS_MAPS_PROVIDER(
-        "smartActions.mapsProvider",
-        SettingsSection.SMART_ACTIONS,
     ),
 
     // Security & privacy — the lock rows, the vault PIN rows, the purge
@@ -187,6 +188,17 @@ enum class SettingsItem(
     SECURITY_ENCRYPTION("action.openEncryption", SettingsSection.SECURITY_PRIVACY),
     SECURITY_E2E_AUTO_DISCOVER(
         "encryption.autoDiscoverRelayContacts",
+        SettingsSection.SECURITY_PRIVACY,
+    ),
+    // Round 67 — the typing-indicators toggle (moved back here from
+    // Sending, where round 65 put it) and the presence / last-active
+    // toggle, both on the Encryption screen.
+    SECURITY_E2E_TYPING_INDICATORS(
+        "encryption.typingIndicators",
+        SettingsSection.SECURITY_PRIVACY,
+    ),
+    SECURITY_E2E_PRESENCE_INDICATORS(
+        "encryption.presenceIndicators",
         SettingsSection.SECURITY_PRIVACY,
     ),
 

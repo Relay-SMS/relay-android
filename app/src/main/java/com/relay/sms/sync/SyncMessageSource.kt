@@ -383,6 +383,31 @@ interface SyncMessageSource {
      */
     suspend fun setCategoryMuted(category: String, muted: Boolean): ActionResult
 
+    // -- Round 67 item 14: custom category sync ----------------------
+
+    /**
+     * Live custom-category state — the `custom_categories`
+     * payload: every custom category in the user's order plus
+     * every explicitly assigned conversation's effective
+     * membership (the categories the phone's list shows it in,
+     * as computed on the hub). Re-emitted whenever anything in
+     * it changes (and on unrelated conversation / settings
+     * writes — the engine dedupes). Empty when the phone has no
+     * custom categories (or no category repository — tests): an
+     * empty state means "no custom categories", never a read
+     * failure.
+     */
+    fun observeCustomCategories(): Flow<SyncProtocol.CustomCategories>
+
+    /**
+     * One-shot snapshot of the custom-category state — the same
+     * payload as [observeCustomCategories]. Never null: there is
+     * no unreadable state to skip on (an empty state is a real
+     * state — the client clears its tabs), so the engine always
+     * sends the frame after the snapshot.
+     */
+    suspend fun customCategories(): SyncProtocol.CustomCategories
+
     // -- Round 57: maps provider sync --------------------------------
 
     /**

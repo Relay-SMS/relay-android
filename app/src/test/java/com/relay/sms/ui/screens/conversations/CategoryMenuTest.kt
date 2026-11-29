@@ -120,6 +120,35 @@ class CategoryMenuTest {
         ).containsExactly(OTP_ID)
     }
 
+    @Test
+    fun `categoryAutoDelete spares a conversation moved out of the enabled category`() {
+        // Round 67 — the explicit assignment overrides the classifier:
+        // this conversation classifies as Personal but was moved to a
+        // custom category, so Personal's toggle must not purge it.
+        assertThat(
+            categoryAutoDeleteConversationIds(
+                listOf(personalConversation()),
+                setOf(MessageCategory.PERSONAL),
+                explicitBuiltins = emptyMap(),
+                explicitCustomIds = setOf(PERSONAL_ID),
+            ),
+        ).isEmpty()
+    }
+
+    @Test
+    fun `categoryAutoDelete purges a conversation moved into the enabled category`() {
+        // Round 67 — the reverse: explicitly assigned to OTP, so OTP's
+        // toggle purges it even though it classifies as Personal.
+        assertThat(
+            categoryAutoDeleteConversationIds(
+                listOf(personalConversation()),
+                setOf(MessageCategory.OTP),
+                explicitBuiltins = mapOf(PERSONAL_ID to setOf(MessageCategory.OTP)),
+                explicitCustomIds = emptySet(),
+            ),
+        ).containsExactly(PERSONAL_ID)
+    }
+
     // — ViewModel: Mark all as read —
 
     @Test

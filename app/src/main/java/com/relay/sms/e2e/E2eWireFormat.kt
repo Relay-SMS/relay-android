@@ -38,7 +38,7 @@ import java.util.Base64
  * envelope (`[group id: 16][key id: 8][AEAD blob]`, see
  * [E2eGroupWireFormat]). The group payload types (`0x05` /
  * `0x06` / `0x08`) only ever travel with the GROUP message type, and the
- * 1:1 payload types (`0x01`–`0x04`, `0x07`) only with PRE_KEY /
+ * 1:1 payload types (`0x01`–`0x04`, `0x07`, `0x09`) only with PRE_KEY /
  * NORMAL — [parsePayload] enforces the pairing, so a group
  * envelope can never reach the Olm decryptor and a 1:1 payload
  * can never reach the group decryptor.
@@ -47,6 +47,13 @@ import java.util.Base64
  * GROUP_MEDIA_KEY carries one file's media key JSON, wrapped in
  * the sender's sender key like a group text. Assigned in this
  * round; it was only "reserved" in the design doc before.
+ *
+ * Round 67 — 1:1 media-key recovery: payload type `0x09`
+ * MEDIA_KEY_REQUEST carries one file's id
+ * ([E2eMediaKeyRequestMessage]), asking the sender to re-send
+ * the retained key for a relay-media part whose key never
+ * arrived. A 1:1 payload (PRE_KEY / NORMAL only), the mirror
+ * of GROUP_KEY_REQUEST (`0x07`) for groups.
  *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  */
@@ -154,6 +161,22 @@ object E2eWireFormat {
          * that from happening.
          */
         GROUP_MEDIA_KEY(0x08),
+
+        /**
+         * Round 67 — a 1:1 media-key request: "re-send the key
+         * for this file" ([E2eMediaKeyRequestMessage]), sent 1:1
+         * over the pairwise vodozemac session when a relay-media
+         * part arrived (or sits in an open thread) with no key.
+         * The responder re-sends the retained key for that file
+         * id (see [E2eMediaKeyRequester]) — the 1:1 mirror of
+         * GROUP_KEY_REQUEST (`0x07`). Only ever sent to a
+         * media-capable peer: an old build throws on the unknown
+         * type and turns it into a placeholder + re-probe, so the
+         * request is only sent for a part that arrived encrypted
+         * (which already proves the peer sent media-encrypted
+         * MMS, i.e. runs a build that knows media keys).
+         */
+        MEDIA_KEY_REQUEST(0x09),
     }
 
     /** One parsed ciphertext fragment. */

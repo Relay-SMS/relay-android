@@ -24,6 +24,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -62,6 +63,12 @@ class E2eMediaGateImplTest {
         val recorder = mockk<E2eFailureRecorder>(relaxed = true)
         val keyJsons = mutableListOf<String>()
 
+        // Round 67 — a REAL store over the fake DAO (like the
+        // receive tests): the retention tests assert on the
+        // stored rows.
+        val mediaKeyDao = FakeE2eMediaKeyDao()
+        val mediaKeys = E2eMediaKeyStore(mediaKeyDao)
+
         val gate = E2eMediaGateImpl(
             peers = E2ePeerRepository(peerDao),
             sendManager = sendManager,
@@ -69,6 +76,7 @@ class E2eMediaGateImplTest {
             preparer = E2eMediaFilePreparer(AeadCipher(), context),
             mediaCapability = mediaCapability,
             failureRecorder = recorder,
+            mediaKeys = mediaKeys,
         )
 
         init {
@@ -275,6 +283,57 @@ class E2eMediaGateImplTest {
 
         assertThat(result).isEqualTo(E2eMediaGate.PrepareResult.Plain)
         verify { harness.probeManager.probeForSend(BOB, SUB_ID) }
+    }
+
+    @Test
+    fun `an encrypted send retains the sent key for a later key request`() = runTest {
+        val harness = Harness(tempDir)
+        harness.seedPeer()
+        val file = mediaFile("photo.jpg", plaintextBytes(100))
+
+        val result = harness.gate.prepareMediaSend(
+            BOB,
+            listOf(MediaFileInput(file, "image/jpeg")),
+            CAP,
+            NOW,
+            SUB_ID,
+        )
+
+        assertThat(result).isInstanceOf(E2eMediaGate.PrepareResult.Encrypted::class.java)
+        // The retained key is the SAME key that went out (same id,
+        // same bytes) — the responder re-sends this row, never a
+        // re-encrypted key under a new id.
+        assertThat(harness.keyJsons).hasSize(1)
+        val sentKey = E2eMediaKeyMessage.decode(harness.keyJsons[0])!!
+        val retained = harness.mediaKeys.get(sentKey.id)
+        assertThat(retained).isEqualTo(sentKey)
+        // Retention is silent: no key-arrival signal (nothing local
+        // flips on a sent key — the part is on the receiver), so
+        // the sync engine does not re-push the conversation.
+        val arrival = kotlinx.coroutines.withTimeoutOrNull(100) {
+            harness.mediaKeys.keyArrivals.first()
+        }
+        assertThat(arrival).isNull()
+    }
+
+    @Test
+    fun `a key-send failure retains no key`() = runTest {
+        val harness = Harness(tempDir, keySendResult = Outcome.Failure(AppError.Telephony("refused")))
+        harness.seedPeer()
+        val file = mediaFile("photo.jpg", plaintextBytes(100))
+
+        val result = harness.gate.prepareMediaSend(
+            BOB,
+            listOf(MediaFileInput(file, "image/jpeg")),
+            CAP,
+            NOW,
+            SUB_ID,
+        )
+
+        // The send fell back to plain: no encrypted part exists to
+        // ask about, so no key is retained.
+        assertThat(result).isEqualTo(E2eMediaGate.PrepareResult.FallbackToPlain)
+        assertThat(harness.mediaKeyDao.keys).isEmpty()
     }
 
     @Test

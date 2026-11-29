@@ -8,13 +8,26 @@
 package com.relay.sms.ui.screens.thread
 
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.mms.RelayMediaFilename
@@ -24,14 +37,17 @@ import com.relay.sms.domain.model.Message
 import com.relay.sms.e2e.withMediaKey
 import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
+import com.relay.sms.ui.components.BubbleTimestamp
 import com.relay.sms.ui.components.E2eMediaDecryptPendingRow
 import com.relay.sms.ui.components.MediaAttachmentBubble
 import com.relay.sms.ui.components.MediaPreviewOverrides
+import com.relay.sms.ui.components.MessageTextWithLinks
 import com.relay.sms.ui.components.QuickReactionConfig
 import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.SearchHighlight
 import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.screens.notes.extractVideoFrame
+import com.relay.sms.ui.theme.bubbleIncomingColor
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,6 +67,15 @@ import java.io.File
  *   wrapper collects the key Flows, so the row flips to the
  *   decrypted bubble the moment the key lands, without
  *   reopening the thread.
+ *
+ * Round 67 — the pending row also asks for the missing key and
+ * shows the caption: the first render of a pending part sends a
+ * MEDIA_KEY_REQUEST to its sender (rate-limited to one per file
+ * per hour — see [E2eMediaKeyRequester]), and the MMS text part
+ * (plaintext — media encryption covers only files) renders below
+ * the pending row in the decrypted caption's styling, so the
+ * thread matches the conversation-list preview instead of hiding
+ * the text behind the pending row.
  * - **Ready** — every relay-media attachment has a key: each
  *   attachment resolves to its EFFECTIVE copy (original
  *   mime/name/size from the key metadata — the stored row
@@ -117,12 +142,16 @@ fun EncryptedMediaBubble(
     onTogglePlaybackAt: (String, Uri) -> Unit,
 ) {
     val context = LocalContext.current
-    val resolver = remember(context) {
+    val entryPoint = remember(context) {
         EntryPointAccessors.fromApplication(
             context.applicationContext,
             E2eMediaResolverEntryPoint::class.java,
-        ).mediaResolver()
+        )
     }
+    val resolver = remember(entryPoint) { entryPoint.mediaResolver() }
+    // Round 67 — the media-key requester: a pending part asks its
+    // sender to re-send the retained key when this bubble renders.
+    val mediaKeyRequester = remember(entryPoint) { entryPoint.mediaKeyRequester() }
     val scope = rememberCoroutineScope()
 
     val attachments = message.attachments
@@ -142,8 +171,46 @@ fun EncryptedMediaBubble(
     val keysFlow = remember(resolver, relayFileIds) { resolver.observeKeys(relayFileIds) }
     val keys by keysFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     val anyPending = relayFileIds.any { keys[it] == null }
+    // The keyless file ids, for the round-67 recovery request below.
+    val pendingFileIds = remember(relayFileIds, keys) {
+        relayFileIds.filter { keys[it] == null }
+    }
     if (anyPending) {
-        E2eMediaDecryptPendingRow()
+        // Round 67 — key recovery: the first render of a pending
+        // part asks its sender to re-send the retained key for
+        // each keyless file. This fires on thread open AND when a
+        // part arrives while the thread is open (a new bubble
+        // composes); the requester rate-limits to one request per
+        // (sender, file) per hour, so re-renders are no-ops. A
+        // part that arrives while the thread is closed gets its
+        // request on the next open — the MMS ingest path owns the
+        // true arrival hook, not this bubble.
+        LaunchedEffect(pendingFileIds) {
+            for (fileId in pendingFileIds) {
+                mediaKeyRequester.requestMediaKey(message.address, fileId, message.subId)
+            }
+        }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            E2eMediaDecryptPendingRow()
+            // Round 67 — the caption: the MMS text part is
+            // PLAINTEXT (media encryption covers only files), so
+            // it is already in the row body — but the pending row
+            // used to replace the whole bubble, hiding it, while
+            // the conversation list showed it. Render it below
+            // the pending row so the thread matches the list
+            // preview; a caption-less part shows the row alone.
+            if (message.body.isNotBlank()) {
+                Spacer(Modifier.size(4.dp))
+                PendingMediaCaption(
+                    message = message,
+                    showTimestamp = showTimestamp,
+                    showStatus = showStatus,
+                    onPhoneClick = onPhoneClick,
+                    toggles = toggles,
+                    searchHighlight = searchHighlight,
+                )
+            }
+        }
         return
     }
     // Effective attachments: relay-media parts substitute the
@@ -319,5 +386,55 @@ fun EncryptedMediaBubble(
                 previewOverrides = overrides,
             )
         }
+    }
+}
+
+/**
+ * Round 67 — the pending part's caption: the MMS text part
+ * rendered below the "Waiting to decrypt…" row, in the same
+ * incoming-bubble styling as the decrypted caption
+ * ([MediaAttachmentBubble]'s caption block — 240dp max width,
+ * 24dp corners, the incoming fill, linkified text with the
+ * timestamp inside). The pending row is incoming-only, so the
+ * fill is the incoming colour straight from the scheme (the
+ * same value the decrypted caption resolves to for an incoming
+ * message).
+ */
+@Composable
+private fun PendingMediaCaption(
+    message: Message,
+    showTimestamp: Boolean,
+    showStatus: Boolean,
+    onPhoneClick: (String) -> Unit,
+    toggles: BubbleMenuToggles?,
+    searchHighlight: SearchHighlight,
+) {
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        modifier = Modifier
+            .widthIn(max = 240.dp)
+            .clip(shape)
+            .background(bubbleIncomingColor(cs))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        MessageTextWithLinks(
+            text = message.body,
+            messageId = message.id,
+            style = MaterialTheme.typography.bodyLarge,
+            color = cs.onSurface,
+            onPhoneClick = onPhoneClick,
+            onSmartAction = toggles?.onSmartAction ?: {},
+            searchHighlight = searchHighlight,
+        )
+        BubbleTimestamp(
+            message = message,
+            showTimestamp = showTimestamp,
+            showStatus = showStatus,
+            textColor = cs.onSurface,
+            // Feedback round 5 — 12dp above the timestamp (was 2dp):
+            // the time sat too close under the caption.
+            modifier = Modifier.padding(top = 12.dp).align(Alignment.End),
+        )
     }
 }

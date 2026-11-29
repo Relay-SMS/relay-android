@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.thread
 
+import com.relay.sms.e2e.E2eMediaKeyRequester
 import com.relay.sms.e2e.E2eMediaResolver
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -24,4 +25,11 @@ import dagger.hilt.components.SingletonComponent
 @InstallIn(SingletonComponent::class)
 interface E2eMediaResolverEntryPoint {
     fun mediaResolver(): E2eMediaResolver
+
+    /**
+     * Round 67 — the 1:1 media-key requester, for the same
+     * bubble: a pending part asks its sender to re-send the
+     * retained key when the thread renders it.
+     */
+    fun mediaKeyRequester(): E2eMediaKeyRequester
 }

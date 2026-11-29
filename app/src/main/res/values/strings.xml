@@ -243,6 +243,8 @@
     <string name="e2e_settings_auto_discover_subtitle">Checks if a contact uses Relay by sending SMS probes. On an iPhone these may show up as garbled texts. Only turn this on if you have no internet.</string>
     <string name="e2e_settings_typing_title">Typing indicators</string>
     <string name="e2e_settings_typing_subtitle">Show when the other person is typing, and let them see when you are typing.</string>
+    <string name="e2e_settings_presence_title">Presence and last seen</string>
+    <string name="e2e_settings_presence_subtitle">Show when you are active and when you were last active, and see the same for others. Also covers read receipts when they arrive.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -250,6 +252,16 @@
     <!-- Round 65 — the group typing label above the composer ("Alice is typing"). -->
     <string name="typing_sender_single">%1$s is typing</string>
     <string name="typing_senders_multiple">%1$s are typing</string>
+    <!-- Round 67 — the last-active / presence header status ("Active now" / "Last seen …"),
+         shown instead of the phone number on a Relay-to-Relay conversation. -->
+    <string name="presence_active_now">Active now</string>
+    <string name="presence_last_seen_just_now">Last seen just now</string>
+    <string name="presence_last_seen_minutes">Last seen %1$d mins ago</string>
+    <string name="presence_last_seen_hour">Last seen an hour ago</string>
+    <string name="presence_last_seen_hours">Last seen %1$d hours ago</string>
+    <string name="presence_last_seen_yesterday">Last seen yesterday</string>
+    <string name="presence_last_seen_days">Last seen %1$d days ago</string>
+    <string name="presence_last_seen_long_ago">Last seen a long time ago</string>
     <string name="e2e_settings_verified_count">%1$d contacts</string>
     <string name="e2e_settings_no_verified">No verified contacts yet</string>
     <string name="e2e_settings_attribution">Relay\'s end-to-end encryption uses vodozemac, the open-source encryption library from Matrix, independently audited by Least Authority in 2022.</string>
@@ -805,6 +817,11 @@
     <string name="category_promotional">Promotional</string>
     <string name="category_transactions">Transactions</string>
     <string name="category_other">Other</string>
+    <string name="category_personal_desc">Messages from people</string>
+    <string name="category_otp_desc">OTP codes</string>
+    <string name="category_promotional_desc">Promotional messages</string>
+    <string name="category_transactions_desc">Transaction messages</string>
+    <string name="category_other_desc">Other messages</string>
     <string name="category_mute_subtitle">Turn off notifications for this category</string>
     <string name="category_menu_delete_all">Delete all messages</string>
     <string name="category_delete_all_title">Delete all messages?</string>
@@ -814,10 +831,7 @@
     <!-- Round 64 — custom categories: management screen, assign sheet, tab row -->
     <string name="custom_categories_title">Categories</string>
     <string name="custom_categories_manage">Manage</string>
-    <string name="custom_categories_empty">No categories yet</string>
-    <string name="custom_categories_empty_body">Create your first category to organize conversations your way.</string>
     <string name="custom_category_assign">Categories</string>
-    <string name="custom_category_assign_empty">No categories yet. Create one below to assign this conversation.</string>
     <string name="custom_category_new">New category</string>
     <string name="custom_category_name_hint">Category name</string>
     <string name="custom_category_color">Color</string>
@@ -855,7 +869,6 @@
     <string name="notifications_off_messages">New messages arrive without a notification.</string>
 
     <!-- Round 53 — smart actions: the section + the maps-provider picker + the map preview card. -->
-    <string name="settings_section_smart_actions">Smart actions</string>
     <string name="settings_maps_app_title">Maps app</string>
     <string name="settings_maps_app_system">System default</string>
     <string name="settings_maps_app_system_hint">Let Android choose which maps app opens.</string>
@@ -1401,6 +1414,7 @@
     <string name="linked_devices_removed">%1$s removed</string>
     <string name="linked_devices_scan_title">Scan the pairing code</string>
     <string name="linked_devices_scan_hint">Point the camera at the QR code shown on the other device.</string>
+    <string name="linked_devices_scan_not_recognized">Code not recognized — hold steady and move a little closer.</string>
     <string name="linked_devices_scan_camera_needed">Camera access is needed to scan the pairing code.</string>
     <string name="linked_devices_scan_allow_camera">Allow camera</string>
     <string name="linked_devices_scan_camera_error">Couldn\'t open the camera. Try again.</string>
