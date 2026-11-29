@@ -190,6 +190,7 @@ enum class SettingsItem(
         "encryption.autoDiscoverRelayContacts",
         SettingsSection.SECURITY_PRIVACY,
     ),
+
     // Round 67 — the typing-indicators toggle (moved back here from
     // Sending, where round 65 put it) and the presence / last-active
     // toggle, both on the Encryption screen.

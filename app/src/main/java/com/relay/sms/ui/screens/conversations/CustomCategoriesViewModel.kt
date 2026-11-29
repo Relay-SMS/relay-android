@@ -10,12 +10,12 @@ package com.relay.sms.ui.screens.conversations
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.settings.VerificationCodeRetention
-import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.system.scheduler.VerificationCodePurgeWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -139,9 +139,13 @@ class CustomCategoriesViewModel @Inject constructor(
         val key = CategoryManageKey.Custom(id).storageKey()
         settings.update {
             val order = it.conversations.categoryOrder
-            if (key in order) it else it.copy(
-                conversations = it.conversations.copy(categoryOrder = order + key),
-            )
+            if (key in order) {
+                it
+            } else {
+                it.copy(
+                    conversations = it.conversations.copy(categoryOrder = order + key),
+                )
+            }
         }
     }
 
@@ -219,7 +223,8 @@ class CustomCategoriesViewModel @Inject constructor(
      * Round 67 — flips one box's mute: the built-in enum set for a
      * built-in, the custom id set for a custom category. The twin of
      * the tab long-press mute, same stored entries.
-     */    fun toggleMute(item: CategoryManageItem) = viewModelScope.launch {
+     */
+    fun toggleMute(item: CategoryManageItem) = viewModelScope.launch {
         settings.update {
             val conversations = it.conversations
             when (val key = item.key) {
