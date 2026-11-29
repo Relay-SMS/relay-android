@@ -88,6 +88,24 @@ class ServerFrameParserTest {
         assertThat((status as ServerFrame.HubStatus).value.isDefaultSms).isFalse()
     }
 
+    @Test fun `typing parses with all fields`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"typing","conversation_id":"123","sender":"+14845551234",""" +
+                """"typing":true,"t":1732800000000}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.Typing::class.java)
+        val value = (frame as ServerFrame.Typing).value
+        assertThat(value.conversationId).isEqualTo("123")
+        assertThat(value.sender).isEqualTo("+14845551234")
+        assertThat(value.typing).isTrue()
+        assertThat(value.t).isEqualTo(1_732_800_000_000L)
+    }
+
+    @Test fun `wrongly shaped typing frame is Malformed`() {
+        val frame = ServerFrameParser.parse("""{"type":"typing","conversation_id":"123"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
     @Test fun `unknown type is Unknown not Malformed`() {
         val frame = ServerFrameParser.parse("""{"type":"future_frame","x":1}""")
         assertThat(frame).isEqualTo(ServerFrame.Unknown("future_frame"))

@@ -20,6 +20,10 @@ import com.relay.sms.data.repository.SyncedMessageResult
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.SyncedNoteMessageResult
 import com.relay.sms.domain.repository.SyncedNoteResult
+import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.EncryptionSettings
+import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncWakelock
 import com.relay.sms.sync.SyncedContact
@@ -34,10 +38,12 @@ import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -248,7 +254,13 @@ class ClientSyncEngineTest {
         val uploader: ClientAttachmentUploader,
     )
 
-    private fun TestScope.harness(linkedHubId: String? = null): Harness {
+    private fun TestScope.harness(
+        linkedHubId: String? = null,
+        // Round 66 — the typing store the `typing` frames feed
+        // (null by default: the existing tests never pass one,
+        // and the engine drops `typing` frames without it).
+        typingManager: TypingIndicatorManager? = null,
+    ): Harness {
         val channel = FakeChannel()
         val mirror = FakeMirror()
         val noteMirror = FakeNoteMirror()
@@ -333,6 +345,7 @@ class ClientSyncEngineTest {
             pauseStore,
             idleMonitor,
             wakelock,
+            typingManager,
         )
         engine.stallWatchdogTimeoutMs = 0L
         engine.start()
@@ -814,6 +827,135 @@ class ClientSyncEngineTest {
         )
         advanceUntilIdle()
         coVerify { h.linkStore.noteTunnelIp("10.6.0.2") }
+    }
+
+    // -- Round 66: typing frames ------------------------------------
+
+    /** The typing store's settings seam (same fake as TypingIndicatorManagerTest). */
+    private class FakeTypingSettings(typingIndicators: Boolean) : AppSettingsSource {
+        private val value = AppSettings(
+            encryption = EncryptionSettings(typingIndicators = typingIndicators),
+        )
+        override val flow: Flow<AppSettings> = flowOf(value)
+        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
+        override suspend fun hydratedOrNull(): AppSettings? = value
+        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
+    }
+
+    private fun typingRow(localId: Long, hubId: Long, addressesCsv: String): ConversationEntity =
+        ConversationEntity(
+            id = localId,
+            threadId = null,
+            addressesCsv = addressesCsv,
+            displayName = "Peer",
+            lastMessageAt = 0,
+            lastMessagePreview = null,
+            hubConversationId = hubId,
+        )
+
+    private fun typingFrame(hubId: String, sender: String, typing: Boolean): ServerFrame.Typing =
+        ServerFrame.Typing(
+            SyncProtocol.Typing(
+                conversationId = hubId,
+                sender = sender,
+                typing = typing,
+                t = 1_732_800_000_000L,
+            ),
+        )
+
+    @Test fun `a typing START marks the 1-1 conversation typing and STOP clears it`() = runTest {
+        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val h = harness(typingManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+        // runCurrent, not advanceUntilIdle: the store arms a 10 s
+        // expiry on START, and advancing virtual time past it would
+        // clear the indicator before the assertion.
+        h.channel.emit(typingFrame("123", "+14845551234", typing = true))
+        runCurrent()
+        assertThat(manager.isTyping(11L)).isTrue()
+
+        h.channel.emit(typingFrame("123", "+14845551234", typing = false))
+        runCurrent()
+        assertThat(manager.isTyping(11L)).isFalse()
+    }
+
+    @Test fun `a typing START in a group names the sender`() = runTest {
+        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val h = harness(typingManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(typingFrame("123", "+15557654321", typing = true))
+        runCurrent()
+
+        assertThat(manager.isTyping(11L)).isTrue()
+        // The sender is canonicalised, like the phone's group path.
+        assertThat(manager.typingSendersFor(11L)).containsExactly("5557654321")
+    }
+
+    @Test fun `a typing frame for an unknown conversation is dropped`() = runTest {
+        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val h = harness(typingManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(typingFrame("999", "+14845551234", typing = true))
+        runCurrent()
+
+        assertThat(manager.typingConversationIds.value).isEmpty()
+    }
+
+    @Test fun `a typing frame with a non-numeric conversation id is dropped`() = runTest {
+        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val h = harness(typingManager = manager)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(typingFrame("not-a-number", "+14845551234", typing = true))
+        runCurrent()
+
+        assertThat(manager.typingConversationIds.value).isEmpty()
+    }
+
+    @Test fun `a typing frame is dropped when the client toggle is off`() = runTest {
+        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = false), this)
+        val h = harness(typingManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(typingFrame("123", "+14845551234", typing = true))
+        runCurrent()
+
+        assertThat(manager.isTyping(11L)).isFalse()
+        assertThat(manager.typingConversationIds.value).isEmpty()
+    }
+
+    @Test fun `a typing frame without a store is dropped`() = runTest {
+        // The harness default: no typing manager (the existing
+        // engine tests construct it this way).
+        val h = harness()
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        // No assertion on state: the test fails if this throws.
+        h.channel.emit(typingFrame("123", "+14845551234", typing = true))
+        runCurrent()
     }
 
     @Test fun `a pending pin lands when its message arrives`() = runTest {

@@ -309,9 +309,10 @@ class FakeNoteRepository(
             // real repository keeps it pending until the entry lands).
             val resolvedPin = when {
                 data.pinnedMessageHubId == null -> null
-                else -> hubMessageIdsByLocal.entries
-                    .firstOrNull { it.value == data.pinnedMessageHubId }?.key
-                    ?: current?.pinnedMessageId
+                else ->
+                    hubMessageIdsByLocal.entries
+                        .firstOrNull { it.value == data.pinnedMessageHubId }?.key
+                        ?: current?.pinnedMessageId
             }
             val pinnedAt = when {
                 data.pinnedMessageHubId == null -> null

@@ -125,6 +125,13 @@ class E2eHandshakeHandler @Inject constructor(
     // precedent; Hilt always provides the real ones.
     private val typingManager: TypingIndicatorManager? = null,
     private val conversationRepo: ConversationRepository? = null,
+    // Round 66 — typing indicators on linked devices: the sink
+    // that forwards PEER typing state to the sync server, so a
+    // tablet can display it. Same nullable-default precedent;
+    // Hilt binds it to the server-backed forwarder. A null sink
+    // (a hand-constructed handler in a test) forwards nothing —
+    // the hub's own display path is unaffected.
+    private val typingSyncSink: TypingSyncSink? = null,
 ) {
 
     /**
@@ -265,6 +272,11 @@ class E2eHandshakeHandler @Inject constructor(
                     }.getOrNull()
                     if (conversationId != null) {
                         manager.onTypingReceived(conversationId, packet.typing, now)
+                        // Round 66 — forward the PEER's typing
+                        // state to linked devices (best-effort:
+                        // never throws into this receive path, and
+                        // the display above already landed).
+                        forwardTyping(conversationId, address, packet.typing, now)
                     } else {
                         Timber.i("E2E: typing packet from %s has no 1:1 conversation", address)
                     }
@@ -293,6 +305,10 @@ class E2eHandshakeHandler @Inject constructor(
                     }.getOrNull()
                     if (conversationId != null) {
                         manager.onGroupTypingReceived(conversationId, address, packet.typing, now)
+                        // Round 66 — forward the PEER's typing
+                        // state to linked devices (best-effort,
+                        // like the 1:1 branch above).
+                        forwardTyping(conversationId, address, packet.typing, now)
                     } else {
                         Timber.i(
                             "E2E: group typing packet from %s has no group conversation",
@@ -303,6 +319,23 @@ class E2eHandshakeHandler @Inject constructor(
                 true
             }
         }
+    }
+
+    /**
+     * Round 66 — forwards one resolved PEER typing state to
+     * linked devices. Best-effort: a null sink (tests) forwards
+     * nothing, and a throwing sink is swallowed — the receive
+     * path never sees a throw from here, and the hub's own
+     * display already landed before this call.
+     */
+    private suspend fun forwardTyping(
+        conversationId: Long,
+        senderAddress: String,
+        typing: Boolean,
+        now: Long,
+    ) {
+        val sink = typingSyncSink ?: return
+        runCatching { sink.forwardTyping(conversationId, senderAddress, typing, now) }
     }
 
     /** Short name for a decoded packet, for the receipt log line. */

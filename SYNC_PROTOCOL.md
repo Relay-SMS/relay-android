@@ -105,6 +105,7 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `conversation_deleted` | `{"type":"conversation_deleted","conversation_id":"123"}` |
 | Server → client | `sync_error` | `{"type":"sync_error","code":"hub_no_sms_access","message":"…"}` |
 | Server → client | `hub_status` | `{"type":"hub_status","is_default_sms":false}` |
+| Server → client | `typing` | `{"type":"typing","conversation_id":"123","sender":"+14845551234","typing":true,"t":1732800000000}` |
 
 Flow: the desktop sends `sync_request` after auth. The phone answers
 `sync_started` (totals + the current max message id as the cursor),
@@ -164,6 +165,28 @@ the default again.
 tunnel comes up or goes down mid-session, the phone pushes
 `hub_status` with `tunnel_ip` (see "VPN / tunnel" below), so the
 desktop learns the tunnel address without a re-scan.
+
+`typing` (round 66) is the typing-indicator frame, hub → client
+only: when the hub receives a peer typing packet (round 62/65 data
+SMS — 1:1 type 0x04, group type 0x05), it forwards the PEER's
+typing state to every authenticated session, so a linked device
+(a tablet in client mode, or the desktop) can display it — the
+animated bubble in the thread ("Name is typing" / "Name, Name are
+typing" in groups) and the 3 dots on the conversation list, the
+same rendering as the phone. The hub's OWN user typing is local to
+the hub phone and is never forwarded. `conversation_id` is the hub
+conversation id as a decimal string (the protocol rule: ids as
+decimal strings); `sender` is the canonical sender address (the
+1:1 peer, or the typing member in a group); `typing` `true` is
+START / heartbeat, `false` is STOP. `t` is the hub receipt time in
+epoch millis — INFORMATIONAL ONLY: receivers expire on their OWN
+clock from receipt (10 s, same as the phone) and must never use
+`t` for expiry (clock skew). The frame is best-effort on both
+sides: the hub forwards only for conversations it can resolve (a
+peer typing packet with no conversation is dropped before any
+forward), and a receiver that does not know the conversation drops
+the frame silently. A linked device never SENDS typing — display
+only, by design.
 
 CONVERSATION: `id`, `thread_id` (may be null), `addresses`,
 `display_name`, `custom_name`, `title` (the phone's computed title —

@@ -58,12 +58,14 @@ import com.relay.sms.domain.sender.SentSmsRecorder
 import com.relay.sms.domain.sender.SmsSender
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.vault.VaultMover
+import com.relay.sms.e2e.TypingSyncSink
 import com.relay.sms.ownnumber.OwnNumberEnsurerImpl
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.security.VaultManager
 import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.NoteSyncSource
 import com.relay.sms.sync.SyncMessageSource
+import com.relay.sms.sync.TypingSyncForwarder
 import com.relay.sms.system.clipboard.ClipboardCleanerImpl
 import com.relay.sms.system.emergency.IAmOkMessageProviderImpl
 import com.relay.sms.system.notifications.AllNotificationsCancellerImpl
@@ -98,6 +100,16 @@ abstract class RepositoryModule {
     /** Round 42 — the engine's E2E store (SYNC_PROTOCOL.md, E2E safety numbers + notices). */
     @Binds @Singleton
     abstract fun bindE2eSyncSource(impl: RepositoryE2eSyncSource): E2eSyncSource
+
+    /**
+     * Round 66 — the hub's peer-typing forward to linked devices
+     * (SYNC_PROTOCOL.md, `typing`): the E2E receive path depends
+     * on the [TypingSyncSink] seam only, and this binds it to the
+     * server-backed forwarder — no dependency cycle (the server's
+     * own E2E seam never points back at the handler).
+     */
+    @Binds @Singleton
+    abstract fun bindTypingSyncSink(impl: TypingSyncForwarder): TypingSyncSink
 
     /**
      * v1.28.1 — l'effacement de la copie systeme d'un message. Interface pour que le contrat

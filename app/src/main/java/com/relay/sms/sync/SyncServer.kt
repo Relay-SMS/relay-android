@@ -311,6 +311,20 @@ class SyncServer @Inject constructor(
     }
 
     /**
+     * Round 66 — broadcasts one peer-typing state to every
+     * authenticated session (see [TypingSyncForwarder]). A no-op
+     * when the server is not running; a dead socket just skips
+     * (the [broadcast] rule). Best-effort: the caller never
+     * depends on the delivery — a linked device that misses a
+     * START simply shows nothing until the next heartbeat, and
+     * a missed STOP expires on its own 10 s clock.
+     */
+    suspend fun broadcastTyping(value: SyncProtocol.Typing) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodeTyping(value))
+    }
+
+    /**
      * Live calls — starts the call-state observer and the
      * collector that broadcasts its events to every authenticated
      * session. The collector launches BEFORE the observer starts:

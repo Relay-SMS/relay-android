@@ -11,6 +11,7 @@ import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.sms.PhoneIdentity
+import com.relay.sms.domain.repository.ConversationRepository
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
@@ -44,6 +45,14 @@ internal class E2eHandshakeHandlerHarness(
     // tests (null by default: the existing suites never pass
     // one, and the handler drops typing packets without it).
     typingManager: TypingIndicatorManager? = null,
+    // Round 66 — the typing forward sink (null by default: the
+    // existing suites never pass one, and the handler forwards
+    // nothing without it) + the 1:1 conversation lookup the
+    // 1:1 typing branch resolves through (null by default: the
+    // existing suites never pass one, and the branch drops the
+    // packet without it).
+    typingSyncSink: TypingSyncSink? = null,
+    conversationRepo: ConversationRepository? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -94,6 +103,8 @@ internal class E2eHandshakeHandlerHarness(
         groupSessions = groupSessions,
         autoFallback = autoFallback,
         typingManager = typingManager,
+        conversationRepo = conversationRepo,
+        typingSyncSink = typingSyncSink,
     )
 
     init {

@@ -1275,7 +1275,7 @@ fun ConversationsScreen(
         // user-created category) and its Delete-all confirmation.
         customCategoryTabs = state.customCategoryTabs,
         autoDelete24hCustomCategoryIds =
-            state.settings.conversations.autoDelete24hCustomCategoryIds,
+        state.settings.conversations.autoDelete24hCustomCategoryIds,
         customCategoryMenuFor = customCategoryMenuFor,
         confirmDeleteAllCustomCategory = confirmDeleteAllCustomCategory,
         onDismissCustomMenu = { customCategoryMenuFor = null },

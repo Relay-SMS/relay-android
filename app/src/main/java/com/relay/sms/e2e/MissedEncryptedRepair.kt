@@ -212,10 +212,13 @@ class MissedEncryptedRepair @Inject constructor(
     private enum class FeedDecision {
         /** Already handled (plaintext or placeholder in Room): skip silently. */
         ALREADY_HANDLED,
+
         /** No session and not recoverable without one: skip, counted for the log. */
         SKIP_NO_SESSION,
+
         /** A session read failed: the whole pass is incomplete. */
         INCOMPLETE,
+
         /** Feed the set through [E2eReceiveManager.handleFragment]. */
         FEED,
     }

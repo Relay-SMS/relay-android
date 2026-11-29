@@ -157,8 +157,9 @@ class ConversationsViewModel @Inject constructor(
      * Hilt provides it in production; the existing tests keep
      * compiling untouched (a null manager means no conversation
      * ever shows as typing — a display-only miss). Client mode:
-     * the hub never fans typing out (assessment, see the round
-     * notes), so a linked device's set stays empty.
+     * round 66 has the hub forward PEER typing state over the
+     * link, so a linked device's set fills from the `typing`
+     * frames the engine feeds into this same store.
      */
     private val typingManager: TypingIndicatorManager? = null,
     /**

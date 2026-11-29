@@ -91,6 +91,11 @@ import kotlinx.serialization.serializer
  * marker (`updated_at`), the phone wins on first sync and on a
  * tie, and a stale write is refused with `action_result`
  * `ok: false` code `stale`. The protocol version stays 1.
+ *
+ * Round 66 adds the typing-indicator type (`typing`) in the same
+ * envelope: the hub forwards peer typing state to linked devices
+ * (display only — a linked device never sends typing). The
+ * protocol version stays 1.
  */
 object SyncProtocol {
 
@@ -426,6 +431,31 @@ object SyncProtocol {
     data class HubStatus(
         @SerialName("is_default_sms") val isDefaultSms: Boolean,
         @SerialName("tunnel_ip") val tunnelIp: String? = null,
+    )
+
+    /**
+     * Round 66 — server → client: a peer is typing (or stopped).
+     * The hub forwards PEER typing state to every authenticated
+     * session when it receives a typing packet (round 62/65 data
+     * SMS, 1:1 type 0x04 / group type 0x05) — the hub's own user
+     * typing is local to the hub phone and never crosses the link.
+     * [conversationId] is the hub conversation id as a decimal
+     * string (the protocol rule: ids as decimal strings);
+     * [sender] is the canonical sender address (the 1:1 peer, or
+     * the typing member in a group); [typing] `true` is START /
+     * heartbeat, `false` is STOP. [t] is the hub receipt time in
+     * epoch millis — INFORMATIONAL ONLY: receivers expire on
+     * their OWN clock from receipt (10 s, same as the phone) and
+     * never use `t` for expiry (clock skew). A linked device
+     * that does not know the conversation drops the frame
+     * silently (best-effort, like the phone).
+     */
+    @Serializable
+    data class Typing(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("sender") val sender: String,
+        @SerialName("typing") val typing: Boolean,
+        @SerialName("t") val t: Long,
     )
 
     // -- Slice 3: send + write-back types (SYNC_PROTOCOL.md, Slice 3) --
@@ -1830,6 +1860,9 @@ object SyncProtocol {
     fun encodeSyncError(value: SyncError): String = withType(value, "sync_error").toString()
 
     fun encodeHubStatus(value: HubStatus): String = withType(value, "hub_status").toString()
+
+    /** Round 66 — encodes a `typing` frame (hub → client). */
+    fun encodeTyping(value: Typing): String = withType(value, "typing").toString()
 
     fun encodeCategoryMutes(value: CategoryMutes): String =
         withType(value, "category_mutes").toString()

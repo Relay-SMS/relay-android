@@ -14,6 +14,8 @@ import com.relay.sms.data.local.db.entity.ClientConversationStateEntity
 import com.relay.sms.data.local.db.entity.ClientSyncStateEntity
 import com.relay.sms.data.repository.SyncedConversationResult
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncWakelock
 import com.relay.sms.sync.SyncedConversation
@@ -214,6 +216,18 @@ class ClientSyncEngine @Inject constructor(
     private val idleMonitor: DeviceIdleMonitor,
     /** Pause/resume — the bounded wakelock held while a run streams. */
     private val wakelock: SyncWakelock,
+    /**
+     * Round 66 — typing indicators on linked devices: the
+     * receive-side store the `typing` frames feed, so the thread
+     * (bubble + "Name is typing") and the list (dots) render peer
+     * typing exactly like the phone does. Nullable with a null
+     * default, same precedent as the nullable seams elsewhere in
+     * this codebase: Hilt provides the real store in production;
+     * the existing engine tests keep compiling untouched (a null
+     * manager means `typing` frames are dropped — a display-only
+     * miss). Display only: the client never sends typing.
+     */
+    private val typingManager: TypingIndicatorManager? = null,
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1206,6 +1220,12 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.SyncError -> onSyncError(frame.value)
             is ServerFrame.HubStatus -> onHubStatus(frame.value)
 
+            // Round 66 — typing indicators on linked devices:
+            // the hub forwards PEER typing state; the store
+            // renders it (thread bubble + list dots), exactly
+            // like the phone's own receive path.
+            is ServerFrame.Typing -> onTyping(frame.value)
+
             // Client mode — tablet calls: one branch for all three
             // call frames (keeps this `when` under the complexity
             // cap); the split lives in [onCallFrame].
@@ -1826,6 +1846,40 @@ class ClientSyncEngine @Inject constructor(
         // carries its tunnel address too. Non-suspend handler, so the
         // store write runs in the app scope.
         appScope.launch { linkStore.noteTunnelIp(value.tunnelIp) }
+    }
+
+    /**
+     * Round 66 — one `typing` frame from the hub: a PEER is
+     * typing (or stopped) in one conversation. The hub id is
+     * resolved to the LOCAL row through the mirror's join key
+     * ([ConversationDao.findByHubConversationId]); the group /
+     * 1:1 split comes from the client's OWN mirror row (more
+     * than one address = a group), never from the frame — the
+     * frame carries no group flag. Best-effort throughout: a
+     * non-numeric id, an unknown conversation, or a missing
+     * store drops the frame silently, and a throwing store is
+     * swallowed — a bad frame must never take the client down.
+     * The frame's `t` is informational only and is NOT passed
+     * on: the store expires on its own 10 s clock from receipt
+     * (its `nowMs` default), so hub/client clock skew cannot
+     * stick or cut an indicator short. The store's toggle gate
+     * applies here too — it reads the client's own settings
+     * (the same DataStore the hub mode reads; client mode
+     * hydrates it the same way), so a linked device with
+     * typing indicators off shows nothing.
+     */
+    private suspend fun onTyping(value: SyncProtocol.Typing) {
+        val hubId = value.conversationId.toLongOrNull() ?: return
+        val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
+            ?: return
+        val manager = typingManager ?: return
+        runCatching {
+            if (PhoneAddress.list(row.addressesCsv).size > 1) {
+                manager.onGroupTypingReceived(row.id, value.sender, value.typing)
+            } else {
+                manager.onTypingReceived(row.id, value.typing)
+            }
+        }
     }
 
     // -- Shared frame helpers ---------------------------------------

@@ -64,6 +64,7 @@ sealed interface ServerFrame {
     data class IncomingCall(val value: SyncProtocol.IncomingCall) : ServerFrame
     data class CallState(val value: SyncProtocol.CallState) : ServerFrame
     data class DialResult(val value: SyncProtocol.DialResult) : ServerFrame
+    data class Typing(val value: SyncProtocol.Typing) : ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
     data class NoteMessagesBatch(val value: SyncProtocol.NoteMessagesBatch) : ServerFrame
     data class NoteCreated(val value: SyncProtocol.NoteCreated) : ServerFrame
@@ -219,7 +220,8 @@ object ServerFrameParser {
 
     /**
      * The fifth part of [parse]: the live-call frames
-     * (`incoming_call`, `call_state`, `dial_result`). A well-formed
+     * (`incoming_call`, `call_state`, `dial_result`) and the
+     * round-66 typing frame (`typing`). A well-formed
      * message of an unknown type comes back as [ServerFrame.Unknown],
      * like in [parse].
      */
@@ -229,6 +231,8 @@ object ServerFrameParser {
         "call_state" -> decode<SyncProtocol.CallState>(obj)?.let(ServerFrame::CallState)
             ?: ServerFrame.Malformed
         "dial_result" -> decode<SyncProtocol.DialResult>(obj)?.let(ServerFrame::DialResult)
+            ?: ServerFrame.Malformed
+        "typing" -> decode<SyncProtocol.Typing>(obj)?.let(ServerFrame::Typing)
             ?: ServerFrame.Malformed
         else -> ServerFrame.Unknown(type)
     }
