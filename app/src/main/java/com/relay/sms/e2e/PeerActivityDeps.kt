@@ -19,15 +19,21 @@ import javax.inject.Inject
  * stays under Detekt's LongParameterList threshold (the presence
  * manager pushed it to 20).
  *
- * All nullable with null defaults, same precedent as the handler's
- * other optional seams: Hilt provides the real stores; a
- * hand-constructed handler in a test passes null (or a built deps)
- * and the signals drop the same way typing does — presence and
- * typing are best-effort.
+ * All nullable, same precedent as the handler's other optional
+ * seams: Hilt provides the real stores; a hand-constructed handler
+ * in a test passes null (or a built deps) and the signals drop the
+ * same way typing does — presence and typing are best-effort.
+ *
+ * NOTE: the parameters have NO defaults on purpose. An @Inject
+ * constructor whose parameters ALL have defaults makes Kotlin
+ * generate a second, parameterless @Inject constructor, and
+ * Dagger allows exactly one injected constructor per type (CI:
+ * "may only contain one injected constructor"). Callers that want
+ * an empty deps pass explicit nulls.
  */
 class PeerActivityDeps @Inject constructor(
-    val typingManager: TypingIndicatorManager? = null,
-    val conversationRepo: ConversationRepository? = null,
-    val typingSyncSink: TypingSyncSink? = null,
-    val presenceManager: PresenceManager? = null,
+    val typingManager: TypingIndicatorManager?,
+    val conversationRepo: ConversationRepository?,
+    val typingSyncSink: TypingSyncSink?,
+    val presenceManager: PresenceManager?,
 )

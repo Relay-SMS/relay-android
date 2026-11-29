@@ -232,7 +232,7 @@ class ClientSyncEngine @Inject constructor(
      * only: the client never sends typing and never writes
      * categories back to the hub.
      */
-    private val displaySeams: ClientDisplaySeams = ClientDisplaySeams(),
+    private val displaySeams: ClientDisplaySeams = ClientDisplaySeams(null, null),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())

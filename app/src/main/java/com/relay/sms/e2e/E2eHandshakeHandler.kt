@@ -125,7 +125,7 @@ class E2eHandshakeHandler @Inject constructor(
     // to 20). Defaults to an empty deps (a hand-constructed handler
     // in a test drops typing/presence the same way the nullable
     // seams did); Hilt provides the real stores in production.
-    private val peerActivity: PeerActivityDeps = PeerActivityDeps(),
+    private val peerActivity: PeerActivityDeps = PeerActivityDeps(null, null, null, null),
 ) {
 
     /**

@@ -18,14 +18,21 @@ import javax.inject.Inject
  * [ClientSyncEngine]'s constructor stays under Detekt's
  * LongParameterList threshold (the category DAO pushed it to 20).
  *
- * Both nullable with null defaults, same precedent as the
- * nullable seams elsewhere in this codebase: Hilt provides the
- * real stores in production; a hand-constructed engine in a test
- * passes null (or a built seams) and the frames are dropped — a
- * display-only miss. The client never sends typing and never
- * writes categories back to the hub.
+ * Both nullable, same precedent as the nullable seams elsewhere
+ * in this codebase: Hilt provides the real stores in production;
+ * a hand-constructed engine in a test passes null (or a built
+ * seams) and the frames are dropped — a display-only miss. The
+ * client never sends typing and never writes categories back to
+ * the hub.
+ *
+ * NOTE: the parameters have NO defaults on purpose. An @Inject
+ * constructor whose parameters ALL have defaults makes Kotlin
+ * generate a second, parameterless @Inject constructor, and
+ * Dagger allows exactly one injected constructor per type (CI:
+ * "may only contain one injected constructor"). Callers that want
+ * empty seams pass explicit nulls.
  */
 class ClientDisplaySeams @Inject constructor(
-    val typingManager: TypingIndicatorManager? = null,
-    val customCategorySyncDao: CustomCategorySyncDao? = null,
+    val typingManager: TypingIndicatorManager?,
+    val customCategorySyncDao: CustomCategorySyncDao?,
 )
