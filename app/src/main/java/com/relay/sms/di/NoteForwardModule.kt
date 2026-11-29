@@ -15,6 +15,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import java.io.File
+import kotlin.jvm.JvmSuppressWildcards
 
 /**
  * Round 62 — the note-forward URI binding (CI fix). NoteThreadViewModel
@@ -22,14 +23,16 @@ import java.io.File
  * a binding for every constructor parameter: Kotlin default arguments
  * are invisible to it, so the default lambda alone left CI failing with
  * MissingBinding. The binding is the same FileProvider standard as
- * ThreadViewModel.stageForward.
+ * ThreadViewModel.stageForward. Both sites carry `@JvmSuppressWildcards`:
+ * without it the injection site reads as `Function2<? super …>` and
+ * Dagger reports the invariant binding as merely "similar".
  */
 @Module
 @InstallIn(SingletonComponent::class)
 object NoteForwardModule {
 
     @Provides
-    fun forwardUriForFile(): (Context, File) -> Uri = { ctx, file ->
+    fun forwardUriForFile(): @JvmSuppressWildcards (Context, File) -> Uri = { ctx, file ->
         FileProvider.getUriForFile(
             ctx,
             "${ctx.packageName}.fileprovider",

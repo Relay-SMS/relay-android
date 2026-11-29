@@ -53,6 +53,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
+import kotlin.jvm.JvmSuppressWildcards
 
 /**
  * Notes — the ViewModel for one note's thread.
@@ -123,9 +124,12 @@ class NoteThreadViewModel @Inject constructor(
      * needs the Android framework). Hilt provides the binding
      * ([com.relay.sms.di.NoteForwardModule]); the default is only
      * for hand-constructed tests — Dagger ignores Kotlin defaults
-     * and needs a binding for every constructor parameter.
+     * and needs a binding for every constructor parameter. The
+     * `@JvmSuppressWildcards` is load-bearing: Kotlin emits a
+     * function-type property as `Function2<? super …>` and Dagger
+     * treats that as a different key from the invariant binding.
      */
-    private val forwardUriForFile: (Context, File) -> Uri = { ctx, file ->
+    private val forwardUriForFile: @JvmSuppressWildcards (Context, File) -> Uri = { ctx, file ->
         androidx.core.content.FileProvider.getUriForFile(
             ctx,
             "${ctx.packageName}.fileprovider",
