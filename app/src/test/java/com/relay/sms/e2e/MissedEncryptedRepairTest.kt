@@ -78,14 +78,14 @@ class MissedEncryptedRepairTest {
             ),
         )
         coEvery {
-            receiveManager.handleFragment(any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
         } just Runs
         every { receiveManager.isSetProcessed(any(), any()) } returns true
 
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 1, complete = true))
-        coVerify(exactly = 2) { receiveManager.handleFragment(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
         // The walk delivered fragment 2 first; the repair feeds 1 then 2.
         coVerify(exactly = 1) {
             receiveManager.handleFragment(
@@ -94,6 +94,7 @@ class MissedEncryptedRepairTest {
                 "content://sms/11",
                 1_700_000_000_000L,
                 null,
+                any(),
             )
         }
         coVerify(exactly = 1) {
@@ -103,6 +104,7 @@ class MissedEncryptedRepairTest {
                 "content://sms/12",
                 1_700_000_000_000L,
                 null,
+                any(),
             )
         }
     }
@@ -122,7 +124,7 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `skips outgoing, plain and unparseable rows`() = runTest {
@@ -138,7 +140,7 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a failed provider walk is incomplete and feeds nothing`() = runTest {
@@ -148,7 +150,7 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = false))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a failed mirrored-uri read is incomplete`() = runTest {
@@ -159,6 +161,6 @@ class MissedEncryptedRepairTest {
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = false))
         coVerify(exactly = 0) { reader.readSmsBatched(any(), any()) }
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
     }
 }
