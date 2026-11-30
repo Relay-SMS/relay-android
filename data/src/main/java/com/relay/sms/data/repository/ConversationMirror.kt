@@ -442,11 +442,20 @@ class ConversationMirror @Inject constructor(
      * [com.relay.sms.system.notifications.IncomingMessageNotifier.notifyIncoming]
      * to derive a stable, non-colliding notification id (one notif per reacted
      * message) and to deep-link the user back to the precise message on tap.
+     *
+     * Round 70 — `wasAlreadyPresent`: `true` when the target already
+     * carried this exact badge from this same sender before the fold
+     * (a re-fold — e.g. the repair re-feeding a fragment set whose
+     * reaction was folded before round 68 and so has no sentinel).
+     * The badge is still rewritten as usual, but the caller must NOT
+     * notify: there is nothing new to announce. Defaults to `false`
+     * so existing callers and tests keep compiling.
      */
     data class ReactionApplied(
         val conversationId: Long,
         val targetMessageId: Long,
         val targetBody: String,
+        val wasAlreadyPresent: Boolean = false,
     )
 
     suspend fun applyIncomingReaction(
@@ -530,6 +539,16 @@ class ConversationMirror @Inject constructor(
                 excludeMessageId = excludeMessageId,
                 isOwnReaction = isOwnReaction,
             ) ?: continue
+            // Round 70 — re-fold signal, computed BEFORE the rewrite
+            // below (the stored badge is the pre-fold state): `true`
+            // when the target already carries this exact emoji from
+            // this same sender. Ownership must match strictly — an
+            // unknown-owner legacy row (no address, not own) never
+            // counts: two different people reacting with the same
+            // emoji are two separate news items, and the legacy row
+            // cannot prove it was this sender. Only meaningful on
+            // the ADD branch (a removal never notifies anyway).
+            var wasAlreadyPresent = false
             if (isRemoval) {
                 // Round 54 — ownership: a removal only clears a badge
                 // the remover could have set. The stored badge is
@@ -554,6 +573,16 @@ class ConversationMirror @Inject constructor(
                     messageDao.setReactionWithAuthor(target.id, null, null, false)
                 }
             } else {
+                // Round 70 — the re-fold check (see above): the badge
+                // is still rewritten — the write stays idempotent —
+                // only the signal differs.
+                val sameOwner = if (isOwnReaction) {
+                    target.reactionIsOwn
+                } else {
+                    !target.reactionIsOwn && target.reactionByAddress != null &&
+                        ident.matches(target.reactionByAddress, addr.raw)
+                }
+                wasAlreadyPresent = target.reactionEmoji == emoji && sameOwner
                 // Round 54 — the fold records the reactor: our own
                 // tapback (sent-box import / reparse) is ours, an
                 // incoming tapback carries its sender's address. The
@@ -580,6 +609,7 @@ class ConversationMirror @Inject constructor(
                 conversationId = conv.id,
                 targetMessageId = target.id,
                 targetBody = target.body,
+                wasAlreadyPresent = wasAlreadyPresent,
             )
         }
         return@withContext null

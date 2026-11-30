@@ -48,7 +48,10 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  *   status is not already "activated" ([E2eNoticeStore.recordActivated]
  *   — a re-establishment after an "Encryption ended" notice earns a
  *   fresh one). First reply wins (§2.4 dual-install): a bundle identical
- *   to one already used (same keys + a live current session) is ignored.
+ *   to one already used (same keys + a live current session) is ignored
+ *   — but only while already ENCRYPTED (round 70): after a DEACTIVATED
+ *   teardown the session survives while the state does not, so the
+ *   same bundle is the re-establishment, not a duplicate.
  *   A bundle with different keys from a known peer is a key change: the
  *   new session becomes current, the old one stays as a fallback, and kept
  *   ciphertext is retried. Round 48 — the bundle's arrival channel is
@@ -137,12 +140,21 @@ class E2eHandshakeHandler @Inject constructor(
     // without one still stamps `read_at`; Hilt always provides
     // the real store.
     private val groupReadStore: GroupReadReceiptStore? = null,
+    // Round 70 — the boot status responder
+    // ([BootStatusResponder]): the status-request branch answers
+    // through it. Nullable with a null default, same precedent
+    // as the notifier above — a hand-constructed handler in a
+    // test without one drops the request the same way typing
+    // drops without a manager; Hilt always provides the real
+    // responder.
+    private val bootStatusResponder: BootStatusResponder? = null,
 ) {
 
     /**
      * Handles one received data SMS. Returns `true` when the packet was
-     * one of ours (probe, bundle, capability, typing, presence or
-     * read receipt) and was processed; `false` when it was dropped
+     * one of ours (probe, bundle, capability, typing, presence,
+     * read receipt, group read receipt or boot status request)
+     * and was processed; `false` when it was dropped
      * (not our packet, blocked sender, or a failed bundle build).
      * Never throws.
      */
@@ -170,9 +182,16 @@ class E2eHandshakeHandler @Inject constructor(
         // is only a reading convenience. A single `when` return
         // (Detekt ReturnCount) instead of one early return per
         // packet type.
+        // Round 70 — boot status request next, same reason: the
+        // `0x09` type is unknown to the handshake codec, and a
+        // status request is data-SMS-only by design (see
+        // [BootStatusRequestPacket]). Same 7-byte size as the
+        // presence frame, but a different type byte, so at most
+        // one of the two matches.
         val presence = PresencePacket.decode(data)
         val receipt = ReadReceiptPacket.decode(data)
         val groupReceipt = GroupReadReceiptPacket.decode(data)
+        val statusRequest = BootStatusRequestPacket.decode(data)
         return when {
             presence != null -> handlePresence(address, presence, now)
             receipt != null -> handleReadReceipt(address, receipt)
@@ -181,6 +200,7 @@ class E2eHandshakeHandler @Inject constructor(
                 groupReceipt.groupIdHex,
                 groupReceipt.readUpToMs,
             )
+            statusRequest != null -> handleStatusRequest(address, statusRequest)
             else -> when (val result = E2eHandshake.decodeWithReason(data)) {
                 is E2eHandshake.DecodeResult.Packet -> handlePacket(
                     address,
@@ -500,6 +520,38 @@ class E2eHandshakeHandler @Inject constructor(
     }
 
     /**
+     * Round 70 — boot status check (Relay-to-Relay, 1:1): the
+     * peer's phone booted and asks "what did I miss while I was
+     * off?" — answer through the responder ([bootStatusResponder]),
+     * which sends back a STOP presence packet and/or a fresh
+     * read receipt via the existing senders. No message, no
+     * notification, no notice — a transient status signal, like
+     * typing. A sender with no 1:1 thread, or no live session,
+     * earns silence from the responder, not an error. A null
+     * responder (a hand-constructed handler in a test) drops
+     * the same way — the boot check is best-effort. Blocked
+     * senders are dropped like every other handshake packet
+     * (the blocked check lives here, not in [handlePacket],
+     * because the request is decoded before the handshake
+     * dispatch). Returns `true` — the packet was ours — even
+     * when the responder sent nothing, like the presence branch.
+     */
+    private suspend fun handleStatusRequest(
+        address: String,
+        request: BootStatusRequestPacket.Decoded,
+    ): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return false
+        }
+        bootStatusResponder?.onStatusRequest(address, request)
+        return true
+    }
+
+    /**
      * Round 69 — group read receipts (Relay-to-Relay): resolve
      * the group conversation from the packet's group id and
      * stamp `read_at` on MY outgoing messages in it dated at or
@@ -719,8 +771,15 @@ class E2eHandshakeHandler @Inject constructor(
         peers.recordHandshakeChannel(address, channel, now)
         // First reply wins (§2.4 dual-install): a bundle identical to
         // the one that already built our current session is the second
-        // install answering the same probe — ignore it.
-        if (!keysChanged(peer, curveB64, edB64) &&
+        // install answering the same probe — ignore it. Round 70 —
+        // only when we are already ENCRYPTED: a bundle is a redundant
+        // duplicate only then. When our state is not ENCRYPTED — e.g.
+        // after a DEACTIVATED teardown that kept the session (the
+        // teardown writes only the peer row, never the session store)
+        // — the bundle is the re-establishment we need, so it falls
+        // through to the normal path below instead of being ignored.
+        if (wasEncrypted &&
+            !keysChanged(peer, curveB64, edB64) &&
             sessions.get().currentSessionId(address) != null
         ) {
             Timber.i("E2E: duplicate bundle ignored (first reply wins)")

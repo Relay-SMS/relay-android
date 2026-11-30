@@ -125,7 +125,10 @@ import java.util.concurrent.ConcurrentHashMap
  * adds the `send_read_receipt` handler ([onSendReadReceipt]):
  * the desktop's read becomes the phone's 0x07 data SMS, gated
  * by the source — and unlike the other E2E commands it answers
- * NOTHING (a gated frame is dropped silently).
+ * NOTHING (a gated frame is dropped silently). Round 70 adds
+ * the `send_typing` handler ([onSendTyping]) the same way: the
+ * desktop's typing becomes the phone's 0x04 / 0x05 typing
+ * packet, gated by the source, answering nothing.
  *
  * The engine holds no state beyond the session: cursors live on the
  * desktop. The per-conversation "max sent id" tracking exists only
@@ -696,6 +699,29 @@ class SyncEngine(
         scope.launch {
             val conversationId = request.conversationId.toLongOrNull() ?: return@launch
             runCatching { e2eSource?.sendReadReceipt(conversationId, request.readUpToMs) }
+        }
+    }
+
+    /**
+     * Round 70 — handles a `send_typing`: answered with NOTHING,
+     * either way. The desktop sends this fire-and-forget when
+     * its user types (START once, STOP on stop / send / leave /
+     * clear — the desktop debounces, the phone just forwards),
+     * and the phone gates it (its own typing-indicators toggle,
+     * live E2E session — see [E2eSyncSource.sendTyping]) and
+     * sends the 0x04 data SMS (1:1) or the 0x05 group frame; a
+     * gated frame is dropped silently, and a sent typing packet
+     * needs no ack. A non-numeric conversation id is dropped the
+     * same way (the frame is unusable, not a protocol violation
+     * — the socket stays up). A session without an E2E source
+     * drops it too. Same shape as [onSendReadReceipt]: starts a
+     * job and returns immediately, so a slow send never blocks
+     * the frame loop.
+     */
+    fun onSendTyping(request: SyncProtocol.SendTyping) {
+        scope.launch {
+            val conversationId = request.conversationId.toLongOrNull() ?: return@launch
+            runCatching { e2eSource?.sendTyping(conversationId, request.typing) }
         }
     }
 

@@ -83,4 +83,41 @@ class SyncProtocolPresenceTest {
         )
         assertThat(parsed).isEqualTo(SyncProtocol.Parsed.Malformed)
     }
+
+    // -- Round 70: send_typing ------------------------------------------
+
+    @Test fun `send_typing parses to the E2E command`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_typing","conversation_id":"123","typing":true}""",
+        )
+        assertThat(parsed).isEqualTo(
+            SyncProtocol.Parsed.SendTyping(
+                SyncProtocol.SendTyping(
+                    conversationId = "123",
+                    typing = true,
+                ),
+            ),
+        )
+    }
+
+    @Test fun `send_typing parses a STOP frame`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_typing","conversation_id":"123","typing":false}""",
+        )
+        assertThat(parsed).isEqualTo(
+            SyncProtocol.Parsed.SendTyping(
+                SyncProtocol.SendTyping(
+                    conversationId = "123",
+                    typing = false,
+                ),
+            ),
+        )
+    }
+
+    @Test fun `send_typing without typing is malformed`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_typing","conversation_id":"123"}""",
+        )
+        assertThat(parsed).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
 }

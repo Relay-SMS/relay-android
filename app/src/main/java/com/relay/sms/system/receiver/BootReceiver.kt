@@ -14,6 +14,7 @@ import android.content.Intent
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.e2e.BootStatusRequester
 import com.relay.sms.sync.LinkedDeviceStore
 import com.relay.sms.sync.SyncService
 import com.relay.sms.sync.client.ClientSyncService
@@ -42,6 +43,13 @@ class BootReceiver : BroadcastReceiver() {
     /** Slice 1 — the linked-device store; its server toggle is read at boot. */
     @Inject lateinit var linkedDeviceStore: LinkedDeviceStore
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
+
+    /**
+     * Round 70 — the boot status requester (lazy: only used on
+     * `BOOT_COMPLETED`, never on the locked-boot / unlock passes
+     * — see the call site below).
+     */
+    @Inject lateinit var bootStatusRequester: dagger.Lazy<BootStatusRequester>
 
     override fun onReceive(context: Context, intent: Intent) {
         // Audit F10 + M-11: accept only the OS-protected boot / user-unlock actions.
@@ -87,6 +95,27 @@ class BootReceiver : BroadcastReceiver() {
                 } ?: DeviceMode.HUB
                 if (mode != DeviceMode.CLIENT) {
                     TelephonySyncWorker.enqueueOneShot(context)
+                    // Round 70 — boot status check: ask each
+                    // encrypted 1:1 peer what was missed while
+                    // this phone was off (their current presence
+                    // + read state). ONLY on a real boot
+                    // (`ACTION_BOOT_COMPLETED`): this receiver
+                    // never runs on a normal cold start, so
+                    // opening the app sends nothing, and the
+                    // requester itself sends at most once per
+                    // boot. NOT on `LOCKED_BOOT_COMPLETED` (the
+                    // settings + peer stores may still be locked)
+                    // or `ACTION_USER_UNLOCKED` (the boot pass
+                    // above already ran — `BOOT_COMPLETED` fires
+                    // after unlock). NOT in client mode either
+                    // (a linked device owns no E2E sessions; the
+                    // hub is the one that asks). Best-effort:
+                    // [BootStatusRequester.requestOnBoot] never
+                    // throws and a peer whose phone is off simply
+                    // never answers.
+                    if (action == Intent.ACTION_BOOT_COMPLETED) {
+                        bootStatusRequester.get().requestOnBoot()
+                    }
                 }
                 val scheduler = schedulerLazy.get()
                 // Client mode C3 — a linked device never re-arms local

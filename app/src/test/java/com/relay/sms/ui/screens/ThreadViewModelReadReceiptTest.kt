@@ -1,0 +1,347 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.ui.screens
+
+import androidx.lifecycle.SavedStateHandle
+import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.SettingsRepository
+import com.relay.sms.data.local.db.entity.E2ePeerEntity
+import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.model.Message
+import com.relay.sms.domain.model.MessageWindow
+import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.EncryptionSettings
+import com.relay.sms.domain.usecase.MarkConversationReadUseCase
+import com.relay.sms.e2e.E2eGroupStateProvider
+import com.relay.sms.e2e.E2eNoticeStore
+import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.e2e.E2eThreadEntryPoint
+import com.relay.sms.e2e.GroupEncryptionState
+import com.relay.sms.e2e.PlainReason
+import com.relay.sms.e2e.PresenceEntryPoint
+import com.relay.sms.e2e.PresenceManager
+import com.relay.sms.e2e.PresenceSender
+import com.relay.sms.e2e.ReadReceiptSender
+import com.relay.sms.e2e.TypingIndicatorManager
+import com.relay.sms.security.AppLockManager
+import com.relay.sms.ui.screens.thread.ThreadViewModel
+import dagger.hilt.android.EntryPointAccessors
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+/**
+ * Round 70 — read receipts (Kristin's redesign), ViewModel level.
+ *
+ * (a) LIVE READ WHILE VIEWING: the ViewModel folds the peer's
+ * presence (ACTIVE for this conversation) and the read-receipts
+ * toggle into [ThreadViewModel.UiState.peerViewingLiveRead],
+ * which the thread screen reads to show outgoing encrypted
+ * messages as "Read" in real time. The toggle being off kills
+ * it even while the peer is viewing; the peer stopping viewing
+ * kills it too.
+ *
+ * (b) LEAVE RECEIPT: leaving the thread sends ONE 0x07 receipt
+ * covering everything read up to the leave — including a
+ * message that arrived while the reader was ALREADY viewing,
+ * after the open receipt went out (the bug: the old leave path
+ * never sent a receipt once the episode had already marked
+ * read, so the latecomer stayed "Delivered" on the sender's
+ * phone even after the reader replied to it). Leaving with
+ * nothing new sends no second receipt.
+ *
+ * The Hilt entry points are faked with `mockkStatic` on
+ * [EntryPointAccessors] (the ViewModel resolves them lazily
+ * from the context, and its constructor is at the parameter
+ * cap) — the same seam the production code already treats as
+ * "entry point unavailable" when resolution throws.
+ */
+class ThreadViewModelReadReceiptTest {
+
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        mockkStatic(EntryPointAccessors::class)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        unmockkStatic(EntryPointAccessors::class)
+        Dispatchers.resetMain()
+    }
+
+    // (a) — live Read from presence.
+
+    @Test fun `peer viewing with receipts on shows live Read`() = runTest(dispatcher) {
+        val h = harness(initialActiveIds = setOf(CONV_ID))
+        runCurrent()
+        assertThat(h.vm.state.value.peerPresence).isEqualTo(ThreadViewModel.PeerPresence.Active)
+        assertThat(h.vm.state.value.peerViewingLiveRead).isTrue()
+    }
+
+    @Test fun `live Read stays off when the read-receipts toggle is off`() = runTest(dispatcher) {
+        val h = harness(initialActiveIds = setOf(CONV_ID))
+        runCurrent()
+        assertThat(h.vm.state.value.peerViewingLiveRead).isTrue()
+        // The header still shows the peer viewing — only the
+        // live-Read derivation respects the receipts toggle.
+        h.settingsFlow.value = AppSettings(
+            encryption = EncryptionSettings(readReceipts = false),
+        )
+        runCurrent()
+        assertThat(h.vm.state.value.peerPresence).isEqualTo(ThreadViewModel.PeerPresence.Active)
+        assertThat(h.vm.state.value.peerViewingLiveRead).isFalse()
+    }
+
+    @Test fun `live Read turns off when the peer stops viewing`() = runTest(dispatcher) {
+        val h = harness(initialActiveIds = setOf(CONV_ID))
+        runCurrent()
+        assertThat(h.vm.state.value.peerViewingLiveRead).isTrue()
+        h.activeIdsFlow.value = emptySet()
+        runCurrent()
+        assertThat(h.vm.state.value.peerViewingLiveRead).isFalse()
+    }
+
+    // (b) — the leave receipt.
+
+    @Test fun `leaving sends a receipt covering a message that arrived while viewing`() =
+        runTest(dispatcher) {
+            val h = harness()
+            h.vm.onVisibilityChanged(true)
+            // The open receipt goes out after the 600 ms deferred
+            // mark-read.
+            advanceTimeBy(601L)
+            runCurrent()
+            verify(exactly = 1) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+            val openReadUpToMs = h.sentReadUpTos.single()
+            // "Ok cool" arrives while the reader is already
+            // viewing — after the open receipt went out. Its date
+            // is past the open watermark (the wall clock cannot
+            // advance under virtual time, so the date stands in
+            // for "arrived after the open receipt").
+            val lateIncoming = incomingMessage(date = openReadUpToMs + 10_000L)
+            h.windowFlow.value = MessageWindow(messages = listOf(lateIncoming), totalCount = 1)
+            runCurrent()
+            // Leaving sends exactly one more receipt, covering
+            // the latecomer — and still marks read exactly once
+            // for the episode.
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+            verify(exactly = 2) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+            assertThat(h.sentReadUpTos.last()).isAtLeast(lateIncoming.date)
+            coVerify(exactly = 1) { h.markRead.invoke(CONV_ID) }
+        }
+
+    @Test fun `leaving with nothing new sends no second receipt`() = runTest(dispatcher) {
+        val h = harness()
+        h.vm.onVisibilityChanged(true)
+        advanceTimeBy(601L)
+        runCurrent()
+        verify(exactly = 1) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+        h.vm.onVisibilityChanged(false)
+        runCurrent()
+        // The open receipt already made the reads durable — the
+        // leave is a duplicate, not a second receipt.
+        verify(exactly = 1) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+        coVerify(exactly = 1) { h.markRead.invoke(CONV_ID) }
+    }
+
+    @Test fun `leaving before the deferred mark-read still sends one receipt`() =
+        runTest(dispatcher) {
+            val h = harness()
+            h.vm.onVisibilityChanged(true)
+            val incoming = incomingMessage(date = System.currentTimeMillis())
+            h.windowFlow.value = MessageWindow(messages = listOf(incoming), totalCount = 1)
+            runCurrent()
+            // Leave before the 600 ms job fires: the immediate
+            // mark-read runs instead, and the leave receipt goes
+            // out with it — one receipt, covering the message.
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+            verify(exactly = 1) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+            assertThat(h.sentReadUpTos.single()).isAtLeast(incoming.date)
+            coVerify(exactly = 1) { h.markRead.invoke(CONV_ID) }
+        }
+
+    private fun incomingMessage(date: Long): Message = Message(
+        id = 11L,
+        conversationId = CONV_ID,
+        address = "+33612345678",
+        body = "Ok cool",
+        type = Message.Type.SMS,
+        direction = Message.Direction.INCOMING,
+        date = date,
+        dateSent = date,
+        read = false,
+        starred = false,
+        status = Message.Status.RECEIVED,
+        errorCode = null,
+        attachmentsCount = 0,
+        subId = null,
+        scheduledAt = null,
+        encrypted = true,
+    )
+
+    private class Harness(
+        val vm: ThreadViewModel,
+        val markRead: MarkConversationReadUseCase,
+        val receiptSender: ReadReceiptSender,
+        val sentReadUpTos: MutableList<Long>,
+        val settingsFlow: MutableStateFlow<AppSettings>,
+        val windowFlow: MutableStateFlow<MessageWindow>,
+        val activeIdsFlow: MutableStateFlow<Set<Long>>,
+    )
+
+    private fun harness(initialActiveIds: Set<Long> = emptySet()): Harness {
+        val conversation = Conversation(
+            id = CONV_ID,
+            threadId = null,
+            addresses = listOf(PhoneAddress.of("+33612345678")),
+            displayName = null,
+            lastMessageAt = 0L,
+            lastMessagePreview = null,
+            unreadCount = 0,
+            pinned = false,
+            archived = false,
+            muted = false,
+            inVault = false,
+            draft = null,
+        )
+        val settingsFlow = MutableStateFlow(AppSettings())
+        val settings: SettingsRepository = mockk(relaxed = true) {
+            every { state } returns settingsFlow
+        }
+        val windowFlow = MutableStateFlow(MessageWindow())
+        val repo: ConversationRepository = mockk(relaxed = true) {
+            every { observeOne(any()) } returns flowOf(conversation)
+            every { observeVaultHidden(any()) } returns flowOf(false)
+            every { observeMessagesWindow(any(), any()) } returns windowFlow
+        }
+        val appLock: AppLockManager = mockk(relaxed = true) {
+            every { state } returns MutableStateFlow(AppLockManager.LockState.Unlocked)
+        }
+        val markRead: MarkConversationReadUseCase = mockk(relaxed = true)
+
+        // E2E entry point: an ENCRYPTED peer (so the receipt gate
+        // is open), no typing, no notices, a group state of "not
+        // a group", and a recording receipt sender.
+        val sentReadUpTos = mutableListOf<Long>()
+        val receiptSender: ReadReceiptSender = mockk {
+            every { sendReadReceipt(any(), any(), capture(sentReadUpTos)) } returns true
+        }
+        val peerRepository: E2ePeerRepository = mockk {
+            every { observePeer(any()) } returns flowOf(
+                E2ePeerEntity(address = "+33612345678", state = E2ePeerState.ENCRYPTED, updatedAt = 0L),
+            )
+        }
+        val typingManager: TypingIndicatorManager = mockk {
+            every { typingConversationIds } returns MutableStateFlow<Set<Long>>(emptySet())
+            every { typingSenders } returns MutableStateFlow<Map<Long, Set<String>>>(emptyMap())
+        }
+        val groupStateProvider: E2eGroupStateProvider = mockk {
+            every { observeGroupState(any()) } returns flowOf(
+                GroupEncryptionState.Plain(PlainReason.NOT_A_GROUP, emptyList()),
+            )
+        }
+        val noticeStore: E2eNoticeStore = mockk {
+            every { observeNotices(any()) } returns flowOf(emptyList())
+        }
+        val e2e: E2eThreadEntryPoint = mockk(relaxed = true) {
+            every { peerRepository() } returns peerRepository
+            every { typingManager() } returns typingManager
+            every { groupStateProvider() } returns groupStateProvider
+            every { noticeStore() } returns noticeStore
+            every { readReceiptSender() } returns receiptSender
+        }
+        every {
+            EntryPointAccessors.fromApplication(any(), E2eThreadEntryPoint::class.java)
+        } returns e2e
+
+        // Presence entry point: the store's active set is driven
+        // by the harness flow, so tests can flip the peer
+        // between viewing and gone.
+        val activeIdsFlow = MutableStateFlow(initialActiveIds)
+        val lastSeenFlow = MutableStateFlow(
+            mapOf(CONV_ID to System.currentTimeMillis()),
+        )
+        val presenceManager: PresenceManager = mockk {
+            every { activeConversationIds } returns activeIdsFlow
+            every { lastSeenMs } returns lastSeenFlow
+            every { isActive(any()) } answers { activeIdsFlow.value.contains(firstArg<Long>()) }
+            every { lastSeenMsFor(any()) } answers { lastSeenFlow.value[firstArg<Long>()] }
+        }
+        val presenceSender: PresenceSender = mockk {
+            every { sendPresence(any(), any(), any()) } returns true
+        }
+        val presence: PresenceEntryPoint = mockk(relaxed = true) {
+            every { presenceManager() } returns presenceManager
+            every { presenceSender() } returns presenceSender
+        }
+        every {
+            EntryPointAccessors.fromApplication(any(), PresenceEntryPoint::class.java)
+        } returns presence
+
+        val vm = ThreadViewModel(
+            savedStateHandle = SavedStateHandle(mapOf("conversationId" to CONV_ID)),
+            repo = repo,
+            envoyer = mockk(relaxed = true),
+            sendVoiceMms = mockk(relaxed = true),
+            retrySend = mockk(relaxed = true),
+            markRead = markRead,
+            segCounter = mockk(relaxed = true),
+            exportPdf = mockk(relaxed = true),
+            voiceRecorder = mockk(relaxed = true),
+            playbackController = mockk(relaxed = true),
+            settings = settings,
+            blockNumber = mockk(relaxed = true),
+            toggleConvState = mockk(relaxed = true),
+            contactRepo = mockk(relaxed = true),
+            sendReaction = mockk(relaxed = true),
+            scheduleMessage = mockk(relaxed = true),
+            cancelScheduled = mockk(relaxed = true),
+            incomingShare = mockk(relaxed = true),
+            activeConversationTracker = mockk(relaxed = true),
+            context = mockk(relaxed = true),
+            io = dispatcher,
+            appLock = appLock,
+        )
+        return Harness(
+            vm = vm,
+            markRead = markRead,
+            receiptSender = receiptSender,
+            sentReadUpTos = sentReadUpTos,
+            settingsFlow = settingsFlow,
+            windowFlow = windowFlow,
+            activeIdsFlow = activeIdsFlow,
+        )
+    }
+
+    private companion object {
+        const val CONV_ID = 7L
+    }
+}

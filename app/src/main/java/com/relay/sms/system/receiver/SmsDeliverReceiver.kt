@@ -229,96 +229,26 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 // their U+200A/U+200B framing does not survive `stripInvisibleChars`.
                 val decoded = IncomingReactionDecoder.decodeGoogleFormat(rawBody)
                     ?: IncomingReactionDecoder.decode(body)
-                if (decoded != null) {
-                    // v1.27.2 (audit externe 2026-08-04 #2) — un échec du fold (base
-                    // indisponible) retombe sur le chemin d'insert standard au lieu de remonter
-                    // au `catch` : ce chemin s'exécute AVANT `insertInboxSms`, son exception
-                    // perdait donc le SMS entier alors qu'un Tapback non replié n'est qu'une
-                    // bulle de texte en trop. `CancellationException` relancée, comme partout.
-                    val applied = try {
-                        mirror.applyIncomingReaction(
-                            address = address,
-                            emoji = decoded.emoji,
-                            bodyPrefix = decoded.previewPrefix,
-                            kind = decoded.kind,
-                            // v1.6.2 — propage le flag de troncature pour que le matcher
-                            // choisisse entre exact match (court) et préfixe (long tronqué).
-                            wasTruncated = decoded.wasTruncated,
-                            isRemoval = decoded.isRemoval,
-                            reactionDateMs = ts,
-                        )
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        Timber.w(t, "applyIncomingReaction failed — falling back to the standard insert path")
-                        null
-                    }
-                    if (applied != null) {
-                        // Still write the row to the system inbox so other SMS apps on
-                        // the device see the message in their history (legal duty as
-                        // default SMS app).
-                        val sysUri = telephonyReader.insertInboxSms(address, body, ts, subId)
-                        persistedToSystem = true
-                        // v1.4.1 (SEC-01) — drop a poison-pill Room row carrying the
-                        // same `telephonyUri` so the next [TelephonySyncManager] sweep
-                        // sees the UNIQUE constraint already taken and skips the
-                        // re-import — otherwise the user would see a phantom text
-                        // bubble "Reacted ❤️ to «…»" duplicating the badge.
-                        mirror.upsertReactionSentinel(
-                            address = address,
-                            telephonyUri = sysUri?.toString(),
-                            date = ts,
-                        )
-                        // A removal only clears the badge — there is nothing to
-                        // notify about, and the carrier text must still not
-                        // surface as a bubble.
-                        if (!decoded.isRemoval) {
-                            // v1.6.1 — fix : poste une notification système pour que
-                            // l'expéditeur du message d'origine sache qu'on a réagi à son
-                            // message (parité iMessage / Google Messages). Avant v1.6.1 le
-                            // badge se mettait à jour silencieusement, ce qui faisait
-                            // croire que la fonction "envoyer ma réaction" ne marchait pas.
-                            // Le body de la notif est localisé via [R.string
-                            // .reaction_notif_body_with_preview] / `_no_preview` selon que
-                            // le message ciblé avait un texte ou non (cas voice MMS / image
-                            // sans légende). `previewMode` côté [IncomingMessageNotifier]
-                            // s'occupe encore de masquer le contenu si l'utilisateur a
-                            // choisi de cacher les aperçus.
-                            // v1.6.1 (audit SEC-07) — strip Bidi/RLO/ZWSP du body OUTGOING
-                            // avant injection dans la string de notif. Le body d'un message
-                            // sortant n'est PAS passé par `stripInvisibleChars` à l'écriture
-                            // (contrairement au body entrant) car il vient de l'utilisateur ;
-                            // mais un copier-coller depuis le web peut contenir des contrôles
-                            // BiDi qui inverseraient visuellement la notif.
-                            val targetPreview = applied.targetBody.stripInvisibleChars().trim().take(80)
-                            val notifBody = if (targetPreview.isEmpty()) {
-                                context.getString(
-                                    R.string.reaction_notif_body_no_preview,
-                                    decoded.emoji,
-                                )
-                            } else {
-                                context.getString(
-                                    R.string.reaction_notif_body_with_preview,
-                                    decoded.emoji,
-                                    targetPreview,
-                                )
-                            }
-                            notifier.notifyIncoming(
-                                address = address,
-                                body = notifBody,
-                                messageId = applied.targetMessageId,
-                                conversationId = applied.conversationId,
-                            )
-                        }
-                        return@launch
-                    }
-                    // Decoded but no matching outgoing message (the user removed it, or
-                    // the reaction came from a third party we never wrote to). Fall
-                    // through and store the body verbatim so nothing is silently lost.
-                    // v1.4.1 (SEC-04) — phone address dropped from the log line so a
-                    // debug-build logcat capture cannot leak PII (consistent with the
-                    // blocklist-drop log just above, which also omits the address).
-                    Timber.i("Tapback decoded but no matching outgoing message found")
+                // Round 70 — the fold itself lives in [foldPlainReaction]
+                // (file scope, unit-testable): the receiver is a Hilt
+                // entry point whose real `onReceive` cannot run on
+                // plain JVM. A `true` return means the tapback folded
+                // — badge set, system-inbox row written, sentinel
+                // written — so there is nothing left to insert here.
+                if (decoded != null && foldPlainReaction(
+                        mirror = mirror,
+                        notifier = notifier,
+                        telephonyReader = telephonyReader,
+                        context = context,
+                        address = address,
+                        body = body,
+                        ts = ts,
+                        subId = subId,
+                        decoded = decoded,
+                    )
+                ) {
+                    persistedToSystem = true
+                    return@launch
                 }
                 val uri = telephonyReader.insertInboxSms(address, body, ts, subId)
                 persistedToSystem = true
@@ -445,6 +375,9 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 telephonyUri = uri?.toString(),
                 dateMs = ts,
                 subId = subId,
+                // Round 70 — the live path: a genuinely new
+                // undecryptable message still gets its placeholder.
+                fromRepair = false,
             )
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
@@ -475,6 +408,126 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             deps.handshakeHandler,
             deps.failureRecorder,
         ).handle(address, body, ts, subId)
+}
+
+/**
+ * Round 70 — the plain-reaction fold, extracted from
+ * [SmsDeliverReceiver.onReceive] so the re-fold notification skip
+ * is unit-testable on plain JVM: the receiver is a Hilt entry point
+ * whose real `onReceive` cannot run there (same reason as the
+ * [E2eHandshakeSmsGate] extraction above). Returns `true` when the
+ * tapback folded onto its target — the caller must not insert it as
+ * a plain bubble. Returns `false` when nothing folded (no matching
+ * message, or the fold threw): the caller falls through to the
+ * standard insert path so nothing is silently lost.
+ *
+ * On a fold the carrier text is written to the system inbox (the
+ * default-SMS-app duty, so other SMS apps see it in their history)
+ * and the poison-pill sentinel is written (so the next
+ * [TelephonySyncManager] sweep skips the re-import — otherwise the
+ * user would see a phantom "Reacted ❤️ to «…»" bubble duplicating
+ * the badge). A re-fold — the target already carries the identical
+ * badge from the same sender
+ * ([ConversationMirror.ReactionApplied.wasAlreadyPresent]) — rewrites
+ * the badge and the sentinel exactly like a fresh fold, but posts no
+ * notification: there is nothing new to announce. A removal only
+ * clears the badge, so it never notifies either.
+ */
+internal suspend fun foldPlainReaction(
+    mirror: ConversationMirror,
+    notifier: IncomingMessageNotifier,
+    telephonyReader: TelephonyReader,
+    context: Context,
+    address: String,
+    body: String,
+    ts: Long,
+    subId: Int?,
+    decoded: IncomingReactionDecoder.DecodedReaction,
+): Boolean {
+    // v1.27.2 (audit externe 2026-08-04 #2) — un échec du fold (base
+    // indisponible) retombe sur le chemin d'insert standard au lieu de remonter
+    // au `catch` : ce chemin s'exécute AVANT `insertInboxSms`, son exception
+    // perdait donc le SMS entier alors qu'un Tapback non replié n'est qu'une
+    // bulle de texte en trop. `CancellationException` relancée, comme partout.
+    val applied = try {
+        mirror.applyIncomingReaction(
+            address = address,
+            emoji = decoded.emoji,
+            bodyPrefix = decoded.previewPrefix,
+            kind = decoded.kind,
+            // v1.6.2 — propage le flag de troncature pour que le matcher
+            // choisisse entre exact match (court) et préfixe (long tronqué).
+            wasTruncated = decoded.wasTruncated,
+            isRemoval = decoded.isRemoval,
+            reactionDateMs = ts,
+        )
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Timber.w(t, "applyIncomingReaction failed — falling back to the standard insert path")
+        null
+    }
+    if (applied == null) {
+        // Decoded but no matching outgoing message (the user removed it, or
+        // the reaction came from a third party we never wrote to). Fall
+        // through and store the body verbatim so nothing is silently lost.
+        // v1.4.1 (SEC-04) — phone address dropped from the log line so a
+        // debug-build logcat capture cannot leak PII.
+        Timber.i("Tapback decoded but no matching outgoing message found")
+        return false
+    }
+    // Still write the row to the system inbox so other SMS apps on
+    // the device see the message in their history (legal duty as
+    // default SMS app).
+    val sysUri = telephonyReader.insertInboxSms(address, body, ts, subId)
+    // v1.4.1 (SEC-01) — drop a poison-pill Room row carrying the
+    // same `telephonyUri` so the next [TelephonySyncManager] sweep
+    // sees the UNIQUE constraint already taken and skips the
+    // re-import.
+    mirror.upsertReactionSentinel(
+        address = address,
+        telephonyUri = sysUri?.toString(),
+        date = ts,
+    )
+    if (!decoded.isRemoval && !applied.wasAlreadyPresent) {
+        // v1.6.1 — fix : poste une notification système pour que
+        // l'expéditeur du message d'origine sache qu'on a réagi à son
+        // message (parité iMessage / Google Messages). Avant v1.6.1 le
+        // badge se mettait à jour silencieusement, ce qui faisait
+        // croire que la fonction "envoyer ma réaction" ne marchait pas.
+        // Le body de la notif est localisé via [R.string
+        // .reaction_notif_body_with_preview] / `_no_preview` selon que
+        // le message ciblé avait un texte ou non (cas voice MMS / image
+        // sans légende). `previewMode` côté [IncomingMessageNotifier]
+        // s'occupe encore de masquer le contenu si l'utilisateur a
+        // choisi de cacher les aperçus.
+        // v1.6.1 (audit SEC-07) — strip Bidi/RLO/ZWSP du body OUTGOING
+        // avant injection dans la string de notif. Le body d'un message
+        // sortant n'est PAS passé par `stripInvisibleChars` à l'écriture
+        // (contrairement au body entrant) car il vient de l'utilisateur ;
+        // mais un copier-coller depuis le web peut contenir des contrôles
+        // BiDi qui inverseraient visuellement la notif.
+        val targetPreview = applied.targetBody.stripInvisibleChars().trim().take(80)
+        val notifBody = if (targetPreview.isEmpty()) {
+            context.getString(
+                R.string.reaction_notif_body_no_preview,
+                decoded.emoji,
+            )
+        } else {
+            context.getString(
+                R.string.reaction_notif_body_with_preview,
+                decoded.emoji,
+                targetPreview,
+            )
+        }
+        notifier.notifyIncoming(
+            address = address,
+            body = notifBody,
+            messageId = applied.targetMessageId,
+            conversationId = applied.conversationId,
+        )
+    }
+    return true
 }
 
 /** Carrier so the collaborators are resolved in a single hop onto the IO dispatcher. */

@@ -341,15 +341,65 @@ interface MessageDao {
      * once at least one member has read (the first member's
      * read time is the one kept); the per-member half lives in
      * the group read store, not in this column.
+     * Round 70 — the stamp is encrypted-only (`encrypted = 1`):
+     * without it the watermark stamped EVERY outgoing message
+     * dated at or before the receipt, so plain green SMS showed
+     * "Read …" too. The live-read path is gated separately (see
+     * [com.relay.sms.e2e.ReadReceiptPolicy]); this is the durable
+     * leave-receipt half. No-op for all-plain threads.
      */
     @Query(
         """
         UPDATE messages SET read_at = :readUpToMs
         WHERE conversation_id = :conversationId AND direction = 1
-          AND date <= :readUpToMs AND read_at IS NULL
+          AND date <= :readUpToMs AND read_at IS NULL AND encrypted = 1
         """,
     )
     suspend fun markOutgoingReadUpTo(conversationId: Long, readUpToMs: Long): Int
+
+    /**
+     * Round 70 — boot status check: the newest INCOMING message
+     * of [conversationId] that has actually been marked read
+     * (`read = 1`) — the honest "read up to" watermark for the
+     * fresh receipt the boot responder sends (see
+     * [com.relay.sms.e2e.BootStatusResponder]). `0` when nothing
+     * in the thread has been read yet, so the responder sends no
+     * receipt at all instead of claiming unread messages were
+     * read. Incoming only (`direction = 0`): our outgoing rows
+     * are the peer's reading, not ours.
+     */
+    @Query(
+        """
+        SELECT COALESCE(MAX(date), 0) FROM messages
+        WHERE conversation_id = :conversationId AND direction = 0 AND read = 1
+        """,
+    )
+    suspend fun newestReadIncomingDate(conversationId: Long): Long
+
+    /**
+     * Round 70 — the encryption-state flap guard: the newest
+     * INCOMING message of [conversationId] that arrived
+     * encrypted (`encrypted = 1`) — the date the peer last
+     * demonstrably sent on a live session. The peer-left
+     * fallback ([com.relay.sms.e2e.E2eReceiveManager
+     * .onPlainSmsReceived]) vetoes a DEACTIVATED when this is
+     * inside the grace window: a successful decrypt of an
+     * EXISTING session never refreshed the peer row's
+     * `updatedAt`, so the grace guard's clock went stale while
+     * the session stayed live, and the next plain SMS (a race /
+     * out-of-order delivery) fired the fallback. `0` when the
+     * peer never sent encrypted here, so the veto never fires.
+     * Hidden rows (reaction sentinels) are not messages and do
+     * not count. A decrypt-failed placeholder DOES count: the
+     * peer sent encrypted, even if we could not read it.
+     */
+    @Query(
+        """
+        SELECT COALESCE(MAX(date), 0) FROM messages
+        WHERE conversation_id = :conversationId AND direction = 0 AND encrypted = 1 AND hidden = 0
+        """,
+    )
+    suspend fun newestEncryptedIncomingDate(conversationId: Long): Long
 
     @Query("UPDATE messages SET read = :read WHERE id = :id")
     suspend fun setRead(id: Long, read: Boolean)

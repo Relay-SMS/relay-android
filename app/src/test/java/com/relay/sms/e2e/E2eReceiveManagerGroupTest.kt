@@ -118,6 +118,9 @@ class E2eReceiveManagerGroupTest {
             coEvery { messageDao.markDecryptFailed(any(), any()) } just Runs
             coEvery { messageDao.firstOutgoingEncryptedSince(any(), any()) } returns null
             coEvery { messageDao.countPlainIncomingSinceLastEncrypted(any(), any()) } returns 1
+            // Round 70 — default: the peer never sent encrypted here,
+            // so the flap guard's veto never fires.
+            coEvery { messageDao.newestEncryptedIncomingDate(any()) } returns 0
             coEvery { notifier.notifyIncoming(any(), any(), any(), any()) } just Runs
             coEvery { handshakeHandler.retryDecryptFailed(any()) } returns 0
             every { probeManager.reprobeAfterDecryptFailure(any(), any()) } just Runs
@@ -170,6 +173,9 @@ class E2eReceiveManagerGroupTest {
         suspend fun feed(
             fragments: List<String>,
             subId: Int? = 3,
+            // Round 70 — repair-fed: the manager mints no placeholder
+            // on a decrypt failure (the set is old, not a new message).
+            fromRepair: Boolean = false,
         ) {
             for (text in fragments) {
                 val fragment = E2eWireFormat.parseFragment(text)
@@ -181,6 +187,7 @@ class E2eReceiveManagerGroupTest {
                     NOW,
                     subId,
                     NOW,
+                    fromRepair,
                 )
             }
         }
@@ -369,6 +376,34 @@ class E2eReceiveManagerGroupTest {
         // No 1:1 re-probe: a group decrypt failure is a missing
         // sender key, not a broken Olm session.
         coVerify(exactly = 0) { harness.probeManager.reprobeAfterDecryptFailure(any(), any()) }
+    }
+
+    @Test
+    fun `a repair-fed undecryptable group message creates no placeholder but still requests the key`() = runTest {
+        val harness = Harness()
+        coEvery {
+            harness.groupSessions.decryptGroupMessage(any(), any())
+        } returns null
+        coEvery {
+            harness.groupSessions.conversationIdForGroup(GROUP_ID, null)
+        } returns CONV_ID
+        coEvery { harness.groupSessions.requestSenderKey(any(), any(), any(), any()) } just Runs
+
+        harness.feed(
+            harness.groupFragments(harness.envelope(), E2eWireFormat.PayloadType.GROUP_TEXT),
+            fromRepair = true,
+        )
+
+        // No placeholder row for a re-fed old set — but the key
+        // request still goes out, so the NEXT message from this
+        // sender decrypts.
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
+        coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
+        assertThat(harness.manager.isSetProcessed(BOB, FRAG_ID)).isFalse()
     }
 
     @Test

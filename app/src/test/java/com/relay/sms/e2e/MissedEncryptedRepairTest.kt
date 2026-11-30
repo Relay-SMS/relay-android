@@ -47,10 +47,11 @@ class MissedEncryptedRepairTest {
         telephonyId: Long,
         body: String,
         direction: MessageDirection = MessageDirection.INCOMING,
+        address: String = "+15551234567",
     ) = MessageEntity(
         conversationId = 1L,
         telephonyUri = "content://sms/$telephonyId",
-        address = "+15551234567",
+        address = address,
         body = body,
         type = MessageType.SMS,
         direction = direction,
@@ -81,14 +82,16 @@ class MissedEncryptedRepairTest {
         )
         coEvery { sessions.sessionsCount(any()) } returns 1
         coEvery {
-            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         } just Runs
         every { receiveManager.isSetProcessed(any(), any()) } returns true
 
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 1, complete = true))
-        coVerify(exactly = 2) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
+        // Round 70 — the repair feeds with fromRepair = true, so a
+        // decrypt failure inside the manager mints no placeholder.
+        coVerify(exactly = 2) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), true) }
         // The walk delivered fragment 2 first; the repair feeds 1 then 2.
         coVerify(exactly = 1) {
             receiveManager.handleFragment(
@@ -98,6 +101,7 @@ class MissedEncryptedRepairTest {
                 1_700_000_000_000L,
                 null,
                 any(),
+                true,
             )
         }
         coVerify(exactly = 1) {
@@ -108,6 +112,7 @@ class MissedEncryptedRepairTest {
                 1_700_000_000_000L,
                 null,
                 any(),
+                true,
             )
         }
     }
@@ -127,7 +132,7 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `skips outgoing, plain and unparseable rows`() = runTest {
@@ -143,7 +148,7 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a failed provider walk is incomplete and feeds nothing`() = runTest {
@@ -153,7 +158,7 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = false))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a failed mirrored-uri read is incomplete`() = runTest {
@@ -164,7 +169,7 @@ class MissedEncryptedRepairTest {
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = false))
         coVerify(exactly = 0) { reader.readSmsBatched(any(), any()) }
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // Round 63 — session gate: a NORMAL ciphertext with no stored
@@ -179,7 +184,7 @@ class MissedEncryptedRepairTest {
         val result = repair().repair()
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `feeds a pre-key set without a session`() = runTest {
@@ -194,7 +199,7 @@ class MissedEncryptedRepairTest {
         stubReader(bodies.mapIndexed { index, body -> row(11L + index, body) })
         coEvery { sessions.sessionsCount(any()) } returns 0
         coEvery {
-            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         } just Runs
         every { receiveManager.isSetProcessed(any(), any()) } returns true
 
@@ -202,7 +207,7 @@ class MissedEncryptedRepairTest {
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 1, complete = true))
         coVerify(exactly = 1) {
-            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -218,7 +223,7 @@ class MissedEncryptedRepairTest {
         stubReader(bodies.mapIndexed { index, body -> row(11L + index, body) })
         coEvery { sessions.sessionsCount(any()) } returns 0
         coEvery {
-            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         } just Runs
         every { receiveManager.isSetProcessed(any(), any()) } returns true
 
@@ -226,7 +231,7 @@ class MissedEncryptedRepairTest {
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 1, complete = true))
         coVerify(exactly = 1) {
-            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -235,7 +240,7 @@ class MissedEncryptedRepairTest {
         stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
         coEvery { sessions.sessionsCount(any()) } returns 1
         coEvery {
-            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         } just Runs
         every { receiveManager.isSetProcessed(any(), any()) } returns false
 
@@ -243,18 +248,54 @@ class MissedEncryptedRepairTest {
 
         assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
         coVerify(exactly = 1) {
-            receiveManager.handleFragment(any(), any(), any(), any(), any(), any())
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
         }
     }
 
-    @Test fun `a failed session lookup is incomplete and feeds nothing`() = runTest {
+    // Round 70 — a per-sender session-lookup failure skips only
+    // that sender's sets instead of aborting the whole pass, so
+    // one bad sender no longer blocks the once-flag for everyone.
+
+    @Test fun `a failed session lookup skips that sender and the pass still completes`() = runTest {
         coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
         stubReader(listOf(row(11L, fragmentBody("abcdef", 1, 1))))
         coEvery { sessions.sessionsCount(any()) } throws RuntimeException("db locked")
 
         val result = repair().repair()
 
-        assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = false))
-        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any()) }
+        assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 0, complete = true))
+        coVerify(exactly = 0) { receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `a failed session lookup for one sender does not block another sender`() = runTest {
+        coEvery { messageDao.listMirroredTelephonyUrisIncludingVault() } returns emptyList()
+        stubReader(
+            listOf(
+                row(11L, fragmentBody("abcdef", 1, 1), address = "+15551111111"),
+                row(12L, fragmentBody("123456", 1, 1), address = "+15552222222"),
+            ),
+        )
+        coEvery { sessions.sessionsCount("+15551111111") } throws RuntimeException("db locked")
+        coEvery { sessions.sessionsCount("+15552222222") } returns 1
+        coEvery {
+            receiveManager.handleFragment(any(), any(), any(), any(), any(), any(), any())
+        } just Runs
+        every { receiveManager.isSetProcessed(any(), any()) } returns true
+
+        val result = repair().repair()
+
+        assertThat(result).isEqualTo(MissedEncryptedRepair.Result(repaired = 1, complete = true))
+        // Only the healthy sender's set was fed, with fromRepair = true.
+        coVerify(exactly = 1) {
+            receiveManager.handleFragment(
+                "+15552222222",
+                E2eWireFormat.Fragment("123456", 1, 1, "QUJD"),
+                "content://sms/12",
+                1_700_000_000_000L,
+                null,
+                any(),
+                true,
+            )
+        }
     }
 }

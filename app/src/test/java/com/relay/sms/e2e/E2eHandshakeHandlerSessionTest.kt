@@ -85,6 +85,58 @@ class E2eHandshakeHandlerSessionTest {
         assertThat(harness.sessionDao.sessions).hasSize(1)
         assertThat(harness.sessions.currentSessionId(HANDLER_BOB)).isEqualTo(firstSessionId)
         assertThat(harness.noticeDao.notices).hasSize(1)
+        // The dedup still applies while ENCRYPTED (round 70): the
+        // state is untouched by the ignored duplicate.
+        assertThat(harness.peerDao.peers[HANDLER_BOB]?.state).isEqualTo(E2ePeerState.ENCRYPTED)
+    }
+
+    @Test
+    fun `a bundle re-establishes when the state was torn down but the session survived`() = runTest {
+        val harness = E2eHandshakeHandlerHarness()
+        // First establishment: one ACTIVATED notice, one session.
+        harness.handler.handleDataSms(HANDLER_BOB, harness.bundleFrom(harness.bobCrypto), null, HANDLER_NOW)
+        val firstSessionId = harness.sessions.currentSessionId(HANDLER_BOB)
+        // The DEACTIVATED teardown: the peer row loses ENCRYPTED
+        // (here PROBING, the state after the manual retry's probe
+        // went out) while the session store is untouched — the
+        // diagnosed deadlock: same keys + a live session, so the
+        // old dedup ignored every re-establishment bundle.
+        harness.peers.setState(HANDLER_BOB, E2ePeerState.PROBING, HANDLER_NOW + 1000)
+        E2eNoticeStore(harness.noticeDao)
+            .record(HANDLER_CONV_ID, E2eNoticeKind.DEACTIVATED, HANDLER_NOW + 1000)
+        // A fresh bundle (the manual retry's reply: a new one-time
+        // key — handing one out empties the pool, so top it up
+        // first, like the deactivation test below).
+        harness.bobCrypto.generateOneTimeKeys()
+
+        val handled = harness.handler.handleDataSms(
+            HANDLER_BOB,
+            harness.bundleFrom(harness.bobCrypto),
+            null,
+            HANDLER_NOW + 2000,
+        )
+
+        assertThat(handled).isTrue()
+        // Not ignored: a new session is current, the old one stays
+        // as a fallback, and the state flips back to ENCRYPTED.
+        assertThat(harness.sessionDao.sessions).hasSize(2)
+        val current = harness.sessions.currentSessionId(HANDLER_BOB)
+        assertThat(current).isNotNull()
+        assertThat(current).isNotEqualTo(firstSessionId)
+        assertThat(harness.sessionDao.sessionsForPeer(HANDLER_BOB).map { it.sessionId })
+            .contains(firstSessionId)
+        assertThat(harness.peerDao.peers[HANDLER_BOB]?.state).isEqualTo(E2ePeerState.ENCRYPTED)
+        // The re-establishment earns a second ACTIVATED notice, and
+        // the log says so (session created, not a duplicate).
+        assertThat(harness.noticeDao.notices.filter { it.kind == E2eNoticeKind.ACTIVATED })
+            .hasSize(2)
+        val messages = mutableListOf<String>()
+        verify(exactly = 2) {
+            harness.recorder.recordEvent("e2e-bundle-received", capture(messages))
+        }
+        assertThat(messages.last()).contains("session created: yes")
+        assertThat(messages.last()).contains("state flipped to ENCRYPTED: true")
+        assertThat(messages.last()).contains("duplicate: no")
     }
 
     @Test

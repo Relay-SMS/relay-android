@@ -46,6 +46,7 @@ import com.relay.sms.e2e.PlainReason
 import com.relay.sms.e2e.PresenceEntryPoint
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.PresencePolicy
+import com.relay.sms.e2e.ReadReceiptPolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.sync.client.ClientSendManagerEntryPoint
@@ -689,6 +690,22 @@ class ThreadViewModel @Inject constructor(
          */
         val peerPresence: PeerPresence = PeerPresence.None,
         /**
+         * Round 70 — live Read from presence (Kristin's
+         * read-receipt redesign, part (a)): `true` while the peer
+         * is viewing this thread right now AND the read-receipts
+         * toggle is on. The thread screen shows our outgoing
+         * encrypted delivered messages as "Read" while this is
+         * true — a display derivation only, never written to the
+         * database (the durable receipt on leave is what
+         * persists). `false` everywhere [peerPresence] is not
+         * [PeerPresence.Active] (groups included: presence is
+         * 1:1 only, so group bubbles keep showing only durable
+         * group receipts) and whenever the toggle is off. Derived
+         * in [refreshPeerPresence], which also re-runs when the
+         * toggle flips (see the settings collector in `init`).
+         */
+        val peerViewingLiveRead: Boolean = false,
+        /**
          * E2E — this conversation's in-thread notices (activation /
          * key change), oldest first. The screen interleaves them with
          * the messages by date ([com.relay.sms.e2e.E2eThreadNotices]).
@@ -973,6 +990,14 @@ class ThreadViewModel @Inject constructor(
                         mapsProviderAsked = snapshot.smartActions.mapsProviderAsked,
                     )
                 }
+                // Round 70 — the read-receipts toggle feeds the
+                // live-Read flag ([refreshPeerPresence]): flipping
+                // it while the thread is open must show or hide
+                // live Read at once, not on the next presence
+                // heartbeat. A no-op when presence is unavailable
+                // (JVM tests: the manager lookup fails and the
+                // refresh returns early).
+                refreshPeerPresence()
                 // Audit P1 : recompute sur IO lorsque le toggle change.
                 if (enabled) {
                     recomputeSmishingVerdicts(_state.value.messages)
@@ -1554,7 +1579,22 @@ class ThreadViewModel @Inject constructor(
      */
     private fun refreshPeerPresence() {
         val manager = presenceManagerOrNull() ?: return
-        _state.update { it.copy(peerPresence = peerPresenceFrom(manager)) }
+        val presence = peerPresenceFrom(manager)
+        _state.update {
+            it.copy(
+                peerPresence = presence,
+                // Round 70 — live Read from presence (see
+                // [ReadReceiptPolicy.liveReadEnabled]): the peer
+                // viewing the thread right now, with the
+                // read-receipts toggle on. The presence check
+                // already carries the 1:1 ENCRYPTED gate (see
+                // [peerPresenceFrom]).
+                peerViewingLiveRead = ReadReceiptPolicy.liveReadEnabled(
+                    peerViewing = presence == PeerPresence.Active,
+                    readReceiptsEnabled = cachedSettings.value.encryption.readReceipts,
+                ),
+            )
+        }
     }
 
     /** Round 67 — the header status for the current state + store values. */
@@ -1650,7 +1690,10 @@ class ThreadViewModel @Inject constructor(
      * groups send too: the group frame goes out asynchronously
      * ([sendGroupReadReceiptNow] — the group id needs a
      * member-list lookup), and the watermark is recorded only
-     * when that send succeeds.
+     * when that send succeeds. Round 70 — the watermark and
+     * dedup now live in [ReadReceiptPolicy] (same numbers, same
+     * behaviour); the leave path is separate
+     * ([maybeSendLeaveReadReceipt]).
      */
     private fun maybeSendReadReceipt() {
         if (!canSendReadReceipt()) return
@@ -1658,14 +1701,52 @@ class ThreadViewModel @Inject constructor(
         val newestIncoming = _state.value.messages
             .filter { it.isIncoming }
             .maxOfOrNull { it.date } ?: 0L
-        val readUpToMs = maxOf(now, newestIncoming)
-        if (readUpToMs <= readReceiptLastSentUpToMs) return
+        val readUpToMs = ReadReceiptPolicy.readUpToMs(now, newestIncoming)
+        if (!ReadReceiptPolicy.shouldSend(readUpToMs, readReceiptLastSentUpToMs)) return
         val conv = _state.value.conversation ?: return
         if (conv.isGroup) {
             sendGroupReadReceiptNow(readUpToMs)
             return
         }
         if (sendReadReceiptNow(readUpToMs)) readReceiptLastSentUpToMs = readUpToMs
+    }
+
+    /**
+     * Round 70 — the LEAVE receipt (Kristin's read-receipt
+     * redesign, part (b)): one receipt when the reader leaves
+     * the thread screen, covering everything read up to the
+     * leave — INCLUDING a message that arrived while the reader
+     * was already viewing. The open receipt
+     * ([maybeSendReadReceipt], fired by the deferred mark-read)
+     * cannot cover those: it went out before they arrived, and
+     * the old leave path ([markReadNow]) never sent a receipt
+     * once the episode had already marked read — so the
+     * latecomer stayed "Delivered" on the sender's phone even
+     * after the reader replied to it.
+     *
+     * The send is gated on the newest incoming date having moved
+     * past the last sent watermark
+     * ([ReadReceiptPolicy.hasNewIncomingSince]) — NOT on the
+     * watermark itself, which carries `now` and so advances on
+     * every leave even when nothing arrived. Without that gate
+     * every leave would spam a duplicate receipt. When nothing
+     * new arrived, the open receipt already made the reads
+     * durable and leaving sends nothing. When the send fails,
+     * the watermark stays unrecorded, so the next episode
+     * retries.
+     *
+     * Called synchronously from [onVisibilityChanged] (and, as a
+     * backup, [onCleared]): the 1:1 send is synchronous, so it
+     * lands before the screen goes away; the group send launches
+     * in [viewModelScope] as before ([sendGroupReadReceiptNow]).
+     */
+    private fun maybeSendLeaveReadReceipt() {
+        if (!canSendReadReceipt()) return
+        val newestIncoming = _state.value.messages
+            .filter { it.isIncoming }
+            .maxOfOrNull { it.date } ?: return
+        if (!ReadReceiptPolicy.hasNewIncomingSince(newestIncoming, readReceiptLastSentUpToMs)) return
+        maybeSendReadReceipt()
     }
 
     /**
@@ -3604,6 +3685,14 @@ class ThreadViewModel @Inject constructor(
      * [scheduleDeferredMarkRead] fires. Cancels the pending job so the Room
      * write happens exactly once per visibility episode (see
      * [onVisibilityChanged]'s re-arm).
+     *
+     * Round 70 — this is LOCAL mark-read only now: the leave
+     * receipt moved out to [maybeSendLeaveReadReceipt], sent
+     * synchronously by [onVisibilityChanged] itself. The old
+     * shape sent the receipt from the launched mark-read write —
+     * which this early return skipped entirely once the episode
+     * had already marked read, so a message that arrived while
+     * the reader was viewing never got a receipt.
      */
     private fun markReadNow() {
         if (readMarked) return
@@ -3612,9 +3701,6 @@ class ThreadViewModel @Inject constructor(
         readMarked = true
         viewModelScope.launch {
             markRead.invoke(conversationId)
-            // Round 68 — same receipt as the deferred path: the
-            // local read just landed (see [maybeSendReadReceipt]).
-            maybeSendReadReceipt()
         }
     }
 
@@ -3661,6 +3747,14 @@ class ThreadViewModel @Inject constructor(
             // Feedback round 6 — leaving the thread marks it read at once
             // (see [markReadNow]): the deferred job may not have fired yet.
             markReadNow()
+            // Round 70 — leaving the thread sends the leave receipt
+            // (see [maybeSendLeaveReadReceipt]): one 0x07 receipt
+            // covering everything read up to the leave, including a
+            // message that arrived while the reader was already
+            // viewing. Synchronous, and gated on something new
+            // having arrived since the last receipt — so leaving
+            // with nothing new sends nothing.
+            maybeSendLeaveReadReceipt()
         }
     }
 
@@ -3806,6 +3900,16 @@ class ThreadViewModel @Inject constructor(
         // too (best effort, same safety net: the receiver expires
         // the active mark after 45 s).
         stopPresence()
+        // Round 70 — backup for the leave receipt (see
+        // [maybeSendLeaveReadReceipt]): the visibility callback
+        // above is the primary path, but a ViewModel cleared
+        // while still visible (navigation without ON_STOP) would
+        // otherwise skip it. Best effort: the 1:1 send is
+        // synchronous and lands; a group send launches in
+        // [viewModelScope] and may be cancelled with the scope.
+        // The dedup gate makes a second send after the visibility
+        // path a no-op.
+        maybeSendLeaveReadReceipt()
         // v1.2.3 audit F13: an attachment staged in `media_outgoing/` but never confirmed or
         // cancelled (Activity recreated, user backed out) leaks until the TelephonySyncWorker's
         // 24 h prune sweeps it. Clean up the in-memory staged file synchronously here so the

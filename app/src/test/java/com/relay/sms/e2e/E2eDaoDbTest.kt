@@ -370,6 +370,56 @@ class E2eDaoDbTest {
         assertThat(afterClear).containsExactly(sentinelAbove).inOrder()
     }
 
+    /**
+     * Round 70 — the read-on-green guard, against real SQL: a read
+     * receipt stamps `read_at` on the ENCRYPTED outgoing message
+     * only. Without the `encrypted = 1` filter the watermark
+     * stamped every outgoing row at or before the receipt, so
+     * plain green SMS showed "Read …" too. Incoming rows are
+     * never touched (their `read` flag is ours, not the peer's).
+     */
+    @Test fun `markOutgoingReadUpTo stamps only encrypted outgoing messages`() = runTest {
+        val conversationId = db.conversationDao().insert(
+            ConversationEntity(
+                threadId = null,
+                addressesCsv = address,
+                displayName = null,
+                lastMessageAt = 0,
+                lastMessagePreview = null,
+            ),
+        )
+        val messageDao = db.messageDao()
+        suspend fun message(direction: MessageDirection, encrypted: Boolean) =
+            messageDao.insert(
+                MessageEntity(
+                    conversationId = conversationId,
+                    telephonyUri = null,
+                    address = address,
+                    body = "hello",
+                    type = MessageType.SMS,
+                    direction = direction,
+                    date = now,
+                    dateSent = null,
+                    status = if (direction == MessageDirection.OUTGOING) {
+                        MessageStatus.DELIVERED
+                    } else {
+                        MessageStatus.RECEIVED
+                    },
+                    encrypted = encrypted,
+                ),
+            )
+        val encryptedId = message(MessageDirection.OUTGOING, encrypted = true)
+        val plainId = message(MessageDirection.OUTGOING, encrypted = false)
+        val incomingId = message(MessageDirection.INCOMING, encrypted = true)
+
+        val stamped = messageDao.markOutgoingReadUpTo(conversationId, now)
+
+        assertThat(stamped).isEqualTo(1)
+        assertThat(messageDao.findById(encryptedId)?.readAt).isEqualTo(now)
+        assertThat(messageDao.findById(plainId)?.readAt).isNull()
+        assertThat(messageDao.findById(incomingId)?.readAt).isNull()
+    }
+
     private fun session(
         sessionId: String,
         isCurrent: Boolean = false,

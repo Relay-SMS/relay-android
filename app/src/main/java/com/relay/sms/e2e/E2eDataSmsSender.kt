@@ -174,6 +174,14 @@ enum class DataSmsKind(val failureTag: String) {
      * failed presence send in the error log.
      */
     READ_RECEIPT("e2e-read-receipt-send"),
+
+    /**
+     * Round 70 — a boot status request (a 7-byte data SMS on the
+     * handshake port, type `0x09` — see [BootStatusRequestPacket]).
+     * Its own kind so a failed boot request send is separable
+     * from a failed presence send in the error log.
+     */
+    BOOT_STATUS_REQUEST("e2e-boot-status-request-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */

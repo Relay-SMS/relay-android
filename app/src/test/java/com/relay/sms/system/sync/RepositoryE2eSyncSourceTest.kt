@@ -8,39 +8,12 @@
 package com.relay.sms.system.sync
 
 import com.google.common.truth.Truth.assertThat
-import com.relay.sms.data.local.db.dao.AttachmentDao
-import com.relay.sms.data.local.db.dao.ConversationDao
-import com.relay.sms.data.local.db.dao.MessageDao
-import com.relay.sms.data.local.db.entity.AttachmentEntity
-import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.E2eNoticeEntity
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
-import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
-import com.relay.sms.data.local.db.entity.MessageEntity
-import com.relay.sms.data.sms.PhoneIdentity
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
-import com.relay.sms.domain.settings.EncryptionSettings
-import com.relay.sms.domain.settings.SendingSettings
-import com.relay.sms.e2e.E2eAccountManager
-import com.relay.sms.e2e.E2eMediaKeyStore
-import com.relay.sms.e2e.E2eNoticeStore
-import com.relay.sms.e2e.E2ePeerRepository
-import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.E2eSafetyNumber
-import com.relay.sms.e2e.HandshakeChannel
-import com.relay.sms.e2e.IdentityKeys
-import com.relay.sms.e2e.ProbeGate
-import com.relay.sms.e2e.ProbeResult
-import com.relay.sms.e2e.ReadReceiptSender
-import com.relay.sms.sync.ActionResult
-import com.relay.sms.sync.SyncProtocol
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -50,8 +23,7 @@ import java.util.Base64
  * Round 42 — the E2E sync glue: the safety-number derivation reuse
  * (the desktop number is byte-identical to the phone's), the
  * never-create-an-identity gate, the wire mapping (lowercase
- * states/kinds, decimal-string ids), and the probe-retry
- * address → conversation resolution.
+ * states/kinds, decimal-string ids).
  *
  * Strict MockK collaborators: the peer store, the account, the
  * notice store, the probe manager and the conversation lookup are
@@ -60,78 +32,8 @@ import java.util.Base64
  */
 class RepositoryE2eSyncSourceTest {
 
-    private companion object {
-        const val ALICE = "+33612345678"
-        const val BOB = "+33687654321"
-        const val NOW = 1_800_000_000_000L
-        const val CONVERSATION_ID = 11L
-    }
-
-    private class Harness {
-        val peers = mockk<E2ePeerRepository>()
-        val accounts = mockk<E2eAccountManager>()
-        val notices = mockk<E2eNoticeStore>()
-        val probes = mockk<E2eProbeManager>()
-        val conversations = mockk<ConversationDao>()
-        val phoneIdentity = mockk<PhoneIdentity>()
-
-        // Round 48 — the media-key arrival signal + the part
-        // lookup for the pending → decryptable push.
-        val mediaKeys = mockk<E2eMediaKeyStore>()
-        val attachmentDao = mockk<AttachmentDao>()
-        val messageDao = mockk<MessageDao>()
-
-        // Round 69 — the read-receipt gate + send for
-        // `send_read_receipt`.
-        val settings = mockk<AppSettingsSource>()
-        val receipts = mockk<ReadReceiptSender>()
-
-        val source = RepositoryE2eSyncSource(
-            peerRepository = peers,
-            accountManager = accounts,
-            noticeStore = notices,
-            probeManager = probes,
-            conversationDao = conversations,
-            phoneIdentity = phoneIdentity,
-            mediaKeys = mediaKeys,
-            attachmentDao = attachmentDao,
-            messageDao = messageDao,
-            settings = settings,
-            readReceiptSender = receipts,
-        )
-    }
-
-    /** Our identity keys, fixed vectors — the other half of every derivation. */
-    private fun ourKeys() = IdentityKeys(
-        curve25519 = ByteArray(32) { it.toByte() },
-        ed25519 = ByteArray(32) { (it + 64).toByte() },
-    )
-
-    private fun peer(
-        address: String = ALICE,
-        state: E2ePeerState = E2ePeerState.ENCRYPTED,
-        curveKey: String? = Base64.getEncoder().encodeToString(ByteArray(32) { (it + 32).toByte() }),
-        edKey: String? = Base64.getEncoder().encodeToString(ByteArray(32) { (it + 96).toByte() }),
-        verified: Boolean = false,
-        updatedAt: Long = NOW,
-    ) = E2ePeerEntity(
-        address = address,
-        state = state,
-        theirCurveKey = curveKey,
-        theirEdKey = edKey,
-        verified = verified,
-        updatedAt = updatedAt,
-    )
-
-    private fun conversation(id: Long, addressesCsv: String): ConversationEntity {
-        val conv = mockk<ConversationEntity>()
-        every { conv.id } returns id
-        every { conv.addressesCsv } returns addressesCsv
-        return conv
-    }
-
     @Test fun `safetyNumbers derives the same number as the verification sheet`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         val ours = ourKeys()
         coEvery { harness.peers.allPeers() } returns listOf(peer())
         coEvery { harness.accounts.hasAccount() } returns true
@@ -157,7 +59,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `safetyNumbers maps every peer state to its lowercase wire string`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.allPeers() } returns listOf(
             peer(address = ALICE, state = E2ePeerState.ENCRYPTED),
             peer(address = BOB, state = E2ePeerState.NOT_RELAY, curveKey = null, edKey = null),
@@ -174,7 +76,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `safetyNumbers never loads our keys when no peer holds keys`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.allPeers() } returns listOf(
             peer(state = E2ePeerState.UNKNOWN, curveKey = null, edKey = null),
             peer(address = BOB, state = E2ePeerState.PROBING, curveKey = null, edKey = null),
@@ -190,7 +92,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `safetyNumbers never creates an identity when no account exists`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.allPeers() } returns listOf(peer())
         coEvery { harness.accounts.hasAccount() } returns false
 
@@ -204,7 +106,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `safetyNumbers degrades to null numbers when our keys are unreadable`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.allPeers() } returns listOf(peer())
         coEvery { harness.accounts.hasAccount() } returns true
         coEvery { harness.accounts.identityKeys() } throws IllegalStateException("keystore unhappy")
@@ -219,7 +121,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `observeSafetyNumbers derives on every emission`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.observeAllPeers() } returns flowOf(listOf(peer(verified = true)))
         coEvery { harness.accounts.hasAccount() } returns true
         coEvery { harness.accounts.identityKeys() } returns ourKeys()
@@ -237,7 +139,7 @@ class RepositoryE2eSyncSourceTest {
     // ---- Round 48 — canonical-address dedup at the sync boundary ----
 
     @Test fun `safetyNumbers dedupes a legacy +1 row and its canonical row into one peer`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         val ours = ourKeys()
         // The DAO's ORDER BY address ASC puts "+1…" first — the
         // shape that used to make the desktop resolve the keyless
@@ -275,7 +177,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `safetyNumbers leaves a single canonical row unchanged`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         val ours = ourKeys()
         coEvery { harness.peers.allPeers() } returns listOf(
             peer(address = "6108423232", verified = true),
@@ -300,7 +202,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `safetyNumbers keeps distinct peers as separate entries`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.allPeers() } returns listOf(
             peer(address = ALICE),
             peer(address = BOB, verified = true),
@@ -318,7 +220,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `safetyNumbers prefers the most recently updated row when both hold keys`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         val ours = ourKeys()
         val oldCurve = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
         val oldEd = Base64.getEncoder().encodeToString(ByteArray(32) { (it + 16).toByte() })
@@ -356,7 +258,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `observeSafetyNumbers dedupes on every emission too`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.observeAllPeers() } returns flowOf(
             listOf(
                 peer(
@@ -388,7 +290,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `notices maps kinds to lowercase wire strings and ids to decimal strings`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.notices.allNotices() } returns listOf(
             E2eNoticeEntity(id = 12, conversationId = 123, kind = E2eNoticeKind.ACTIVATED, date = NOW),
             E2eNoticeEntity(id = 13, conversationId = 123, kind = E2eNoticeKind.KEY_CHANGED, date = NOW + 1),
@@ -409,7 +311,7 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `observeNotices maps on every emission`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.notices.observeAllNotices() } returns flowOf(
             listOf(
                 E2eNoticeEntity(id = 12, conversationId = 123, kind = E2eNoticeKind.ACTIVATED, date = NOW),
@@ -426,360 +328,12 @@ class RepositoryE2eSyncSourceTest {
     }
 
     @Test fun `setVerified writes through to the peer store`() = runTest {
-        val harness = Harness()
+        val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.peers.setVerified(any(), any(), any()) } returns Unit
 
         val result = harness.source.setVerified(ALICE, true)
 
         assertThat(result.ok).isTrue()
         coVerify(exactly = 1) { harness.peers.setVerified(ALICE, true, any()) }
-    }
-
-    @Test fun `retryProbe resolves the conversation by exact CSV and probes manually`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        } returns ProbeResult.Sent()
-
-        val result = harness.source.retryProbe(ALICE, null)
-
-        assertThat(result.ok).isTrue()
-        assertThat(result.budgetExhausted).isFalse()
-        coVerify(exactly = 1) {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        }
-        // The exact match wins — the identity fallback never runs.
-        coVerify(exactly = 0) { harness.phoneIdentity.snapshot() }
-    }
-
-    @Test fun `retryProbe falls back to identity matching when the exact CSV misses`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns null
-        coEvery { harness.conversations.snapshotOneToOneConversations() } returns listOf(
-            conversation(CONVERSATION_ID, "0612345678"),
-        )
-        val snapshot = mockk<PhoneIdentity.Snapshot>()
-        every { snapshot.matches("0612345678", ALICE) } returns true
-        coEvery { harness.phoneIdentity.snapshot() } returns snapshot
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        } returns ProbeResult.Sent()
-
-        val result = harness.source.retryProbe(ALICE, null)
-
-        assertThat(result.ok).isTrue()
-        coVerify(exactly = 1) {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        }
-    }
-
-    @Test fun `retryProbe answers unknown_conversation when no conversation exists`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns null
-        coEvery { harness.conversations.snapshotOneToOneConversations() } returns emptyList()
-        val snapshot = mockk<PhoneIdentity.Snapshot>()
-        coEvery { harness.phoneIdentity.snapshot() } returns snapshot
-
-        val result = harness.source.retryProbe(ALICE, null)
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION)
-        coVerify(exactly = 0) { harness.probes.retryProbeDetailed(any(), any()) }
-    }
-
-    @Test fun `retryProbe answers send_failed when the probe could not go out`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        } returns ProbeResult.SendFailed
-
-        val result = harness.source.retryProbe(ALICE, null)
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.SEND_FAILED)
-    }
-
-    // ---- Desktop encryption-box update — method routing + result codes ----
-
-    @Test fun `retryProbe with the alternate method sends the probe as a text SMS`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.TEXT_SMS)
-        } returns ProbeResult.Sent()
-
-        val result = harness.source.retryProbe(ALICE, "alternate")
-
-        assertThat(result.ok).isTrue()
-        coVerify(exactly = 1) {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.TEXT_SMS)
-        }
-        coVerify(exactly = 0) {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        }
-    }
-
-    @Test fun `retryProbe with the standard method sends the probe as a data SMS`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        } returns ProbeResult.Sent()
-
-        val result = harness.source.retryProbe(ALICE, "standard")
-
-        assertThat(result.ok).isTrue()
-        coVerify(exactly = 1) {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        }
-    }
-
-    @Test fun `retryProbe with an unknown method falls back to the data SMS`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        } returns ProbeResult.Sent()
-
-        val result = harness.source.retryProbe(ALICE, "smoke-signal")
-
-        assertThat(result.ok).isTrue()
-        coVerify(exactly = 1) {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        }
-    }
-
-    @Test fun `retryProbe carries the budget flag when the send spent the last slot`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        } returns ProbeResult.Sent(budgetExhausted = true)
-
-        val result = harness.source.retryProbe(ALICE, null)
-
-        assertThat(result.ok).isTrue()
-        assertThat(result.budgetExhausted).isTrue()
-    }
-
-    @Test fun `retryProbe maps a missing conversation to unknown_conversation`() = runTest {
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.NoConversation))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION)
-        assertThat(result.message).isEqualTo("Conversation not found.")
-    }
-
-    @Test fun `retryProbe maps a group conversation to not_one_to_one`() = runTest {
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.NotOneToOne))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.NOT_ONE_TO_ONE)
-    }
-
-    @Test fun `retryProbe maps an unprobeable address to invalid_address`() = runTest {
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.InvalidAddress))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.INVALID_ADDRESS)
-    }
-
-    @Test fun `retryProbe maps a blocked number to blocked`() = runTest {
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.Blocked))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.BLOCKED)
-    }
-
-    @Test fun `retryProbe maps an encrypted peer to already_encrypted`() = runTest {
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.AlreadyEncrypted))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.ALREADY_ENCRYPTED)
-    }
-
-    @Test fun `retryProbe maps an exhausted budget to rate_limited`() = runTest {
-        // Unreachable from a manual retry (the budget is lifted
-        // there) — the mapping is total anyway.
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.BudgetExhausted))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.RATE_LIMITED)
-    }
-
-    @Test fun `retryProbe maps a too-soon probe to rate_limited`() = runTest {
-        // Round 59 — the 24-hour spacing is lifted for a manual
-        // retry too, so this is unreachable from one as well; the
-        // mapping is total anyway.
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.ProbeTooSoon))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.RATE_LIMITED)
-    }
-
-    @Test fun `retryProbe maps a switched-off discovery to discovery_off`() = runTest {
-        // Unreachable from a manual retry (the toggle is lifted
-        // there) — the mapping is total anyway.
-        val result = retryProbeResultFor(ProbeResult.Gated(ProbeGate.DiscoveryOff))
-
-        assertThat(result.ok).isFalse()
-        assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.DISCOVERY_OFF)
-    }
-
-    /** One retry's answer when the probe manager reports [probeResult]. */
-    private suspend fun retryProbeResultFor(probeResult: ProbeResult): ActionResult {
-        val harness = Harness()
-        coEvery { harness.conversations.findByAddressesCsv(ALICE) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery {
-            harness.probes.retryProbeDetailed(CONVERSATION_ID, HandshakeChannel.DATA_SMS)
-        } returns probeResult
-        return harness.source.retryProbe(ALICE, null)
-    }
-
-    // ---- Round 48 — media-key arrivals ----
-
-    @Test
-    fun `conversationForMediaKey resolves the part's conversation`() = runTest {
-        val harness = Harness()
-        val attachment = mockk<AttachmentEntity>()
-        every { attachment.messageId } returns 77L
-        val message = mockk<MessageEntity>()
-        every { message.conversationId } returns CONVERSATION_ID
-        coEvery {
-            harness.attachmentDao.findByFileName("relay-media-0123456789abcdef.bin")
-        } returns attachment
-        coEvery { harness.messageDao.findById(77L) } returns message
-
-        val result = harness.source.conversationForMediaKey("0123456789abcdef")
-
-        assertThat(result).isEqualTo(CONVERSATION_ID)
-    }
-
-    @Test
-    fun `conversationForMediaKey answers null when the part has not arrived`() = runTest {
-        val harness = Harness()
-        coEvery { harness.attachmentDao.findByFileName(any()) } returns null
-
-        val result = harness.source.conversationForMediaKey("0123456789abcdef")
-
-        assertThat(result).isNull()
-        coVerify(exactly = 0) { harness.messageDao.findById(any()) }
-    }
-
-    @Test
-    fun `conversationForMediaKey answers null when the message is gone`() = runTest {
-        val harness = Harness()
-        val attachment = mockk<AttachmentEntity>()
-        every { attachment.messageId } returns 77L
-        coEvery { harness.attachmentDao.findByFileName(any()) } returns attachment
-        coEvery { harness.messageDao.findById(77L) } returns null
-
-        val result = harness.source.conversationForMediaKey("0123456789abcdef")
-
-        assertThat(result).isNull()
-    }
-
-    @Test
-    fun `observeMediaKeyArrivals delegates to the store flow`() = runTest {
-        val harness = Harness()
-        every { harness.mediaKeys.keyArrivals } returns flowOf("0123456789abcdef")
-
-        val arrivals = mutableListOf<String>()
-        harness.source.observeMediaKeyArrivals().collect { arrivals += it }
-
-        assertThat(arrivals).containsExactly("0123456789abcdef")
-    }
-
-    // -- Round 69: send_read_receipt ------------------------------------
-
-    private fun settingsWith(readReceipts: Boolean, defaultSubId: Int? = null): AppSettings =
-        AppSettings(
-            encryption = EncryptionSettings(readReceipts = readReceipts),
-            sending = SendingSettings(defaultSubId = defaultSubId),
-        )
-
-    private fun oneToOneEncrypted(harness: Harness, state: E2ePeerState = E2ePeerState.ENCRYPTED) {
-        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns
-            conversation(CONVERSATION_ID, ALICE)
-        coEvery { harness.peers.state(ALICE) } returns state
-    }
-
-    @Test fun `sendReadReceipt sends the 0x07 receipt for a 1-1 encrypted peer`() = runTest {
-        val harness = Harness()
-        oneToOneEncrypted(harness)
-        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true, defaultSubId = 3)
-        every { harness.receipts.sendReadReceipt(ALICE, 3, NOW) } returns true
-
-        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
-
-        assertThat(sent).isTrue()
-        verify(exactly = 1) { harness.receipts.sendReadReceipt(ALICE, 3, NOW) }
-    }
-
-    @Test fun `sendReadReceipt drops when the read-receipts toggle is off`() = runTest {
-        val harness = Harness()
-        oneToOneEncrypted(harness)
-        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(false)
-
-        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
-
-        assertThat(sent).isFalse()
-        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
-    }
-
-    @Test fun `sendReadReceipt drops for a group conversation`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns
-            conversation(CONVERSATION_ID, "$ALICE,$BOB")
-
-        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
-
-        assertThat(sent).isFalse()
-        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
-        // The cheap refusal runs before any settings read.
-        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
-    }
-
-    @Test fun `sendReadReceipt drops when the conversation is unknown`() = runTest {
-        val harness = Harness()
-        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns null
-
-        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
-
-        assertThat(sent).isFalse()
-        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
-        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
-    }
-
-    @Test fun `sendReadReceipt drops when the peer has no live session`() = runTest {
-        val harness = Harness()
-        oneToOneEncrypted(harness, state = E2ePeerState.PROBING)
-        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true)
-
-        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
-
-        assertThat(sent).isFalse()
-        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
-    }
-
-    @Test fun `sendReadReceipt answers false when the radio refuses`() = runTest {
-        val harness = Harness()
-        oneToOneEncrypted(harness)
-        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true, defaultSubId = 3)
-        every { harness.receipts.sendReadReceipt(ALICE, 3, NOW) } returns false
-
-        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
-
-        assertThat(sent).isFalse()
-        verify(exactly = 1) { harness.receipts.sendReadReceipt(ALICE, 3, NOW) }
     }
 }

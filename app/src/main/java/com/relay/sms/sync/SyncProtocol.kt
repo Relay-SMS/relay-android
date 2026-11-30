@@ -119,6 +119,16 @@ import kotlinx.serialization.serializer
  * and answers nothing — a gated frame is dropped silently.
  * The protocol version stays 1.
  *
+ * Round 70 adds the typing request type (`send_typing`) in the
+ * same envelope: a linked device asks the hub to forward its
+ * user's typing state to the peer (the 0x04 data SMS for 1:1,
+ * the 0x05 group frame for a group) — the mirror of the
+ * round-66 `typing` forward, which only ever carried the hub
+ * phone's own typing to linked devices. The phone gates it
+ * (its own typing-indicators toggle, live E2E session — group
+ * state for groups) and answers nothing — a gated frame is
+ * dropped silently. The protocol version stays 1.
+ *
  * Round 69 item 12 adds the read-receipt field (`read_at`) in
  * the same envelope: an optional epoch-millis field on
  * `SyncedMessage` (messages_batch / message_new) and on the
@@ -1778,6 +1788,28 @@ object SyncProtocol {
     )
 
     /**
+     * Round 70 — client → server: a linked device asks the hub
+     * to forward its user's typing state for [conversationId]
+     * (the hub conversation id as a decimal string, the protocol
+     * rule) — [typing] `true` is START, `false` is STOP. The
+     * phone gates it (its own typing-indicators toggle, live E2E
+     * session — 1:1 peer ENCRYPTED, group [com.relay.sms.e2e
+     * .GroupEncryptionState.Encrypted]) and sends the 0x04 data
+     * SMS (1:1) or the 0x05 group frame through its own [com
+     * .relay.sms.e2e.TypingIndicatorSender] path; a gated frame
+     * is dropped silently — NO reply frame either way, so the
+     * desktop sends this fire-and-forget and never waits for an
+     * answer. No phone-side debouncing: the desktop debounces
+     * (START once, STOP on stop / send / leave / clear) and the
+     * phone forwards every frame it receives.
+     */
+    @Serializable
+    data class SendTyping(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("typing") val typing: Boolean,
+    )
+
+    /**
      * What the server makes of one incoming text frame. [Unknown] keeps
      * the connection (a newer client may send types this build does not
      * know yet); [Malformed] is a protocol violation.
@@ -1860,6 +1892,7 @@ object SyncProtocol {
         data class SetE2eVerified(val value: SyncProtocol.SetE2eVerified) : E2eCommand
         data class RetryE2eProbe(val value: SyncProtocol.RetryE2eProbe) : E2eCommand
         data class SendReadReceipt(val value: SyncProtocol.SendReadReceipt) : E2eCommand
+        data class SendTyping(val value: SyncProtocol.SendTyping) : E2eCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -1955,11 +1988,12 @@ object SyncProtocol {
         else -> parseE2eFrames(type, obj)
     }
 
-    /** The fourth part of [parse]: the round-42 E2E frames, plus the round-69 read-receipt frame. */
+    /** The fourth part of [parse]: the E2E frames (round 42), plus the round-69 receipt and round-70 typing frames. */
     private fun parseE2eFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "set_e2e_verified" -> decode<SetE2eVerified>(obj)?.let(Parsed::SetE2eVerified) ?: Parsed.Malformed
         "retry_e2e_probe" -> decode<RetryE2eProbe>(obj)?.let(Parsed::RetryE2eProbe) ?: Parsed.Malformed
         "send_read_receipt" -> decode<SendReadReceipt>(obj)?.let(Parsed::SendReadReceipt) ?: Parsed.Malformed
+        "send_typing" -> decode<SendTyping>(obj)?.let(Parsed::SendTyping) ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 

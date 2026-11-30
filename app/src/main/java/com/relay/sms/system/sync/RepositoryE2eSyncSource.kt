@@ -20,16 +20,19 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eAccountManager
+import com.relay.sms.e2e.E2eGroupStateProvider
 import com.relay.sms.e2e.E2eMediaKeyStore
 import com.relay.sms.e2e.E2eNoticeStore
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.E2eSafetyNumber
+import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.IdentityKeys
 import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
 import com.relay.sms.e2e.ReadReceiptSender
+import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.sync.ActionResult
 import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.SyncProtocol
@@ -86,6 +89,13 @@ class RepositoryE2eSyncSource @Inject constructor(
     // uses for the phone's own receipts).
     private val settings: AppSettingsSource,
     private val readReceiptSender: ReadReceiptSender,
+    // Round 70 — the typing gate + send for `send_typing`:
+    // the 0x04 / 0x05 sender ([typingSender] — the same one the
+    // thread ViewModel uses for the phone's own typing) and the
+    // group encryption state ([groupStateProvider] — the same
+    // one the thread ViewModel's `canSendTyping` reads).
+    private val typingSender: TypingIndicatorSender,
+    private val groupStateProvider: E2eGroupStateProvider,
 ) : E2eSyncSource {
 
     override suspend fun safetyNumbers(): List<SyncedE2ePeer> =
@@ -173,6 +183,53 @@ class RepositoryE2eSyncSource @Inject constructor(
             val current = settings.hydratedOrNull() ?: AppSettings()
             if (!current.encryption.readReceipts) return@withContext false
             readReceiptSender.sendReadReceipt(address, current.sending.defaultSubId, readUpToMs)
+        }
+
+    /**
+     * Round 70 — `send_typing`: the desktop's typing becomes
+     * our 0x04 data SMS (1:1) or 0x05 group frame, through the
+     * same sender the thread ViewModel uses for the phone's own
+     * typing. Gated, in this order (the settings read last, like
+     * the probe gates and [sendReadReceipt]): the conversation
+     * must exist; a 1:1 peer must hold a live ENCRYPTED session,
+     * a group must be [GroupEncryptionState.Encrypted] (every
+     * member ENCRYPTED + group-capable — the same bar the thread
+     * ViewModel's `canSendTyping` applies); the phone's own
+     * typing-indicators toggle must be on. No debouncing here:
+     * the desktop debounces (START once, STOP on stop / send /
+     * leave / clear) and every received frame is forwarded as
+     * its own packet — the receiver's 10 s expiry is the safety
+     * net for a lost STOP, as for the phone's own typing. The
+     * packet leaves on the same subscription the thread's sends
+     * use (design §11.1): the default SMS subscription from
+     * settings, `null` (system default) when unreadable.
+     * `false` on any gate — or when the radio refuses — the
+     * caller answers nothing either way (a gated frame is
+     * dropped silently).
+     */
+    override suspend fun sendTyping(conversationId: Long, typing: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            val conversation = conversationDao.findById(conversationId)
+                ?: return@withContext false
+            val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
+            if (addresses.isEmpty()) return@withContext false
+            if (addresses.size == 1) {
+                if (peerRepository.state(addresses.first()) != E2ePeerState.ENCRYPTED) {
+                    return@withContext false
+                }
+            } else {
+                if (groupStateProvider.groupState(addresses) != GroupEncryptionState.Encrypted) {
+                    return@withContext false
+                }
+            }
+            val current = settings.hydratedOrNull() ?: AppSettings()
+            if (!current.encryption.typingIndicators) return@withContext false
+            val subId = current.sending.defaultSubId
+            if (addresses.size == 1) {
+                typingSender.sendTyping(addresses.first(), subId, typing)
+            } else {
+                typingSender.sendGroupTyping(addresses, subId, typing)
+            }
         }
 
     /**

@@ -517,7 +517,11 @@ class StartupMigrations @Inject constructor(
      * another app was the default SMS app (see
      * [MissedEncryptedRepair]). The flag is set only when the pass
      * completed: a provider read failure leaves it unset so the
-     * pass retries at the next cold start. Gated on
+     * pass retries at the next cold start. Round 70 — a
+     * per-sender session-lookup failure does NOT leave it unset:
+     * that sender's sets are skipped and the pass still
+     * completes, so one bad sender cannot block the flag for
+     * everyone (see [MissedEncryptedRepair]). Gated on
      * `mmsImportCompleted` (a fresh install holds no sessions —
      * every old fragment would decrypt-fail into a placeholder),
      * on Relay being the default SMS app (the scenario IS the

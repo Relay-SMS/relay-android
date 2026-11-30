@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,7 +55,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -113,15 +113,14 @@ import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberChatFormatters
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
 /**
  * Notes — one note's thread: the thread screen's shape (64dp header,
- * day separators, bounded window + auto load-older with anchor
- * restore, composer + pending chips + attachment sheet + camera,
- * details panel, PDF export) with the note's own rules:
+ * day separators, bounded window + auto load-older, composer + pending
+ * chips + attachment sheet + camera, details panel, PDF export) with
+ * the note's own rules:
  *
  *   - header: back arrow, note avatar (tappable → panel), title,
  *     ⋮ → panel. NO call icon, NO search magnifier in v1;
@@ -205,6 +204,11 @@ fun NoteThreadScreen(
 
     val listState = rememberLazyListState()
     val messages = state.messages
+    // Round 70 — the LazyColumn feed, newest first: `asReversed` is a
+    // view, not a copy. `itemsIndexed` below maps each position back
+    // to its chronological index for separators and neighbours (the
+    // thread's round-43 shape).
+    val reversedMessages = remember(messages) { messages.asReversed() }
     // Day labels, precomputed outside the item lambda (the thread's
     // PERF-04 pattern: one pass over the messages, not 3 Calendar
     // allocations per visible item per recomposition).
@@ -230,18 +234,19 @@ fun NoteThreadScreen(
     // anchor, no sticky date pill) —
     //
     // Round 36 — the picker state (see [rememberNotePickerState]):
-    // the scroll effects need to know when the panel opens (the
-    // viewport shrinks and the tail slides behind it), and the
-    // top-bar height is measured for the panel's full-height stop.
+    // the bottom bar opens the panel, and the top-bar height is
+    // measured for the panel's full-height stop. Round 70 — the
+    // scroll effects no longer read the panel state: the reversed
+    // list is bottom-anchored by layout, so the tail stays visible
+    // on its own as the panel grows (the thread's round-43 shape).
     val picker = rememberNotePickerState()
     var topBarHeightPx by remember { mutableStateOf(0) }
-    val listSettled = NoteThreadScrollEffects(
+    NoteThreadScrollEffects(
         listState = listState,
         messages = messages,
         hasMore = state.hasMore,
         isLoadingOlder = state.isLoadingOlder,
         onLoadOlder = viewModel::loadOlder,
-        pickerOpen = picker.isOpen,
     )
 
     // — Composer + attachments —
@@ -415,20 +420,33 @@ fun NoteThreadScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (listSettled) 1f else 0f),
+                    // Round 70 — REVERSED: the list is bottom-anchored
+                    // by layout (index 0 = newest = bottom), so content
+                    // growth above the viewport (an image tile landing
+                    // after its decrypt) pushes OLDER content up, never
+                    // the newest entry down — the scroll jump the
+                    // top-anchored list had. The feed is newest-first
+                    // ([reversedMessages]); the chronological index for
+                    // each item is recovered inside.
+                    reverseLayout = true,
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(
-                        items = messages,
+                        items = reversedMessages,
                         key = { _, msg -> msg.id },
                         contentType = { _, _ -> "note-message" },
                     ) { index, msg ->
+                        // Round 70 — `index` is the position in the
+                        // reversed feed (0 = newest); neighbours and
+                        // separators are chronological, so they use
+                        // the chronological index (the thread's
+                        // round-43 shape).
+                        val chronoIndex = messages.lastIndex - index
                         NoteMessageItem(
                             noteMessage = msg,
-                            prev = messages.getOrNull(index - 1),
-                            next = messages.getOrNull(index + 1),
-                            daySeparatorLabel = daySeparatorLabels.getOrNull(index),
+                            prev = messages.getOrNull(chronoIndex - 1),
+                            next = messages.getOrNull(chronoIndex + 1),
+                            daySeparatorLabel = daySeparatorLabels.getOrNull(chronoIndex),
                             resolver = viewModel.resolver,
                             playbackProvider = { playbackState },
                             onTogglePlayback = viewModel::togglePlayback,
@@ -629,17 +647,26 @@ private fun NoteThreadBubbleSheets(
 /**
  * Notes — the thread's scroll bookkeeping, extracted from [NoteThreadScreen]
  * so the screen stays under the Detekt long-method and complexity limits.
- * Returns whether the list has settled at its initial position (the first
- * paint stays hidden until the jump to the bottom lands).
  *
- * The shape is the thread's, simplified: no search anchor, no sticky date
- * pill. A new entry scrolls into view only while the user sits at the
- * bottom; scrolling up auto-loads older history with an anchor restore
- * (a 200-item prepend exceeds Compose's ~130-item key re-anchor window,
- * so without it the user would teleport 200 entries back). Opening the
- * picker panel ([pickerOpen]) scrolls back to the bottom when the user
- * was at the tail — the panel shrinks the viewport from the bottom and
- * the newest entries would slide behind it (the thread's round-13 fix).
+ * Round 70 — the list is reversed (the thread's round-43 shape):
+ * `reverseLayout = true` bottom-anchors it by layout, so there is no
+ * first-paint jump to hide and no `initialScrollDone` / `listSettled`
+ * to track, and no picker re-scroll or IME compensation to run — the
+ * tail stays visible on its own as the panel grows or the keyboard
+ * resizes (the thread deleted its round-13 picker effect and its
+ * round-41/42 IME code for the same reason). A new entry lands at
+ * index 0 and is scrolled to when the user was at the bottom; when
+ * scrolled up, the list re-anchors by key and the reading position
+ * holds. Loading older entries APPENDS to the reversed feed (older =
+ * higher LazyColumn indices), so existing items never shift and the
+ * view stays put on its own — no anchor is captured or restored (the
+ * old anchor restore existed because a 200-item prepend exceeds
+ * Compose's ~130-item key re-anchor window in a top-anchored list).
+ * That is also what fixes the scroll jump: an image tile growing
+ * after its decrypt now pushes older content up, never the newest
+ * entry down.
+ *
+ * The index math lives in [NoteListIndexing] (pure, unit-tested).
  */
 @Composable
 private fun NoteThreadScrollEffects(
@@ -648,79 +675,83 @@ private fun NoteThreadScrollEffects(
     hasMore: Boolean,
     isLoadingOlder: Boolean,
     onLoadOlder: () -> Unit,
-    pickerOpen: Boolean = false,
-): Boolean {
-    var initialScrollDone by remember { mutableStateOf(false) }
-    val listSettled = initialScrollDone || messages.isEmpty()
-    // First paint sits at the bottom (the newest entry), hidden until
-    // the jump lands so the list never flashes the top first.
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty() && !initialScrollDone) {
-            initialScrollDone = true
-            listState.scrollToItem(messages.lastIndex)
+) {
+    // Round 70 — the bottom of the reversed list is LazyColumn index
+    // 0, and the newest entry sits there (notes have no leading
+    // items). At the bottom when the lowest visible index is 0 —
+    // the first paint sits there by layout, so `isAtBottom` starts
+    // true.
+    val isAtBottom by remember {
+        derivedStateOf {
+            NoteListIndexing.isAtBottom(
+                listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index,
+            )
         }
+    }
+    // Round 70 — pre-insertion snapshot of `isAtBottom` for the
+    // new-entry auto-scroll below (the thread's round-44 shape):
+    // after a new entry lands at index 0 the anchor shifts (old
+    // index 0 → index 1) and the live derived state already reads
+    // false, so the effect must read the value from BEFORE the
+    // insertion. Updated whenever the user scrolls (the derived
+    // state flips); starts true — the first paint sits at the
+    // bottom by layout.
+    var wasAtBottom by remember { mutableStateOf(true) }
+    LaunchedEffect(isAtBottom) {
+        wasAtBottom = isAtBottom
     }
     // A new entry scrolls into view only while the user sits at the
-    // bottom — reading older history must not yank the list.
-    val pinnedToBottom by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
-            last != null && last.index >= info.totalItemsCount - 1
-        }
-    }
+    // bottom — reading older history must not yank the list. The
+    // arrival guard skips deletions: when the newest entry is
+    // deleted the id changes too, but there is nothing new to
+    // reveal, and scrolling then would yank a scrolled-up reader
+    // to the bottom (the thread's round-44 shape). Plain scroll,
+    // not animated — same reason as the search/pin jumps.
     val lastMessageId = messages.lastOrNull()?.id
+    var previousNewestId by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(lastMessageId) {
-        if (initialScrollDone && pinnedToBottom && lastMessageId != null) {
-            listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1)
-        }
-    }
-    // Round 36 — the picker (the thread's round-13 fix): opening it
-    // shrinks the viewport from the bottom as the panel grows (300ms
-    // enter animation), sliding the newest entries behind the panel.
-    // If the user was at the tail when it opened, scroll to the
-    // bottom once the panel has finished growing; a user scrolled up
-    // reading older entries is left alone.
-    LaunchedEffect(pickerOpen) {
-        if (!pickerOpen) return@LaunchedEffect
-        val wasAtBottom = pinnedToBottom
-        delay(320)
-        if (wasAtBottom && messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+        val newest = messages.lastOrNull()
+        // Arrived (vs the newest being deleted): the previous newest
+        // is still in the list, or there was none yet (first load).
+        val arrived = previousNewestId < 0L ||
+            messages.any { it.id == previousNewestId }
+        previousNewestId = newest?.id ?: -1L
+        if (!arrived) return@LaunchedEffect
+        if (newest == null) return@LaunchedEffect
+        if (NoteListIndexing.shouldAutoScrollToBottom(wasAtBottom)) {
+            listState.scrollToItem(0)
         }
     }
     // Auto load-older on scroll-up (the thread's feedback-round-5
     // replacement for the "Load older messages" button): when the
-    // first visible item is within 5 of the top and older history
-    // exists, the next page loads by itself. The anchor (the message
-    // on screen + its pixel offset) restores the view when the older
-    // page lands above.
-    var pendingAnchor by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+    // topmost visible item is within 5 of the oldest loaded entry
+    // and older history exists, the next page loads by itself.
+    // Round 70 — reversed: the topmost visible item has the
+    // HIGHEST LazyColumn index, so "near the top" is the last
+    // visible item within [NOTE_AUTO_LOAD_TOP_THRESHOLD] of the
+    // last item. Loading older APPENDS to the reversed feed, so no
+    // anchor is captured or restored — the view stays put on its own.
+    //
+    // Guards: [NoteThreadViewModel.loadOlder] is a no-op while a load
+    // is in flight or when fully loaded, so a fast fling cannot stack
+    // loads. The first paint sits at the bottom (index 0) by layout,
+    // so it never fires a spurious load that would defeat the first
+    // window. Once a load lands, the user sits ~200 items from the
+    // top, so the trigger goes quiet until they scroll up again.
     val nearTop by remember {
         derivedStateOf {
-            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            first != null && first.index <= NOTE_AUTO_LOAD_TOP_THRESHOLD
+            NoteListIndexing.isNearTop(
+                lastVisibleLazyIndex = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                totalItemsCount = listState.layoutInfo.totalItemsCount,
+                threshold = NOTE_AUTO_LOAD_TOP_THRESHOLD,
+            )
         }
     }
-    LaunchedEffect(nearTop, hasMore, isLoadingOlder, listSettled) {
-        val canLoad = nearTop && hasMore && listSettled
-        if (!canLoad || isLoadingOlder) return@LaunchedEffect
-        val firstVisible = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            ?: return@LaunchedEffect
-        val anchorMsg = messages.getOrNull(firstVisible.index) ?: return@LaunchedEffect
-        pendingAnchor = anchorMsg.id to firstVisible.offset
+    LaunchedEffect(nearTop, hasMore, isLoadingOlder) {
+        val canLoad = nearTop && hasMore && !isLoadingOlder
+        if (!canLoad) return@LaunchedEffect
         onLoadOlder()
     }
-    val oldestMessageId = messages.firstOrNull()?.id
-    LaunchedEffect(oldestMessageId) {
-        val (anchorId, anchorOffset) = pendingAnchor ?: return@LaunchedEffect
-        val index = messages.indexOfFirst { it.id == anchorId }
-        if (index >= 0) {
-            listState.scrollToItem(index, -anchorOffset)
-            pendingAnchor = null
-        }
-    }
-    return listSettled
 }
 
 /**

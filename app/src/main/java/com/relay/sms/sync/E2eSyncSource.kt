@@ -140,6 +140,33 @@ interface E2eSyncSource {
      * fire-and-forget).
      */
     suspend fun sendReadReceipt(conversationId: Long, readUpToMs: Long): Boolean
+
+    /**
+     * Round 70 — applies `send_typing`: forwards the linked
+     * device's typing state to the peer as the typing packet
+     * (the 0x04 data SMS for 1:1, the 0x05 group frame for a
+     * group), through the same sender ([com.relay.sms.e2e
+     * .TypingIndicatorSender]) the phone uses for its own typing.
+     * No debouncing here: the desktop debounces (START once,
+     * STOP on stop / send / leave / clear) and the phone just
+     * forwards what it receives — the same packet, same expiry
+     * semantics as the phone's own typing.
+     *
+     * Gated, in this order (the settings read last, like the
+     * probe gates and [sendReadReceipt] — a settings read must
+     * not precede a cheap refusal): the conversation must exist;
+     * a 1:1 peer must hold a live ENCRYPTED session, a group
+     * must be [com.relay.sms.e2e.GroupEncryptionState.Encrypted]
+     * (every member ENCRYPTED + group-capable — the same bar the
+     * thread ViewModel's `canSendTyping` applies); the phone's
+     * own typing-indicators toggle must be on. Returns `true`
+     * when the packet went out, `false` when it was gated off
+     * (or the radio refused) — the caller answers NOTHING either
+     * way: a gated frame is dropped silently, and a sent typing
+     * packet needs no ack (the desktop sends `send_typing`
+     * fire-and-forget).
+     */
+    suspend fun sendTyping(conversationId: Long, typing: Boolean): Boolean
 }
 
 /**

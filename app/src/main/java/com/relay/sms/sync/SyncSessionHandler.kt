@@ -53,7 +53,10 @@ import java.util.Base64
  * dispatched the same way. Round 69 adds the read-receipt frame
  * (`send_read_receipt`) to the E2E group, dispatched the same
  * way — but answered with nothing (a gated frame is dropped
- * silently; see [SyncEngine.onSendReadReceipt]).
+ * silently; see [SyncEngine.onSendReadReceipt]). Round 70 adds
+ * the typing frame (`send_typing`) to the E2E group, dispatched
+ * the same way — answered with nothing too (see
+ * [SyncEngine.onSendTyping]).
  *
  * @param send carries one outbound text frame to the client.
  * @param close closes the socket; [reason] is a short human-readable
@@ -137,6 +140,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetE2eVerified -> onSetE2eVerified(parsed.value)
             is SyncProtocol.Parsed.RetryE2eProbe -> onRetryE2eProbe(parsed.value)
             is SyncProtocol.Parsed.SendReadReceipt -> onSendReadReceipt(parsed.value)
+            is SyncProtocol.Parsed.SendTyping -> onSendTyping(parsed.value)
         }
     }
 
@@ -505,6 +509,18 @@ class SyncSessionHandler(
      */
     private suspend fun onSendReadReceipt(request: SyncProtocol.SendReadReceipt) {
         withEngine { it.onSendReadReceipt(request) }
+    }
+
+    /**
+     * Round 70 — the typing frame needs auth too: an
+     * unauthenticated typing frame is a protocol violation, like
+     * an unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop — and answers nothing, either way
+     * (a gated frame is dropped silently; a sent typing packet
+     * needs no ack — see [SyncEngine.onSendTyping]).
+     */
+    private suspend fun onSendTyping(request: SyncProtocol.SendTyping) {
+        withEngine { it.onSendTyping(request) }
     }
 
     /**

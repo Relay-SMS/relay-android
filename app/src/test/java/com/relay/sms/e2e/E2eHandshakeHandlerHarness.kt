@@ -66,6 +66,10 @@ internal class E2eHandshakeHandlerHarness(
     // default: the existing suites never pass one, and the
     // handler still stamps `read_at` without it).
     groupReadStore: GroupReadReceiptStore? = null,
+    // Round 70 — the boot status responder (null by default:
+    // the existing suites never pass one, and the handler drops
+    // status requests without it).
+    bootStatusResponder: BootStatusResponder? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -123,6 +127,7 @@ internal class E2eHandshakeHandlerHarness(
             presenceSyncSink = presenceSyncSink,
         ),
         groupReadStore = groupReadStore,
+        bootStatusResponder = bootStatusResponder,
     )
 
     init {

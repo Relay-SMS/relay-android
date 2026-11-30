@@ -56,9 +56,13 @@ import javax.inject.Singleton
  *   - the caller also gates on Relay being the default SMS app
  *     and on hub mode: a linked device must never hold an E2E
  *     identity, and the live path drops fragments there anyway.
- *   - [Result.complete] is `false` when any read failed: the
- *     caller only sets its once-flag on a complete pass, so a
- *     failed read retries at the next cold start.
+ *   - [Result.complete] is `false` when a provider or Room
+ *     read failed: the caller only sets its once-flag on a
+ *     complete pass, so a failed read retries at the next cold
+ *     start. Round 70 — a per-sender SESSION lookup failure no
+ *     longer aborts the pass: it skips only that sender's sets
+ *     (see [decideFeed]), so one bad sender cannot block the
+ *     once-flag for everyone.
  *
  * Round 63 — the round-62 pass stormed on a fresh install: the
  * import gate above does NOT stop it, because the import
@@ -110,6 +114,20 @@ import javax.inject.Singleton
  *     prunes it — it recovers only if the missing fragment
  *     arrives later through the live path.
  *
+ * Round 70 — two changes:
+ *   - REPAIR-FED FAILURES MINT NO PLACEHOLDER: the sets are fed
+ *     with `fromRepair = true` (see [E2eReceiveManager
+ *     .handleFragment]), so a decrypt failure re-probes but
+ *     creates no row — the old sets are re-fed on every cold
+ *     start until the once-flag is set, and a stale session
+ *     made each re-feed mint another bubble for a message that
+ *     never arrived.
+ *   - A per-sender session-lookup failure skips only that
+ *     sender's sets instead of aborting the whole pass (the old
+ *     INCOMPLETE), so one bad sender no longer blocks the
+ *     once-flag for everyone. The address is logged, and the
+ *     provider/Room reads still abort the pass when they fail.
+ *
  * Honest limits (do not engineer around them): unrecoverable if
  * the peer deleted the garbled message in the other app (gone
  * from the system store), or if Relay's data was wiped (keys
@@ -129,7 +147,12 @@ class MissedEncryptedRepair @Inject constructor(
     data class Result(
         /** Fragment sets fed through the live path that DECRYPTED (a placeholder-only set does not count). */
         val repaired: Int,
-        /** `false` when a provider, Room, or session read failed — the pass must re-run. */
+        /**
+         * `false` when a provider or Room read failed — the pass
+         * must re-run. Round 70: a per-sender session-lookup
+         * failure no longer makes the pass incomplete (that
+         * sender's sets are skipped instead).
+         */
         val complete: Boolean,
     )
 
@@ -144,6 +167,11 @@ class MissedEncryptedRepair @Inject constructor(
     suspend fun repair(): Result = withContext(io) {
         val mirrored = runCatching {
             messageDao.listMirroredTelephonyUrisIncludingVault()
+        }.onFailure {
+            // Round 70 — log the cause: an incomplete pass
+            // re-runs at the next cold start, and a silent
+            // failure here used to look like "nothing to repair".
+            Timber.w(it, "missed encrypted repair: mirrored-uri read failed, pass incomplete")
         }.getOrNull() ?: return@withContext Result(repaired = 0, complete = false)
         val mirroredSet = mirrored.toHashSet()
         val candidates = ArrayList<Candidate>()
@@ -157,23 +185,27 @@ class MissedEncryptedRepair @Inject constructor(
                     candidates += Candidate(row.address, uri, row.date, row.subId, fragment)
                 }
             }
+        }.onFailure {
+            Timber.w(it, "missed encrypted repair: provider walk failed, pass incomplete")
         }.isSuccess
         if (!walked) return@withContext Result(repaired = 0, complete = false)
         var repaired = 0
         var skippedNoSession = 0
+        var skippedLookupFailed = 0
         // One session lookup per sender, cached for the run: the
-        // gate is per peer, not per set. A lookup failure makes
-        // the whole pass incomplete (it retries at the next cold
-        // start) rather than silently skipping sets that might
-        // have decrypted — a failed read must never consume the
-        // once-flag, same contract as the provider/Room reads.
+        // gate is per peer, not per set. Round 70 — a lookup
+        // failure skips only THAT sender's sets (see
+        // [decideFeed]): one bad sender no longer blocks the
+        // once-flag for everyone, and the pass still completes.
+        // A failed provider/Room read still aborts the whole
+        // pass (above) — those must never consume the once-flag.
         val sessionByAddress = HashMap<String, Boolean>()
         for (rows in candidates.groupBy { it.address to it.fragment.messageId }.values) {
             val sorted = rows.sortedBy { it.fragment.index }
             when (decideFeed(sorted, mirroredSet, sessionByAddress)) {
                 FeedDecision.ALREADY_HANDLED -> Unit
-                FeedDecision.INCOMPLETE -> return@withContext Result(repaired = 0, complete = false)
                 FeedDecision.SKIP_NO_SESSION -> skippedNoSession++
+                FeedDecision.SKIP_LOOKUP_FAILED -> skippedLookupFailed++
                 FeedDecision.FEED -> {
                     val first = sorted.first()
                     sorted.forEach { row ->
@@ -183,6 +215,11 @@ class MissedEncryptedRepair @Inject constructor(
                             telephonyUri = row.telephonyUri,
                             dateMs = row.dateMs,
                             subId = row.subId,
+                            // Round 70 — a repair-fed decrypt failure
+                            // mints no placeholder (the set is old,
+                            // not a new message); the re-probe still
+                            // fires inside the manager.
+                            fromRepair = true,
                         )
                     }
                     if (receiveManager.isSetProcessed(first.address, first.fragment.messageId)) {
@@ -196,6 +233,12 @@ class MissedEncryptedRepair @Inject constructor(
         }
         if (skippedNoSession > 0) {
             Timber.i("missed encrypted repair: skipped %d set(s) with no session", skippedNoSession)
+        }
+        if (skippedLookupFailed > 0) {
+            Timber.i(
+                "missed encrypted repair: skipped %d set(s) whose session lookup failed",
+                skippedLookupFailed,
+            )
         }
         Result(repaired = repaired, complete = true)
     }
@@ -213,8 +256,15 @@ class MissedEncryptedRepair @Inject constructor(
         /** No session and not recoverable without one: skip, counted for the log. */
         SKIP_NO_SESSION,
 
-        /** A session read failed: the whole pass is incomplete. */
-        INCOMPLETE,
+        /**
+         * Round 70 — a session read failed for this sender: skip
+         * only this sender's sets, counted for the log. The pass
+         * still completes (the once-flag is set) — one bad sender
+         * no longer blocks every other sender's repair, and the
+         * failure is logged with the address in [decideFeed]
+         * instead of silently aborting the pass.
+         */
+        SKIP_LOOKUP_FAILED,
 
         /** Feed the set through [E2eReceiveManager.handleFragment]. */
         FEED,
@@ -233,8 +283,20 @@ class MissedEncryptedRepair @Inject constructor(
         // cache comment in [repair]).
         var hasSession = sessionByAddress[first.address]
         if (hasSession == null) {
-            hasSession = runCatching { sessions.sessionsCount(first.address) > 0 }.getOrNull()
-                ?: return FeedDecision.INCOMPLETE
+            // Round 70 — a per-sender lookup failure skips only
+            // this sender's sets instead of aborting the pass:
+            // one bad sender must not block the once-flag for
+            // everyone. The address is logged so a persistently
+            // failing sender is visible instead of silent.
+            hasSession = runCatching { sessions.sessionsCount(first.address) > 0 }
+                .onFailure {
+                    Timber.w(
+                        it,
+                        "missed encrypted repair: session lookup failed for %s, skipping that sender",
+                        first.address,
+                    )
+                }
+                .getOrNull() ?: return FeedDecision.SKIP_LOOKUP_FAILED
             sessionByAddress[first.address] = hasSession
         }
         // Round 63 — no session, no feed: a NORMAL ciphertext

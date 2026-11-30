@@ -109,6 +109,7 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `typing` | `{"type":"typing","conversation_id":"123","sender":"+14845551234","typing":true,"t":1732800000000}` |
 | Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000}` |
 | Client → server | `send_read_receipt` | `{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
+| Client → server | `send_typing` | `{"type":"send_typing","conversation_id":"123","typing":true}` |
 
 Flow: the desktop sends `sync_request` after auth. The phone answers
 `sync_started` (totals + the current max message id as the cursor),
@@ -224,6 +225,22 @@ sender as its own receipts; a gated frame is dropped silently, and
 the phone answers NOTHING either way — the desktop sends this
 fire-and-forget and never waits for a reply. Group reads never
 ride this frame (the group receipt has its own frame).
+
+`send_typing` (round 70) is the typing request frame, client →
+server only: a linked device whose user is typing in a thread
+asks the hub to forward that typing state to the peer — the
+mirror of the round-66 `typing` forward, which only ever carried
+the hub phone's own typing to linked devices. `conversation_id`
+is the hub conversation id as a decimal string; `typing` `true`
+is START, `false` is STOP. The phone gates it (its own
+typing-indicators toggle, live E2E session — 1:1 peer ENCRYPTED,
+group fully encrypted) and sends the 0x04 data SMS (1:1) or the
+0x05 group frame through the same sender as its own typing; a
+gated frame is dropped silently, and the phone answers NOTHING
+either way — the desktop sends this fire-and-forget and never
+waits for a reply. The desktop debounces (START once, STOP on
+stop / send / leave / clear); the phone forwards every frame it
+receives and adds no debouncing of its own.
 
 CONVERSATION: `id`, `thread_id` (may be null), `addresses`,
 `display_name`, `custom_name`, `title` (the phone's computed title —

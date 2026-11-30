@@ -168,9 +168,9 @@ fun NotePinnedMessageBanner(
  * outside-window copy is the fallback for an old pinned entry.
  * The jump scrolls to the entry once it is in the loaded window
  * (the ViewModel widens the window first when it is outside it).
- * Plain scroll, not animated — the thread's reason. The note list
- * is chronological (index 0 = oldest), not reversed, so the
- * message index IS the list index.
+ * Plain scroll, not animated — the thread's reason. Round 70 —
+ * the note list is reversed (index 0 = newest), so the
+ * chronological entry index converts through [NoteListIndexing].
  */
 @Composable
 fun NotePinnedBannerSlot(
@@ -202,7 +202,11 @@ fun NotePinnedBannerSlot(
         val target = pinJumpTarget ?: return@LaunchedEffect
         val index = messages.indexOfFirst { it.id == target }
         if (index >= 0) {
-            listState.scrollToItem(index)
+            // Round 70 — `index` is chronological; the reversed list
+            // needs its LazyColumn index (notes have no leading items).
+            listState.scrollToItem(
+                NoteListIndexing.lazyIndexForMessage(index, messages.size),
+            )
             viewModel.clearPinJumpTarget()
         }
     }

@@ -1627,8 +1627,29 @@ fun ThreadScreen(
                 // next, pas sur changement du state global du parent.
                 // Feedback round 5 — search highlight for this message, if any.
                 val searchHighlight = threadSearchHighlightById[msg.id] ?: SearchHighlight()
+                // Round 70 — live Read from presence (Kristin's read-receipt redesign,
+                // part (a)): while the peer is viewing this thread, our outgoing encrypted
+                // delivered messages show "Read" in real time. The bubbles render `readAt`
+                // through BubbleTimestamp, so the call site hands the item a DISPLAY copy
+                // with the live read time — the stored message (and the database) is
+                // untouched: no `readAt` is written for the live derivation, the leave
+                // receipt is what persists it. The time is `now`, the same convention the
+                // receipt watermark uses. A message with a durable `readAt` keeps its own
+                // time ([ReadReceiptPolicy.liveReadApplies]); groups never qualify
+                // (presence is 1:1 only). The copy differs from the stored message only
+                // in `readAt`, so the item's `when` conditions read it unchanged.
+                val displayMsg = if (
+                    com.relay.sms.e2e.ReadReceiptPolicy.liveReadApplies(
+                        msg,
+                        state.peerViewingLiveRead,
+                    )
+                ) {
+                    msg.copy(readAt = System.currentTimeMillis())
+                } else {
+                    msg
+                }
                 ThreadMessageItem(
-                    msg = msg,
+                    msg = displayMsg,
                     prev = state.messages.getOrNull(chronoIndex - 1),
                     next = state.messages.getOrNull(chronoIndex + 1),
                     daySeparatorLabel = daySeparatorLabels.getOrNull(chronoIndex),

@@ -105,6 +105,16 @@ class SyncEngineE2eTest {
             return readReceiptResult
         }
 
+        // Round 70 — the desktop's typing state: the engine
+        // forwards `send_typing` here, and answers nothing.
+        val typings = mutableListOf<Pair<Long, Boolean>>()
+        var typingResult: Boolean = true
+
+        override suspend fun sendTyping(conversationId: Long, typing: Boolean): Boolean {
+            typings += conversationId to typing
+            return typingResult
+        }
+
         // Round 48 — media-key arrivals: the engine re-pushes
         // the owning conversation when a key lands.
         val mediaKeyArrivals = MutableSharedFlow<String>(replay = 1)
@@ -544,6 +554,63 @@ class SyncEngineE2eTest {
         runEngineWithE2e(source, null) { engine, sent ->
             engine.onSendReadReceipt(
                 SyncProtocol.SendReadReceipt(conversationId = "11", readUpToMs = 1_800_000_000_000L),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    // -- Round 70: send_typing ------------------------------------------
+
+    @Test fun `send_typing forwards to the source and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendTyping(
+                SyncProtocol.SendTyping(conversationId = "11", typing = true),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.typings).containsExactly(11L to true)
+            // Fire-and-forget: no reply frame of any kind.
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_typing forwards the STOP as well`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendTyping(
+                SyncProtocol.SendTyping(conversationId = "11", typing = false),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.typings).containsExactly(11L to false)
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_typing with a non-numeric conversation id calls nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendTyping(
+                SyncProtocol.SendTyping(conversationId = "not-an-id", typing = true),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.typings).isEmpty()
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_typing without an E2E source is dropped silently`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSendTyping(
+                SyncProtocol.SendTyping(conversationId = "11", typing = true),
             )
             advanceUntilIdle()
 

@@ -197,6 +197,17 @@ class E2eReceiveManager @Inject constructor(
      * only the repair-fed failures — is gone with the
      * notification itself; the repair and the live receiver call
      * this the same way.
+     *
+     * Round 70 — [fromRepair]: a repair-fed decrypt failure
+     * mints NO placeholder at all. The repair re-feeds old
+     * fragment sets on every cold start until its once-flag is
+     * set, and a stale session (or an already-delivered
+     * ratchet) makes those sets undecryptable — a bubble for a
+     * message that never arrived. The re-probe still fires, so
+     * a genuinely stale session still re-establishes; only the
+     * row is skipped. The live receiver passes `false`
+     * (unchanged: a genuinely new undecryptable message still
+     * gets its placeholder).
      */
     suspend fun handleFragment(
         address: String,
@@ -205,6 +216,7 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long = System.currentTimeMillis(),
+        fromRepair: Boolean = false,
     ) {
         // Round 59 — client mode drops RLY1: fragments before any
         // state changes: a linked device must never hold an E2E
@@ -225,7 +237,7 @@ class E2eReceiveManager @Inject constructor(
             )
             return
         }
-        handleFragmentHub(address, fragment, telephonyUri, dateMs, subId, now)
+        handleFragmentHub(address, fragment, telephonyUri, dateMs, subId, now, fromRepair)
     }
 
     /**
@@ -241,6 +253,7 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long,
+        fromRepair: Boolean,
     ) {
         // The fragment store is 0-based; the wire format is 1-based.
         fragments.insert(address, fragment.messageId, fragment.index - 1, fragment.total, fragment.chunk, now)
@@ -256,7 +269,11 @@ class E2eReceiveManager @Inject constructor(
         val payload = decodePayload(base64)
         if (payload == null) {
             Timber.i("E2E: fragment set %s is not a valid payload", fragment.messageId)
-            insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
+            // Round 70 — repair-fed: no placeholder (see
+            // [handleFragment]). The re-probe still fires.
+            if (!fromRepair) {
+                insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
+            }
             probeManager.reprobeAfterDecryptFailure(address, subId)
             return
         }
@@ -274,6 +291,7 @@ class E2eReceiveManager @Inject constructor(
                 dateMs,
                 subId,
                 now,
+                fromRepair,
             )
             return
         }
@@ -292,6 +310,24 @@ class E2eReceiveManager @Inject constructor(
                     // capability on the channel the exchange
                     // proved. Best-effort (never throws).
                     mediaCapability.announceNow(address, subId, now)
+                } else if (peers.getPeer(address)?.state != StoredPeerState.ENCRYPTED) {
+                    // Round 70 — self-heal: a decrypt that succeeds
+                    // on an EXISTING session is cryptographic proof
+                    // the peer runs Relay and the session works, so
+                    // a peer row that says otherwise (PROBING after
+                    // a manual retry, UNKNOWN after a torn-down
+                    // state) is a desync, not the truth — flip it
+                    // back to ENCRYPTED instead of waiting for the
+                    // user to tap retry. Same setState path as the
+                    // new-session branch, nothing extra: no notice
+                    // (the ACTIVATED one fires only on a genuinely
+                    // new session) and no media-capability
+                    // re-announce (the session this decrypt used
+                    // already proved it). Does NOT help a peer that
+                    // sends plain — no encrypted message arrives to
+                    // heal on; the bundle-dedup fix is what restores
+                    // that case.
+                    peers.setState(address, StoredPeerState.ENCRYPTED, now)
                 }
                 when (payload.payloadType) {
                     E2eWireFormat.PayloadType.TEXT ->
@@ -335,7 +371,11 @@ class E2eReceiveManager @Inject constructor(
             }
             E2eSessionDecryptor.Outcome.Failed -> {
                 Timber.i("E2E: fragment set %s could not be decrypted", fragment.messageId)
-                insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
+                // Round 70 — repair-fed: no placeholder (see
+                // [handleFragment]). The re-probe still fires.
+                if (!fromRepair) {
+                    insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
+                }
                 probeManager.reprobeAfterDecryptFailure(address, subId)
             }
         }
@@ -400,6 +440,25 @@ class E2eReceiveManager @Inject constructor(
      * to the grace window: when we never sent encrypted, the peer
      * cannot have flipped at all, so the 24-hour backstop governs
      * regardless of the count.
+     *
+     * Round 70 — flap guard: a successful decrypt of an EXISTING
+     * session never refreshed the grace guard's clock
+     * (`peer.updatedAt` is only written when `setState(ENCRYPTED)`
+     * runs on a NEW session), so after the NPE window the peer
+     * row carried a days-old clock while the session was live —
+     * and the next plain SMS fired DEACTIVATED within a minute
+     * of the peer decrypting our encrypted message (blue for a
+     * second, then green). Before firing, the fallback now
+     * checks whether an encrypted message from this peer arrived
+     * recently ([MessageDao.newestEncryptedIncomingDate]): one
+     * inside [DEACTIVATED_GRACE_MS] proves the session is live
+     * and the plain SMS is a race / out-of-order delivery, so
+     * the fallback does not fire. Deliberately NOT fixed by
+     * bumping `updatedAt` on every decrypt — [E2eNoticeStore]
+     * uses it as the ACTIVATED notice date. The peer row is
+     * also re-read immediately before the flip, so a handshake
+     * that landed between the first read and the flip cannot be
+     * clobbered by a decision computed from the stale row.
      */
     suspend fun onPlainSmsReceived(
         address: String,
@@ -435,6 +494,32 @@ class E2eReceiveManager @Inject constructor(
             // have flipped yet, so their plain messages are expected.
             // The backstop bounds the wait — past it the exchange is
             // stale and downgrading restarts it via the re-probe.
+            return
+        }
+        // Round 70 — flap guard: the grace checks above read the
+        // peer row's clock, which a successful decrypt of an
+        // EXISTING session never refreshes — so a live session can
+        // look days stale. An encrypted message from this peer
+        // inside the grace window proves the session is live
+        // right now, and this plain SMS is a race / out-of-order
+        // delivery, not a switch: do not fire. Checked here, after
+        // every grace path, so it vetoes every route to a flip —
+        // including the consecutive-plain override above.
+        // Round 70 — secondary hardening, same veto: re-read the
+        // peer row before flipping, so a handshake that landed
+        // between the first read and this flip (a new session, a
+        // fresh updatedAt) is not clobbered by a decision computed
+        // from the stale row. Placed before the first side effect
+        // (the group notices below) so a vetoed flip leaves
+        // nothing behind. A changed row — or a row that vanished
+        // — vetoes. (One return covers both vetoes: Detekt caps
+        // this function at 4 returns.)
+        val newestEncryptedIncoming = messageDao.newestEncryptedIncomingDate(conversationId)
+        val freshPeer = peers.getPeer(address)
+        if (now - newestEncryptedIncoming < DEACTIVATED_GRACE_MS ||
+            freshPeer?.state != StoredPeerState.ENCRYPTED ||
+            freshPeer.updatedAt != peer.updatedAt
+        ) {
             return
         }
         // Round 49 — BEFORE the peer flips: the group
@@ -513,6 +598,7 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long,
+        fromRepair: Boolean,
     ) {
         val decrypted = groupSessions.decryptGroupMessage(address, payload.message.bytes)
         if (decrypted == null) {
@@ -524,7 +610,11 @@ class E2eReceiveManager @Inject constructor(
                 dateMs,
                 subId,
                 now,
-                withPlaceholder = payload.payloadType != E2eWireFormat.PayloadType.GROUP_MEDIA_KEY,
+                // Round 70 — a repair-fed group failure mints no
+                // placeholder either; the key request below still
+                // goes out. A GROUP_MEDIA_KEY never had one.
+                withPlaceholder = payload.payloadType != E2eWireFormat.PayloadType.GROUP_MEDIA_KEY &&
+                    !fromRepair,
             )
             return
         }
@@ -647,6 +737,10 @@ class E2eReceiveManager @Inject constructor(
      * notified. The v1 limitation stands: the request recovers
      * the sender key for FUTURE messages only; this file stays
      * pending until the 24-hour prune fails it (design §13.7).
+     *
+     * Round 70 — [withPlaceholder] is also false for a repair-fed
+     * failure ([E2eReceiveManager.handleFragment]'s `fromRepair`):
+     * no placeholder for a re-fed old set, key request unchanged.
      */
     private suspend fun handleUndecryptableGroupMessage(
         address: String,
@@ -763,6 +857,12 @@ class E2eReceiveManager @Inject constructor(
         }
         if (decoded.isRemoval) return
         // A removal only clears the badge — nothing to notify about.
+        // Round 70 — same for a re-fold: the repair re-fed a fragment
+        // set whose reaction was already folded (before round 68, so
+        // it carries no sentinel), and the badge is already on the
+        // target — nothing new to announce. The sentinel above is
+        // still written, so the next repair run skips the set.
+        if (applied.wasAlreadyPresent) return
         // Otherwise notify like the plain reaction path does.
         val targetPreview = applied.targetBody.stripInvisibleChars().trim().take(80)
         val notifBody = if (targetPreview.isEmpty()) {
