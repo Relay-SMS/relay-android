@@ -118,6 +118,10 @@ fun MessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Message
     // entity: it never reaches the UI or the sync layer.
     encrypted = encrypted,
     decryptFailed = decryptFailed,
+    // Round 68 — read receipts: the peer's first-read timestamp
+    // rides the same mapping, so the bubble renders "Read 2:34 PM"
+    // from the domain model.
+    readAt = readAt,
 )
 
 /**

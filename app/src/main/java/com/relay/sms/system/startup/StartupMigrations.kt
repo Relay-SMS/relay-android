@@ -187,6 +187,20 @@ class StartupMigrations @Inject constructor(
         runCatching { repairMissedEncrypted(advanced) }
             .onFailure { Timber.w(it, "missed encrypted repair failed") }
 
+        // Round 68 — one-shot pass that marks the decrypt-failed
+        // placeholders still on the phone read (see
+        // [markDecryptFailedPlaceholdersReadV68]). Same placement
+        // (BEFORE the short-circuit) for the same reason: the
+        // installs it targets already have every old flag set.
+        // It runs AFTER the round-62 repair on purpose: the
+        // purge in round 63 ran BEFORE the repair, so
+        // placeholders the repair wrote in that same cold start
+        // survived it — this pass must see those too. The flag
+        // is set only after a complete pass; an exception here
+        // must not block startup.
+        runCatching { markDecryptFailedPlaceholdersReadV68(advanced) }
+            .onFailure { Timber.w(it, "decrypt-failed placeholder read pass failed") }
+
         // Global short-circuit: an up-to-date install does no migration work and never opens the
         // database. This is the whole point of the consolidation.
         if (advanced.startupDbMigrationsDone) return@withContext
@@ -446,6 +460,56 @@ class StartupMigrations @Inject constructor(
         val payload = runCatching { E2eWireFormat.parsePayload(bytes) }.getOrNull()
             ?: return false
         return payload.message.type == OlmMessageType.PRE_KEY
+    }
+
+    /**
+     * Round 68 — one-shot pass that marks every still-unread
+     * decrypt-failed row read and recomputes the unread counts,
+     * clearing the stale badges (10/4/18 on Kristin's phone).
+     * New placeholders insert read since round 68, so this only
+     * heals rows written by earlier rounds.
+     *
+     * Why the round-63 purge did not clear them — verified from
+     * the code, three blind spots in its predicate
+     * (`decrypt_failed = 1 AND ciphertext IS NOT NULL AND
+     * body = '' AND direction = 0 AND type = 0 AND date < now`):
+     * - a placeholder whose insert conflicted on the UNIQUE
+     *   `telephony_uri` keeps the already-mirrored fragment row
+     *   (body `RLY1:…`, not `''`) — `markDecryptFailed` flags
+     *   that row, and the purge's `body = ''` misses it;
+     * - media decrypt failures carry a NULL ciphertext
+     *   ([MessageDao.markMediaDecryptFailed]) and still render
+     *   "This message couldn't be decrypted." — the purge's
+     *   `ciphertext IS NOT NULL` misses them;
+     * - the purge ran BEFORE the round-62 repair in the same
+     *   cold start, so placeholders the repair wrote there
+     *   survived it, and the purge flag was already set.
+     *
+     * The pass uses [MessageDao.markDecryptFailedAsRead], which
+     * matches on `decrypt_failed = 1` alone (no body /
+     * ciphertext / type / date filter — a real message never
+     * carries `decrypt_failed = 1`, so no real message can
+     * match) and only marks rows read, deleting nothing. The
+     * counts are recomputed from `read = 0` rows
+     * ([ConversationDao.recomputeAllUnreadCounts]), so marking
+     * read + recompute clears the badge. The flag is set only
+     * after a complete pass; a failed read leaves it unset so
+     * the pass retries at the next cold start. No default-app
+     * or mode gate: the rows exist on the phone either way, and
+     * the pass holds no E2E identity.
+     */
+    private suspend fun markDecryptFailedPlaceholdersReadV68(advanced: AdvancedSettings) {
+        if (advanced.decryptFailedPlaceholdersReadV68) return
+        val marked = messageDao.get().markDecryptFailedAsRead()
+        if (marked > 0) {
+            conversationDao.get().recomputeAllUnreadCounts()
+        }
+        settings.update { s ->
+            s.copy(advanced = s.advanced.copy(decryptFailedPlaceholdersReadV68 = true))
+        }
+        if (marked > 0) {
+            Timber.i("decrypt-failed placeholder read pass: %d row(s) marked read", marked)
+        }
     }
 
     /**

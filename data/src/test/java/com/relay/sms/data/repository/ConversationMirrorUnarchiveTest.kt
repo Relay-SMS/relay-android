@@ -153,6 +153,51 @@ class ConversationMirrorUnarchiveTest {
     }
 
     @Test
+    fun `a read placeholder inserts read and bumps no unread count`() = runTest {
+        // Round 68 — an undecryptable placeholder is content the
+        // user cannot read: it inserts read, with no unread bump.
+        stubArchivedConversation()
+        val inserted = slot<MessageEntity>()
+        val touched = slot<ConversationEntity>()
+        coEvery { messageDao.insert(capture(inserted)) } returns 1L
+        coEvery { conversationDao.update(capture(touched)) } just Runs
+
+        mirror().upsertIncomingSms(
+            address = ALICE,
+            body = "",
+            date = 2_000L,
+            telephonyUri = "content://sms/1",
+            encrypted = true,
+            read = true,
+        )
+
+        assertThat(inserted.captured.read).isTrue()
+        assertThat(touched.captured.unreadCount).isEqualTo(0)
+    }
+
+    @Test
+    fun `a read group placeholder inserts read and bumps no unread count`() = runTest {
+        stubArchivedConversation()
+        val inserted = slot<MessageEntity>()
+        val touched = slot<ConversationEntity>()
+        coEvery { messageDao.insert(capture(inserted)) } returns 1L
+        coEvery { conversationDao.update(capture(touched)) } just Runs
+
+        mirror().upsertIncomingGroupSms(
+            conversationId = CONV_ID,
+            senderAddress = ALICE,
+            body = "",
+            date = 2_000L,
+            telephonyUri = "content://sms/2",
+            encrypted = true,
+            read = true,
+        )
+
+        assertThat(inserted.captured.read).isTrue()
+        assertThat(touched.captured.unreadCount).isEqualTo(0)
+    }
+
+    @Test
     fun `an incoming MMS un-archives the conversation`() = runTest {
         stubArchivedConversation()
         val touched = slot<ConversationEntity>()

@@ -294,6 +294,59 @@ interface MessageDao {
     )
     suspend fun markAllIncomingAsRead(): Int
 
+    /**
+     * Round 68 — marks every still-unread undecryptable row read,
+     * so it stops badging: a decrypt failure is content the user
+     * cannot read, and placeholders pile up as badge counts
+     * otherwise (the round-63 purge could not clear them — its
+     * predicate was too narrow, see [com.relay.sms.system.startup
+     * .StartupMigrations]).
+     *
+     * Deliberately broader than the round-63 purge predicate: NO
+     * body / ciphertext / type / date filter. The purge missed
+     * rows whose insert had conflicted on `telephony_uri` (the
+     * kept row is the mirrored fragment SMS, body `RLY1:…`, not
+     * `''`), media decrypt failures (NULL ciphertext), and any
+     * placeholder written after the purge ran in the same cold
+     * start as the round-62 repair. A real message never carries
+     * `decrypt_failed = 1`, so no real message can match — and
+     * unlike the purge this only marks rows read, it deletes
+     * nothing. Vault conversations are excluded, like
+     * [markAllIncomingAsRead]: their unread state is theirs to
+     * keep until the Vault opens. Returns the rows touched, so
+     * the caller recomputes counts only when something changed.
+     */
+    @Query(
+        """
+        UPDATE messages SET read = 1
+        WHERE decrypt_failed = 1 AND read = 0 AND direction = 0
+          AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
+        """,
+    )
+    suspend fun markDecryptFailedAsRead(): Int
+
+    /**
+     * Round 68 — read receipts (Relay-to-Relay, 1:1): stamps
+     * `read_at` on this conversation's outgoing messages that
+     * the peer has read — every row dated at or before the
+     * receipt's "read up to" timestamp. Only the FIRST read is
+     * kept (`read_at IS NULL`): a later receipt covers newer
+     * messages but never rewrites when an older one was first
+     * seen, so the bubble shows the time the peer first read
+     * it. Returns the rows stamped. Incoming rows are never
+     * touched (their `read` flag is ours, not the peer's), and
+     * the receipt is 1:1-only, so no group conversation ever
+     * reaches this query.
+     */
+    @Query(
+        """
+        UPDATE messages SET read_at = :readUpToMs
+        WHERE conversation_id = :conversationId AND direction = 1
+          AND date <= :readUpToMs AND read_at IS NULL
+        """,
+    )
+    suspend fun markOutgoingReadUpTo(conversationId: Long, readUpToMs: Long): Int
+
     @Query("UPDATE messages SET read = :read WHERE id = :id")
     suspend fun setRead(id: Long, read: Boolean)
 

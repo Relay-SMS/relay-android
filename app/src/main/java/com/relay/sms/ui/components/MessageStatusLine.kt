@@ -118,10 +118,22 @@ internal fun BubbleTimestamp(
     }
     // Un échec se dit toujours, heure + libellé, comme avant.
     val isFailed = message.status == Message.Status.FAILED
-    val showTime = showTimestamp || isFailed
-    val showLabel = label != null && (showStatus || isFailed)
-    if (!showTime && !showLabel) return
     val formatters = rememberChatFormatters()
+    // Round 68 — read receipts: a read outgoing message shows
+    // "Read 2:34 PM" (the peer's FIRST-read time) INSTEAD of
+    // "time • Delivered" — the read time is the news, and the
+    // sent time drops off this line. It rides the same status
+    // gate as Delivered (last outgoing message of a burst), and
+    // a failed message never shows it (a failed send was never
+    // read). The label keeps the status colour, like Delivered.
+    val readTime = message.readAt?.let { readAt ->
+        remember(readAt) { formatters.time.format(Date(readAt)) }
+    }
+    val readLabel = readTime?.let { stringResource(R.string.thread_status_read, it) }
+    val showRead = readLabel != null && showStatus && !isFailed
+    val showTime = (showTimestamp || isFailed) && !showRead
+    val showLabel = label != null && (showStatus || isFailed) && !showRead
+    if (!showTime && !showLabel && !showRead) return
     // Audit P-Q7 (v1.2.0) : l'heure formatée est mise en cache, pas recalculée à chaque recomposition.
     val time = remember(message.date) { formatters.time.format(Date(message.date)) }
     // Blanc = texte sur bulle sortante colorée : léger retrait seulement. Toute autre
@@ -139,10 +151,18 @@ internal fun BubbleTimestamp(
     }
     val labelText = if (showLabel) label else null
     val text = buildAnnotatedString {
-        if (showTime) append(time)
-        if (showTime && labelText != null) append(" • ")
-        labelText?.let { status ->
-            withStyle(SpanStyle(color = statusColor)) { append(status) }
+        if (showRead) {
+            // `showRead` implies a non-null label, but the
+            // compiler cannot see through the Boolean — re-check.
+            readLabel?.let { read ->
+                withStyle(SpanStyle(color = statusColor)) { append(read) }
+            }
+        } else {
+            if (showTime) append(time)
+            if (showTime && labelText != null) append(" • ")
+            labelText?.let { status ->
+                withStyle(SpanStyle(color = statusColor)) { append(status) }
+            }
         }
     }
     FixedTypeSize {

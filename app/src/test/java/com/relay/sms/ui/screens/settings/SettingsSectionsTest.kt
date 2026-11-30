@@ -48,8 +48,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 55 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(55)
+    fun `total item count is 56 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(56)
     }
 
     @Test
@@ -107,7 +107,7 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `security and privacy holds exactly its twenty-three rows`() {
+    fun `security and privacy holds exactly its twenty-four rows`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.SECURITY_PRIVACY))
             .containsExactly(
                 SettingsItem.SECURITY_APP_LOCK,
@@ -133,6 +133,9 @@ class SettingsSectionsTest {
                 SettingsItem.SECURITY_E2E_AUTO_DISCOVER,
                 SettingsItem.SECURITY_E2E_TYPING_INDICATORS,
                 SettingsItem.SECURITY_E2E_PRESENCE_INDICATORS,
+                // Round 68 — read receipts: its own toggle, its
+                // own search row, right below presence.
+                SettingsItem.SECURITY_E2E_READ_RECEIPTS,
             ).inOrder()
     }
 

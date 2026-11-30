@@ -110,6 +110,14 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  *   badge is untouched (decrypt-failed placeholders still count
  *   as unread). The round-63 `suppressDecryptFailureNotification`
  *   flag is gone with the notification itself.
+ *
+ * Round 68 — the badge half of that sentence is reversed: a
+ * placeholder is content the user cannot read, so it no longer
+ * counts as unread — [insertPlaceholder] and
+ * [handleUndecryptableGroupMessage] insert read, with no unread
+ * bump. A one-shot startup pass marks the placeholders already
+ * on the phone read (see [com.relay.sms.system.startup
+ * .StartupMigrations]) and recomputes the counts.
  * - A MEDIA_KEY_REQUEST payload ([E2eMediaKeyRequestMessage])
  *   is the 1:1 media-key recovery half: it decrypts here like
  *   any 1:1 payload, then hands off to
@@ -665,6 +673,9 @@ class E2eReceiveManager @Inject constructor(
                 telephonyUri = telephonyUri,
                 subId = subId,
                 encrypted = true,
+                // Round 68 — a placeholder is content the user
+                // cannot read: it inserts read, with no unread bump.
+                read = true,
             )
             messageDao.markDecryptFailed(msgId, base64)
             // Round 67 — no notification: a decrypt failure is
@@ -729,6 +740,18 @@ class E2eReceiveManager @Inject constructor(
             }
             return
         }
+        // Round 68 — the folded reaction's poison-pill sentinel,
+        // mirroring the plain path (SmsDeliverReceiver): without
+        // it the repair's URI-based dedup cannot recognise this
+        // folded E2E reaction as handled, and re-feeds +
+        // re-notifies it on every repair run. For a GROUP
+        // reaction the sentinel lands in the sender's 1:1
+        // conversation (the sentinel derives it from the sender
+        // address), but the dedup check is URI-global so it still
+        // works — and the sentinel is hidden + read, so it never
+        // badges or shows. Runs for removals too, like the plain
+        // path; a null/blank URI is a no-op inside the mirror.
+        mirror.upsertReactionSentinel(address, telephonyUri, dateMs)
         if (group != null) {
             groupSessions.recordGroupActivated(applied.conversationId, now)
         } else if (newSession) {
@@ -799,8 +822,13 @@ class E2eReceiveManager @Inject constructor(
      *
      * Round 67 — the placeholder is silent: no notification on any
      * path (live or repair-fed). The re-probe still fires at the
-     * call sites, and the row still counts as unread — the badge
-     * behavior is unchanged.
+     * call sites.
+     *
+     * Round 68 — the placeholder is also read on insert, with no
+     * unread bump: it is content the user cannot read, so it must
+     * never badge. Placeholders already on the phone are cleared
+     * by a one-shot startup pass (see [com.relay.sms.system.startup
+     * .StartupMigrations]).
      */
     private suspend fun insertPlaceholder(
         address: String,
@@ -816,6 +844,7 @@ class E2eReceiveManager @Inject constructor(
             telephonyUri = telephonyUri,
             subId = subId,
             encrypted = true,
+            read = true,
         )
         messageDao.markDecryptFailed(msgId, base64Ciphertext)
     }

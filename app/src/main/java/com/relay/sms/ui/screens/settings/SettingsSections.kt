@@ -203,6 +203,13 @@ enum class SettingsItem(
         SettingsSection.SECURITY_PRIVACY,
     ),
 
+    // Round 68 — the read-receipts toggle, on the Encryption
+    // screen right below presence.
+    SECURITY_E2E_READ_RECEIPTS(
+        "encryption.readReceipts",
+        SettingsSection.SECURITY_PRIVACY,
+    ),
+
     // Backup — all three rows open screens that already exist.
     BACKUP_NOW("action.backupNow", SettingsSection.BACKUP),
     BACKUP_RESTORE("action.restore", SettingsSection.BACKUP),

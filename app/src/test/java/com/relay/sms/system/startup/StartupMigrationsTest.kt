@@ -691,4 +691,73 @@ class StartupMigrationsTest {
 
         assertThat(state.first().advanced.decryptFailedPlaceholdersPurgedV63).isFalse()
     }
+
+    // Round 68 — one-shot pass that marks the decrypt-failed
+    // placeholders still on the phone read (the round-63 purge
+    // could not clear them: its predicate missed conflict-marked
+    // fragment rows, media failures, and placeholders written
+    // after it ran) and recomputes the unread counts.
+
+    @Test
+    fun decryptFailedPlaceholderReadPass_marksRowsRead_recomputesCounts_andRecordsItsFlag() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.markDecryptFailedAsRead() } returns 3
+        // unreadResetV180 already done, so the recompute below is
+        // this pass's alone — not the legacy migration's.
+        val (settings, state) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(unreadResetV180 = true),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { messageDao.markDecryptFailedAsRead() }
+        coVerify(exactly = 1) { conversationDao.recomputeAllUnreadCounts() }
+        assertThat(state.first().advanced.decryptFailedPlaceholdersReadV68).isTrue()
+    }
+
+    @Test
+    fun decryptFailedPlaceholderReadPass_withNothingToMark_recordsItsFlagWithoutRecomputing() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.markDecryptFailedAsRead() } returns 0
+        val (settings, state) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(unreadResetV180 = true),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { messageDao.markDecryptFailedAsRead() }
+        coVerify(exactly = 0) { conversationDao.recomputeAllUnreadCounts() }
+        assertThat(state.first().advanced.decryptFailedPlaceholdersReadV68).isTrue()
+    }
+
+    @Test
+    fun decryptFailedPlaceholderReadPassAlreadyDone_isNotReRun() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        val (settings, _) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(
+                    decryptFailedPlaceholdersReadV68 = true,
+                ),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 0) { messageDao.markDecryptFailedAsRead() }
+    }
+
+    @Test
+    fun decryptFailedPlaceholderReadPassFailed_doesNotRecordItsFlag_soItRetriesNextColdStart() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.markDecryptFailedAsRead() } throws RuntimeException("db locked")
+        val (settings, state) = fakeSettings(importedSettings())
+
+        migrations(settings).run()
+
+        assertThat(state.first().advanced.decryptFailedPlaceholdersReadV68).isFalse()
+    }
 }

@@ -191,6 +191,17 @@ class ThreadViewModel @Inject constructor(
     private var threadVisible = false
 
     /**
+     * Round 68 — read receipts (send side): the "read up to"
+     * watermark of the last receipt that went out for this
+     * thread. A receipt only goes out when the new watermark is
+     * HIGHER — opening the thread with nothing new to report
+     * sends nothing, and a lost packet is retried by the next
+     * mark-read episode with a newer watermark. Touched only
+     * from [maybeSendReadReceipt].
+     */
+    private var readReceiptLastSentUpToMs: Long = 0L
+
+    /**
      * v1.26.1 (audit H1, suite de revue) — `true` quand le Coffre s'est refermé alors que ce fil
      * lui appartient. L'écran ressort du fil plutôt que d'afficher un écran vide dont l'envoi
      * échoue en silence. Voir [ConversationRepository.observeVaultHidden].
@@ -1618,6 +1629,59 @@ class ThreadViewModel @Inject constructor(
             ?: return false
         return runCatching {
             sender.sendPresence(address, cachedSettings.value.sending.defaultSubId, viewing)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Round 68 — read receipts (send side): one receipt goes
+     * out when the local mark-read lands ([scheduleDeferredMarkRead]
+     * / [markReadNow]) — the moment the messages are actually
+     * read, not when the thread merely opens. The "read up to"
+     * watermark is `max(now, newest incoming message date in
+     * the loaded window)`: `now` alone would miss messages
+     * dated ahead of this clock (the peer's clock running fast),
+     * and the window loads newest-first, so its newest incoming
+     * date is the thread's newest. A receipt only goes out when
+     * the watermark is higher than the last one sent
+     * ([readReceiptLastSentUpToMs]) — opening the thread with
+     * nothing new to report sends nothing. Best-effort: a
+     * failed send leaves the watermark unrecorded, so the next
+     * mark-read episode retries with a newer one.
+     */
+    private fun maybeSendReadReceipt() {
+        if (!canSendReadReceipt()) return
+        val now = System.currentTimeMillis()
+        val newestIncoming = _state.value.messages
+            .filter { it.isIncoming }
+            .maxOfOrNull { it.date } ?: 0L
+        val readUpToMs = maxOf(now, newestIncoming)
+        if (readUpToMs <= readReceiptLastSentUpToMs) return
+        if (sendReadReceiptNow(readUpToMs)) readReceiptLastSentUpToMs = readUpToMs
+    }
+
+    /**
+     * Round 68 — whether a read receipt may go out right now:
+     * the (separate) toggle is on, the thread is 1:1, and it
+     * has a live E2E session (Relay-to-Relay, proven — a peer
+     * without a session has not shown it runs Relay yet).
+     * Groups are out: a group "read" needs per-member
+     * tracking, which round 68 does not build.
+     */
+    private fun canSendReadReceipt(): Boolean {
+        val conv = _state.value.conversation ?: return false
+        if (conv.isGroup) return false
+        if (!cachedSettings.value.encryption.readReceipts) return false
+        return _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+    }
+
+    /** Round 68 — one read-receipt packet to this thread's peer, synchronously. */
+    private fun sendReadReceiptNow(readUpToMs: Long): Boolean {
+        val conv = _state.value.conversation ?: return false
+        val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
+        val sender = runCatching { e2eEntryPoint() }.getOrNull()?.readReceiptSender()
+            ?: return false
+        return runCatching {
+            sender.sendReadReceipt(address, cachedSettings.value.sending.defaultSubId, readUpToMs)
         }.getOrDefault(false)
     }
 
@@ -3479,6 +3543,10 @@ class ThreadViewModel @Inject constructor(
             delay(MARK_READ_DELAY_MS)
             markRead.invoke(conversationId)
             readMarked = true
+            // Round 68 — the local read just landed, so the
+            // peer's "Delivered" can become "Read" (see
+            // [maybeSendReadReceipt]).
+            maybeSendReadReceipt()
         }
     }
 
@@ -3496,7 +3564,12 @@ class ThreadViewModel @Inject constructor(
         deferredMarkReadJob?.cancel()
         deferredMarkReadJob = null
         readMarked = true
-        viewModelScope.launch { markRead.invoke(conversationId) }
+        viewModelScope.launch {
+            markRead.invoke(conversationId)
+            // Round 68 — same receipt as the deferred path: the
+            // local read just landed (see [maybeSendReadReceipt]).
+            maybeSendReadReceipt()
+        }
     }
 
     fun onVisibilityChanged(visible: Boolean) {

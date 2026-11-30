@@ -20,6 +20,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.math.cos
 
 /**
  * Regression test for the 2026-11-13 crash: tapping Link device
@@ -41,6 +42,17 @@ import org.junit.jupiter.api.assertThrows
  * 3.5.4's `MultiFormatReader.decode` calls `setHints(null)`), and a
  * GlobalHistogramBinarizer retry when HybridBinarizer fails. The
  * dense-payload test covers the real pairing QR (version 9).
+ *
+ * Round 68 adds the 2x-downsampled retry for LCD moiré: a
+ * sinusoidal overlay at the sensor Nyquist (period 2 px) defeats
+ * both full-res binarizers, and the downsampled path recovers the
+ * same code — the moiré hypothesis, turned from guessed into
+ * tested. The overlay is the worst-case beat of a monitor grid
+ * against the sensor pitch: the tester's screenshot shows the
+ * code large, sharp and centred with visible interference
+ * fringes across the modules, and the hold-steady hint proving
+ * frames flow — distance, aim, blur and a dead analyzer are all
+ * ruled out, leaving the moiré itself.
  */
 class QrCodeAnalyzerTest {
 
@@ -85,6 +97,30 @@ class QrCodeAnalyzerTest {
 
     @Test fun `dense version-9 pairing payload still decodes rotated 90 degrees`() {
         assertThat(decodeRotatedQr(DENSE_PAYLOAD, rotations = 1)).isEqualTo(DENSE_PAYLOAD)
+    }
+
+    @Test fun `downsampling averages each 2x2 block`() {
+        // 4x4, values 0..15 row-major: the top-left block
+        // (0, 1, 4, 5) averages to 2 (integer division) and the
+        // bottom-right block (10, 11, 14, 15) to 12.
+        val data = ByteArray(16) { it.toByte() }
+        val downsampled = downsampleYuv2x(data, 4, 4)
+        assertThat(downsampled.width).isEqualTo(2)
+        assertThat(downsampled.height).isEqualTo(2)
+        assertThat(downsampled.data).isEqualTo(byteArrayOf(2, 4, 10, 12))
+    }
+
+    @Test fun `moire overlay defeats full-res decode but downsampled retry recovers it`() {
+        // A 400 px frame, not 200: the downsampled frame is 200 px,
+        // the same module density the dense test already proves
+        // decodable — at a 200 px frame the downsampled modules
+        // (~1.6 px) would be too thin for any binarizer, moiré or
+        // not. The real scanner runs at 1280x720 (~7 px per
+        // module, ~3.5 px downsampled), so 400 px is the honest
+        // scale for this test.
+        val moire = moireQr(DENSE_PAYLOAD)
+        assertThat(decodeYuvFullResOnly(moire.data, moire.width, moire.height)).isNull()
+        assertThat(decodeYuv(moire.data, moire.width, moire.height)).isEqualTo(DENSE_PAYLOAD)
     }
 
     @Test fun `planar YUV source does not support rotation`() {
@@ -138,13 +174,40 @@ class QrCodeAnalyzerTest {
      * desktop shows. Without the hint the writer defaults to L and
      * the same text fits a smaller version.
      */
-    private fun encodeQr(text: String) = QRCodeWriter().encode(
+    private fun encodeQr(text: String, size: Int = SIZE) = QRCodeWriter().encode(
         text,
         BarcodeFormat.QR_CODE,
-        SIZE,
-        SIZE,
+        size,
+        size,
         mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M),
     )
+
+    /**
+     * Encodes [text] as a QR code into Y-plane bytes, then overlays
+     * a sinusoidal moiré pattern at the sensor Nyquist (period 2 px
+     * in both axes — the worst-case beat of an LCD grid against the
+     * sensor pitch): `amplitude * cos(pi * x) * cos(pi * y)`,
+     * clamped to the byte range. At integer pixels that is a
+     * checkerboard of +/- amplitude — every 2x2 block holds two of
+     * each, so the downsampled average cancels it exactly, while
+     * at full resolution half the pixels cross the local threshold
+     * the wrong way.
+     */
+    private fun moireQr(text: String): RotatedYuv {
+        val matrix = encodeQr(text, MOIRE_SIZE)
+        val data = ByteArray(MOIRE_SIZE * MOIRE_SIZE)
+        for (y in 0 until MOIRE_SIZE) {
+            for (x in 0 until MOIRE_SIZE) {
+                val base = if (matrix[x, y]) 0 else 255
+                val moire = (
+                    MOIRE_AMPLITUDE * cos(Math.PI * x) *
+                        cos(Math.PI * y)
+                    ).toInt()
+                data[y * MOIRE_SIZE + x] = (base + moire).coerceIn(0, 255).toByte()
+            }
+        }
+        return RotatedYuv(data, MOIRE_SIZE, MOIRE_SIZE)
+    }
 
     /**
      * The decode path `QrCodeAnalyzer.decode` uses, mirrored here
@@ -152,7 +215,9 @@ class QrCodeAnalyzerTest {
      * hints, decoded with `decodeWithState` (plain `decode()` clears
      * the hints — ZXing 3.5.4's `MultiFormatReader.decode` calls
      * `setHints(null)`), HybridBinarizer first with a
-     * GlobalHistogramBinarizer retry.
+     * GlobalHistogramBinarizer retry, then (round 68) the
+     * 2x-downsampled HybridBinarizer retry, using the production
+     * [downsampleYuv2x].
      */
     private fun decodeYuv(data: ByteArray, width: Int, height: Int): String? {
         val source = PlanarYUVLuminanceSource(
@@ -175,6 +240,52 @@ class QrCodeAnalyzerTest {
         }
         return decodeBitmap(reader, BinaryBitmap(HybridBinarizer(source)))
             ?: decodeBitmap(reader, BinaryBitmap(GlobalHistogramBinarizer(source)))
+            ?: decodeDownsampled(reader, data, width, height)
+    }
+
+    /** The full-res half of [decodeYuv] only: no downsampled retry. */
+    private fun decodeYuvFullResOnly(data: ByteArray, width: Int, height: Int): String? {
+        val source = PlanarYUVLuminanceSource(
+            data,
+            width,
+            height,
+            0,
+            0,
+            width,
+            height,
+            false,
+        )
+        val reader = MultiFormatReader().apply {
+            setHints(
+                mapOf(
+                    DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                    DecodeHintType.TRY_HARDER to true,
+                ),
+            )
+        }
+        return decodeBitmap(reader, BinaryBitmap(HybridBinarizer(source)))
+            ?: decodeBitmap(reader, BinaryBitmap(GlobalHistogramBinarizer(source)))
+    }
+
+    /** The round-68 downsampled retry, mirroring `QrCodeAnalyzer.decodeDownsampled`. */
+    private fun decodeDownsampled(
+        reader: MultiFormatReader,
+        data: ByteArray,
+        width: Int,
+        height: Int,
+    ): String? {
+        val downsampled = downsampleYuv2x(data, width, height)
+        val source = PlanarYUVLuminanceSource(
+            downsampled.data,
+            downsampled.width,
+            downsampled.height,
+            0,
+            0,
+            downsampled.width,
+            downsampled.height,
+            false,
+        )
+        return decodeBitmap(reader, BinaryBitmap(HybridBinarizer(source)))
     }
 
     private fun decodeBitmap(reader: MultiFormatReader, bitmap: BinaryBitmap): String? =
@@ -183,6 +294,17 @@ class QrCodeAnalyzerTest {
     private companion object {
         /** Side of the square test QR frame, in pixels. */
         const val SIZE = 200
+
+        /** Side of the moiré test frame: downsampled to [SIZE]. */
+        const val MOIRE_SIZE = 400
+
+        /**
+         * Moiré amplitude in luminance levels: 140 flips a black
+         * module to 140 and a white one to 115, both across a
+         * ~127 local threshold — enough to defeat both full-res
+         * binarizers — while the 2x2 average cancels it exactly.
+         */
+        const val MOIRE_AMPLITUDE = 140.0
 
         /** A pairing payload shaped like the real one. */
         const val PAYLOAD = "relay://pair?v=1&id=abc&kind=desktop&name=Test&key=xyz"

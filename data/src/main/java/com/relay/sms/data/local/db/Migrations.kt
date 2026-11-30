@@ -1108,6 +1108,21 @@ object Migrations {
         }
     }
 
+    /**
+     * Round 68 — read receipts (Relay-to-Relay, 1:1): one new
+     * nullable column on `messages`, `read_at` — the epoch-millis
+     * timestamp of the peer's first read of an outgoing message
+     * (see [com.relay.sms.data.local.db.entity.MessageEntity
+     * .readAt]). Strictly additive: every existing row keeps
+     * `read_at = NULL` (never read), so old threads render
+     * exactly as before.
+     */
+    val MIGRATION_31_32: Migration = object : Migration(31, 32) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `messages` ADD COLUMN `read_at` INTEGER")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1140,5 +1155,6 @@ object Migrations {
         MIGRATION_28_29,
         MIGRATION_29_30,
         MIGRATION_30_31,
+        MIGRATION_31_32,
     )
 }

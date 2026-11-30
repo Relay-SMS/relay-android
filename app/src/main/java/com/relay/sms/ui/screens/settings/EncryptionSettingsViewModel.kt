@@ -104,11 +104,18 @@ class EncryptionSettingsViewModel @Inject constructor(
         /**
          * Round 67 — presence / last-active (Relay-to-Relay, data
          * SMS), ON by default. One toggle gates BOTH directions,
-         * like typing — and it also gates read indication when that
-         * lands (see [com.relay.sms.domain.settings
+         * like typing (see [com.relay.sms.domain.settings
          * .EncryptionSettings.presenceIndicators]).
          */
         val presenceIndicators: Boolean = true,
+        /**
+         * Round 68 — read receipts (Relay-to-Relay, data SMS),
+         * ON by default. A SEPARATE toggle from presence: it
+         * controls whether this phone SENDS read receipts (see
+         * [com.relay.sms.domain.settings.EncryptionSettings
+         * .readReceipts]).
+         */
+        val readReceipts: Boolean = true,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -154,11 +161,13 @@ class EncryptionSettingsViewModel @Inject constructor(
                 val autoDiscover = appSettings.encryption.autoDiscoverRelayContacts
                 val typing = appSettings.encryption.typingIndicators
                 val presence = appSettings.encryption.presenceIndicators
+                val receipts = appSettings.encryption.readReceipts
                 _state.update {
                     it.copy(
                         autoDiscoverRelayContacts = autoDiscover,
                         typingIndicators = typing,
                         presenceIndicators = presence,
+                        readReceipts = receipts,
                     )
                 }
             }
@@ -187,12 +196,23 @@ class EncryptionSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Flips presence / last-active (both directions; read indication too, when it lands). */
+    /** Flips presence / last-active (both directions). */
     fun setPresenceIndicators(enabled: Boolean) {
         viewModelScope.launch(io) {
             settings.update {
                 it.copy(
                     encryption = it.encryption.copy(presenceIndicators = enabled),
+                )
+            }
+        }
+    }
+
+    /** Flips read receipts (whether this phone SENDS them). */
+    fun setReadReceipts(enabled: Boolean) {
+        viewModelScope.launch(io) {
+            settings.update {
+                it.copy(
+                    encryption = it.encryption.copy(readReceipts = enabled),
                 )
             }
         }

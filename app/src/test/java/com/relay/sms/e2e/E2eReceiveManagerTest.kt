@@ -154,10 +154,12 @@ class E2eReceiveManagerTest {
         private var nextMsgId = 100L
 
         init {
-            coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any()) } answers {
+            coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) } answers {
                 nextMsgId++
             }
             coEvery { mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any()) } returns null
+            // Round 68 — a folded E2E reaction writes its sentinel.
+            coEvery { mirror.upsertReactionSentinel(any(), any(), any()) } just Runs
             coEvery { messageDao.markDecryptFailed(any(), any()) } just Runs
             // Default: no encrypted message ever went out on this session
             // (the round-47 guard's never-sent path); tests that need a
@@ -334,7 +336,7 @@ class E2eReceiveManagerTest {
         // Nothing stored, nothing inserted, no session, no notice, no notify.
         assertThat(harness.fragmentDao.fragments).isEmpty()
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
         }
         assertThat(harness.peerDao.peers[BOB]).isNull()
         assertThat(harness.noticeDao.notices).isEmpty()
@@ -403,7 +405,7 @@ class E2eReceiveManagerTest {
 
         harness.feed(fragments.dropLast(1))
 
-        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         assertThat(harness.fragmentDao.fragments).hasSize(fragments.size - 1)
     }
@@ -416,7 +418,7 @@ class E2eReceiveManagerTest {
         harness.feed(fragments)
         harness.feed(fragments)
 
-        coVerify(exactly = 1) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
 
@@ -482,6 +484,9 @@ class E2eReceiveManagerTest {
                 telephonyUri = "content://sms/1",
                 subId = 3,
                 encrypted = true,
+                // Round 68 — a placeholder inserts read: it is
+                // content the user cannot read, so it never badges.
+                read = true,
             )
         }
         assertThat(bodySlot.captured).isEmpty()
@@ -518,7 +523,7 @@ class E2eReceiveManagerTest {
             requester.onMediaKeyRequestReceived(BOB, requestJson, 3, NOW)
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
@@ -550,6 +555,8 @@ class E2eReceiveManagerTest {
                 telephonyUri = "content://sms/1",
                 subId = 3,
                 encrypted = true,
+                // Round 68 — a placeholder inserts read, never badging.
+                read = true,
             )
         }
         coVerify(exactly = 1) { harness.messageDao.markDecryptFailed(any(), any()) }
@@ -579,7 +586,7 @@ class E2eReceiveManagerTest {
         )
 
         // No bubble: the reaction folded.
-        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) {
             harness.mirror.applyIncomingReaction(
                 address = BOB,
@@ -590,6 +597,12 @@ class E2eReceiveManagerTest {
                 isRemoval = false,
                 reactionDateMs = NOW,
             )
+        }
+        // Round 68 — the folded E2E reaction writes its sentinel,
+        // so the repair's URI-based dedup recognises it as handled
+        // and never re-feeds + re-notifies it.
+        coVerify(exactly = 1) {
+            harness.mirror.upsertReactionSentinel(BOB, "content://sms/1", NOW)
         }
         coVerify(exactly = 1) { harness.notifier.notifyIncoming(BOB, "reaction", 55L, CONV_ID) }
     }
@@ -970,7 +983,7 @@ class E2eReceiveManagerTest {
         // The key is invisible: no thread message, no notification,
         // no decrypt-failure placeholder, no re-probe.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.notifier.notifyIncoming(any(), any(), any(), any())
@@ -990,7 +1003,7 @@ class E2eReceiveManagerTest {
 
         assertThat(harness.mediaKeyDao.keys).isEmpty()
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.notifier.notifyIncoming(any(), any(), any(), any())

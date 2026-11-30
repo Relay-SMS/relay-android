@@ -240,7 +240,9 @@
     <string name="e2e_settings_typing_title">Indicateurs de frappe</string>
     <string name="e2e_settings_typing_subtitle">Afficher quand l’autre personne tape, et lui montrer quand vous tapez.</string>
     <string name="e2e_settings_presence_title">Présence et dernière activité</string>
-    <string name="e2e_settings_presence_subtitle">Afficher quand vous êtes actif et quand vous étiez actif pour la dernière fois, et voir la même chose pour les autres. Couvre aussi les accusés de lecture quand ils arriveront.</string>
+    <string name="e2e_settings_presence_subtitle">Afficher quand vous êtes actif et quand vous étiez actif pour la dernière fois, et voir la même chose pour les autres.</string>
+    <string name="e2e_settings_read_receipts_title">Accusés de lecture</string>
+    <string name="e2e_settings_read_receipts_subtitle">Afficher quand l’autre personne a lu vos messages, et lui montrer quand vous avez lu les siens.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -265,6 +267,7 @@
     <string name="thread_status_pending">Envoi…</string>
     <string name="thread_status_sent">Envoyé</string>
     <string name="thread_status_delivered">Remis</string>
+    <string name="thread_status_read">Lu %1$s</string>
     <string name="thread_status_failed">Échec — appuyer pour réessayer</string>
     <string name="thread_status_failed_mms">Non envoyé</string>
     <string name="thread_status_refused_by_carrier">Refusé par l\'opérateur (code %1$s)</string>

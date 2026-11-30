@@ -136,6 +136,14 @@ class ConversationMirror @Inject constructor(
          * Défaut `false` = SMS en clair, inchangé.
          */
         encrypted: Boolean = false,
+        /**
+         * Round 68 — `true` inserts the row already read and skips
+         * the unread bump: an undecryptable placeholder is content
+         * the user cannot read, so it must never badge (see
+         * [com.relay.sms.e2e.E2eReceiveManager.insertPlaceholder]).
+         * Default `false` = a real message waiting to be read.
+         */
+        read: Boolean = false,
     ): Long = withContext(io) {
         database.withTransaction {
             val convId = ensureConversation(listOf(PhoneAddress.of(address)))
@@ -148,7 +156,7 @@ class ConversationMirror @Inject constructor(
                 direction = MessageDirection.INCOMING,
                 date = date,
                 dateSent = date,
-                read = false,
+                read = read,
                 starred = false,
                 status = MessageStatus.RECEIVED,
                 errorCode = null,
@@ -178,7 +186,15 @@ class ConversationMirror @Inject constructor(
                 // conversation: an archived thread that receives a
                 // message returns to the list (an archive must never
                 // read as a message blocker).
-                touchConversation(convId, date, body, deltaUnread = +1, unarchive = true)
+                // Round 68 — a row inserted already-read (`read`)
+                // bumps nothing: only a real unread message counts.
+                touchConversation(
+                    convId,
+                    date,
+                    body,
+                    deltaUnread = if (read) 0 else +1,
+                    unarchive = true,
+                )
                 insertedId
             } else {
                 // Conflit : on rend l'id de la ligne DÉJÀ présente pour que l'appelant puisse
@@ -239,6 +255,12 @@ class ConversationMirror @Inject constructor(
         telephonyUri: String?,
         subId: Int? = null,
         encrypted: Boolean = false,
+        /**
+         * Round 68 — same as [upsertIncomingSms]: `true` inserts
+         * the row already read and skips the unread bump, for
+         * undecryptable group placeholders.
+         */
+        read: Boolean = false,
     ): Long = withContext(io) {
         database.withTransaction {
             val msg = MessageEntity(
@@ -250,7 +272,7 @@ class ConversationMirror @Inject constructor(
                 direction = MessageDirection.INCOMING,
                 date = date,
                 dateSent = date,
-                read = false,
+                read = read,
                 starred = false,
                 status = MessageStatus.RECEIVED,
                 errorCode = null,
@@ -269,7 +291,15 @@ class ConversationMirror @Inject constructor(
                 )
                 // Round 62 — a new incoming group message un-archives
                 // the thread, like a 1:1 one (see [upsertIncomingSms]).
-                touchConversation(conversationId, date, body, deltaUnread = +1, unarchive = true)
+                // Round 68 — a row inserted already-read (`read`)
+                // bumps nothing: only a real unread message counts.
+                touchConversation(
+                    conversationId,
+                    date,
+                    body,
+                    deltaUnread = if (read) 0 else +1,
+                    unarchive = true,
+                )
                 insertedId
             } else {
                 telephonyUri?.let { messageDao.findByTelephonyUri(it)?.id } ?: -1L
@@ -302,36 +332,45 @@ class ConversationMirror @Inject constructor(
         address: String,
         telephonyUri: String?,
         date: Long,
-    ) = withContext(io) {
-        if (telephonyUri.isNullOrBlank()) return@withContext
-        database.withTransaction {
-            val convId = ensureConversation(listOf(PhoneAddress.of(address)))
-            val sentinel = MessageEntity(
-                conversationId = convId,
-                telephonyUri = telephonyUri,
-                address = address,
-                body = "",
-                type = MessageType.SMS,
-                direction = MessageDirection.INCOMING,
-                date = date,
-                dateSent = date,
-                read = true,
-                starred = false,
-                status = MessageStatus.RECEIVED,
-                errorCode = null,
-                subId = null,
-                scheduledAt = null,
-                attachmentsCount = 0,
-                // v1.28.4 — la sentinelle se DÉCLARE, elle n'est plus devinée à sa forme.
-                hidden = true,
-            )
-            // `OnConflictStrategy.IGNORE` on the insert means a second call with the same
-            // telephonyUri is a no-op — idempotent.
-            messageDao.insert(sentinel)
-            // NB: the sentinel itself never calls `touchConversation` — its
-            // body is empty, so bumping here would surface an empty preview.
-            // The bump comes from the fold ([applyIncomingReaction]), which
-            // touches with the reaction's date and the emoji as preview.
+    ) {
+        // Block body (not `= withContext(...)`): the expression
+        // form infers the `withContext` type from the lambda's
+        // mixed returns (early `return@withContext` is Unit, the
+        // insert is Long) and compiles the suspend signature
+        // against `Object` — which breaks MockK's `just Runs`
+        // overload for suspend Unit functions. A block body
+        // infers a Unit return, so the signature is Unit.
+        withContext(io) {
+            if (telephonyUri.isNullOrBlank()) return@withContext
+            database.withTransaction {
+                val convId = ensureConversation(listOf(PhoneAddress.of(address)))
+                val sentinel = MessageEntity(
+                    conversationId = convId,
+                    telephonyUri = telephonyUri,
+                    address = address,
+                    body = "",
+                    type = MessageType.SMS,
+                    direction = MessageDirection.INCOMING,
+                    date = date,
+                    dateSent = date,
+                    read = true,
+                    starred = false,
+                    status = MessageStatus.RECEIVED,
+                    errorCode = null,
+                    subId = null,
+                    scheduledAt = null,
+                    attachmentsCount = 0,
+                    // v1.28.4 — la sentinelle se DÉCLARE, elle n'est plus devinée à sa forme.
+                    hidden = true,
+                )
+                // `OnConflictStrategy.IGNORE` on the insert means a second call with the same
+                // telephonyUri is a no-op — idempotent.
+                messageDao.insert(sentinel)
+                // NB: the sentinel itself never calls `touchConversation` — its
+                // body is empty, so bumping here would surface an empty preview.
+                // The bump comes from the fold ([applyIncomingReaction]), which
+                // touches with the reaction's date and the emoji as preview.
+            }
         }
     }
 

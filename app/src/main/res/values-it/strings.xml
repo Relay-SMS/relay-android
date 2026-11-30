@@ -246,7 +246,9 @@
     <string name="e2e_settings_typing_title">Indicatori di digitazione</string>
     <string name="e2e_settings_typing_subtitle">Mostra quando l’altra persona sta scrivendo e falle vedere quando scrivi tu.</string>
     <string name="e2e_settings_presence_title">Presenza e ultimo accesso</string>
-    <string name="e2e_settings_presence_subtitle">Mostra quando sei attivo e quando sei stato attivo l’ultima volta, e vedi lo stesso per gli altri. Copre anche le conferme di lettura quando arriveranno.</string>
+    <string name="e2e_settings_presence_subtitle">Mostra quando sei attivo e quando sei stato attivo l’ultima volta, e vedi lo stesso per gli altri.</string>
+    <string name="e2e_settings_read_receipts_title">Conferme di lettura</string>
+    <string name="e2e_settings_read_receipts_subtitle">Mostra quando l’altra persona ha letto i tuoi messaggi e falle vedere quando hai letto i suoi.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -271,6 +273,7 @@
     <string name="thread_status_pending">Invio in corso…</string>
     <string name="thread_status_sent">Inviato</string>
     <string name="thread_status_delivered">Consegnato</string>
+    <string name="thread_status_read">Letto %1$s</string>
     <string name="thread_status_failed">Non riuscito — tocchi per riprovare</string>
     <string name="thread_status_failed_mms">Non inviato</string>
     <string name="thread_status_refused_by_carrier">Rifiutato dall\'operatore (codice %1$s)</string>

@@ -274,6 +274,10 @@ abstract class AppDatabase : RoomDatabase() {
         //   the twin of the custom cross-ref for the enum side).
         //   Strictly additive: born empty, so every conversation keeps
         //   its classifier category until the user assigns it by hand.
-        const val SCHEMA_VERSION = 31
+        // v32 (2026-11-29, round 68): one nullable column —
+        //   `messages.read_at` (the peer's first-read timestamp for
+        //   an outgoing message, Relay-to-Relay read receipts).
+        //   Strictly additive: existing rows keep NULL (never read).
+        const val SCHEMA_VERSION = 32
     }
 }

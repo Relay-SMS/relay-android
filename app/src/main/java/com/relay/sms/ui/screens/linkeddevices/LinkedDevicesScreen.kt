@@ -1168,8 +1168,13 @@ private fun QrScannerScreen(
     // the code again. Reset on every new attempt (a code scanned, an
     // error shown, or scanning paused), so it never lingers.
     var showNotRecognized by remember { mutableStateOf(false) }
+    // Round 68 — the bound analysis resolution the scanner was
+    // running at when it gave up, surfaced with the hint so a
+    // failure is diagnosable from the device without ADB.
+    var notRecognizedResolution by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(scanError, scannerEnabled) {
         showNotRecognized = false
+        notRecognizedResolution = null
     }
     Scaffold(
         containerColor = Color.Black,
@@ -1206,7 +1211,10 @@ private fun QrScannerScreen(
                 CameraQrPreview(
                     enabled = scannerEnabled,
                     onQrText = onQrScanned,
-                    onNoDecode = { showNotRecognized = true },
+                    onNoDecode = { resolution ->
+                        notRecognizedResolution = resolution
+                        showNotRecognized = true
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
                 // The aim frame: a bordered square in the middle of the
@@ -1241,8 +1249,12 @@ private fun QrScannerScreen(
                     )
                     if (showNotRecognized) {
                         Spacer(Modifier.size(8.dp))
+                        // Round 68 — the bound resolution rides
+                        // with the hint (no new string: the
+                        // resolution is diagnostics, not copy).
+                        val hint = stringResource(R.string.linked_devices_scan_not_recognized)
                         Text(
-                            text = stringResource(R.string.linked_devices_scan_not_recognized),
+                            text = notRecognizedResolution?.let { "$hint ($it)" } ?: hint,
                             color = Color.White.copy(alpha = 0.7f),
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
@@ -1419,13 +1431,14 @@ private fun rememberPermissionCamera(): CameraPermission {
  * ~3.5 px per module at 640x480, below what ZXing reliably decodes
  * off a monitor — at 1280x720 it is ~7 px. [onNoDecode] fires once
  * the scanner has run a while without decoding anything, so the
- * screen can tell the user to hold steady.
+ * screen can tell the user to hold steady; it carries the bound
+ * frame resolution (`"1280x720"`) for the hint.
  */
 @Composable
 private fun CameraQrPreview(
     enabled: Boolean,
     onQrText: (String) -> Unit,
-    onNoDecode: () -> Unit,
+    onNoDecode: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1484,7 +1497,9 @@ private fun CameraQrPreview(
                             QrCodeAnalyzer(
                                 isEnabled = { enabledState.value },
                                 onQrText = { text -> onQrTextState.value(text) },
-                                onNoDecode = { onNoDecodeState.value() },
+                                onNoDecode = { resolution ->
+                                    onNoDecodeState.value(resolution)
+                                },
                             ),
                         )
                     }
@@ -1526,6 +1541,46 @@ internal data class RotatedYuv(
     val width: Int,
     val height: Int,
 )
+
+/** Y-plane bytes plus their dimensions after 2x downsampling. */
+internal data class DownsampledYuv(
+    val data: ByteArray,
+    val width: Int,
+    val height: Int,
+)
+
+/**
+ * Round 68 — downsamples Y-plane bytes 2x by averaging each 2x2
+ * block (a box low-pass). An odd edge keeps its partial block
+ * (averaged over the pixels that exist). Pure function, no
+ * Android APIs — the regression test drives it directly, and
+ * [QrCodeAnalyzer] uses it for the moiré retry: the average
+ * attenuates the high-frequency LCD moiré that defeats ZXing's
+ * binarizers at full resolution, while QR modules survive.
+ */
+internal fun downsampleYuv2x(data: ByteArray, width: Int, height: Int): DownsampledYuv {
+    val newWidth = (width + 1) / 2
+    val newHeight = (height + 1) / 2
+    val downsampled = ByteArray(newWidth * newHeight)
+    for (y in 0 until newHeight) {
+        for (x in 0 until newWidth) {
+            var sum = 0
+            var count = 0
+            for (dy in 0 until 2) {
+                for (dx in 0 until 2) {
+                    val sx = x * 2 + dx
+                    val sy = y * 2 + dy
+                    if (sx < width && sy < height) {
+                        sum += data[sy * width + sx].toInt() and 0xFF
+                        count++
+                    }
+                }
+            }
+            downsampled[y * newWidth + x] = (sum / count).toByte()
+        }
+    }
+    return DownsampledYuv(downsampled, newWidth, newHeight)
+}
 
 /**
  * Rotates compacted Y-plane bytes 90 degrees counter-clockwise.
@@ -1575,11 +1630,19 @@ internal fun rotateYuv90CounterClockwise(
  * `MultiFormatReader.decode` calls `setHints(null)` on every frame,
  * which would drop TRY_HARDER and the QR-only format list and leave
  * the reader trying every format with no hints at all.
+ *
+ * Round 68 — a third decode attempt on a 2x-downsampled frame
+ * (see [decodeDownsampled]): LCD moiré — the monitor's grid
+ * beating against the sensor pitch — defeats both binarizers at
+ * full resolution on some sensors (the OnePlus test phone), while
+ * the 2x2 box average attenuates the high-frequency interference
+ * and the modules survive it. The full-res attempts stay first,
+ * so the path that works today (Pixel 8) is untouched.
  */
 private class QrCodeAnalyzer(
     private val isEnabled: () -> Boolean,
     private val onQrText: (String) -> Unit,
-    private val onNoDecode: () -> Unit = {},
+    private val onNoDecode: (String) -> Unit = {},
 ) : ImageAnalysis.Analyzer {
 
     private val reader = MultiFormatReader().apply {
@@ -1594,6 +1657,10 @@ private class QrCodeAnalyzer(
     /** True once the first frame's size has been logged. */
     private var resolutionLogged = false
 
+    /** Most recent frame's size, for the no-decode log and hint. */
+    private var lastFrameWidth = 0
+    private var lastFrameHeight = 0
+
     /** Elapsed-realtime ms of the first undecodable frame of the current run, 0 when none. */
     private var noDecodeSinceMs = 0L
 
@@ -1602,6 +1669,8 @@ private class QrCodeAnalyzer(
 
     override fun analyze(image: ImageProxy) {
         try {
+            lastFrameWidth = image.width
+            lastFrameHeight = image.height
             logFrameResolutionOnce(image)
             if (!isEnabled()) {
                 resetNoDecodeTracking()
@@ -1656,8 +1725,15 @@ private class QrCodeAnalyzer(
         if (now - noDecodeSinceMs < NO_DECODE_HINT_DELAY_MS) return
         if (now - lastNoDecodeLogMs < NO_DECODE_LOG_INTERVAL_MS) return
         lastNoDecodeLogMs = now
-        Timber.d("QR scanner: no code decoded after ${(now - noDecodeSinceMs) / 1000}s of frames")
-        onNoDecode()
+        // Round 68 — the bound resolution rides with the log and
+        // the hint: the next failure is diagnosable from the
+        // device, without ADB.
+        val resolution = "${lastFrameWidth}x$lastFrameHeight"
+        Timber.d(
+            "QR scanner: no code decoded after ${(now - noDecodeSinceMs) / 1000}s of frames " +
+                "at $resolution",
+        )
+        onNoDecode(resolution)
     }
 
     private fun resetNoDecodeTracking() {
@@ -1680,7 +1756,12 @@ private class QrCodeAnalyzer(
         val height = image.height
         val rowStride = plane.rowStride
         val buffer = plane.buffer
-        if (buffer.remaining() < rowStride * height) return null
+        // Round 68 — the spec minimum: YUV_420_888 only guarantees
+        // `rowStride * (height - 1) + width` bytes for the Y plane
+        // (the last row is unpadded). The old `rowStride * height`
+        // guard rejected every frame from a HAL that allocates
+        // exactly the minimum.
+        if (buffer.remaining() < rowStride * (height - 1) + width) return null
         val yuv = ByteArray(buffer.remaining())
         buffer.get(yuv)
         // The Y plane's rows may be padded (rowStride > width): compact
@@ -1718,9 +1799,35 @@ private class QrCodeAnalyzer(
         )
         // HybridBinarizer first (best on clean frames); a frame it
         // cannot binarize — glare or moiré off a monitor — gets a
-        // second chance with the global threshold before giving up.
+        // second chance with the global threshold, then a third on
+        // the 2x-downsampled frame (round 68), before giving up.
         return decodeBitmap(BinaryBitmap(HybridBinarizer(source)))
             ?: decodeBitmap(BinaryBitmap(GlobalHistogramBinarizer(source)))
+            ?: decodeDownsampled(data, frameWidth, frameHeight)
+    }
+
+    /**
+     * Round 68 — the moiré retry: a 2x-downsampled copy of the
+     * frame (each 2x2 block averaged — a box low-pass) decoded
+     * with HybridBinarizer. The average attenuates the
+     * high-frequency LCD moiré that defeats both binarizers at
+     * full resolution, while the QR modules — several pixels
+     * wide even downsampled — survive it. Runs only after both
+     * full-res attempts fail, so clean frames never pay for it.
+     */
+    private fun decodeDownsampled(data: ByteArray, width: Int, height: Int): String? {
+        val downsampled = downsampleYuv2x(data, width, height)
+        val source = PlanarYUVLuminanceSource(
+            downsampled.data,
+            downsampled.width,
+            downsampled.height,
+            0,
+            0,
+            downsampled.width,
+            downsampled.height,
+            false,
+        )
+        return decodeBitmap(BinaryBitmap(HybridBinarizer(source)))
     }
 }
 

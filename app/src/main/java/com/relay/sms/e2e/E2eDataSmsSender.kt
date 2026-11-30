@@ -166,6 +166,14 @@ enum class DataSmsKind(val failureTag: String) {
      * typing send in the error log.
      */
     PRESENCE("e2e-presence-send"),
+
+    /**
+     * Round 68 — a read-receipt packet (a 14-byte data SMS on
+     * the handshake port, type `0x07` — see [ReadReceiptPacket]).
+     * Its own kind so a failed receipt send is separable from a
+     * failed presence send in the error log.
+     */
+    READ_RECEIPT("e2e-read-receipt-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */

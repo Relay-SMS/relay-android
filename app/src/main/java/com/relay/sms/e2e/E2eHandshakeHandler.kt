@@ -130,9 +130,10 @@ class E2eHandshakeHandler @Inject constructor(
 
     /**
      * Handles one received data SMS. Returns `true` when the packet was
-     * one of ours (probe, bundle, capability, typing or presence) and was processed;
-     * `false` when it was dropped (not our packet, blocked sender, or a
-     * failed bundle build). Never throws.
+     * one of ours (probe, bundle, capability, typing, presence or
+     * read receipt) and was processed; `false` when it was dropped
+     * (not our packet, blocked sender, or a failed bundle build).
+     * Never throws.
      */
     suspend fun handleDataSms(
         address: String,
@@ -148,6 +149,12 @@ class E2eHandshakeHandler @Inject constructor(
         // ([handleSms]) never sees one.
         PresencePacket.decode(data)?.let { viewing ->
             return handlePresence(address, viewing, now)
+        }
+        // Round 68 — read receipt next, same reason: the `0x07`
+        // type is unknown to the handshake codec, and a receipt
+        // is data-SMS-only by design (see [ReadReceiptPacket]).
+        ReadReceiptPacket.decode(data)?.let { readUpToMs ->
+            return handleReadReceipt(address, readUpToMs)
         }
         val packet = when (val result = E2eHandshake.decodeWithReason(data)) {
             is E2eHandshake.DecodeResult.Packet -> result.packet
@@ -381,6 +388,57 @@ class E2eHandshakeHandler @Inject constructor(
                 manager.onPresenceReceived(conversationId, viewing, now)
             } else {
                 Timber.i("E2E: presence packet from %s has no 1:1 conversation", address)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Round 68 — read receipts (Relay-to-Relay, 1:1): resolve
+     * the sender's 1:1 conversation and stamp `read_at` on its
+     * outgoing messages dated at or before the receipt's "read
+     * up to" timestamp (see [com.relay.sms.data.local.db.dao
+     * .MessageDao.markOutgoingReadUpTo]) — the bubble then shows
+     * "Read 2:34 PM" where it showed "Delivered". No message,
+     * no notification, no notice — a transient delivery signal,
+     * like typing. A sender with no 1:1 thread has nothing to
+     * mark, so the packet is dropped silently: not an error.
+     * A null repo (a hand-constructed handler in a test) drops
+     * the same way — read receipts are best-effort. Blocked
+     * senders are dropped like every other handshake packet
+     * (the blocked check lives here, not in [handlePacket],
+     * because the receipt is decoded before the handshake
+     * dispatch). Returns `true` — the packet was ours — even
+     * when dropped for lack of a conversation, like the
+     * presence branch.
+     *
+     * Deliberately NOT gated on the read-receipts toggle: the
+     * toggle controls whether THIS phone sends receipts, not
+     * whether it honours the peer's (see [com.relay.sms.domain
+     * .settings.EncryptionSettings.readReceipts]).
+     */
+    private suspend fun handleReadReceipt(
+        address: String,
+        readUpToMs: Long,
+    ): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return false
+        }
+        val repo = peerActivity.conversationRepo
+        if (repo != null) {
+            val conversationId = runCatching {
+                repo.findOneToOneConversationId(address)
+            }.getOrNull()
+            if (conversationId != null) {
+                runCatching {
+                    messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
+                }
+            } else {
+                Timber.i("E2E: read receipt from %s has no 1:1 conversation", address)
             }
         }
         return true

@@ -271,4 +271,24 @@ data class MessageEntity(
      */
     @kotlinx.serialization.Transient
     @ColumnInfo(name = "ciphertext") val ciphertext: String? = null,
+    /**
+     * Round 68 — read receipts (Relay-to-Relay, 1:1): **when the
+     * peer first read this outgoing message**, epoch millis, as
+     * carried by the receipt's "read up to" timestamp (see
+     * [com.relay.sms.e2e.ReadReceiptPacket]). `null` = never read
+     * (or a plain message to a peer whose Relay never reported
+     * back). The UI renders "Read 2:34 PM" on the timestamp line
+     * of the last outgoing message of a burst when this is set.
+     * Only the first read is kept: later receipts never overwrite
+     * it (see [com.relay.sms.data.local.db.dao.MessageDao
+     * .markOutgoingReadUpTo]).
+     *
+     * `@Transient` for the backup, like [encrypted]: the timestamp
+     * describes this install's wire history, and a restored
+     * message simply shows "Delivered" again — the sessions are
+     * gone on a new install anyway, and the strict backup parser
+     * refuses unknown keys.
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "read_at") val readAt: Long? = null,
 )

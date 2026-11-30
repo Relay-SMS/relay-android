@@ -81,6 +81,15 @@ data class Message(
      * the sync layer.
      */
     val decryptFailed: Boolean = false,
+    /**
+     * Round 68 — read receipts (Relay-to-Relay, 1:1): when the
+     * peer first read this outgoing message, epoch millis (the
+     * receipt's "read up to" timestamp). `null` = never read.
+     * Only outgoing messages carry it; the UI renders
+     * "Read 2:34 PM" on the timestamp line when it is set.
+     * Never synced to linked devices (phone-only in round 68).
+     */
+    val readAt: Long? = null,
 ) {
     enum class Type { SMS, MMS }
     enum class Direction { INCOMING, OUTGOING }

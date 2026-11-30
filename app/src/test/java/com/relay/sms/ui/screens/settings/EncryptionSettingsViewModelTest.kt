@@ -197,6 +197,24 @@ class EncryptionSettingsViewModelTest {
     }
 
     @Test
+    fun `read receipts default on`() {
+        val state = viewModel().state.value
+
+        assertThat(state.readReceipts).isTrue()
+    }
+
+    @Test
+    fun `read receipts off in settings shows the toggle off`() {
+        appSettings = FakeAppSettingsSource(
+            AppSettings(encryption = EncryptionSettings(readReceipts = false)),
+        )
+
+        val state = viewModel().state.value
+
+        assertThat(state.readReceipts).isFalse()
+    }
+
+    @Test
     fun `typing off in settings shows the toggle off`() {
         appSettings = FakeAppSettingsSource(
             AppSettings(encryption = EncryptionSettings(typingIndicators = false)),
@@ -234,5 +252,14 @@ class EncryptionSettingsViewModelTest {
         vm.setPresenceIndicators(false)
 
         assertThat(appSettings.current.encryption.presenceIndicators).isFalse()
+    }
+
+    @Test
+    fun `flipping the read receipts toggle writes the setting`() {
+        val vm = viewModel()
+
+        vm.setReadReceipts(false)
+
+        assertThat(appSettings.current.encryption.readReceipts).isFalse()
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -253,8 +254,7 @@ fun EncryptionScreen(
                 }
                 // Round 67 — presence / last-active (Relay-to-Relay,
                 // data SMS), right below typing indicators: one toggle
-                // gates both directions, and it also gates read
-                // indication when that lands. ON by default.
+                // gates both directions. ON by default.
                 item {
                     RelaySwitchRow(
                         icon = Icons.Outlined.Visibility,
@@ -262,6 +262,19 @@ fun EncryptionScreen(
                         subtitle = stringResource(R.string.e2e_settings_presence_subtitle),
                         checked = state.presenceIndicators,
                         onCheckedChange = { viewModel.setPresenceIndicators(it) },
+                    )
+                }
+                // Round 68 — read receipts (Relay-to-Relay, data
+                // SMS), right below presence: a SEPARATE toggle, not
+                // folded into presence — it controls whether this
+                // phone sends read receipts. ON by default.
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.DoneAll,
+                        title = stringResource(R.string.e2e_settings_read_receipts_title),
+                        subtitle = stringResource(R.string.e2e_settings_read_receipts_subtitle),
+                        checked = state.readReceipts,
+                        onCheckedChange = { viewModel.setReadReceipts(it) },
                     )
                 }
             }

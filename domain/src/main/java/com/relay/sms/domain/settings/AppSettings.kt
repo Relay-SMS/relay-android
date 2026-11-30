@@ -570,12 +570,28 @@ data class EncryptionSettings(
      * SMS), ON by default. One toggle gates BOTH directions,
      * like [typingIndicators]: when OFF this phone neither
      * broadcasts its own activity nor shows the other person's
-     * presence or last-seen time — and it also gates read
-     * indication when that lands. Toggled on the Encryption
+     * presence or last-seen time. Toggled on the Encryption
      * settings screen, right below typing indicators; read by
      * [com.relay.sms.e2e.PresenceManager].
+     *
+     * Round 68 — read receipts are deliberately NOT covered by
+     * this toggle: they have their own ([readReceipts]), per
+     * Kristin's call for a separate toggle.
      */
     val presenceIndicators: Boolean = true,
+    /**
+     * Round 68 — read receipts (Relay-to-Relay, data SMS), ON by
+     * default. A SEPARATE toggle from [presenceIndicators]:
+     * when OFF this phone does not send read receipts — the
+     * other side keeps showing "Delivered" for our reads. The
+     * receive side is NOT gated here: a peer's receipt still
+     * marks our outgoing messages read (turning this off is
+     * about not reporting your own reads, not about refusing
+     * to see theirs). Toggled on the Encryption settings
+     * screen, right below presence; read by the thread
+     * ViewModel's read-receipt gate.
+     */
+    val readReceipts: Boolean = true,
 )
 
 enum class LockMode { OFF, PIN, PATTERN, BIOMETRIC }
@@ -881,6 +897,18 @@ data class AdvancedSettings(
      * problem, not its absence.
      */
     val decryptFailedPlaceholdersPurgedV63: Boolean = false,
+    /**
+     * Round 68 — the one-shot pass that marks the decrypt-failed
+     * placeholders still on the phone read ([com.relay.sms.system
+     * .startup.StartupMigrations]) has run: the round-63 purge
+     * could not clear them (its predicate missed conflict-marked
+     * fragment rows, media failures, and placeholders written
+     * after it ran), so their unread rows kept badging. Set only
+     * after a complete pass; a failed read leaves it unset so
+     * the pass retries at the next cold start. New placeholders
+     * no longer need it — they insert read since round 68.
+     */
+    val decryptFailedPlaceholdersReadV68: Boolean = false,
     /**
      * v1.3.10 — **opt-in** : démarre [com.relay.sms.system.service.KeepAliveService]
      * qui maintient le processus Relay vivant via une notification persistante
