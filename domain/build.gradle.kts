@@ -50,4 +50,5 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.junit.jupiter.params)
     testImplementation(libs.truth)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
