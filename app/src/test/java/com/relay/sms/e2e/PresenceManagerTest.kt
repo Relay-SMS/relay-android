@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.EncryptionSettings
@@ -42,6 +43,20 @@ class PresenceManagerTest {
         override val state: StateFlow<AppSettings> = MutableStateFlow(value)
         override suspend fun hydratedOrNull(): AppSettings? = value
         override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
+    }
+
+    private class FakePresenceLastSeenStore(
+        initial: Map<Long, Long> = emptyMap(),
+    ) : PresenceLastSeenStore {
+        // The flow is fixed at the initial map: `record` logs the
+        // write but does not feed it back, so a test can hold the
+        // persisted map stale while the in-memory value moves —
+        // the merge test below needs exactly that split.
+        override val flow: Flow<Map<Long, Long>> = flowOf(initial)
+        val recorded = mutableListOf<Pair<Long, Long>>()
+        override suspend fun record(conversationId: Long, seenAtMs: Long) {
+            recorded += conversationId to seenAtMs
+        }
     }
 
     private val conversationId = 7L
@@ -152,5 +167,73 @@ class PresenceManagerTest {
         manager.onPresenceReceived(conversationId, viewing = false, nowMs = 46_000L)
         assertThat(manager.isActive(conversationId)).isFalse()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(46_000L)
+    }
+
+    // Round 69 — a VIEWING receipt persists the timestamp, so
+    // it survives a restart or an install-over.
+    @Test
+    fun `VIEWING persists the timestamp`() = runTest {
+        val store = FakePresenceLastSeenStore()
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this, store)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
+        assertThat(store.recorded).containsExactly(conversationId to 1_000L)
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(1_000L)
+    }
+
+    // Round 69 — the last-seen timestamp is persisted: a STOP
+    // stamps it too, so the "Last seen …" fallback survives.
+    @Test
+    fun `STOP persists the timestamp as well`() = runTest {
+        val store = FakePresenceLastSeenStore()
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this, store)
+        manager.onPresenceReceived(conversationId, viewing = false, nowMs = 2_000L)
+        assertThat(store.recorded).containsExactly(conversationId to 2_000L)
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(2_000L)
+    }
+
+    // Round 69 — hydration: a fresh manager restores the
+    // persisted timestamps, so the header shows "Last seen …"
+    // after a restart before the peer's next VIEWING.
+    @Test
+    fun `hydration restores the persisted last-seen timestamp`() = runTest {
+        val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L))
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this, store)
+        runCurrent()
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(1_000L)
+    }
+
+    // Round 69 — the "Active now" set stays in-memory only: a
+    // fresh manager hydrates last-seen but must NOT resurrect
+    // the peer as active after a restart.
+    @Test
+    fun `hydration does not restore the active set`() = runTest {
+        val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L))
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this, store)
+        runCurrent()
+        assertThat(manager.isActive(conversationId)).isFalse()
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(1_000L)
+    }
+
+    // Round 69 — in-memory wins on conflict: a presence that
+    // landed between construction and the hydration load is
+    // newer than anything persisted, so the merge keeps it.
+    @Test
+    fun `a newer in-memory value wins over a stale persisted value`() = runTest {
+        val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L))
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this, store)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 2_000L)
+        runCurrent()
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(2_000L)
+    }
+
+    // Round 69 — the toggle-off early return still skips
+    // persistence, matching the drop-before-store behavior.
+    @Test
+    fun `toggle off does not persist`() = runTest {
+        val store = FakePresenceLastSeenStore()
+        val manager = PresenceManager(FakeSettings(presenceIndicators = false), this, store)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
+        assertThat(store.recorded).isEmpty()
+        assertThat(manager.lastSeenMsFor(conversationId)).isNull()
     }
 }

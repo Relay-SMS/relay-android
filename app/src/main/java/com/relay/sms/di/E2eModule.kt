@@ -7,6 +7,8 @@
 
 package com.relay.sms.di
 
+import com.relay.sms.data.local.datastore.DataStorePresenceLastSeenStore
+import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.E2eSendGate
@@ -70,6 +72,18 @@ abstract class E2eModule {
     @Binds
     @Singleton
     abstract fun bindE2eGroupSendGate(impl: E2eGroupSessionManager): E2eGroupSendGate
+
+    /**
+     * Round 69 — the persisted last-seen timestamps: the presence
+     * manager's store, bound to the small DataStore file so the
+     * timestamps survive restarts and install-overs. It lives
+     * here, not in `RepositoryModule` — that module is at
+     * Detekt's `TooManyFunctions` ceiling (35), and one more
+     * binding trips it.
+     */
+    @Binds
+    @Singleton
+    abstract fun bindPresenceLastSeenStore(impl: DataStorePresenceLastSeenStore): PresenceLastSeenStore
 
     companion object {
 

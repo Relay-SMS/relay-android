@@ -11,6 +11,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import timber.log.Timber
+import java.util.concurrent.FutureTask
 import javax.inject.Inject
 
 /**
@@ -91,31 +95,85 @@ class TelephonyCallStateObserver @Inject constructor(
     private var started = false
 
     /**
-     * The platform callback: translates the raw state int to the
+     * The platform callback, shared by every construction path
+     * ([buildListener]): translates the raw state int to the
      * mapper's enum (an unknown int is ignored — a future
      * platform state must not invent an event), feeds the mapper,
      * and emits the transition, if any. `tryEmit`, never a
      * suspending send: this runs on the telephony callback
      * thread, which must never block.
      */
-    private val listener = object : PhoneStateListener() {
-        override fun onCallStateChanged(state: Int, incomingNumber: String?) {
-            val telephonyState = when (state) {
-                TelephonyManager.CALL_STATE_IDLE -> TelephonyState.IDLE
-                TelephonyManager.CALL_STATE_RINGING -> TelephonyState.RINGING
-                TelephonyManager.CALL_STATE_OFFHOOK -> TelephonyState.OFFHOOK
-                else -> return
-            }
-            val event = mapper.onState(
-                telephonyState,
-                incomingNumber.orEmpty(),
-                System.currentTimeMillis(),
-            ) ?: return
-            // Counts only: numbers never reach the log.
-            Timber.d("TelephonyCallStateObserver: %s", event::class.simpleName)
-            _events.tryEmit(event)
+    private fun handleCallStateChanged(state: Int, incomingNumber: String?) {
+        val telephonyState = when (state) {
+            TelephonyManager.CALL_STATE_IDLE -> TelephonyState.IDLE
+            TelephonyManager.CALL_STATE_RINGING -> TelephonyState.RINGING
+            TelephonyManager.CALL_STATE_OFFHOOK -> TelephonyState.OFFHOOK
+            else -> return
         }
+        val event = mapper.onState(
+            telephonyState,
+            incomingNumber.orEmpty(),
+            System.currentTimeMillis(),
+        ) ?: return
+        // Counts only: numbers never reach the log.
+        Timber.d("TelephonyCallStateObserver: %s", event::class.simpleName)
+        _events.tryEmit(event)
     }
+
+    /**
+     * Round 69 — builds the platform listener so its callbacks
+     * land on the MAIN thread, on every API level.
+     *
+     * The no-arg `PhoneStateListener()` constructor takes
+     * `Looper.myLooper()`, which is null on a thread without a
+     * looper — and this observer is constructed through the E2E
+     * handler's dependency graph on the IO dispatcher (the
+     * data-SMS gate resolves it there), so the no-arg form threw
+     * `NullPointerException` in `Handler.<init>` and killed
+     * EVERY inbound data SMS / fragment before the handler ever
+     * ran (the partner's phone dropped all of Kristin's
+     * messages, presence and typing).
+     *
+     * There is no `PhoneStateListener(Looper)` constructor — the
+     * single-arg form takes an `Executor` (API 31+). So:
+     * - API 31+: the `Executor` constructor, fed the main
+     *   executor. It needs no looper at all, so construction
+     *   succeeds on any thread and callbacks land on the main
+     *   thread.
+     * - API < 31: only the no-arg constructor exists, so the
+     *   listener is built ON the main thread: directly when
+     *   already there, otherwise by posting the construction to
+     *   the main handler and waiting for it (one main-thread
+     *   round-trip, once, at singleton construction; the main
+     *   thread is never waiting on this thread, so it cannot
+     *   deadlock). The main looper always exists, so the
+     *   construction succeeds.
+     *
+     * Callbacks on the main thread are safe — the body only ever
+     * `tryEmit`s (see [handleCallStateChanged]).
+     */
+    private fun buildListener(): PhoneStateListener {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return object : PhoneStateListener(mainExecutor) {
+                override fun onCallStateChanged(state: Int, incomingNumber: String?) =
+                    handleCallStateChanged(state, incomingNumber)
+            }
+        }
+        val create = {
+            object : PhoneStateListener() {
+                override fun onCallStateChanged(state: Int, incomingNumber: String?) =
+                    handleCallStateChanged(state, incomingNumber)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) return create()
+        val task = FutureTask<PhoneStateListener>(create)
+        Handler(Looper.getMainLooper()).post(task)
+        return task.get()
+    }
+
+    private val mainExecutor = ContextCompat.getMainExecutor(context)
+
+    private val listener: PhoneStateListener = buildListener()
 
     override fun start() {
         if (started) return
