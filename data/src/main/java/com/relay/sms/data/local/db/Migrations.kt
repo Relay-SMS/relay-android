@@ -1123,6 +1123,30 @@ object Migrations {
         }
     }
 
+    /**
+     * Round 69 — encrypted media captions: one new nullable
+     * column on `e2e_media_keys`, `caption_b64` — the caption
+     * encrypted with the file's own media key (base64 of the
+     * AEAD envelope; see [com.relay.sms.e2e.E2eMediaKeyMessage]).
+     * The caption arrives inside the key message and must wait
+     * for its MMS part (or the thread) exactly like the key
+     * itself, so it lives on the key row. Strictly additive:
+     * existing rows project NULL = no encrypted caption, and the
+     * thread falls back to the plain MMS text part.
+     *
+     * No `33.json` is hand-written: the checked-in schema JSONs
+     * already stop at v26 while the database is at v32 (rounds
+     * 60–68 shipped migrations without them), and the Gradle
+     * build's Room export regenerates the JSON before the
+     * migration test packages it — hand-deriving seven versions
+     * of deltas would only risk a wrong TableInfo.
+     */
+    val MIGRATION_32_33: Migration = object : Migration(32, 33) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `e2e_media_keys` ADD COLUMN `caption_b64` TEXT")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1156,5 +1180,6 @@ object Migrations {
         MIGRATION_29_30,
         MIGRATION_30_31,
         MIGRATION_31_32,
+        MIGRATION_32_33,
     )
 }

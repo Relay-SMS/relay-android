@@ -62,6 +62,14 @@ class E2eMediaFilePreparer @Inject constructor(
      * failure points (unreadable, empty, encrypt, stage) all
      * report a reason instead of returning early, so the callers
      * stay under the return-count limit.
+     *
+     * Round 69 — [caption] is the message's caption, passed only
+     * for the FIRST file (a caption belongs to the message, not
+     * to a file): it is encrypted with this file's fresh key
+     * ([E2eMediaKeyMessage.encryptCaption]) and carried in the
+     * key message, so the MMS text part can go out empty. A
+     * caption-encryption failure fails the file like any other
+     * encryption failure.
      */
     sealed interface PrepareOneResult {
         data class Ok(val file: PreparedMediaFile) : PrepareOneResult
@@ -71,7 +79,7 @@ class E2eMediaFilePreparer @Inject constructor(
     /** The ciphertext temp-file directory (inside the private cache sandbox). */
     fun cipherDir(): File = File(context.cacheDir, CIPHER_DIR).apply { mkdirs() }
 
-    fun prepareOne(input: MediaFileInput, dir: File): PrepareOneResult {
+    fun prepareOne(input: MediaFileInput, dir: File, caption: String? = null): PrepareOneResult {
         val plaintext = runCatching { input.file.readBytes() }.getOrNull()
         return when {
             plaintext == null ->
@@ -89,6 +97,20 @@ class E2eMediaFilePreparer @Inject constructor(
                         if (!staged) {
                             PrepareOneResult.Failed("could not stage the encrypted file")
                         } else {
+                            // Round 69 — the caption rides the
+                            // first file's key message, encrypted
+                            // with this file's fresh key. A blank
+                            // caption encrypts to nothing (no `cap`
+                            // field — the receiver falls back to
+                            // the plain text part, which is empty
+                            // anyway); a non-blank caption that
+                            // fails to encrypt fails the file.
+                            val captionB64 = if (caption.isNullOrBlank()) {
+                                null
+                            } else {
+                                E2eMediaKeyMessage.encryptCaption(cipher, key, id, caption)
+                                    ?: return PrepareOneResult.Failed("caption encryption failed")
+                            }
                             val mediaKey = E2eMediaKeyMessage.MediaKey(
                                 id = id,
                                 key = key,
@@ -96,6 +118,7 @@ class E2eMediaFilePreparer @Inject constructor(
                                 sizeBytes = plaintext.size.toLong(),
                                 sha256Hex = sha256Hex(plaintext),
                                 fileName = input.file.name,
+                                captionB64 = captionB64,
                             )
                             val keyJson = E2eMediaKeyMessage.encode(mediaKey)
                             PrepareOneResult.Ok(PreparedMediaFile(outFile, keyJson, mediaKey))

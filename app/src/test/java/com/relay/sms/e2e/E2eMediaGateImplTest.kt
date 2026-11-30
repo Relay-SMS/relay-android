@@ -405,4 +405,68 @@ class E2eMediaGateImplTest {
         assertThat(result).isEqualTo(E2eMediaGate.PrepareResult.Plain)
         assertThat(harness.keyJsons).isEmpty()
     }
+
+    // ─────────────── Round 69 — captions ───────────────
+
+    @Test
+    fun `caption rides the first file's key message encrypted`() = runTest {
+        val harness = Harness(tempDir)
+        harness.seedPeer()
+        val files = listOf(
+            MediaFileInput(mediaFile("a.jpg", plaintextBytes(100)), "image/jpeg"),
+            MediaFileInput(mediaFile("b.jpg", plaintextBytes(200)), "image/jpeg"),
+        )
+
+        val result = harness.gate.prepareMediaSend(
+            BOB,
+            files,
+            CAP,
+            NOW,
+            SUB_ID,
+            caption = "regarde",
+        )
+
+        assertThat(result).isInstanceOf(E2eMediaGate.PrepareResult.Encrypted::class.java)
+        assertThat(harness.keyJsons).hasSize(2)
+        val first = E2eMediaKeyMessage.decode(harness.keyJsons[0])!!
+        val second = E2eMediaKeyMessage.decode(harness.keyJsons[1])!!
+        assertThat(E2eMediaKeyMessage.decryptCaption(AeadCipher(), first)).isEqualTo("regarde")
+        assertThat(second.captionB64).isNull()
+        // The retained key carries the caption too, so a later
+        // key request re-sends it encrypted.
+        val retained = harness.mediaKeys.get(first.id)!!
+        assertThat(E2eMediaKeyMessage.decryptCaption(AeadCipher(), retained)).isEqualTo("regarde")
+    }
+
+    @Test
+    fun `no caption sends key messages without cap`() = runTest {
+        val harness = Harness(tempDir)
+        harness.seedPeer()
+        val file = mediaFile("photo.jpg", plaintextBytes(100))
+
+        val result = harness.gate.prepareMediaSend(BOB, listOf(MediaFileInput(file, "image/jpeg")), CAP, NOW, SUB_ID)
+
+        assertThat(result).isInstanceOf(E2eMediaGate.PrepareResult.Encrypted::class.java)
+        assertThat(harness.keyJsons).hasSize(1)
+        assertThat(E2eMediaKeyMessage.decode(harness.keyJsons[0])!!.captionB64).isNull()
+    }
+
+    @Test
+    fun `a caption over the key-message budget refuses instead of going plain`() = runTest {
+        val harness = Harness(tempDir)
+        harness.seedPeer()
+        val file = mediaFile("photo.jpg", plaintextBytes(100))
+
+        val result = harness.gate.prepareMediaSend(
+            BOB,
+            listOf(MediaFileInput(file, "image/jpeg")),
+            CAP,
+            NOW,
+            SUB_ID,
+            caption = "x".repeat(E2eMediaKeyMessage.MAX_CAPTION_BYTES + 1),
+        )
+
+        assertThat(result).isInstanceOf(E2eMediaGate.PrepareResult.Refuse::class.java)
+        assertThat(harness.keyJsons).isEmpty()
+    }
 }

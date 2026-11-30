@@ -45,14 +45,19 @@ class SendMediaMmsE2eTest {
     ) : E2eMediaGate {
         val calls = mutableListOf<String>()
 
+        /** Round 69 — the caption each call carried (null = no caption). */
+        val captions = mutableListOf<String?>()
+
         override suspend fun prepareMediaSend(
             address: String,
             files: List<MediaFileInput>,
             maxTotalBytes: Long,
             date: Long,
             subId: Int?,
+            caption: String?,
         ): E2eMediaGate.PrepareResult {
             calls += address
+            captions += caption
             return results[address] ?: E2eMediaGate.PrepareResult.Plain
         }
     }
@@ -63,6 +68,9 @@ class SendMediaMmsE2eTest {
             E2eGroupSendGate.GroupMediaPrepareResult.Plain,
     ) : E2eGroupSendGate {
         val mediaCalls = mutableListOf<List<String>>()
+
+        /** Round 69 — the caption each media call carried (null = no caption). */
+        val mediaCaptions = mutableListOf<String?>()
 
         override suspend fun decideGroupSend(
             memberAddresses: List<String>,
@@ -90,8 +98,10 @@ class SendMediaMmsE2eTest {
             maxTotalBytes: Long,
             date: Long,
             subId: Int?,
+            caption: String?,
         ): E2eGroupSendGate.GroupMediaPrepareResult {
             mediaCalls += memberAddresses
+            mediaCaptions += caption
             return mediaResult
         }
     }
@@ -170,6 +180,60 @@ class SendMediaMmsE2eTest {
         assertThat(mirror.lignes).hasSize(1)
         assertThat(mirror.lignes[0].encrypted).isTrue()
         assertThat(mirror.lignesMms[0].encrypted).isTrue()
+    }
+
+    @Test
+    fun `encrypted dispatch carries no plain caption and the mirror keeps the sender copy`(@TempDir dir: File) {
+        val mirror = NoopMirror()
+        val dispatcher = RecordingMmsDispatcher()
+        val part = chiffre(dir, "0123456789abcdef")
+        val gate = FakeMediaGate(
+            mapOf(ALICE to E2eMediaGate.PrepareResult.Encrypted(listOf(part))),
+        )
+        val uc = mediaUseCase(mirror, dispatcher, gate)
+
+        val out = runBlocking {
+            uc.invoke(
+                recipients = listOf(PhoneAddress.of(ALICE)),
+                attachments = listOf(
+                    SendMediaMmsUseCase.AttachmentPayload(fichier(dir, "photo.jpg"), "image/jpeg"),
+                ),
+                textBody = "regarde",
+            )
+        }
+
+        assertThat(out).isInstanceOf(Outcome.Success::class.java)
+        // Round 69 — the caption rides the first file's key
+        // message, never the PDU text part.
+        assertThat(gate.captions).containsExactly("regarde")
+        assertThat(dispatcher.dernierTexte).isNull()
+        // The mirror row keeps the PLAINTEXT sender copy.
+        assertThat(mirror.lignesMms).hasSize(1)
+        assertThat(mirror.lignesMms[0].corps).isEqualTo("regarde")
+        assertThat(mirror.lignesMms[0].encrypted).isTrue()
+    }
+
+    @Test
+    fun `plain dispatch keeps the caption in the text part`(@TempDir dir: File) {
+        val mirror = NoopMirror()
+        val dispatcher = RecordingMmsDispatcher()
+        val gate = FakeMediaGate()
+        val uc = mediaUseCase(mirror, dispatcher, gate)
+
+        val out = runBlocking {
+            uc.invoke(
+                recipients = listOf(PhoneAddress.of(ALICE)),
+                attachments = listOf(
+                    SendMediaMmsUseCase.AttachmentPayload(fichier(dir, "photo.jpg"), "image/jpeg"),
+                ),
+                textBody = "regarde",
+            )
+        }
+
+        assertThat(out).isInstanceOf(Outcome.Success::class.java)
+        assertThat(gate.captions).containsExactly("regarde")
+        assertThat(dispatcher.dernierTexte).isEqualTo("regarde")
+        assertThat(mirror.lignesMms[0].corps).isEqualTo("regarde")
     }
 
     @Test
@@ -475,6 +539,37 @@ class SendMediaMmsE2eTest {
             .isEqualTo("application/octet-stream")
         assertThat(mirror.lignes).hasSize(1)
         assertThat(mirror.lignes.single().encrypted).isTrue()
+    }
+
+    @Test
+    fun `group media encrypted dispatch carries no plain caption`(@TempDir dir: File) {
+        val mirror = NoopMirror()
+        val dispatcher = RecordingMmsDispatcher()
+        val gate = FakeMediaGate()
+        val groupGate = FakeGroupMediaGate(
+            E2eGroupSendGate.GroupMediaPrepareResult.Encrypted(
+                listOf(chiffre(dir, "0123456789abcdef")),
+            ),
+        )
+        val uc = mediaUseCase(mirror, dispatcher, gate, groupGate = groupGate)
+
+        val out = runBlocking {
+            uc.invoke(
+                recipients = listOf(PhoneAddress.of(ALICE), PhoneAddress.of(BOB)),
+                attachments = listOf(
+                    SendMediaMmsUseCase.AttachmentPayload(fichier(dir, "photo.jpg"), "image/jpeg"),
+                ),
+                textBody = "regarde",
+                groupMms = true,
+            )
+        }
+
+        assertThat(out).isInstanceOf(Outcome.Success::class.java)
+        // Round 69 — the caption rides the first file's key
+        // message, never the PDU text part.
+        assertThat(groupGate.mediaCaptions).containsExactly("regarde")
+        assertThat(dispatcher.dernierTexte).isNull()
+        assertThat(dispatcher.appels).isEqualTo(1)
     }
 
     @Test

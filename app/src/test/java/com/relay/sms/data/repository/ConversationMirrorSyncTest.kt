@@ -427,6 +427,27 @@ class ConversationMirrorSyncTest {
             assertThat(db.messageDao().countForConversation(conv.localId)).isEqualTo(1)
         }
 
+    @Test fun `a re-sync never clears a stored read_at`() =
+        runTest {
+            val conv = mirror.upsertSyncedConversation(convData(7))
+            val first = mirror.upsertSyncedMessage(
+                msgData(50, 7).copy(readAt = 1_700_000_100_000L),
+            )
+            assertThat(first.inserted).isTrue()
+            assertThat(db.messageDao().findById(first.localId)?.readAt)
+                .isEqualTo(1_700_000_100_000L)
+
+            // A re-sync of the same message without read_at (an
+            // older hub, or a frame from before the receipt) leaves
+            // the stored first-read time alone.
+            val second = mirror.upsertSyncedMessage(msgData(50, 7))
+            assertThat(second.inserted).isFalse()
+            assertThat(second.localId).isEqualTo(first.localId)
+            assertThat(db.messageDao().findById(first.localId)?.readAt)
+                .isEqualTo(1_700_000_100_000L)
+            assertThat(db.messageDao().countForConversation(conv.localId)).isEqualTo(1)
+        }
+
     @Test fun `deleteSynced clears synced rows but keeps hub rows and schedules`() = runTest {
         val conv = mirror.upsertSyncedConversation(convData(7))
         mirror.upsertSyncedMessage(msgData(50, 7))

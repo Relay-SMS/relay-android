@@ -742,6 +742,16 @@ data class SyncedMessage(
     @SerialName("client_message_id") val clientMessageId: String? = null,
     @SerialName("encrypted") val encrypted: Boolean = false,
     @SerialName("decrypt_failed") val decryptFailed: Boolean = false,
+    /**
+     * Round 69 — when the peer first read this outgoing message,
+     * epoch millis (the receipt's "read up to" timestamp). `null`
+     * = never read; omitted on the wire while null (the field has
+     * a default, so `encodeDefaults = false` drops it). Only
+     * outgoing messages carry it. First-read only: the hub stamps
+     * it once (`read_at IS NULL` in the stamp query) and never
+     * rewrites it, so a linked device can store it as-is.
+     */
+    @SerialName("read_at") val readAt: Long? = null,
 )
 
 /** One attachment's metadata on the wire (§3.3 ATTACHMENT) — no bytes in Slice 2. */
@@ -823,6 +833,13 @@ data class MessageState(
     val reactionIsOwn: Boolean = false,
     val read: Boolean,
     val starred: Boolean,
+    /**
+     * Round 69 — when the peer first read this outgoing message,
+     * epoch millis, or null when never read. Part of the states
+     * watch, so a receipt landing pushes a `message_updated`
+     * carrying it — the first read only, never rewritten.
+     */
+    val readAt: Long? = null,
 )
 
 /** What [SyncMessageSource.readiness] reports: syncable, or why not. */

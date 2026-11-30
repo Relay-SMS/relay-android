@@ -25,4 +25,6 @@ data class MessageStateRow(
     @ColumnInfo(name = "reaction_is_own") val reactionIsOwn: Boolean,
     val read: Boolean,
     val starred: Boolean,
+    /** Round 69 — the peer's first-read time (epoch millis), or null while unread. */
+    @ColumnInfo(name = "read_at") val readAt: Long? = null,
 )

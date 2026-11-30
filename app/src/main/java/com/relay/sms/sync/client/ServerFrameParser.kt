@@ -64,6 +64,7 @@ sealed interface ServerFrame {
     data class IncomingCall(val value: SyncProtocol.IncomingCall) : ServerFrame
     data class CallState(val value: SyncProtocol.CallState) : ServerFrame
     data class DialResult(val value: SyncProtocol.DialResult) : ServerFrame
+    data class EndCallResult(val value: SyncProtocol.EndCallResult) : ServerFrame
     data class Typing(val value: SyncProtocol.Typing) : ServerFrame
     data class CustomCategories(val value: SyncProtocol.CustomCategories) : ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
@@ -221,11 +222,11 @@ object ServerFrameParser {
 
     /**
      * The fifth part of [parse]: the live-call frames
-     * (`incoming_call`, `call_state`, `dial_result`), the
-     * round-66 typing frame (`typing`), and the round-67 item-14
-     * custom-category frame (`custom_categories`). A well-formed
-     * message of an unknown type comes back as [ServerFrame.Unknown],
-     * like in [parse].
+     * (`incoming_call`, `call_state`, `dial_result`,
+     * `end_call_result`), the round-66 typing frame (`typing`),
+     * and the round-67 item-14 custom-category frame
+     * (`custom_categories`). A well-formed message of an unknown
+     * type comes back as [ServerFrame.Unknown], like in [parse].
      */
     private fun parseCallFrames(type: String, obj: JsonObject): ServerFrame = when (type) {
         "incoming_call" -> decode<SyncProtocol.IncomingCall>(obj)?.let(ServerFrame::IncomingCall)
@@ -233,6 +234,8 @@ object ServerFrameParser {
         "call_state" -> decode<SyncProtocol.CallState>(obj)?.let(ServerFrame::CallState)
             ?: ServerFrame.Malformed
         "dial_result" -> decode<SyncProtocol.DialResult>(obj)?.let(ServerFrame::DialResult)
+            ?: ServerFrame.Malformed
+        "end_call_result" -> decode<SyncProtocol.EndCallResult>(obj)?.let(ServerFrame::EndCallResult)
             ?: ServerFrame.Malformed
         "typing" -> decode<SyncProtocol.Typing>(obj)?.let(ServerFrame::Typing)
             ?: ServerFrame.Malformed
@@ -352,6 +355,10 @@ object ClientFrames {
     /** Client mode — tablet calls: encodes a `dial_request` (place a cellular call on the hub). */
     fun encodeDialRequest(value: SyncProtocol.DialRequest): String =
         withType(value, "dial_request").toString()
+
+    /** Client mode — tablet calls: encodes an `end_call_request` (end the current call on the hub). */
+    fun encodeEndCallRequest(): String =
+        withType(SyncProtocol.EndCallRequest, "end_call_request").toString()
 
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =

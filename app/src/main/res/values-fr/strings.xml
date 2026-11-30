@@ -229,7 +229,7 @@
     <string name="e2e_verify_verified">Vérifié</string>
     <string name="e2e_verify_copy">Copier</string>
     <string name="e2e_verify_load_failed">Impossible de charger le numéro de sécurité.</string>
-    <string name="e2e_settings_explainer">De Relay à Relay, le chiffrement est automatique. Quand les deux personnes utilisent Relay, vos messages 1:1 sont chiffrés de bout en bout automatiquement — aucune configuration nécessaire. Les messages aux personnes sans Relay sont envoyés en SMS/MMS ordinaires. Un groupe ne chiffre que lorsque tous ses membres utilisent Relay — alors ses messages, photos, vidéos, messages vocaux et fichiers sont chiffrés aussi. Les légendes de texte sur les médias chiffrés restent en clair. Les messages chiffrés utilisent quelques segments de texte de plus que les messages ordinaires.</string>
+    <string name="e2e_settings_explainer">De Relay à Relay, le chiffrement est automatique. Quand les deux personnes utilisent Relay, vos messages 1:1 sont chiffrés de bout en bout automatiquement — aucune configuration nécessaire. Les messages aux personnes sans Relay sont envoyés en SMS/MMS ordinaires. Un groupe ne chiffre que lorsque tous ses membres utilisent Relay. Les messages chiffrés utilisent quelques segments de texte de plus que les messages ordinaires.</string>
     <string name="e2e_settings_status_subtitle">Automatique quand les deux personnes utilisent Relay</string>
     <string name="e2e_settings_fingerprint">Ton empreinte</string>
     <string name="e2e_settings_unavailable">Chiffrement indisponible</string>
@@ -1474,6 +1474,7 @@
     <string name="client_call_incoming">Appel entrant</string>
     <string name="client_call_unknown_number">Numéro inconnu</string>
     <string name="client_call_chat">Ouvrir la conversation</string>
+    <string name="client_call_hangup">Raccrocher</string>
     <string name="client_call_dialing">Appel en cours…</string>
     <string name="client_call_active">En appel</string>
     <string name="client_call_dial_failed">L\'appel n\'a pas abouti</string>

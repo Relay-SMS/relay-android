@@ -333,6 +333,26 @@ class ServerFrameParserTest {
         assertThat(obj["number"]?.jsonPrimitive?.content).isEqualTo("+33612345678")
     }
 
+    @Test fun `end_call_result parses ok and error`() {
+        val ok = ServerFrameParser.parse("""{"type":"end_call_result","ok":true}""")
+        assertThat(ok).isInstanceOf(ServerFrame.EndCallResult::class.java)
+        assertThat((ok as ServerFrame.EndCallResult).value.ok).isTrue()
+        val refused = ServerFrameParser.parse(
+            """{"type":"end_call_result","ok":false,"error":"no_call"}""",
+        )
+        assertThat(refused).isInstanceOf(ServerFrame.EndCallResult::class.java)
+        val value = (refused as ServerFrame.EndCallResult).value
+        assertThat(value.ok).isFalse()
+        assertThat(value.error).isEqualTo(SyncProtocol.EndCallResult.NO_CALL)
+    }
+
+    @Test fun `encodeEndCallRequest carries only its type`() {
+        val json = ClientFrames.encodeEndCallRequest()
+        val obj: JsonObject = SyncProtocol.json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("end_call_request")
+        assertThat(obj.size).isEqualTo(1)
+    }
+
     // -- Round 36 phase 2: notes --------------------------------------
 
     private fun noteJson(id: String = "7") =

@@ -437,6 +437,29 @@ class RepositorySyncMessageSource @Inject constructor(
     }
 
     /**
+     * Round 69 — the decrypted caption for the desktop: the
+     * first relay-media part whose key carries an encrypted
+     * caption ([E2eMediaResolver.decryptCaption]) — only the
+     * first file's key message carries one. Null when no part
+     * has one (an old sender, or no caption): the desktop then
+     * shows the stored body, which is the plain caption for an
+     * old sender and empty for a new sender's caption-less
+     * media. Pending messages never reach here (withheld
+     * upstream until their keys land).
+     */
+    private suspend fun Message.decryptedCaption(): String? {
+        val resolver = mediaResolver ?: return null
+        for (attachment in attachments) {
+            if (!RelayMediaFilename.isEncryptedPart(attachment.mimeType, attachment.fileName)) {
+                continue
+            }
+            val caption = resolver.keyFor(attachment)?.let { resolver.decryptCaption(it) }
+            if (caption != null) return caption
+        }
+        return null
+    }
+
+    /**
      * Round 48 — domain → wire mapping with media-key metadata:
      * a relay-media attachment WITH a key row maps its ORIGINAL
      * mime/name/size (the desktop renders from these — the
@@ -452,7 +475,12 @@ class RepositorySyncMessageSource @Inject constructor(
         id = id.toString(),
         conversationId = conversationId.toString(),
         address = address,
-        body = body,
+        // Round 69 — the desktop gets the DECRYPTED caption
+        // (the stored body is empty for a new sender: the
+        // caption rides the key message, not the MMS text
+        // part); an old sender's plain caption is the stored
+        // body already.
+        body = decryptedCaption() ?: body,
         type = type.name.lowercase(),
         direction = direction.name.lowercase(),
         date = date,
@@ -471,6 +499,9 @@ class RepositorySyncMessageSource @Inject constructor(
         // column never leaves the hub.
         encrypted = encrypted,
         decryptFailed = decryptFailed,
+        // Round 69 — the peer's first-read time, or null while
+        // unread (omitted on the wire then); first-read only.
+        readAt = readAt,
     )
 
     /** Round 48 — one attachment → its wire DTO, substituting key metadata when keyed. */
@@ -1880,6 +1911,9 @@ private fun DomainMessageState.toSynced(): MessageState = MessageState(
     reactionIsOwn = reactionIsOwn,
     read = read,
     starred = starred,
+    // Round 69 — the states watch carries the first-read time so a
+    // receipt landing pushes a `message_updated` with `read_at`.
+    readAt = readAt,
 )
 
 /**

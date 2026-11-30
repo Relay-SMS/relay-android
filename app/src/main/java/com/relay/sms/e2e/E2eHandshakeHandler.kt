@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.data.local.datastore.GroupReadReceiptStore
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
@@ -120,12 +121,22 @@ class E2eHandshakeHandler @Inject constructor(
     private val autoFallback: E2eAutoFallback? = null,
     // Round 67 — the peer-activity dependencies ([PeerActivityDeps]:
     // typing store + 1:1 lookup + typing forward sink + presence
-    // store). Grouped so this constructor stays under Detekt's
-    // LongParameterList threshold (the presence manager pushed it
-    // to 20). Defaults to an empty deps (a hand-constructed handler
-    // in a test drops typing/presence the same way the nullable
-    // seams did); Hilt provides the real stores in production.
-    private val peerActivity: PeerActivityDeps = PeerActivityDeps(null, null, null, null),
+    // store + presence forward sink (round 69)). Grouped so this
+    // constructor stays under Detekt's LongParameterList threshold
+    // (the presence manager pushed it to 20). Defaults to an empty
+    // deps (a hand-constructed handler in a test drops
+    // typing/presence the same way the nullable seams did); Hilt
+    // provides the real stores in production.
+    private val peerActivity: PeerActivityDeps = PeerActivityDeps(null, null, null, null, null),
+    // Round 69 — the per-member group read state
+    // ([GroupReadReceiptStore]): the group receipt branch records
+    // each member's watermark here (the `read_at` stamp on the
+    // messages is the display half; this is the who-read half).
+    // Nullable with a null default, same precedent as the
+    // notifier above — a hand-constructed handler in a test
+    // without one still stamps `read_at`; Hilt always provides
+    // the real store.
+    private val groupReadStore: GroupReadReceiptStore? = null,
 ) {
 
     /**
@@ -147,33 +158,53 @@ class E2eHandshakeHandler @Inject constructor(
         // the handshake decode runs. Presence is data-SMS-only by
         // design (see [PresencePacket]), so the text path
         // ([handleSms]) never sees one.
-        PresencePacket.decode(data)?.let { viewing ->
-            return handlePresence(address, viewing, now)
-        }
         // Round 68 — read receipt next, same reason: the `0x07`
         // type is unknown to the handshake codec, and a receipt
         // is data-SMS-only by design (see [ReadReceiptPacket]).
-        ReadReceiptPacket.decode(data)?.let { readUpToMs ->
-            return handleReadReceipt(address, readUpToMs)
-        }
-        val packet = when (val result = E2eHandshake.decodeWithReason(data)) {
-            is E2eHandshake.DecodeResult.Packet -> result.packet
-            is E2eHandshake.DecodeResult.Failure -> {
-                // A packet that reached the handler but fails
-                // validation is a diagnostic signal, not silence:
-                // bad magic here (vs. no arrival line at all in the
-                // receiver) separates "the bytes are wrong" from
-                // "the bytes never arrived".
-                recorder.recordEvent(
-                    "e2e-decode-failed",
-                    "Data SMS decode failed from $address: " +
-                        "${result.reason.name.lowercase().replace('_', '-')}; " +
-                        "${data.size} bytes; type ${typeByteLabel(data)}.",
+        // Round 69 — group read receipt next, same reason: the
+        // `0x08` type is unknown to the handshake codec, and a
+        // group receipt is data-SMS-only by design (see
+        // [GroupReadReceiptPacket]). Decoded after the 1:1
+        // receipt: the three frames are disjoint sizes (7 vs 14
+        // vs 30) and types, so at most one matches and the order
+        // is only a reading convenience. A single `when` return
+        // (Detekt ReturnCount) instead of one early return per
+        // packet type.
+        val presence = PresencePacket.decode(data)
+        val receipt = ReadReceiptPacket.decode(data)
+        val groupReceipt = GroupReadReceiptPacket.decode(data)
+        return when {
+            presence != null -> handlePresence(address, presence, now)
+            receipt != null -> handleReadReceipt(address, receipt)
+            groupReceipt != null -> handleGroupReadReceipt(
+                address,
+                groupReceipt.groupIdHex,
+                groupReceipt.readUpToMs,
+            )
+            else -> when (val result = E2eHandshake.decodeWithReason(data)) {
+                is E2eHandshake.DecodeResult.Packet -> handlePacket(
+                    address,
+                    result.packet,
+                    subId,
+                    now,
+                    HandshakeChannel.DATA_SMS,
                 )
-                return false
+                is E2eHandshake.DecodeResult.Failure -> {
+                    // A packet that reached the handler but fails
+                    // validation is a diagnostic signal, not silence:
+                    // bad magic here (vs. no arrival line at all in the
+                    // receiver) separates "the bytes are wrong" from
+                    // "the bytes never arrived".
+                    recorder.recordEvent(
+                        "e2e-decode-failed",
+                        "Data SMS decode failed from $address: " +
+                            "${result.reason.name.lowercase().replace('_', '-')}; " +
+                            "${data.size} bytes; type ${typeByteLabel(data)}.",
+                    )
+                    false
+                }
             }
         }
-        return handlePacket(address, packet, subId, now, HandshakeChannel.DATA_SMS)
     }
 
     /**
@@ -386,11 +417,35 @@ class E2eHandshakeHandler @Inject constructor(
             }.getOrNull()
             if (conversationId != null) {
                 manager.onPresenceReceived(conversationId, viewing, now)
+                // Round 69 — forward the PEER's presence state to
+                // linked devices (best-effort: never throws into
+                // this receive path, and the display above already
+                // landed). The mirror of the typing branches' call
+                // to [forwardTyping].
+                forwardPresence(conversationId, address, viewing, now)
             } else {
                 Timber.i("E2E: presence packet from %s has no 1:1 conversation", address)
             }
         }
         return true
+    }
+
+    /**
+     * Round 69 — forwards one resolved PEER presence state to
+     * linked devices. Best-effort: a null sink (tests) forwards
+     * nothing, and a throwing sink is swallowed — the receive
+     * path never sees a throw from here, and the hub's own
+     * display already landed before this call. The mirror of
+     * [forwardTyping].
+     */
+    private suspend fun forwardPresence(
+        conversationId: Long,
+        senderAddress: String,
+        viewing: Boolean,
+        now: Long,
+    ) {
+        val sink = peerActivity.presenceSyncSink ?: return
+        runCatching { sink.forwardPresence(conversationId, senderAddress, viewing, now) }
     }
 
     /**
@@ -440,6 +495,63 @@ class E2eHandshakeHandler @Inject constructor(
             } else {
                 Timber.i("E2E: read receipt from %s has no 1:1 conversation", address)
             }
+        }
+        return true
+    }
+
+    /**
+     * Round 69 — group read receipts (Relay-to-Relay): resolve
+     * the group conversation from the packet's group id and
+     * stamp `read_at` on MY outgoing messages in it dated at or
+     * before the receipt's "read up to" timestamp (see
+     * [com.relay.sms.data.local.db.dao.MessageDao
+     * .markOutgoingReadUpTo]) — the bubble then shows "Read
+     * 2:34 PM" where it showed "Delivered", once at least one
+     * member has read. The stamp is first-read-only per
+     * message, so the first member's read time is the one the
+     * bubble keeps. The member's own watermark is recorded in
+     * the per-member store ([groupReadStore]) keyed by the
+     * sender's address — that is the who-read half, and a later
+     * per-member display reads it from there. No message, no
+     * notification, no notice — a transient delivery signal,
+     * like the 1:1 receipt. A sender whose group has no
+     * conversation here is dropped silently, not an error. A
+     * null store (a hand-constructed handler in a test) still
+     * stamps `read_at` — only the per-member record is skipped.
+     * Blocked senders are dropped like every other handshake
+     * packet (the blocked check lives here, not in
+     * [handlePacket], because the receipt is decoded before the
+     * handshake dispatch). Receiving is deliberately NOT gated
+     * on the read-receipts toggle, like the 1:1 receipt: the
+     * toggle controls whether THIS phone sends receipts, not
+     * whether it honours the peer's. Returns `true` — the
+     * packet was ours — even when dropped for lack of a
+     * conversation, like the 1:1 branch.
+     */
+    private suspend fun handleGroupReadReceipt(
+        address: String,
+        groupIdHex: String,
+        readUpToMs: Long,
+    ): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return false
+        }
+        val conversationId = runCatching {
+            groupSessions.conversationIdForGroup(groupIdHex, members = null)
+        }.getOrNull()
+        if (conversationId != null) {
+            groupReadStore?.let { store ->
+                runCatching { store.record(conversationId, address, readUpToMs) }
+            }
+            runCatching {
+                messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
+            }
+        } else {
+            Timber.i("E2E: group read receipt from %s has no group conversation", address)
         }
         return true
     }

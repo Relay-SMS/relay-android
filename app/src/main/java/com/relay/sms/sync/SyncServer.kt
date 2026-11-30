@@ -325,6 +325,21 @@ class SyncServer @Inject constructor(
     }
 
     /**
+     * Round 69 — broadcasts one peer-presence state to every
+     * authenticated session (see [PresenceSyncForwarder]). The
+     * mirror of [broadcastTyping]: a no-op when the server is
+     * not running; a dead socket just skips (the [broadcast]
+     * rule). Best-effort: the caller never depends on the
+     * delivery — a linked device that misses a VIEWING simply
+     * shows nothing until the next heartbeat, and a missed STOP
+     * expires on its own 45 s clock.
+     */
+    suspend fun broadcastPresence(value: SyncProtocol.Presence) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodePresence(value))
+    }
+
+    /**
      * Live calls — starts the call-state observer and the
      * collector that broadcasts its events to every authenticated
      * session. The collector launches BEFORE the observer starts:

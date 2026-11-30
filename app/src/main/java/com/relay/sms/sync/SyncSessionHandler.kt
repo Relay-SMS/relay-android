@@ -50,7 +50,10 @@ import java.util.Base64
  * `set_note_archived`, `note_messages_request`),
  * dispatched through the session engine's note engine. Round 42
  * adds the E2E frames (`set_e2e_verified`, `retry_e2e_probe`),
- * dispatched the same way.
+ * dispatched the same way. Round 69 adds the read-receipt frame
+ * (`send_read_receipt`) to the E2E group, dispatched the same
+ * way — but answered with nothing (a gated frame is dropped
+ * silently; see [SyncEngine.onSendReadReceipt]).
  *
  * @param send carries one outbound text frame to the client.
  * @param close closes the socket; [reason] is a short human-readable
@@ -133,6 +136,7 @@ class SyncSessionHandler(
         when (parsed) {
             is SyncProtocol.Parsed.SetE2eVerified -> onSetE2eVerified(parsed.value)
             is SyncProtocol.Parsed.RetryE2eProbe -> onRetryE2eProbe(parsed.value)
+            is SyncProtocol.Parsed.SendReadReceipt -> onSendReadReceipt(parsed.value)
         }
     }
 
@@ -489,6 +493,18 @@ class SyncSessionHandler(
 
     private suspend fun onRetryE2eProbe(request: SyncProtocol.RetryE2eProbe) {
         withEngine { it.onRetryE2eProbe(request) }
+    }
+
+    /**
+     * Round 69 — the read-receipt frame needs auth too: an
+     * unauthenticated receipt frame is a protocol violation, like
+     * an unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop — and answers nothing, either way
+     * (a gated frame is dropped silently; a sent receipt needs
+     * no ack — see [SyncEngine.onSendReadReceipt]).
+     */
+    private suspend fun onSendReadReceipt(request: SyncProtocol.SendReadReceipt) {
+        withEngine { it.onSendReadReceipt(request) }
     }
 
     /**

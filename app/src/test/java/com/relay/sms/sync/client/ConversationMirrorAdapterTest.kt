@@ -278,6 +278,51 @@ class ConversationMirrorAdapterTest {
         assertThat(slot.captured.body).isEqualTo("hello")
     }
 
+    // Round 69 — the first-read time rides `message_updated`: a
+    // receipt stores it, and a frame without it leaves the stored
+    // time alone (never cleared by an absent field).
+
+    @Test fun `applyMessageUpdated stores read_at`() = runTest {
+        val f = Fixture()
+        val existing = sampleMessageEntity().copy(
+            id = 5,
+            status = MessageStatus.SENT,
+            hubMessageId = 50,
+        )
+        coEvery { f.messageDao.findByHubMessageId(50L) } returns existing
+        val slot = slot<MessageEntity>()
+        f.adapter.applyMessageUpdated(
+            SyncProtocol.MessageUpdated(
+                messageId = "50",
+                conversationId = "7",
+                readAt = 1_700_000_100_000L,
+            ),
+        )
+        coVerify { f.messageDao.update(capture(slot)) }
+        assertThat(slot.captured.readAt).isEqualTo(1_700_000_100_000L)
+    }
+
+    @Test fun `applyMessageUpdated without read_at keeps the stored read time`() = runTest {
+        val f = Fixture()
+        val existing = sampleMessageEntity().copy(
+            id = 5,
+            status = MessageStatus.SENT,
+            hubMessageId = 50,
+            readAt = 1_700_000_100_000L,
+        )
+        coEvery { f.messageDao.findByHubMessageId(50L) } returns existing
+        val slot = slot<MessageEntity>()
+        f.adapter.applyMessageUpdated(
+            SyncProtocol.MessageUpdated(
+                messageId = "50",
+                conversationId = "7",
+                status = "delivered",
+            ),
+        )
+        coVerify { f.messageDao.update(capture(slot)) }
+        assertThat(slot.captured.readAt).isEqualTo(1_700_000_100_000L)
+    }
+
     // Round 54 — the reaction's author rides `message_updated` with
     // the reaction: a set carries it, a removal clears it with the
     // emoji, and an author-only frame never arrives (the hub only

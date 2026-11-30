@@ -162,6 +162,22 @@ class WireMappersTest {
         assertThat(data.decryptFailed).isFalse()
     }
 
+    // -- Round 69: the first-read time rides the wire → mirror mapping --
+
+    @Test fun `message toData carries read_at`() {
+        val data = sampleMessage().copy(readAt = 1_700_000_100_000L).toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.readAt).isEqualTo(1_700_000_100_000L)
+    }
+
+    @Test fun `message toData defaults read_at to null`() {
+        // An older hub omits the field, and an unread message
+        // carries no read time — the mirror stores null either way.
+        val data = sampleMessage().toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.readAt).isNull()
+    }
+
     @Test fun `conversation toData carries the E2E flag`() {
         val data = sampleConversation().copy(encrypted = true).toData()
         assertThat(data).isNotNull()

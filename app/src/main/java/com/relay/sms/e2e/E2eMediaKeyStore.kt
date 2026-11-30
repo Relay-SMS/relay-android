@@ -107,6 +107,12 @@ class E2eMediaKeyStore @Inject constructor(
                 size = key.sizeBytes,
                 sha256 = key.sha256Hex,
                 name = key.fileName,
+                // Round 69 — the encrypted caption rides the key
+                // row, so it waits for its MMS part (or the
+                // thread) exactly like the key itself — and a
+                // re-sent key ([E2eMediaKeyRequester] re-encodes
+                // the stored row) still carries it.
+                captionB64 = key.captionB64,
                 receivedAt = now,
             ),
         ) != -1L
@@ -161,6 +167,7 @@ private fun E2eMediaKeyEntity.toMediaKey(): MediaKey? {
             sizeBytes = size,
             sha256Hex = sha256,
             fileName = name,
+            captionB64 = captionB64,
         )
     }.getOrNull()
 }

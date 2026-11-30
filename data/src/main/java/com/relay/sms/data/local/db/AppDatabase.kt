@@ -278,6 +278,12 @@ abstract class AppDatabase : RoomDatabase() {
         //   `messages.read_at` (the peer's first-read timestamp for
         //   an outgoing message, Relay-to-Relay read receipts).
         //   Strictly additive: existing rows keep NULL (never read).
-        const val SCHEMA_VERSION = 32
+        // v33 (2026-11-30, round 69): one nullable column —
+        //   `e2e_media_keys.caption_b64` (the caption encrypted
+        //   with the file's own media key, base64 of the AEAD
+        //   envelope). Strictly additive: existing rows keep NULL
+        //   (no encrypted caption — the thread falls back to the
+        //   plain MMS text part).
+        const val SCHEMA_VERSION = 33
     }
 }

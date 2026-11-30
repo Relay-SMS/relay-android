@@ -49,6 +49,17 @@ data class E2eMediaKeyEntity(
     @ColumnInfo(name = "sha256") val sha256: String,
     /** The original filename, or null when the sender sent none. */
     @ColumnInfo(name = "name") val name: String?,
+    /**
+     * Round 69 — the caption, encrypted with this file's key
+     * ([E2eMediaKeyMessage.captionB64]): base64 of the AEAD
+     * envelope over the caption's UTF-8 bytes. Stored encrypted —
+     * the receiver decrypts it with the key row's own key when
+     * the message renders. Null when the sender sent no caption
+     * or predates caption encryption: the thread falls back to
+     * the plain MMS text part. Strictly additive: existing rows
+     * project NULL = no encrypted caption.
+     */
+    @ColumnInfo(name = "caption_b64") val captionB64: String? = null,
     /** Epoch ms the key message arrived (pruning + ordering). */
     @ColumnInfo(name = "received_at") val receivedAt: Long,
 )

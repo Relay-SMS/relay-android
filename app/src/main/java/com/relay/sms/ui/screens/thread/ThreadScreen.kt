@@ -802,6 +802,23 @@ fun ThreadScreen(
             listState.scrollToItem(0)
         }
     }
+    // Round 69 — the typing-row auto-scroll. The typing row is a
+    // LEADING item (index 0 in the reversed list): when typing starts
+    // it appears below the newest message, and LazyColumn preserves
+    // the scroll position by item key — so the 3 dots land BELOW the
+    // viewport, the same cut-off the round-44 new-message effect
+    // fixed, except that effect is keyed on newestMessageId and
+    // never fires for typing. Keyed on typingItemCount so it runs
+    // only on the 0→1 / 1→0 transitions; the guard scrolls only
+    // when typing STARTS, and only when the user was already at the
+    // bottom — the `wasAtBottom` SNAPSHOT, same as the new-message
+    // effect, never the live derived state. A scrolled-up reader is
+    // never yanked down.
+    LaunchedEffect(typingItemCount) {
+        if (typingItemCount > 0 && wasAtBottom) {
+            listState.scrollToItem(0)
+        }
+    }
     // Round 43 — the tail pin is gone: in the reversed list the tail
     // is anchored to the bottom by layout, so a bubble growing (a link
     // preview or image loading in) pushes OLDER content up, never the
@@ -4687,6 +4704,11 @@ private fun ThreadMessageItem(
                         showTimestamp = showTimestamp,
                         showStatus = showStatus,
                         senderLabel = senderLabel,
+                        // Round 69 — the per-chat colour on the voice
+                        // bubble too (outgoing only, like the text
+                        // bubble: resolveBubbleColors ignores it
+                        // incoming).
+                        customBubbleColorArgb = bubbleColorArgb,
                         // Feedback round 5 — voice messages carry no searchable text
                         // body, so there is nothing to highlight on an audio bubble.
                         // Client mode C5 — the bubble auto-requests its bytes

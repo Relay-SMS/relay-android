@@ -68,14 +68,19 @@ import java.io.File
  *   decrypted bubble the moment the key lands, without
  *   reopening the thread.
  *
- * Round 67 — the pending row also asks for the missing key and
- * shows the caption: the first render of a pending part sends a
- * MEDIA_KEY_REQUEST to its sender (rate-limited to one per file
- * per hour — see [E2eMediaKeyRequester]), and the MMS text part
- * (plaintext — media encryption covers only files) renders below
- * the pending row in the decrypted caption's styling, so the
- * thread matches the conversation-list preview instead of hiding
- * the text behind the pending row.
+ * Round 67 — the pending row also asks for the missing key:
+ * the first render of a pending part sends a MEDIA_KEY_REQUEST
+ * to its sender (rate-limited to one per file per hour — see
+ * [E2eMediaKeyRequester]).
+ *
+ * Round 69 — the caption: it arrives encrypted in the first
+ * file's key message and renders below the pending row (or
+ * under the media once decrypted) in the decrypted caption's
+ * styling ([E2eMediaResolver.effectiveCaption] — decrypted
+ * first, plain MMS text part as the fallback for an old
+ * sender). A caption whose key has not landed yet shows
+ * nothing — never ciphertext — and a caption-less part shows
+ * the row alone.
  * - **Ready** — every relay-media attachment has a key: each
  *   attachment resolves to its EFFECTIVE copy (original
  *   mime/name/size from the key metadata — the stored row
@@ -175,6 +180,18 @@ fun EncryptedMediaBubble(
     val pendingFileIds = remember(relayFileIds, keys) {
         relayFileIds.filter { keys[it] == null }
     }
+    // Round 69 — the caption to display: the first decrypted
+    // caption among this message's keys (only the first file's
+    // key message carries one), else the plain MMS text part
+    // for an old sender. The copy carries it into every
+    // downstream bubble (caption, copy, forward) so none of
+    // them ever reads the stored body directly.
+    val effectiveCaption = remember(keys, relayFileIds, message.body) {
+        resolver.effectiveCaption(message.body, relayFileIds.map { keys[it] })
+    }
+    val displayMessage = remember(message, effectiveCaption) {
+        if (effectiveCaption != null) message.copy(body = effectiveCaption) else message
+    }
     if (anyPending) {
         // Round 67 — key recovery: the first render of a pending
         // part asks its sender to re-send the retained key for
@@ -192,17 +209,17 @@ fun EncryptedMediaBubble(
         }
         Column(modifier = Modifier.fillMaxWidth()) {
             E2eMediaDecryptPendingRow()
-            // Round 67 — the caption: the MMS text part is
-            // PLAINTEXT (media encryption covers only files), so
-            // it is already in the row body — but the pending row
-            // used to replace the whole bubble, hiding it, while
-            // the conversation list showed it. Render it below
+            // Round 69 — the caption: the EFFECTIVE caption
+            // (decrypted from the first landed key, else the
+            // plain text part for an old sender) renders below
             // the pending row so the thread matches the list
-            // preview; a caption-less part shows the row alone.
-            if (message.body.isNotBlank()) {
+            // preview; a caption whose key has not landed yet
+            // shows nothing, and a caption-less part shows the
+            // row alone.
+            if (displayMessage.body.isNotBlank()) {
                 Spacer(Modifier.size(4.dp))
                 PendingMediaCaption(
-                    message = message,
+                    message = displayMessage,
                     showTimestamp = showTimestamp,
                     showStatus = showStatus,
                     onPhoneClick = onPhoneClick,
@@ -344,7 +361,7 @@ fun EncryptedMediaBubble(
     when {
         audio != null -> {
             AudioMessageBubble(
-                message = message,
+                message = displayMessage,
                 audio = audio,
                 playbackProvider = playbackProvider,
                 onTogglePlay = { onTogglePlayEncrypted(audio) },
@@ -367,7 +384,7 @@ fun EncryptedMediaBubble(
 
         mediaAttachment != null -> {
             MediaAttachmentBubble(
-                message = message,
+                message = displayMessage,
                 attachment = mediaAttachment,
                 autres = mediaAttachments.drop(1),
                 showTimestamp = showTimestamp,
@@ -390,15 +407,16 @@ fun EncryptedMediaBubble(
 }
 
 /**
- * Round 67 — the pending part's caption: the MMS text part
- * rendered below the "Waiting to decrypt…" row, in the same
- * incoming-bubble styling as the decrypted caption
- * ([MediaAttachmentBubble]'s caption block — 240dp max width,
- * 24dp corners, the incoming fill, linkified text with the
- * timestamp inside). The pending row is incoming-only, so the
- * fill is the incoming colour straight from the scheme (the
- * same value the decrypted caption resolves to for an incoming
- * message).
+ * Round 69 — the pending part's caption: the EFFECTIVE caption
+ * (decrypted from a landed key, else the plain MMS text part
+ * for an old sender) rendered below the "Waiting to
+ * decrypt…" row, in the same incoming-bubble styling as the
+ * decrypted caption ([MediaAttachmentBubble]'s caption block —
+ * 240dp max width, 24dp corners, the incoming fill, linkified
+ * text with the timestamp inside). The pending row is
+ * incoming-only, so the fill is the incoming colour straight
+ * from the scheme (the same value the decrypted caption
+ * resolves to for an incoming message).
  */
 @Composable
 private fun PendingMediaCaption(

@@ -451,6 +451,57 @@ class SyncEngineTest {
             assertThat(update.containsKey("reaction")).isFalse()
             assertThat(update.containsKey("reaction_removed")).isFalse()
             assertThat(update.containsKey("read")).isFalse()
+            assertThat(update.containsKey("read_at")).isFalse()
+            assertThat(update.containsKey("starred")).isFalse()
+        }
+    }
+
+    @Test fun `states watch sends message_updated with read_at when a receipt lands`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 1))
+        source.store(sampleMessage(id = 11, conversationId = 1, status = "sent"))
+        source.statesFlow.value = mapOf(
+            11L to MessageState(
+                id = 11,
+                conversationId = 1,
+                status = "sent",
+                reaction = null,
+                read = false,
+                starred = false,
+            ),
+        )
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            // Push the message through the stream so the watch follows it.
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val before = sent.size
+
+            // A read receipt lands: only read_at moves (null → the
+            // first-read time), so only read_at rides the update.
+            source.statesFlow.value = mapOf(
+                11L to MessageState(
+                    id = 11,
+                    conversationId = 1,
+                    status = "sent",
+                    reaction = null,
+                    read = false,
+                    starred = false,
+                    readAt = 1_700_000_100_000L,
+                ),
+            )
+            advanceUntilIdle()
+            val updates = sent.drop(before).filter { it.frameType() == "message_updated" }
+            assertThat(updates).hasSize(1)
+            val update = updates.first().asObject()
+            assertThat(update["message_id"]?.jsonPrimitive?.content).isEqualTo("11")
+            assertThat(update["conversation_id"]?.jsonPrimitive?.content).isEqualTo("1")
+            assertThat(update["read_at"]?.jsonPrimitive?.content).isEqualTo("1700000100000")
+            assertThat(update.containsKey("status")).isFalse()
+            assertThat(update.containsKey("reaction")).isFalse()
+            assertThat(update.containsKey("reaction_removed")).isFalse()
+            assertThat(update.containsKey("read")).isFalse()
             assertThat(update.containsKey("starred")).isFalse()
         }
     }

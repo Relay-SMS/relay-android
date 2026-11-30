@@ -50,7 +50,9 @@ import javax.inject.Singleton
  * row exists by the time the caller reads it. `dial_request` follows
  * the same shape (one dial at a time, awaited up to 10 s) — the
  * tablet asks the hub to place a cellular call, and the audio stays
- * on the phone.
+ * on the phone. `end_call_request` follows the same shape (one
+ * hangup at a time, awaited up to 10 s) — the tablet asks the hub
+ * to end the current call, and is answered by `end_call_result`.
  *
  * Round 36 phase 2 — notes follow the same shapes: `create_note`
  * (one at a time, awaited up to 20 s, answered by `note_created`
@@ -84,6 +86,8 @@ class ClientActionSender @Inject constructor(
     private var pendingCreate: CompletableDeferred<Outcome<Long>>? = null
     private val dialMutex = Mutex()
     private var pendingDial: CompletableDeferred<Outcome<Unit>>? = null
+    private val endCallMutex = Mutex()
+    private var pendingEndCall: CompletableDeferred<Outcome<Unit>>? = null
     private val noteCreateMutex = Mutex()
     private var pendingNoteCreate: CompletableDeferred<Outcome<Long>>? = null
 
@@ -276,6 +280,54 @@ class ClientActionSender @Inject constructor(
         deferred.complete(outcome)
     }
 
+    /**
+     * Client mode — tablet calls: sends `end_call_request` and
+     * awaits the hub's `end_call_result` (up to 10 s). Success
+     * means the phone ended the call — the hangup follows as
+     * `call_state` `ended`, and the popup dismisses itself.
+     * Failure carries the hub's short error code
+     * (`permission_denied`, `no_call`, `failed`) as the
+     * [AppError.Validation] message, so the caller can explain it.
+     * One hangup at a time (the frame carries no request id, so
+     * the next `end_call_result` answers it); an end and a dial
+     * may be in flight together — different frames, different
+     * answers. No number: the phone ends whatever call is in
+     * progress, so the button shows even for a withheld number.
+     */
+    suspend fun endCall(): Outcome<Unit> {
+        return endCallMutex.withLock {
+            val deferred = CompletableDeferred<Outcome<Unit>>()
+            mutex.withLock { pendingEndCall = deferred }
+            val sent = channel.send(
+                ClientFrames.encodeEndCallRequest(),
+            )
+            if (!sent) {
+                mutex.withLock { if (pendingEndCall === deferred) pendingEndCall = null }
+                return@withLock Outcome.Failure(AppError.ClientOffline)
+            }
+            val outcome = withTimeoutOrNull(END_CALL_TIMEOUT_MS) { deferred.await() }
+                ?: Outcome.Failure(AppError.Network())
+            mutex.withLock { if (pendingEndCall === deferred) pendingEndCall = null }
+            outcome
+        }
+    }
+
+    /**
+     * The `end_call_result` answer: completes the pending hangup.
+     * A refused end fails with the hub's error code — the call is
+     * still ringing, so the popup stays up and the user can tap
+     * the hangup button again.
+     */
+    suspend fun onEndCallResult(result: SyncProtocol.EndCallResult) {
+        val deferred = mutex.withLock { pendingEndCall?.also { pendingEndCall = null } } ?: return
+        val outcome = if (result.ok) {
+            Outcome.Success(Unit)
+        } else {
+            Outcome.Failure(AppError.Validation(result.error ?: SyncProtocol.EndCallResult.FAILED))
+        }
+        deferred.complete(outcome)
+    }
+
     /** The `action_result` for a write-back (or a refused create): revert on `ok:false`. */
     suspend fun onActionResult(result: SyncProtocol.ActionResult) {
         when (result.action) {
@@ -387,6 +439,7 @@ class ClientActionSender @Inject constructor(
     suspend fun onSessionEnded() {
         failPendingCreate(AppError.ClientOffline)
         failPendingDial(AppError.ClientOffline)
+        failPendingEndCall(AppError.ClientOffline)
         failPendingNoteCreate(AppError.ClientOffline)
         val deletes = mutex.withLock {
             pendingDeletes.values.toList().also { pendingDeletes.clear() }
@@ -406,6 +459,11 @@ class ClientActionSender @Inject constructor(
 
     private suspend fun failPendingDial(error: AppError) {
         val deferred = mutex.withLock { pendingDial?.also { pendingDial = null } } ?: return
+        deferred.complete(Outcome.Failure(error))
+    }
+
+    private suspend fun failPendingEndCall(error: AppError) {
+        val deferred = mutex.withLock { pendingEndCall?.also { pendingEndCall = null } } ?: return
         deferred.complete(Outcome.Failure(error))
     }
 
@@ -566,6 +624,9 @@ class ClientActionSender @Inject constructor(
 
         /** A dial that hears no `dial_result` in 10 s fails (the phone answers at once). */
         const val DIAL_TIMEOUT_MS: Long = 10_000L
+
+        /** A hangup that hears no `end_call_result` in 10 s fails (the phone answers at once). */
+        const val END_CALL_TIMEOUT_MS: Long = 10_000L
 
         private const val ACTION_MARK_READ = "mark_read"
         private const val ACTION_MARK_ALL_READ = "mark_all_read"

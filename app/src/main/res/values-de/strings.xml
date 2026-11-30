@@ -233,7 +233,7 @@
     <string name="e2e_verify_verified">Verifiziert</string>
     <string name="e2e_verify_copy">Kopieren</string>
     <string name="e2e_verify_load_failed">Die Sicherheitsnummer konnte nicht geladen werden.</string>
-    <string name="e2e_settings_explainer">Relay-zu-Relay verschlüsselt automatisch. Wenn beide Relay nutzen, sind eure 1:1-Nachrichten automatisch Ende-zu-Ende-verschlüsselt – ganz ohne Einrichtung. Nachrichten an Personen ohne Relay werden als normale SMS/MMS gesendet. Eine Gruppe verschlüsselt nur, wenn alle Mitglieder Relay nutzen – dann sind auch ihre Texte, Fotos, Videos, Sprachnachrichten und Dateien verschlüsselt. Textunterschriften auf verschlüsselten Medien bleiben unverschlüsselt. Verschlüsselte Nachrichten verbrauchen ein paar mehr Textsegmente als unverschlüsselte.</string>
+    <string name="e2e_settings_explainer">Relay-zu-Relay verschlüsselt automatisch. Wenn beide Relay nutzen, sind eure 1:1-Nachrichten automatisch Ende-zu-Ende-verschlüsselt – ganz ohne Einrichtung. Nachrichten an Personen ohne Relay werden als normale SMS/MMS gesendet. Eine Gruppe verschlüsselt nur, wenn alle Mitglieder Relay nutzen. Verschlüsselte Nachrichten verbrauchen ein paar mehr Textsegmente als unverschlüsselte.</string>
     <string name="e2e_settings_status_subtitle">Automatisch, wenn beide Relay nutzen</string>
     <string name="e2e_settings_fingerprint">Dein Fingerabdruck</string>
     <string name="e2e_settings_unavailable">Verschlüsselung nicht verfügbar</string>
@@ -1472,6 +1472,7 @@
     <string name="client_call_incoming">Eingehender Anruf</string>
     <string name="client_call_unknown_number">Unbekannte Nummer</string>
     <string name="client_call_chat">Unterhaltung öffnen</string>
+    <string name="client_call_hangup">Anruf beenden</string>
     <string name="client_call_dialing">Anrufen…</string>
     <string name="client_call_active">Im Gespräch</string>
     <string name="client_call_dial_failed">Anruf konnte nicht aufgebaut werden</string>

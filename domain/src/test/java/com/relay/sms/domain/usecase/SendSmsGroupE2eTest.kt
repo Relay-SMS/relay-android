@@ -114,6 +114,7 @@ class SendSmsGroupE2eTest {
             maxTotalBytes: Long,
             date: Long,
             subId: Int?,
+            caption: String?,
         ): E2eGroupSendGate.GroupMediaPrepareResult =
             E2eGroupSendGate.GroupMediaPrepareResult.Plain
     }

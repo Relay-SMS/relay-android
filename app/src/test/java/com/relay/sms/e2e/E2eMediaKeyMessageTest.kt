@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.core.crypto.AeadCipher
 import org.junit.jupiter.api.Test
 import java.util.Base64
 
@@ -21,14 +22,18 @@ import java.util.Base64
  */
 class E2eMediaKeyMessageTest {
 
-    private fun sampleKey(name: String? = "photo.jpg") = E2eMediaKeyMessage.MediaKey(
-        id = "0123456789abcdef",
-        key = ByteArray(32) { it.toByte() },
-        mime = "image/jpeg",
-        sizeBytes = 123_456L,
-        sha256Hex = "a".repeat(64),
-        fileName = name,
-    )
+    private val cipher = AeadCipher()
+
+    private fun sampleKey(name: String? = "photo.jpg", captionB64: String? = null) =
+        E2eMediaKeyMessage.MediaKey(
+            id = "0123456789abcdef",
+            key = ByteArray(32) { it.toByte() },
+            mime = "image/jpeg",
+            sizeBytes = 123_456L,
+            sha256Hex = "a".repeat(64),
+            fileName = name,
+            captionB64 = captionB64,
+        )
 
     @Test
     fun `encode then decode round-trips every field`() {
@@ -168,5 +173,111 @@ class E2eMediaKeyMessageTest {
 
         assertThat(text).doesNotContain(Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() }))
         assertThat(text).contains("0123456789abcdef")
+    }
+
+    // ─────────────── Round 69 — captions ───────────────
+
+    @Test
+    fun `caption encrypts and decrypts round-trip through encode and decode`() {
+        val caption = "regarde ce coucher de soleil 🎉"
+        val cap = E2eMediaKeyMessage.encryptCaption(
+            cipher,
+            ByteArray(32) { it.toByte() },
+            "0123456789abcdef",
+            caption,
+        )
+        val key = sampleKey(captionB64 = cap)
+
+        val decoded = E2eMediaKeyMessage.decode(E2eMediaKeyMessage.encode(key))
+
+        assertThat(decoded).isEqualTo(key)
+        assertThat(E2eMediaKeyMessage.decryptCaption(cipher, decoded!!)).isEqualTo(caption)
+    }
+
+    @Test
+    fun `encryptCaption returns null for a blank caption`() {
+        assertThat(
+            E2eMediaKeyMessage.encryptCaption(
+                cipher,
+                ByteArray(32) { it.toByte() },
+                "0123456789abcdef",
+                "   ",
+            ),
+        ).isNull()
+    }
+
+    @Test
+    fun `decryptCaption returns null for another key or another file id`() {
+        val keyBytes = ByteArray(32) { it.toByte() }
+        val cap = E2eMediaKeyMessage.encryptCaption(
+            cipher,
+            keyBytes,
+            "0123456789abcdef",
+            "secret caption",
+        )!!
+        val otherKey = E2eMediaKeyMessage.MediaKey(
+            id = "0123456789abcdef",
+            key = ByteArray(32) { (it + 1).toByte() },
+            mime = "image/jpeg",
+            sizeBytes = 123_456L,
+            sha256Hex = "a".repeat(64),
+            fileName = "photo.jpg",
+            captionB64 = cap,
+        )
+        val otherId = E2eMediaKeyMessage.MediaKey(
+            id = "fedcba9876543210",
+            key = keyBytes,
+            mime = "image/jpeg",
+            sizeBytes = 123_456L,
+            sha256Hex = "a".repeat(64),
+            fileName = "photo.jpg",
+            captionB64 = cap,
+        )
+
+        assertThat(E2eMediaKeyMessage.decryptCaption(cipher, otherKey)).isNull()
+        assertThat(E2eMediaKeyMessage.decryptCaption(cipher, otherId)).isNull()
+    }
+
+    @Test
+    fun `decryptCaption returns null for a tampered caption`() {
+        val cap = E2eMediaKeyMessage.encryptCaption(
+            cipher,
+            ByteArray(32) { it.toByte() },
+            "0123456789abcdef",
+            "secret caption",
+        )!!
+        val tampered = cap.dropLast(1) + if (cap.last() == 'A') 'B' else 'A'
+        val key = sampleKey(captionB64 = tampered)
+
+        assertThat(E2eMediaKeyMessage.decryptCaption(cipher, key)).isNull()
+    }
+
+    @Test
+    fun `decode of a key without cap yields no encrypted caption`() {
+        val keyB64 = Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() })
+        val oldJson = "{\"v\":1,\"id\":\"0123456789abcdef\",\"key\":\"$keyB64\"," +
+            "\"mime\":\"image/jpeg\",\"size\":123456," +
+            "\"sha256\":\"${"a".repeat(64)}\",\"name\":\"photo.jpg\"}"
+
+        val decoded = E2eMediaKeyMessage.decode(oldJson)
+
+        assertThat(decoded).isEqualTo(sampleKey())
+        assertThat(decoded!!.captionB64).isNull()
+        assertThat(E2eMediaKeyMessage.decryptCaption(cipher, decoded)).isNull()
+    }
+
+    @Test
+    fun `toString never prints the caption`() {
+        val cap = E2eMediaKeyMessage.encryptCaption(
+            cipher,
+            ByteArray(32) { it.toByte() },
+            "0123456789abcdef",
+            "secret caption",
+        )
+        val text = sampleKey(captionB64 = cap).toString()
+
+        assertThat(text).doesNotContain("secret caption")
+        assertThat(text).doesNotContain(cap)
+        assertThat(text).contains("captionPresent=true")
     }
 }

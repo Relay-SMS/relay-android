@@ -199,6 +199,45 @@ class E2eMediaResolverTest {
         assertThat(h.resolver.keyFor(plain)).isNull()
     }
 
+    // ─────────────── Round 69 — captions ───────────────
+
+    @Test
+    fun `effectiveCaption prefers the decrypted caption over the plain body`() {
+        val h = harness()
+        val captioned = captionedKey("decrypted caption")
+
+        assertThat(h.resolver.effectiveCaption("plain caption", listOf(captioned, null)))
+            .isEqualTo("decrypted caption")
+    }
+
+    @Test
+    fun `effectiveCaption falls back to the plain body without an encrypted caption`() {
+        val h = harness()
+        val plain = keyFor("x".toByteArray(Charsets.UTF_8))
+
+        assertThat(h.resolver.effectiveCaption("plain caption", listOf(plain))).isEqualTo("plain caption")
+        assertThat(h.resolver.effectiveCaption("plain caption", listOf(null))).isEqualTo("plain caption")
+        assertThat(h.resolver.effectiveCaption("plain caption", emptyList())).isEqualTo("plain caption")
+    }
+
+    @Test
+    fun `effectiveCaption is null when there is no caption at all`() {
+        val h = harness()
+        val plain = keyFor("x".toByteArray(Charsets.UTF_8))
+
+        assertThat(h.resolver.effectiveCaption("", listOf(plain))).isNull()
+        assertThat(h.resolver.effectiveCaption("   ", listOf(null))).isNull()
+        assertThat(h.resolver.effectiveCaption("", emptyList())).isNull()
+    }
+
+    @Test
+    fun `decryptCaption returns null for a key without an encrypted caption`() {
+        val h = harness()
+        val plain = keyFor("x".toByteArray(Charsets.UTF_8))
+
+        assertThat(h.resolver.decryptCaption(plain)).isNull()
+    }
+
     @Test
     fun `withMediaKey substitutes the original metadata and keeps the ciphertext uri`() {
         val attachment = Attachment(
@@ -276,6 +315,21 @@ class E2eMediaResolverTest {
             sha256Hex = sha256Hex(plaintext),
             fileName = "photo.jpg",
         )
+
+    /** Round 69 — a key whose key message carries an encrypted caption. */
+    private fun captionedKey(caption: String): E2eMediaKeyMessage.MediaKey {
+        val cap = E2eMediaKeyMessage.encryptCaption(AeadCipher(), KEY_BYTES, FILE_ID, caption)
+            ?: error("test setup: caption encrypt failed")
+        return E2eMediaKeyMessage.MediaKey(
+            id = FILE_ID,
+            key = KEY_BYTES,
+            mime = "image/jpeg",
+            sizeBytes = 10L,
+            sha256Hex = sha256Hex("x".toByteArray(Charsets.UTF_8)),
+            fileName = "photo.jpg",
+            captionB64 = cap,
+        )
+    }
 
     private companion object {
         const val FILE_ID = "0123456789abcdef"

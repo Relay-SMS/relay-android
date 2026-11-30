@@ -233,7 +233,7 @@
     <string name="e2e_verify_verified">Verified</string>
     <string name="e2e_verify_copy">Copy</string>
     <string name="e2e_verify_load_failed">Couldn\'t load the safety number.</string>
-    <string name="e2e_settings_explainer">Relay to Relay auto-encrypts. When both people use Relay, your 1:1 texts are end-to-end encrypted automatically — no setup needed. Messages to anyone without Relay are sent as plain SMS/MMS. A group encrypts only when every member uses Relay — then its texts, photos, videos, voice messages and files are encrypted too. Text captions on encrypted media stay plain. Encrypted messages use a few more text segments than plain messages.</string>
+    <string name="e2e_settings_explainer">Relay to Relay auto-encrypts. When both people use Relay, your 1:1 texts are end-to-end encrypted automatically — no setup needed. Messages to anyone without Relay are sent as plain SMS/MMS. A group encrypts only when every member uses Relay. Encrypted messages use a few more text segments than plain messages.</string>
     <string name="e2e_settings_status_subtitle">Automatic when both people use Relay</string>
     <string name="e2e_settings_fingerprint">Your fingerprint</string>
     <string name="e2e_settings_unavailable">Encryption unavailable</string>
@@ -1489,6 +1489,7 @@
     <string name="client_call_incoming">Incoming call</string>
     <string name="client_call_unknown_number">Unknown number</string>
     <string name="client_call_chat">Open conversation</string>
+    <string name="client_call_hangup">End call</string>
     <string name="client_call_dialing">Calling…</string>
     <string name="client_call_active">On call</string>
     <string name="client_call_dial_failed">Couldn\'t place the call</string>

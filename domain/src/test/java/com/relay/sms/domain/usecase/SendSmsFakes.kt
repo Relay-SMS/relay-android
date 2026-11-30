@@ -153,7 +153,13 @@ internal class NoopMirror : OutgoingMessageMirror {
      * jetaient `error("non utilise")` : c'etait vrai tant que seuls les tests de la voie SMS
      * existaient, et cette affirmation-la a vieilli comme les autres.
      */
-    data class LigneMms(val adresse: String, val piecesJointes: Int, val encrypted: Boolean = false)
+    data class LigneMms(
+        val adresse: String,
+        val piecesJointes: Int,
+        val encrypted: Boolean = false,
+        /** Round 69 — the mirrored text body (the plaintext sender copy of the caption). */
+        val corps: String = "",
+    )
 
     val lignesMms = mutableListOf<LigneMms>()
 
@@ -180,7 +186,7 @@ internal class NoopMirror : OutgoingMessageMirror {
         encrypted: Boolean,
     ): Long {
         lignes += LigneEcrite(address, telephonyUri = null, statut = MessageStatus.PENDING, encrypted = encrypted)
-        lignesMms += LigneMms(address, attachments.size, encrypted)
+        lignesMms += LigneMms(address, attachments.size, encrypted, textBody)
         cles += clientMessageId
         return prochainId++
     }

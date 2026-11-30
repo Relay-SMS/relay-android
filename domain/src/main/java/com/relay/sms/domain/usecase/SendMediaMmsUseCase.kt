@@ -61,6 +61,12 @@ import javax.inject.Inject
  * never plain. The per-recipient loop NEVER consults the 1:1 gate
  * for a multi-recipient send (the echo path): a group send must
  * go through the group gate only, never the pairwise gate.
+ *
+ * Round 69 — encrypted media captions: the text caption rides
+ * the FIRST file's key message, encrypted with that file's key
+ * — so an encrypted dispatch carries NO plain text part (the
+ * mirror row keeps the plaintext sender copy, as for the files).
+ * A plain or fallback dispatch keeps the caption as today.
  */
 class SendMediaMmsUseCase @Inject constructor(
     private val defaultAppManager: DefaultSmsAppChecker,
@@ -196,6 +202,10 @@ class SendMediaMmsUseCase @Inject constructor(
                             maxTotalBytes = MAX_PAYLOAD_BYTES,
                             date = now,
                             subId = effectiveSubId,
+                            // Round 69 — the caption rides the
+                            // first file's key message when this
+                            // send encrypts.
+                            caption = textBody.takeIf { it.isNotBlank() },
                         )
                     ) {
                         is E2eMediaGate.PrepareResult.Encrypted -> prepared[r.raw] = result
@@ -231,7 +241,17 @@ class SendMediaMmsUseCase @Inject constructor(
                             localMessageId = localId,
                             recipients = listOf(r.raw),
                             attachments = pieces,
-                            textBody = textBody.ifBlank { null },
+                            // Round 69 — an encrypted dispatch
+                            // carries NO plain caption: it rides
+                            // the first file's key message. The
+                            // mirror row above keeps the plaintext
+                            // sender copy. A plain dispatch keeps
+                            // the caption as today.
+                            textBody = if (prepared.containsKey(r.raw)) {
+                                null
+                            } else {
+                                textBody.ifBlank { null }
+                            },
                             subId = effectiveSubId,
                             requestDeliveryReport = deliveryReports,
                         )
@@ -311,6 +331,9 @@ class SendMediaMmsUseCase @Inject constructor(
             maxTotalBytes = MAX_PAYLOAD_BYTES,
             date = System.currentTimeMillis(),
             subId = subId,
+            // Round 69 — the caption rides the first file's key
+            // message when this send encrypts.
+            caption = textBody.takeIf { it.isNotBlank() },
         )
         if (prepared is E2eGroupSendGate.GroupMediaPrepareResult.Refuse) {
             return Outcome.Failure(AppError.Validation(prepared.message))
@@ -337,7 +360,11 @@ class SendMediaMmsUseCase @Inject constructor(
                     localMessageId = localId,
                     recipients = cibles.map { it.raw },
                     attachments = dispatchAttachments,
-                    textBody = textBody.ifBlank { null },
+                    // Round 69 — an encrypted group dispatch
+                    // carries NO plain caption: it rides the
+                    // first file's key message. The mirror row
+                    // above keeps the plaintext sender copy.
+                    textBody = if (encrypted != null) null else textBody.ifBlank { null },
                     subId = subId,
                     requestDeliveryReport = deliveryReports,
                 )

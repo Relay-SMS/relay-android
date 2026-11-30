@@ -14,8 +14,9 @@ import javax.inject.Inject
  * Round 67 — the peer-activity dependencies (typing + presence):
  * the receive-side typing store, the 1:1 conversation lookup the
  * typing and presence branches resolve through, the sink that
- * forwards peer typing to linked devices, and the receive-side
- * presence store. Grouped so [E2eHandshakeHandler]'s constructor
+ * forwards peer typing to linked devices, the receive-side
+ * presence store, and (round 69) the sink that forwards peer
+ * presence to linked devices. Grouped so [E2eHandshakeHandler]'s constructor
  * stays under Detekt's LongParameterList threshold (the presence
  * manager pushed it to 20).
  *
@@ -36,4 +37,5 @@ class PeerActivityDeps @Inject constructor(
     val conversationRepo: ConversationRepository?,
     val typingSyncSink: TypingSyncSink?,
     val presenceManager: PresenceManager?,
+    val presenceSyncSink: PresenceSyncSink?,
 )

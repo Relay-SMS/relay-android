@@ -41,6 +41,13 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  *   need the key before the part lands, and a key that goes out
  *   after its part is a race. Only after every key is accepted
  *   does the caller dispatch the parts.
+ * - **Caption (round 69):** the message's text caption is
+ *   encrypted with the FIRST file's key and carried in that
+ *   file's key message ([E2eMediaKeyMessage.encryptCaption]) —
+ *   the caller omits it from the MMS text part, so no plaintext
+ *   caption ever goes on the wire. A caption over
+ *   [E2eMediaKeyMessage.MAX_CAPTION_BYTES] UTF-8 bytes refuses
+ *   the send visibly, never a plain fallback.
  * - **Retention (round 67):** each key is retained after its key
  *   message is accepted ([E2eMediaKeyStore.storeSent]) so a later
  *   MEDIA_KEY_REQUEST from the receiver can be answered with the
@@ -95,6 +102,7 @@ class E2eMediaGateImpl @Inject constructor(
         maxTotalBytes: Long,
         date: Long,
         subId: Int?,
+        caption: String?,
     ): E2eMediaGate.PrepareResult {
         if (files.isEmpty()) return E2eMediaGate.PrepareResult.Plain
         val state = runCatching { peers.state(address) }.getOrNull()
@@ -122,7 +130,7 @@ class E2eMediaGateImpl @Inject constructor(
                 runCatching { mediaCapability.announceIfNeeded(address, subId) }
                 E2eMediaGate.PrepareResult.Plain
             }
-            else -> encryptAll(address, files, maxTotalBytes, date, subId)
+            else -> encryptAll(address, files, maxTotalBytes, date, subId, caption)
         }
     }
 
@@ -132,13 +140,28 @@ class E2eMediaGateImpl @Inject constructor(
         maxTotalBytes: Long,
         date: Long,
         subId: Int?,
+        caption: String?,
     ): E2eMediaGate.PrepareResult {
+        // Round 69 — a caption too long to ride the key message
+        // (99 fragments × 106 bytes) refuses the send visibly:
+        // it must never fall back to plain, which would leak
+        // the caption (and the media) in the clear.
+        val captionBytes = caption?.toByteArray(Charsets.UTF_8)?.size ?: 0
+        if (captionBytes > E2eMediaKeyMessage.MAX_CAPTION_BYTES) {
+            return E2eMediaGate.PrepareResult.Refuse(
+                "caption too long to encrypt ($captionBytes bytes)",
+            )
+        }
         preparer.pruneStaleCiphertext()
         val dir = preparer.cipherDir()
         val prepared = mutableListOf<PreparedMediaFile>()
         return try {
-            for (input in files) {
-                when (val one = preparer.prepareOne(input, dir)) {
+            for ((index, input) in files.withIndex()) {
+                // Round 69 — the caption belongs to the message,
+                // not to a file: only the first file's key
+                // message carries it.
+                val fileCaption = if (index == 0) caption else null
+                when (val one = preparer.prepareOne(input, dir, fileCaption)) {
                     is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
                     is E2eMediaFilePreparer.PrepareOneResult.Failed -> return fallback(prepared, one.reason)
                 }
@@ -154,11 +177,16 @@ class E2eMediaGateImpl @Inject constructor(
                 )
             }
             // Keys FIRST: every key message accepted before the
-            // caller dispatches any part.
+            // caller dispatches any part. A refused key is a
+            // value, not an early return (Detekt ReturnCount):
+            // the loop records the failure and the `if` below
+            // yields the fallback as the `try` value.
+            var keyFailure: String? = null
             for (item in prepared) {
                 val sent = sendManager.sendMediaKey(address, item.keyJson, date, subId)
                 if (sent is Outcome.Failure) {
-                    return fallback(prepared, "the media key could not be sent")
+                    keyFailure = "the media key could not be sent"
+                    break
                 }
                 // Round 67 — retain the key we just sent, so a
                 // later MEDIA_KEY_REQUEST for this file can be
@@ -168,15 +196,19 @@ class E2eMediaGateImpl @Inject constructor(
                 // part exists to ask about.
                 mediaKeys.storeSent(item.key)
             }
-            E2eMediaGate.PrepareResult.Encrypted(
-                prepared.map {
-                    MmsAttachment(
-                        file = it.file,
-                        mimeType = E2eMediaKeyMessage.MEDIA_PART_MIME,
-                        kind = MmsAttachment.Kind.OTHER,
-                    )
-                },
-            )
+            if (keyFailure != null) {
+                fallback(prepared, keyFailure)
+            } else {
+                E2eMediaGate.PrepareResult.Encrypted(
+                    prepared.map {
+                        MmsAttachment(
+                            file = it.file,
+                            mimeType = E2eMediaKeyMessage.MEDIA_PART_MIME,
+                            kind = MmsAttachment.Kind.OTHER,
+                        )
+                    },
+                )
+            }
         } catch (ce: CancellationException) {
             preparer.deleteAll(prepared)
             throw ce

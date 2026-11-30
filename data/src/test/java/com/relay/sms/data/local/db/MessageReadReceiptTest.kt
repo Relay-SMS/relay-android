@@ -8,6 +8,7 @@
 package com.relay.sms.data.local.db
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.db.dao.MessageStateRow
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.local.db.mapper.toDomain
 import com.relay.sms.domain.model.MessageDirection
@@ -65,5 +66,41 @@ class MessageReadReceiptTest {
         val domain = message().toDomain()
 
         assertThat(domain.readAt).isNull()
+    }
+
+    // Round 69 — the states watch projects the same column, so a
+    // receipt landing reaches `message_updated` as `read_at`.
+
+    @Test
+    fun `a states row threads read_at through to the domain state`() {
+        val row = MessageStateRow(
+            id = 789L,
+            conversationId = 1L,
+            status = MessageStatus.DELIVERED,
+            reactionEmoji = null,
+            reactionByAddress = null,
+            reactionIsOwn = false,
+            read = true,
+            starred = false,
+            readAt = 1_700_000_100_000L,
+        )
+
+        assertThat(row.toDomain().readAt).isEqualTo(1_700_000_100_000L)
+    }
+
+    @Test
+    fun `a states row without read_at maps to a never-read domain state`() {
+        val row = MessageStateRow(
+            id = 789L,
+            conversationId = 1L,
+            status = MessageStatus.DELIVERED,
+            reactionEmoji = null,
+            reactionByAddress = null,
+            reactionIsOwn = false,
+            read = true,
+            starred = false,
+        )
+
+        assertThat(row.toDomain().readAt).isNull()
     }
 }

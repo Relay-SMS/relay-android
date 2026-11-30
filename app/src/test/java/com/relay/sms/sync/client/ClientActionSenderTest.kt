@@ -499,6 +499,69 @@ class ClientActionSenderTest {
 
         assertThat(result).isEqualTo(Outcome.Failure(AppError.ClientOffline))
     }
+
+    // -- end call ---------------------------------------------------
+
+    @Test fun `endCall sends an end_call_request frame and completes on end_call_result`() = runTest {
+        val h = harness()
+
+        val deferred = async { h.sender.endCall() }
+        runCurrent()
+        val frame = sentFrame(h)
+        assertThat(frame.actionType()).isEqualTo("end_call_request")
+        assertThat(frame.size).isEqualTo(1)
+
+        h.sender.onEndCallResult(SyncProtocol.EndCallResult(ok = true))
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Success(Unit))
+    }
+
+    @Test fun `a refused endCall fails with the hub error code`() = runTest {
+        val h = harness()
+
+        val deferred = async { h.sender.endCall() }
+        runCurrent()
+        h.sender.onEndCallResult(
+            SyncProtocol.EndCallResult(ok = false, error = SyncProtocol.EndCallResult.NO_CALL),
+        )
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(
+            Outcome.Failure(AppError.Validation(SyncProtocol.EndCallResult.NO_CALL)),
+        )
+    }
+
+    @Test fun `an endCall that hears nothing back times out`() = runTest {
+        val h = harness()
+
+        val deferred = async { h.sender.endCall() }
+        runCurrent()
+        advanceTimeBy(ClientActionSender.END_CALL_TIMEOUT_MS + 1)
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Failure(AppError.Network()))
+    }
+
+    @Test fun `a session end fails a pending endCall offline`() = runTest {
+        val h = harness()
+
+        val deferred = async { h.sender.endCall() }
+        runCurrent()
+        h.sender.onSessionEnded()
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Failure(AppError.ClientOffline))
+    }
+
+    @Test fun `an offline endCall fails fast without waiting`() = runTest {
+        val h = harness(channelOnline = false)
+
+        val result = h.sender.endCall()
+
+        assertThat(result).isEqualTo(Outcome.Failure(AppError.ClientOffline))
+    }
+
     // -- Round 36 phase 2: notes --------------------------------------
 
     @Test fun `set_note_pin and set_note_archived carry the hub note id and value`() = runTest {

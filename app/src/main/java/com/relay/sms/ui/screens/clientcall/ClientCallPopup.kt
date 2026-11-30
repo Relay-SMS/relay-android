@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -54,6 +55,7 @@ import com.relay.sms.R
 import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelaySnackbarHost
+import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.BrandSuccessLight
 
 /**
@@ -62,16 +64,20 @@ import com.relay.sms.ui.theme.BrandSuccessLight
  * whatever screen is showing, so a ringing call is visible from a
  * thread or Settings, not just the list. Small, like the desktop's
  * mini incoming popup: the caller's avatar + name + "Incoming
- * call", and ONE green button with a chat bubble — tapping it opens
+ * call", a green button with a chat bubble — tapping it opens
  * the conversation with that number (or starts a new chat) so the
- * user can text them when the phone is out of reach.
+ * user can text them when the phone is out of reach — and a red
+ * hangup button next to it, which ends the call on the phone.
  *
  * The popup dismisses itself when the call ends or is answered
  * elsewhere (the engine clears the call state); it hides behind
  * the lock screen (a caller's name is contact info, and the popup
- * is still there after unlock while the call rings). No
- * answer/decline buttons: a linked device cannot answer or end a
- * call, and there is no public API for call audio on one.
+ * is still there after unlock while the call rings). No answer
+ * button: a linked device cannot answer a call, and there is no
+ * public API for call audio on one. Ending one needs no audio
+ * path — the tablet just asks the hub to hang up
+ * (`end_call_request`), which is why the red button shows even
+ * when the number is withheld.
  */
 @Composable
 fun ClientCallPopupOverlay(
@@ -115,6 +121,7 @@ fun ClientCallPopupOverlay(
                 ClientCallPopupCard(
                     popup = it,
                     onChat = { viewModel.openChat(it.number) },
+                    onHangup = { viewModel.endCall() },
                 )
             }
         }
@@ -130,11 +137,12 @@ fun ClientCallPopupOverlay(
     }
 }
 
-/** The dropdown card: avatar + name + "Incoming call", one green chat button. */
+/** The dropdown card: avatar + name + "Incoming call", a green chat button and a red hangup button. */
 @Composable
 private fun ClientCallPopupCard(
     popup: ClientCallPopup,
     onChat: () -> Unit,
+    onHangup: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val title = popup.displayName
@@ -177,28 +185,62 @@ private fun ClientCallPopupCard(
                     maxLines = 1,
                 )
             }
-            // No number (withheld, or the phone lacks the call-log
-            // permission): there is nobody to text, so the button
-            // stays hidden and the popup is informational only.
+            // The hangup button is always shown: ending the call
+            // needs no number (unlike texting, which needs
+            // somebody to text). The chat button stays hidden
+            // when the number is withheld — for it, the popup is
+            // informational only.
+            Spacer(Modifier.width(12.dp))
             if (popup.number.isNotBlank()) {
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(BrandSuccessLight)
-                        .clickable(onClick = onChat)
-                        .semantics { role = Role.Button },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_notification_message),
-                        contentDescription = stringResource(R.string.client_call_chat),
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                PopupActionButton(
+                    color = BrandSuccessLight,
+                    iconRes = R.drawable.ic_notification_message,
+                    contentDescription = stringResource(R.string.client_call_chat),
+                    onClick = onChat,
+                )
+                Spacer(Modifier.width(8.dp))
             }
+            PopupActionButton(
+                color = BrandDanger,
+                iconRes = R.drawable.ic_call_solid,
+                // The handset rotated 135° is the end-call glyph
+                // (the Material call_end icon is the same path
+                // rotated) — there is no dedicated drawable.
+                iconRotation = 135f,
+                contentDescription = stringResource(R.string.client_call_hangup),
+                onClick = onHangup,
+            )
         }
+    }
+}
+
+/**
+ * One 44dp circle action button in the popup: the green chat
+ * button and the red hangup button share the shape, size and
+ * icon treatment — only the colour, icon and action differ.
+ */
+@Composable
+private fun PopupActionButton(
+    color: Color,
+    iconRes: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    iconRotation: Float = 0f,
+) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(color)
+            .clickable(onClick = onClick)
+            .semantics { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(22.dp).rotate(iconRotation),
+        )
     }
 }

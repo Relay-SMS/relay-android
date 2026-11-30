@@ -100,6 +100,13 @@ interface E2eMediaGate {
      * runs on the encrypted sizes, not the plaintext ones);
      * [date] is the message timestamp, written on the key-message
      * fragment rows in the system sent box.
+     *
+     * Round 69 — [caption] is the message's text caption: when
+     * the send encrypts, it is encrypted with the FIRST file's
+     * per-file key and carried in that file's key message, and
+     * the caller MUST omit it from the dispatched MMS text part
+     * (a plain text part would leak it). When the send goes
+     * plain, the caller dispatches it as today.
      */
     suspend fun prepareMediaSend(
         address: String,
@@ -107,6 +114,7 @@ interface E2eMediaGate {
         maxTotalBytes: Long,
         date: Long,
         subId: Int?,
+        caption: String? = null,
     ): PrepareResult
 
     companion object {
@@ -124,6 +132,7 @@ interface E2eMediaGate {
                 maxTotalBytes: Long,
                 date: Long,
                 subId: Int?,
+                caption: String?,
             ): PrepareResult = PrepareResult.Plain
         }
     }

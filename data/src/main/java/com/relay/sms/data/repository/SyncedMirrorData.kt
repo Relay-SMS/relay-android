@@ -102,6 +102,15 @@ data class SyncedMessageData(
      * bytes (the hub never sends the `ciphertext` column).
      */
     val decryptFailed: Boolean = false,
+    /**
+     * Round 69 — when the peer first read this outgoing message
+     * (epoch millis), or null while unread. Stored on the client's
+     * Room mirror like the hub's own rows, so the thread renders
+     * "Read …" from it; first-read only, never cleared by a
+     * re-sync (see [com.relay.sms.data.repository
+     * .ConversationMirror.upsertSyncedMessage]).
+     */
+    val readAt: Long? = null,
 )
 
 /** A synced conversation, parsed — mirrors `SyncedConversation` on the wire. */

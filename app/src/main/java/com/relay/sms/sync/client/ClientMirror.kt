@@ -177,6 +177,13 @@ class ConversationMirrorAdapter @Inject constructor(
                 },
                 read = update.read ?: existing.read,
                 starred = update.starred ?: existing.starred,
+                // Round 69 — the first-read time rides the partial
+                // update when a receipt lands. Absent means
+                // "unchanged": a frame without read_at never clears
+                // a stored read time (the hub stamps it once and
+                // never rewrites it, so a present value is always
+                // the first read).
+                readAt = update.readAt ?: existing.readAt,
             ),
         )
     }

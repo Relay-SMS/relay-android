@@ -2595,6 +2595,11 @@ class ConversationMirror @Inject constructor(
                             clientMessageId = data.clientMessageId ?: existing.clientMessageId,
                             encrypted = data.encrypted,
                             decryptFailed = data.decryptFailed,
+                            // Round 69 — first-read only: a re-sync
+                            // that omits read_at (an older hub, or a
+                            // still-unread message) never clears a
+                            // stored read time.
+                            readAt = data.readAt ?: existing.readAt,
                         ),
                     )
                     upsertSyncedAttachments(attachmentDao, existing.id, data.attachments)
@@ -2646,6 +2651,11 @@ class ConversationMirror @Inject constructor(
                                 // the echo carries the real flags.
                                 encrypted = data.encrypted,
                                 decryptFailed = data.decryptFailed,
+                                // Round 69 — the echo carries the
+                                // peer's first-read time when the
+                                // message was already read; an echo
+                                // without it leaves the row alone.
+                                readAt = data.readAt ?: optimistic.readAt,
                             ),
                         )
                         upsertSyncedAttachments(attachmentDao, optimistic.id, data.attachments)
@@ -2705,6 +2715,7 @@ class ConversationMirror @Inject constructor(
                         hubMessageId = data.hubMessageId,
                         encrypted = data.encrypted,
                         decryptFailed = data.decryptFailed,
+                        readAt = data.readAt,
                     ),
                 )
                 if (localId == -1L) {

@@ -160,6 +160,7 @@ fun MessageStateRow.toDomain(): MessageState = MessageState(
     reactionIsOwn = reactionIsOwn,
     read = read,
     starred = starred,
+    readAt = readAt,
 )
 
 fun QuickReplyEntity.toDomain(): QuickReply = QuickReply(

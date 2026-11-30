@@ -104,6 +104,27 @@ import kotlinx.serialization.serializer
  * effective membership — after every snapshot and on every change
  * (display only — a linked device never writes categories). The
  * protocol version stays 1.
+ *
+ * Round 69 adds the presence type (`presence`) in the same
+ * envelope: the hub forwards peer presence state to linked
+ * devices (display only — a linked device never sends presence),
+ * the mirror of the round-66 `typing` forward. The protocol
+ * version stays 1.
+ *
+ * Round 69 also adds the read-receipt request type
+ * (`send_read_receipt`) in the same envelope: a linked device
+ * asks the hub to send a 1:1 read receipt (the 0x07 data SMS)
+ * for a conversation it just marked read. The phone gates it
+ * (its own read-receipts toggle, 1:1 only, live E2E session)
+ * and answers nothing — a gated frame is dropped silently.
+ * The protocol version stays 1.
+ *
+ * Round 69 item 12 adds the read-receipt field (`read_at`) in
+ * the same envelope: an optional epoch-millis field on
+ * `SyncedMessage` (messages_batch / message_new) and on the
+ * partial `MessageUpdated`, carrying the peer's first-read time
+ * for an outgoing message — never rewritten, omitted while
+ * unread. The protocol version stays 1.
  */
 object SyncProtocol {
 
@@ -378,6 +399,11 @@ object SyncProtocol {
      * true only for the hub user's own reaction. Both are nullable
      * so "unchanged" stays omissible; a removal clears the author's
      * fields on the client via [reactionRemoved].
+     * Round 69 — [readAt] is the peer's first-read time for an
+     * outgoing message (epoch millis), sent when a read receipt
+     * lands; absent means "unchanged" (a null never clears a
+     * stored read time — the hub stamps it once and never
+     * rewrites it).
      */
     @Serializable
     data class MessageUpdated(
@@ -390,6 +416,7 @@ object SyncProtocol {
         @SerialName("reaction_removed") val reactionRemoved: Boolean = false,
         @SerialName("read") val read: Boolean? = null,
         @SerialName("starred") val starred: Boolean? = null,
+        @SerialName("read_at") val readAt: Long? = null,
     )
 
     /** Server → client: a conversation row changed — the full row is sent. */
@@ -463,6 +490,34 @@ object SyncProtocol {
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("sender") val sender: String,
         @SerialName("typing") val typing: Boolean,
+        @SerialName("t") val t: Long,
+    )
+
+    /**
+     * Round 69 — server → client: a peer is viewing a thread
+     * (or stopped). The hub forwards PEER presence state to
+     * every authenticated session when it receives a presence
+     * packet (round 67 data SMS, type 0x06) — the hub's own user
+     * viewing is local to the hub phone and never crosses the
+     * link. The mirror of [Typing]: [conversationId] is the hub
+     * conversation id as a decimal string (the protocol rule:
+     * ids as decimal strings); [sender] is the CANONICAL peer
+     * address (unlike typing, where the client canonicalises —
+     * the presence contract fixes the form so a linked device
+     * can match it against its synced conversation addresses
+     * directly); [viewing] `true` is VIEWING / heartbeat,
+     * `false` is STOP. [t] is the hub receipt time in epoch
+     * millis — INFORMATIONAL ONLY: receivers expire on their
+     * OWN clock from receipt (45 s, same as the phone) and never
+     * use `t` for expiry (clock skew). A linked device that
+     * does not know the conversation drops the frame silently
+     * (best-effort, like the phone).
+     */
+    @Serializable
+    data class Presence(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("sender") val sender: String,
+        @SerialName("viewing") val viewing: Boolean,
         @SerialName("t") val t: Long,
     )
 
@@ -1704,6 +1759,25 @@ object SyncProtocol {
     }
 
     /**
+     * Round 69 — client → server: a linked device asks the hub
+     * to send a 1:1 read receipt for [conversationId] (the hub
+     * conversation id as a decimal string, the protocol rule)
+     * covering everything dated at or before [readUpToMs]
+     * (epoch millis) — the same "read up to" watermark the
+     * phone's own receipts carry. The phone gates it (its own
+     * read-receipts toggle, 1:1 only, live E2E session) and
+     * sends the 0x07 data SMS through its own [com.relay.sms.e2e
+     * .ReadReceiptSender] path; a gated frame is dropped silently — NO reply frame
+     * either way, so the desktop sends this fire-and-forget and
+     * never waits for an answer.
+     */
+    @Serializable
+    data class SendReadReceipt(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("read_up_to") val readUpToMs: Long,
+    )
+
+    /**
      * What the server makes of one incoming text frame. [Unknown] keeps
      * the connection (a newer client may send types this build does not
      * know yet); [Malformed] is a protocol violation.
@@ -1785,6 +1859,7 @@ object SyncProtocol {
         sealed interface E2eCommand : Parsed
         data class SetE2eVerified(val value: SyncProtocol.SetE2eVerified) : E2eCommand
         data class RetryE2eProbe(val value: SyncProtocol.RetryE2eProbe) : E2eCommand
+        data class SendReadReceipt(val value: SyncProtocol.SendReadReceipt) : E2eCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -1880,10 +1955,11 @@ object SyncProtocol {
         else -> parseE2eFrames(type, obj)
     }
 
-    /** The fourth part of [parse]: the round-42 E2E frames. */
+    /** The fourth part of [parse]: the round-42 E2E frames, plus the round-69 read-receipt frame. */
     private fun parseE2eFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "set_e2e_verified" -> decode<SetE2eVerified>(obj)?.let(Parsed::SetE2eVerified) ?: Parsed.Malformed
         "retry_e2e_probe" -> decode<RetryE2eProbe>(obj)?.let(Parsed::RetryE2eProbe) ?: Parsed.Malformed
+        "send_read_receipt" -> decode<SendReadReceipt>(obj)?.let(Parsed::SendReadReceipt) ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 
@@ -1932,6 +2008,9 @@ object SyncProtocol {
 
     /** Round 66 — encodes a `typing` frame (hub → client). */
     fun encodeTyping(value: Typing): String = withType(value, "typing").toString()
+
+    /** Round 69 — encodes a `presence` frame (hub → client). */
+    fun encodePresence(value: Presence): String = withType(value, "presence").toString()
 
     fun encodeCategoryMutes(value: CategoryMutes): String =
         withType(value, "category_mutes").toString()

@@ -334,9 +334,13 @@ interface MessageDao {
      * messages but never rewrites when an older one was first
      * seen, so the bubble shows the time the peer first read
      * it. Returns the rows stamped. Incoming rows are never
-     * touched (their `read` flag is ours, not the peer's), and
-     * the receipt is 1:1-only, so no group conversation ever
-     * reaches this query.
+     * touched (their `read` flag is ours, not the peer's).
+     * Round 69 — the same query serves group receipts: the
+     * receiver resolves the group conversation and stamps its
+     * own outgoing rows there, so the bubble shows "Read …"
+     * once at least one member has read (the first member's
+     * read time is the one kept); the per-member half lives in
+     * the group read store, not in this column.
      */
     @Query(
         """
@@ -1676,7 +1680,8 @@ interface MessageDao {
      */
     @Query(
         """
-        SELECT id, conversation_id, status, reaction_emoji, reaction_by_address, reaction_is_own, read, starred FROM messages
+        SELECT id, conversation_id, status, reaction_emoji,
+          reaction_by_address, reaction_is_own, read, starred, read_at FROM messages
         WHERE id IN (:ids)
           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
         """,

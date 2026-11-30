@@ -35,8 +35,10 @@ import com.relay.sms.domain.settings.VerificationCodeRetention
  * (verification codes ARE the OTP category). All of its text is
  * CENTERED — the round-64 row left the "24" of "24 hours" hanging
  * off to the left, and the heading and hint were left-aligned too:
- * the title, every segment label (each segment takes an equal
- * weight, its label filling and centering itself), and the hint.
+ * the title and the hint are centered, and every segment label wraps
+ * its content so the selected check icon and the word center together
+ * as one unit (round 69: a full-width label stranded the check at
+ * the segment's left edge).
  *
  * The choice goes through the dedicated setter: Keep also cancels
  * the pending one-shot purges.
@@ -72,11 +74,16 @@ fun VerificationCodeRetentionSection(
                     count = retentions.size,
                 ),
                 label = {
+                    // Round 69 — the label wraps its content: the
+                    // button centers its icon + label row as one
+                    // unit, so the selected check sits next to the
+                    // word instead of at the left edge while the
+                    // word centers in the space after it. (A
+                    // fillMaxWidth label forced the row full-width,
+                    // which is what stranded the check at the edge.)
                     Text(
                         text = stringResource(verificationCodeRetentionLabel(option)),
                         maxLines = 1,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 },
                 modifier = Modifier.weight(1f),

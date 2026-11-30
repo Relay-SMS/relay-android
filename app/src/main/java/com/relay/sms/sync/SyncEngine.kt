@@ -121,7 +121,11 @@ import java.util.concurrent.ConcurrentHashMap
  * no E2E frame is sent and the commands answer `ok: false`.
  * There is no E2E on/off setting to gate on — E2E itself is
  * always on (lazy identity), and the only encryption setting
- * (auto-discovery) governs outbound probes, not sync.
+ * (auto-discovery) governs outbound probes, not sync. Round 69
+ * adds the `send_read_receipt` handler ([onSendReadReceipt]):
+ * the desktop's read becomes the phone's 0x07 data SMS, gated
+ * by the source — and unlike the other E2E commands it answers
+ * NOTHING (a gated frame is dropped silently).
  *
  * The engine holds no state beyond the session: cursors live on the
  * desktop. The per-conversation "max sent id" tracking exists only
@@ -674,6 +678,27 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Round 69 — handles a `send_read_receipt`: answered with
+     * NOTHING, either way. The desktop sends this fire-and-forget
+     * when it marks a 1:1 encrypted thread read, and the phone
+     * gates it (its own read-receipts toggle, 1:1 only, live E2E
+     * session — see [E2eSyncSource.sendReadReceipt]) and sends
+     * the 0x07 data SMS; a gated frame is dropped silently, and
+     * a sent receipt needs no ack. A non-numeric conversation id
+     * is dropped the same way (the frame is unusable, not a
+     * protocol violation — the socket stays up). A session
+     * without an E2E source drops it too. Same shape as the other
+     * handlers otherwise: starts a job and returns immediately,
+     * so a slow send never blocks the frame loop.
+     */
+    fun onSendReadReceipt(request: SyncProtocol.SendReadReceipt) {
+        scope.launch {
+            val conversationId = request.conversationId.toLongOrNull() ?: return@launch
+            runCatching { e2eSource?.sendReadReceipt(conversationId, request.readUpToMs) }
+        }
+    }
+
     /** Cancels the stream and both collectors. Called when the session ends. */
     fun stop() {
         streamJob?.cancel()
@@ -1152,7 +1177,7 @@ class SyncEngine(
      * States watch: a bounded Flow over the ids of the most recent
      * messages pushed this session, re-subscribed via `flatMapLatest`
      * as the id set slides. Any emission differing from the last-sent
-     * states (status, reaction, read, starred) pushes a
+     * states (status, reaction, read, starred, read_at) pushes a
      * `message_updated` with only the changed fields. A first sighting
      * of an id is the baseline — recorded, not pushed.
      */
@@ -1366,6 +1391,11 @@ private fun buildMessageUpdated(old: MessageState, new: MessageState): String {
         reactionRemoved = old.reaction != null && new.reaction == null,
         read = new.read.takeIf { it != old.read },
         starred = new.starred.takeIf { it != old.starred },
+        // Round 69 — a receipt landing moves read_at null → the
+        // first-read time, which is the only read_at change the
+        // watch can ever see (the hub stamps it once, never
+        // rewrites it); absent while unchanged.
+        readAt = new.readAt.takeIf { it != old.readAt },
     )
     return SyncProtocol.encodeMessageUpdated(updated)
 }

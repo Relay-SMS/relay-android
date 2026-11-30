@@ -95,6 +95,16 @@ class SyncEngineE2eTest {
             return probeResult
         }
 
+        // Round 69 — the desktop's read receipt: the engine
+        // forwards `send_read_receipt` here, and answers nothing.
+        val readReceipts = mutableListOf<Pair<Long, Long>>()
+        var readReceiptResult: Boolean = true
+
+        override suspend fun sendReadReceipt(conversationId: Long, readUpToMs: Long): Boolean {
+            readReceipts += conversationId to readUpToMs
+            return readReceiptResult
+        }
+
         // Round 48 — media-key arrivals: the engine re-pushes
         // the owning conversation when a key lands.
         val mediaKeyArrivals = MutableSharedFlow<String>(replay = 1)
@@ -495,6 +505,49 @@ class SyncEngineE2eTest {
             advanceUntilIdle()
 
             assertThat(sent.map { it.frameType() }).containsExactly("message_new")
+        }
+    }
+
+    // -- Round 69: send_read_receipt -------------------------------------
+
+    @Test fun `send_read_receipt forwards to the source and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendReadReceipt(
+                SyncProtocol.SendReadReceipt(conversationId = "11", readUpToMs = 1_800_000_000_000L),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.readReceipts).containsExactly(11L to 1_800_000_000_000L)
+            // Fire-and-forget: no reply frame of any kind.
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_read_receipt with a non-numeric conversation id calls nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendReadReceipt(
+                SyncProtocol.SendReadReceipt(conversationId = "not-an-id", readUpToMs = 1_800_000_000_000L),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.readReceipts).isEmpty()
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_read_receipt without an E2E source is dropped silently`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSendReadReceipt(
+                SyncProtocol.SendReadReceipt(conversationId = "11", readUpToMs = 1_800_000_000_000L),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).isEmpty()
         }
     }
 }

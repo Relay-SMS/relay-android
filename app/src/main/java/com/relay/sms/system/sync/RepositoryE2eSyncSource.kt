@@ -13,9 +13,12 @@ import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeEntity
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
+import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eMediaKeyStore
 import com.relay.sms.e2e.E2eNoticeStore
@@ -26,6 +29,7 @@ import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.IdentityKeys
 import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
+import com.relay.sms.e2e.ReadReceiptSender
 import com.relay.sms.sync.ActionResult
 import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.SyncProtocol
@@ -75,6 +79,13 @@ class RepositoryE2eSyncSource @Inject constructor(
     private val mediaKeys: E2eMediaKeyStore,
     private val attachmentDao: AttachmentDao,
     private val messageDao: MessageDao,
+    // Round 69 — the read-receipt gate + send for
+    // `send_read_receipt`: the phone's own toggle and default
+    // subscription ([settings]), and the 0x07 sender
+    // ([readReceiptSender] — the same one the thread ViewModel
+    // uses for the phone's own receipts).
+    private val settings: AppSettingsSource,
+    private val readReceiptSender: ReadReceiptSender,
 ) : E2eSyncSource {
 
     override suspend fun safetyNumbers(): List<SyncedE2ePeer> =
@@ -132,6 +143,36 @@ class RepositoryE2eSyncSource @Inject constructor(
                     }
                 probeManager.retryProbeDetailed(conversationId, channel).toActionResult()
             }
+        }
+
+    /**
+     * Round 69 — `send_read_receipt`: the desktop's read becomes
+     * our 0x07 data SMS, through the same sender the thread
+     * ViewModel uses for the phone's own receipts. Gated, in
+     * this order (the settings read last, like the probe gates):
+     * the conversation must exist, be 1:1 (a group receipt rides
+     * the group frame, never this one), and its peer must hold a
+     * live ENCRYPTED session; the phone's own read-receipts
+     * toggle must be on. The receipt leaves on the same
+     * subscription the thread's sends use (design §11.1): the
+     * default SMS subscription from settings, `null` (system
+     * default) when unreadable. `false` on any gate — or when
+     * the radio refuses — the caller answers nothing either way
+     * (a gated frame is dropped silently).
+     */
+    override suspend fun sendReadReceipt(conversationId: Long, readUpToMs: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            val conversation = conversationDao.findById(conversationId)
+                ?: return@withContext false
+            val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
+            if (addresses.size != 1) return@withContext false
+            val address = addresses.first()
+            if (peerRepository.state(address) != E2ePeerState.ENCRYPTED) {
+                return@withContext false
+            }
+            val current = settings.hydratedOrNull() ?: AppSettings()
+            if (!current.encryption.readReceipts) return@withContext false
+            readReceiptSender.sendReadReceipt(address, current.sending.defaultSubId, readUpToMs)
         }
 
     /**

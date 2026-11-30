@@ -125,7 +125,7 @@ class RetrySendMmsTest {
         assertThat(pieces.captured.single().kind).isEqualTo(MmsAttachment.Kind.IMAGE)
         // Jamais par le chemin SMS : la légende seule ne part pas.
         coVerify(exactly = 0) { sender.send(any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { mediaGate.prepareMediaSend(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { mediaGate.prepareMediaSend(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -174,19 +174,26 @@ class RetrySendMmsTest {
         coEvery { repo.findAttachmentsForMessage(42L) } returns listOf(piece(photo))
         coEvery { blocked.isBlocked(any()) } returns false
         coEvery { mirror.resetOutgoingForRetry(42L) } returns 2
-        coEvery { mediaGate.prepareMediaSend(any(), any(), any(), any(), any()) } returns
+        // Round 69 — the stored caption ("légende") re-encrypts
+        // with the fresh key; the re-send itself carries no plain
+        // caption (the `null` textBody below).
+        val caption = slot<String?>()
+        coEvery {
+            mediaGate.prepareMediaSend(any(), any(), any(), any(), any(), captureNullable(caption))
+        } returns
             E2eMediaGate.PrepareResult.Encrypted(
                 listOf(MmsAttachment(chiffre, "application/octet-stream", MmsAttachment.Kind.OTHER)),
             )
-        coEvery { mms.sendMediaMms(42L, listOf(ADDR), any(), "légende", null, false) } returns
+        coEvery { mms.sendMediaMms(42L, listOf(ADDR), any(), null, null, false) } returns
             Outcome.Success(Unit)
 
         val issue = useCase().invoke(42L)
 
         assertThat(issue).isEqualTo(Outcome.Success(Unit))
+        assertThat(caption.captured).isEqualTo("légende")
         val pieces = slot<List<MmsAttachment>>()
         coVerify(exactly = 1) {
-            mms.sendMediaMms(42L, listOf(ADDR), capture(pieces), "légende", null, false)
+            mms.sendMediaMms(42L, listOf(ADDR), capture(pieces), null, null, false)
         }
         assertThat(pieces.captured.single().file).isEqualTo(chiffre)
         // Le fichier chiffré temporaire est supprimé après la remise,
@@ -206,7 +213,7 @@ class RetrySendMmsTest {
         coEvery { blocked.isBlocked(any()) } returns false
         coEvery { mirror.resetOutgoingForRetry(42L) } returns 2
         coEvery { mirror.updateOutgoingStatus(any(), any(), any(), any()) } returns true
-        coEvery { mediaGate.prepareMediaSend(any(), any(), any(), any(), any()) } returns
+        coEvery { mediaGate.prepareMediaSend(any(), any(), any(), any(), any(), any()) } returns
             E2eMediaGate.PrepareResult.Plain
 
         val issue = useCase().invoke(42L)
@@ -229,7 +236,7 @@ class RetrySendMmsTest {
         coEvery { blocked.isBlocked(any()) } returns false
         coEvery { mirror.resetOutgoingForRetry(42L) } returns 2
         coEvery { mirror.updateOutgoingStatus(any(), any(), any(), any()) } returns true
-        coEvery { mediaGate.prepareMediaSend(any(), any(), any(), any(), any()) } returns
+        coEvery { mediaGate.prepareMediaSend(any(), any(), any(), any(), any(), any()) } returns
             E2eMediaGate.PrepareResult.Refuse("ciphertext over the cap")
 
         val issue = useCase().invoke(42L)

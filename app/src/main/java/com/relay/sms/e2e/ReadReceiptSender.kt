@@ -28,10 +28,24 @@ import javax.inject.Singleton
  * phone would be silently dropped by its OS, but there is no
  * reason to spend the segment finding that out. The toggle
  * gates the send in the caller, next to the session check.
+ *
+ * Round 69 — groups: [sendGroupReadReceipt] sends the group
+ * frame ([GroupReadReceiptPacket.encode], 30 bytes — the group
+ * id plus the timestamp) to every member of the group, so the
+ * receivers know WHICH group and WHO read (the sender is the
+ * data-SMS origin address). Same gate as 1:1, on the group
+ * being encrypted ([GroupEncryptionState.Encrypted]) — the
+ * caller checks. The group id needs the full member list
+ * (thread + ourselves), which is a suspend lookup
+ * ([E2eGroupSessionManager.resolveMemberList]), so the group
+ * send is suspend while the 1:1 send stays synchronous — the
+ * same split as the typing sender ([TypingIndicatorSender
+ * .sendGroupTyping]). One data SMS per member per receipt.
  */
 @Singleton
 class ReadReceiptSender @Inject constructor(
     private val dataSmsSender: E2eDataSmsSender,
+    private val groupSessions: E2eGroupSessionManager,
 ) {
     /**
      * Sends one read receipt to [address] — "everything dated
@@ -40,11 +54,44 @@ class ReadReceiptSender @Inject constructor(
      * Returns `true` when the radio accepted the send.
      */
     fun sendReadReceipt(address: String, subId: Int?, readUpToMs: Long): Boolean =
+        sendData(address, subId, ReadReceiptPacket.encode(readUpToMs))
+
+    /**
+     * Round 69 — sends one group read receipt to every member
+     * of the group ([memberAddresses] = the thread's addresses,
+     * the other members — never ourselves). The group id is
+     * derived from the full member list, so this suspends on
+     * the session manager's lookup. Returns `true` when at
+     * least one member's send was accepted; `false` when the
+     * member list (and so the group id) could not be resolved,
+     * or every send failed. Best-effort per member: one
+     * member's failure never blocks the rest.
+     */
+    suspend fun sendGroupReadReceipt(
+        memberAddresses: List<String>,
+        subId: Int?,
+        readUpToMs: Long,
+    ): Boolean {
+        if (memberAddresses.isEmpty()) return false
+        val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
+            ?: return false
+        val packet = runCatching {
+            GroupReadReceiptPacket.encode(E2eGroupWireFormat.deriveGroupIdHex(full), readUpToMs)
+        }.getOrNull() ?: return false
+        var anySent = false
+        for (address in memberAddresses) {
+            if (sendData(address, subId, packet)) anySent = true
+        }
+        return anySent
+    }
+
+    /** One data SMS on the handshake port, under the read-receipt kind; `true` when accepted. */
+    private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean =
         dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
-            data = ReadReceiptPacket.encode(readUpToMs),
+            data = data,
             kind = DataSmsKind.READ_RECEIPT,
         )
 }

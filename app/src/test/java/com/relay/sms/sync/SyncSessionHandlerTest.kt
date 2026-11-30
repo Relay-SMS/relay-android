@@ -584,6 +584,68 @@ class SyncSessionHandlerTest {
         assertThat(harness.closes).hasSize(1)
     }
 
+    // -- Round 69: send_read_receipt --------------------------------------
+
+    @Test fun `an authenticated send_read_receipt reaches the engine and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = mockk<E2eSyncSource>(relaxed = true)
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(
+            source,
+            this,
+            send = { engineSent += it },
+            wakelock = NoOpSyncWakelock,
+            e2eSource = e2e,
+        )
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            harness.handler.onText(
+                """{"type":"send_read_receipt","conversation_id":"11","read_up_to":1800000000000}""",
+            )
+            advanceUntilIdle()
+            coVerify { e2e.sendReadReceipt(11L, 1_800_000_000_000L) }
+            // Fire-and-forget: the engine answers nothing, either way.
+            assertThat(engineSent).isEmpty()
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `an unauthenticated send_read_receipt fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"send_read_receipt","conversation_id":"11","read_up_to":1800000000000}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
+    @Test fun `a malformed send_read_receipt is a protocol violation and closes`() = runTest {
+        val source = FakeSyncMessageSource()
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(source, this, send = { engineSent += it }, wakelock = NoOpSyncWakelock)
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            // Missing `read_up_to`: the frame cannot be decoded.
+            harness.handler.onText("""{"type":"send_read_receipt","conversation_id":"11"}""")
+            assertThat(harness.closes).hasSize(1)
+            val error = Json.parseToJsonElement(harness.sent.last()).jsonObject
+            assertThat(error["type"]?.jsonPrimitive?.content).isEqualTo("error")
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
     // -- Slice 5: contact frames ----------------------------------------
 
     @Test fun `an unauthenticated contacts_request fails with protocol and closes`() = runTest {

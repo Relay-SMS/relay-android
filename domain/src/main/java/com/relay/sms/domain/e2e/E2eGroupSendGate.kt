@@ -186,6 +186,11 @@ interface E2eGroupSendGate {
      * the caller fails the send visibly, never plain. [date] is
      * the message timestamp, written on the key-message fragment
      * rows in the system sent box.
+     *
+     * Round 69 — [caption] is the message's text caption: when
+     * the send encrypts, it is encrypted with the FIRST file's
+     * per-file key and carried in that file's key message, and
+     * the caller MUST omit it from the dispatched MMS text part.
      */
     suspend fun prepareGroupMediaSend(
         memberAddresses: List<String>,
@@ -193,6 +198,7 @@ interface E2eGroupSendGate {
         maxTotalBytes: Long,
         date: Long,
         subId: Int?,
+        caption: String? = null,
     ): GroupMediaPrepareResult
 
     companion object {
@@ -233,6 +239,7 @@ interface E2eGroupSendGate {
                 maxTotalBytes: Long,
                 date: Long,
                 subId: Int?,
+                caption: String?,
             ): GroupMediaPrepareResult = GroupMediaPrepareResult.Plain
         }
     }

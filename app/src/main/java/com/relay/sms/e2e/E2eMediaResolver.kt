@@ -86,6 +86,36 @@ class E2eMediaResolver @Inject constructor(
         return mediaKeys.get(fileId)
     }
 
+    /**
+     * Round 69 — decrypts a key's encrypted caption ([MediaKey
+     * .captionB64]) under its own per-file key. Null when the key
+     * carries no encrypted caption (an old sender, or no
+     * caption), or the caption fails to decrypt — never
+     * ciphertext, never an exception. The caller falls back to
+     * the plain MMS text part on null.
+     */
+    fun decryptCaption(key: MediaKey): String? = E2eMediaKeyMessage.decryptCaption(cipher, key)
+
+    /**
+     * Round 69 — the caption to DISPLAY for a message: the first
+     * decrypted caption among [keysInOrder] (the message's
+     * relay-media keys, in attachment order — only the first
+     * file's key message carries a caption), else the plain MMS
+     * text part ([plainBody]) when it is not blank. Null when
+     * there is no caption at all. A message from an old sender
+     * has no encrypted caption, so it shows its plain caption
+     * exactly as before; a message from a new sender has an
+     * empty plain body, so a missing key means no caption yet
+     * (not ciphertext — the pending row shows instead).
+     */
+    fun effectiveCaption(plainBody: String, keysInOrder: List<MediaKey?>): String? {
+        for (key in keysInOrder) {
+            val decrypted = key?.let { decryptCaption(it) }
+            if (decrypted != null) return decrypted
+        }
+        return plainBody.takeIf { it.isNotBlank() }
+    }
+
     /** Live view of one file's key (null = no key yet) — the pending → decryptable flip. */
     fun observeKey(fileId: String): Flow<MediaKey?> = mediaKeys.observe(fileId)
 

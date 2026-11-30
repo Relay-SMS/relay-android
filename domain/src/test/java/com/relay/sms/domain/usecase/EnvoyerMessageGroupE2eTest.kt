@@ -99,6 +99,7 @@ class EnvoyerMessageGroupE2eTest {
             maxTotalBytes: Long,
             date: Long,
             subId: Int?,
+            caption: String?,
         ): E2eGroupSendGate.GroupMediaPrepareResult {
             mediaPreparedFor += memberAddresses
             return mediaPrepared

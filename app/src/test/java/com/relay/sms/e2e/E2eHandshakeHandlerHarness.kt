@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.data.local.datastore.GroupReadReceiptStore
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.ConversationEntity
@@ -57,6 +58,14 @@ internal class E2eHandshakeHandlerHarness(
     // (null by default: the existing suites never pass one, and
     // the handler drops presence packets without it).
     presenceManager: PresenceManager? = null,
+    // Round 69 — the presence forward sink (null by default: the
+    // existing suites never pass one, and the handler forwards
+    // nothing without it).
+    presenceSyncSink: PresenceSyncSink? = null,
+    // Round 69 — the per-member group read store (null by
+    // default: the existing suites never pass one, and the
+    // handler still stamps `read_at` without it).
+    groupReadStore: GroupReadReceiptStore? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -111,7 +120,9 @@ internal class E2eHandshakeHandlerHarness(
             conversationRepo = conversationRepo,
             typingSyncSink = typingSyncSink,
             presenceManager = presenceManager,
+            presenceSyncSink = presenceSyncSink,
         ),
+        groupReadStore = groupReadStore,
     )
 
     init {

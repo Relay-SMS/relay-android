@@ -8,22 +8,39 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
 /**
  * Round 68 — read receipts (send side): one 14-byte receipt
  * per send, on the handshake port, under its own kind — and
  * the radio's verdict comes back unchanged.
+ *
+ * Round 69 — groups: one 30-byte group receipt per member, on
+ * the same port and kind, carrying the group id the members
+ * derive — and the 1:1 send above is unchanged (same frame,
+ * same path).
  */
 class ReadReceiptSenderTest {
 
     private val address = "+33612345678"
     private val readUpToMs = 1_800_000_000_000L
 
+    private fun senderWithGroups(
+        sender: RecordingDataSmsSender,
+        fullMembers: List<String>? = null,
+    ): ReadReceiptSender {
+        val groupSessions = mockk<E2eGroupSessionManager>(relaxed = true)
+        coEvery { groupSessions.resolveMemberList(any()) } returns fullMembers
+        return ReadReceiptSender(sender, groupSessions)
+    }
+
     @Test
     fun `a receipt sends a read-receipt packet on the handshake port`() {
         val sender = RecordingDataSmsSender()
-        val receipts = ReadReceiptSender(sender)
+        val receipts = senderWithGroups(sender)
 
         assertThat(receipts.sendReadReceipt(address, subId = 3, readUpToMs)).isTrue()
         assertThat(sender.sent).hasSize(1)
@@ -38,12 +55,82 @@ class ReadReceiptSenderTest {
     @Test
     fun `a refused send returns false`() {
         val sender = RecordingDataSmsSender(result = false)
-        val receipts = ReadReceiptSender(sender)
+        val receipts = senderWithGroups(sender)
 
         assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs)).isFalse()
         // The attempt was still recorded by the fake: the caller
         // decides what a refused send means (the ViewModel leaves
         // its watermark unrecorded, so the next mark-read retries).
         assertThat(sender.sent).hasSize(1)
+    }
+
+    @Test
+    fun `a group receipt sends one group packet per member`() = runTest {
+        val sender = RecordingDataSmsSender()
+        val members = listOf("+33612345678", "+33687654321")
+        val full = members + "+33600000000"
+        val receipts = senderWithGroups(sender, fullMembers = full)
+        val expectedGroupId = E2eGroupWireFormat.deriveGroupIdHex(full)
+
+        assertThat(receipts.sendGroupReadReceipt(members, subId = 3, readUpToMs)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+        for ((index, sent) in sender.sent.withIndex()) {
+            assertThat(sent.address).isEqualTo(members[index])
+            assertThat(sent.subId).isEqualTo(3)
+            assertThat(sent.port).isEqualTo(E2eHandshake.E2E_DATA_SMS_PORT)
+            assertThat(sent.kind).isEqualTo(DataSmsKind.READ_RECEIPT)
+            val decoded = GroupReadReceiptPacket.decode(sent.data)
+            assertThat(decoded?.groupIdHex).isEqualTo(expectedGroupId)
+            assertThat(decoded?.readUpToMs).isEqualTo(readUpToMs)
+        }
+    }
+
+    @Test
+    fun `a group receipt is not a 1-1 receipt frame`() = runTest {
+        val sender = RecordingDataSmsSender()
+        val members = listOf("+33612345678", "+33687654321")
+        val receipts = senderWithGroups(sender, fullMembers = members + "+33600000000")
+
+        receipts.sendGroupReadReceipt(members, subId = null, readUpToMs)
+
+        assertThat(sender.sent).hasSize(2)
+        for (sent in sender.sent) {
+            // The 1:1 decoder must not mistake the group frame
+            // for a 1:1 receipt — the frames stay disjoint.
+            assertThat(ReadReceiptPacket.decode(sent.data)).isNull()
+        }
+    }
+
+    @Test
+    fun `a group receipt to no members sends nothing`() = runTest {
+        val sender = RecordingDataSmsSender()
+        val receipts = senderWithGroups(sender, fullMembers = listOf("+33600000000"))
+
+        assertThat(receipts.sendGroupReadReceipt(emptyList(), subId = null, readUpToMs)).isFalse()
+        assertThat(sender.sent).isEmpty()
+    }
+
+    @Test
+    fun `a group receipt with an unresolvable member list sends nothing`() = runTest {
+        val sender = RecordingDataSmsSender()
+        val receipts = senderWithGroups(sender, fullMembers = null)
+
+        assertThat(
+            receipts.sendGroupReadReceipt(listOf(address), subId = null, readUpToMs),
+        ).isFalse()
+        assertThat(sender.sent).isEmpty()
+    }
+
+    @Test
+    fun `a group receipt refused for every member returns false`() = runTest {
+        val sender = RecordingDataSmsSender(result = false)
+        val members = listOf("+33612345678", "+33687654321")
+        val receipts = senderWithGroups(sender, fullMembers = members + "+33600000000")
+
+        assertThat(receipts.sendGroupReadReceipt(members, subId = null, readUpToMs)).isFalse()
+        // The attempts were still recorded by the fake: the
+        // caller leaves its watermark unrecorded, so the next
+        // mark-read retries.
+        assertThat(sender.sent).hasSize(2)
     }
 }

@@ -1276,6 +1276,7 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.IncomingCall -> onIncomingCall(frame.value)
             is ServerFrame.CallState -> onCallState(frame.value)
             is ServerFrame.DialResult -> onDialResult(frame.value)
+            is ServerFrame.EndCallResult -> onEndCallResult(frame.value)
             else -> Unit
         }
     }
@@ -1354,6 +1355,17 @@ class ClientSyncEngine @Inject constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Client mode — tablet calls: the hub answered our hangup
+     * request. No UI-state change is needed on the ack (unlike a
+     * refused dial): the `call_state` `ended` broadcast dismisses
+     * the popup, and a refused hangup just leaves it up so the
+     * user can tap again.
+     */
+    private suspend fun onEndCallResult(value: SyncProtocol.EndCallResult) {
+        actionSender.onEndCallResult(value)
     }
 
     /**

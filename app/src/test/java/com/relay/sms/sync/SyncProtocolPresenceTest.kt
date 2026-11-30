@@ -1,0 +1,86 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.sync
+
+import com.google.common.truth.Truth.assertThat
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Test
+
+/**
+ * Round 69 — the `presence` frame: the hub forwards peer presence
+ * state to linked devices. Split out of [SyncProtocolTest],
+ * which is at Detekt's LargeClass threshold — a separate file
+ * for the new frame, like the other per-frame suites.
+ */
+class SyncProtocolPresenceTest {
+
+    @Test fun `presence encodes and decodes the frame fields`() {
+        val encoded = SyncProtocol.encodePresence(
+            SyncProtocol.Presence(
+                conversationId = "123",
+                sender = "+33612345678",
+                viewing = true,
+                t = 1_732_800_000_000L,
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("presence")
+        assertThat(obj["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+        assertThat(obj["sender"]?.jsonPrimitive?.content).isEqualTo("+33612345678")
+        assertThat(obj["viewing"]?.jsonPrimitive?.content).isEqualTo("true")
+        assertThat(obj["t"]?.jsonPrimitive?.content).isEqualTo("1732800000000")
+        // The `type` field is routing, not payload — the decoder ignores it.
+        val decoded = SyncProtocol.json.decodeFromString<SyncProtocol.Presence>(encoded)
+        assertThat(decoded).isEqualTo(
+            SyncProtocol.Presence(
+                conversationId = "123",
+                sender = "+33612345678",
+                viewing = true,
+                t = 1_732_800_000_000L,
+            ),
+        )
+    }
+
+    @Test fun `presence encodes a STOP frame`() {
+        val encoded = SyncProtocol.encodePresence(
+            SyncProtocol.Presence(
+                conversationId = "123",
+                sender = "+33612345678",
+                viewing = false,
+                t = 1_732_800_000_001L,
+            ),
+        )
+        val decoded = SyncProtocol.json.decodeFromString<SyncProtocol.Presence>(encoded)
+        assertThat(decoded.viewing).isFalse()
+        assertThat(decoded.t).isEqualTo(1_732_800_000_001L)
+    }
+
+    @Test fun `send_read_receipt parses to the E2E command`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}""",
+        )
+        assertThat(parsed).isEqualTo(
+            SyncProtocol.Parsed.SendReadReceipt(
+                SyncProtocol.SendReadReceipt(
+                    conversationId = "123",
+                    readUpToMs = 1_732_800_000_000L,
+                ),
+            ),
+        )
+    }
+
+    @Test fun `send_read_receipt without read_up_to is malformed`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_read_receipt","conversation_id":"123"}""",
+        )
+        assertThat(parsed).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+}

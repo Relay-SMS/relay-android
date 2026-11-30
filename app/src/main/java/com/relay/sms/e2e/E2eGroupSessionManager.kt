@@ -386,6 +386,12 @@ class E2eGroupSessionManager @Inject constructor(
      * happens before any mirror row exists. Temp files are
      * deleted on every failure path; the caller deletes the
      * returned parts after dispatch.
+     *
+     * Round 69 — the message's text caption rides the FIRST
+     * file's key message, encrypted with that file's key; the
+     * caller omits it from the PDU text part. A caption over
+     * [E2eMediaKeyMessage.MAX_CAPTION_BYTES] UTF-8 bytes is a
+     * Refuse too, before any file is prepared.
      */
     override suspend fun prepareGroupMediaSend(
         memberAddresses: List<String>,
@@ -393,10 +399,21 @@ class E2eGroupSessionManager @Inject constructor(
         maxTotalBytes: Long,
         date: Long,
         subId: Int?,
+        caption: String?,
     ): E2eGroupSendGate.GroupMediaPrepareResult {
         if (files.isEmpty()) return E2eGroupSendGate.GroupMediaPrepareResult.Plain
         if (decideGroupMediaSend(memberAddresses) != E2eGroupSendGate.Decision.Encrypted) {
             return E2eGroupSendGate.GroupMediaPrepareResult.Plain
+        }
+        // Round 69 — a caption too long to ride the key message
+        // refuses the send visibly (the group discipline: never
+        // plain — a plain fallback would leak the caption and
+        // the media in the clear).
+        val captionBytes = caption?.toByteArray(Charsets.UTF_8)?.size ?: 0
+        if (captionBytes > E2eMediaKeyMessage.MAX_CAPTION_BYTES) {
+            return E2eGroupSendGate.GroupMediaPrepareResult.Refuse(
+                "caption too long to encrypt ($captionBytes bytes)",
+            )
         }
         preparer.pruneStaleCiphertext()
         val dir = preparer.cipherDir()
@@ -410,6 +427,7 @@ class E2eGroupSessionManager @Inject constructor(
                 maxTotalBytes,
                 date,
                 subId,
+                caption,
             )
             if (failure != null) {
                 preparer.deleteAll(prepared)
@@ -450,9 +468,14 @@ class E2eGroupSessionManager @Inject constructor(
         maxTotalBytes: Long,
         date: Long,
         subId: Int?,
+        caption: String?,
     ): E2eGroupSendGate.GroupMediaPrepareResult.Refuse? {
-        for (input in files) {
-            when (val one = preparer.prepareOne(input, dir)) {
+        for ((index, input) in files.withIndex()) {
+            // Round 69 — the caption belongs to the message,
+            // not to a file: only the first file's key message
+            // carries it.
+            val fileCaption = if (index == 0) caption else null
+            when (val one = preparer.prepareOne(input, dir, fileCaption)) {
                 is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
                 is E2eMediaFilePreparer.PrepareOneResult.Failed -> {
                     return E2eGroupSendGate.GroupMediaPrepareResult.Refuse(

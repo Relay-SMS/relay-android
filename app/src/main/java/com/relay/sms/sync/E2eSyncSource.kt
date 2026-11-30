@@ -119,6 +119,27 @@ interface E2eSyncSource {
      * user-facing: the desktop shows it verbatim in its dialog.
      */
     suspend fun retryProbe(address: String, method: String?): ActionResult
+
+    /**
+     * Round 69 — applies `send_read_receipt`: sends the 1:1 read
+     * receipt (the 0x07 data SMS) for [conversationId], covering
+     * everything dated at or before [readUpToMs] — the same
+     * receipt the phone sends for its own reads, through the same
+     * sender ([com.relay.sms.e2e.ReadReceiptSender]).
+     *
+     * Gated, in this order (the settings read last, like the
+     * probe gates — a settings read must not precede a cheap
+     * refusal): the conversation must exist, be 1:1 (a group
+     * receipt rides the group frame, never this one), and its
+     * peer must hold a live ENCRYPTED session; the phone's own
+     * read-receipts toggle must be on. Returns `true` when the
+     * receipt went out, `false` when it was gated off (or the
+     * radio refused) — the caller answers NOTHING either way: a
+     * gated frame is dropped silently, and a sent receipt needs
+     * no ack (the desktop sends `send_read_receipt`
+     * fire-and-forget).
+     */
+    suspend fun sendReadReceipt(conversationId: Long, readUpToMs: Long): Boolean
 }
 
 /**

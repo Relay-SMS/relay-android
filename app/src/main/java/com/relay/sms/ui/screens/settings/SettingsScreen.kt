@@ -1184,12 +1184,17 @@ private fun AppearanceSectionContent(
         // Round 64 — the custom categories management screen (create
         // / rename / reorder / delete), right under the category
         // visibility toggle — the same feature, one screen down.
-        item(onClick = { onOpenCustomCategories() }) {
-            RelaySettingRow(
-                icon = Icons.Outlined.Label,
-                title = stringResource(R.string.custom_categories_title),
-                chevron = true,
-            )
+        // Round 69 — hidden while "Show categories" is off: with
+        // the tabs hidden the filtering is off too, so there is
+        // nothing to manage until the toggle comes back on.
+        if (conversations.showCategories) {
+            item(onClick = { onOpenCustomCategories() }) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Label,
+                    title = stringResource(R.string.custom_categories_title),
+                    chevron = true,
+                )
+            }
         }
         // v1.26.1 (audit F3) — la signature était consommée à chaque SMS sortant sans
         // qu'aucun écran ne permette de la définir. Voir [SignatureRow].
@@ -1201,13 +1206,29 @@ private fun AppearanceSectionContent(
                 },
             )
         }
+        // Round 69 — the maps provider for "Get directions" moved
+        // into this group (round 67 had it in its own box right
+        // below): same row, same picker, one box fewer.
+        item(onClick = onOpenMapsProviderPicker) {
+            RelaySettingRow(
+                icon = Icons.Outlined.Map,
+                title = stringResource(R.string.settings_maps_app_title),
+                subtitle = stringResource(
+                    when (smartActions.mapsProvider) {
+                        com.relay.sms.domain.settings.MapsProvider.SYSTEM_DEFAULT ->
+                            R.string.settings_maps_app_system
+                        com.relay.sms.domain.settings.MapsProvider.GOOGLE_MAPS ->
+                            R.string.settings_maps_app_google
+                        com.relay.sms.domain.settings.MapsProvider.APPLE_MAPS ->
+                            R.string.settings_maps_app_apple
+                        com.relay.sms.domain.settings.MapsProvider.OPENSTREETMAP ->
+                            R.string.settings_maps_app_osm
+                    },
+                ),
+                chevron = true,
+            )
+        }
     }
-    // Round 67 — Smart actions under Appearance: the maps provider
-    // for "Get directions". Same rows as before, one section down.
-    SmartActionsSectionContent(
-        smartActions = smartActions,
-        onOpenMapsProviderPicker = onOpenMapsProviderPicker,
-    )
 }
 
 /**
@@ -1420,46 +1441,13 @@ private fun BackupSectionContent(
 }
 
 /**
- * Round 53 — the Smart actions section (round 67: under Appearance,
- * not a first-level section anymore): the maps provider for "Get
- * directions". One row; the picker lists the four providers with
- * hints. The choice drives every directions open — the pill, the
- * address span tap, and the notification action.
- */
-@Composable
-private fun SmartActionsSectionContent(
-    smartActions: com.relay.sms.domain.settings.SmartActionSettings,
-    onOpenMapsProviderPicker: () -> Unit,
-) {
-    RelaySettingsGroup {
-        item(onClick = onOpenMapsProviderPicker) {
-            RelaySettingRow(
-                icon = Icons.Outlined.Map,
-                title = stringResource(R.string.settings_maps_app_title),
-                subtitle = stringResource(
-                    when (smartActions.mapsProvider) {
-                        com.relay.sms.domain.settings.MapsProvider.SYSTEM_DEFAULT ->
-                            R.string.settings_maps_app_system
-                        com.relay.sms.domain.settings.MapsProvider.GOOGLE_MAPS ->
-                            R.string.settings_maps_app_google
-                        com.relay.sms.domain.settings.MapsProvider.APPLE_MAPS ->
-                            R.string.settings_maps_app_apple
-                        com.relay.sms.domain.settings.MapsProvider.OPENSTREETMAP ->
-                            R.string.settings_maps_app_osm
-                    },
-                ),
-                chevron = true,
-            )
-        }
-    }
-}
-
-/**
  * Round 53 — picker for [com.relay.sms.domain.settings.MapsProvider],
  * aligned on [ReactionFormatPickerDialog] (label + hint per option).
  * The hints carry the trade-offs: Google Maps falls back to the web
  * when the app is not installed, Apple Maps is web-only on Android,
- * OpenStreetMap falls back to openstreetmap.org.
+ * OpenStreetMap falls back to openstreetmap.org. The choice drives
+ * every directions open — the pill, the address span tap, and the
+ * notification action.
  */
 @Composable
 private fun MapsProviderPickerDialog(

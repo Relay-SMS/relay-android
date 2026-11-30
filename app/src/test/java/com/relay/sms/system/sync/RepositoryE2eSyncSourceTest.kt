@@ -19,6 +19,10 @@ import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.sms.PhoneIdentity
+import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.EncryptionSettings
+import com.relay.sms.domain.settings.SendingSettings
 import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eMediaKeyStore
 import com.relay.sms.e2e.E2eNoticeStore
@@ -29,12 +33,14 @@ import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.IdentityKeys
 import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
+import com.relay.sms.e2e.ReadReceiptSender
 import com.relay.sms.sync.ActionResult
 import com.relay.sms.sync.SyncProtocol
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -75,6 +81,11 @@ class RepositoryE2eSyncSourceTest {
         val attachmentDao = mockk<AttachmentDao>()
         val messageDao = mockk<MessageDao>()
 
+        // Round 69 — the read-receipt gate + send for
+        // `send_read_receipt`.
+        val settings = mockk<AppSettingsSource>()
+        val receipts = mockk<ReadReceiptSender>()
+
         val source = RepositoryE2eSyncSource(
             peerRepository = peers,
             accountManager = accounts,
@@ -85,6 +96,8 @@ class RepositoryE2eSyncSourceTest {
             mediaKeys = mediaKeys,
             attachmentDao = attachmentDao,
             messageDao = messageDao,
+            settings = settings,
+            readReceiptSender = receipts,
         )
     }
 
@@ -684,5 +697,89 @@ class RepositoryE2eSyncSourceTest {
         harness.source.observeMediaKeyArrivals().collect { arrivals += it }
 
         assertThat(arrivals).containsExactly("0123456789abcdef")
+    }
+
+    // -- Round 69: send_read_receipt ------------------------------------
+
+    private fun settingsWith(readReceipts: Boolean, defaultSubId: Int? = null): AppSettings =
+        AppSettings(
+            encryption = EncryptionSettings(readReceipts = readReceipts),
+            sending = SendingSettings(defaultSubId = defaultSubId),
+        )
+
+    private fun oneToOneEncrypted(harness: Harness, state: E2ePeerState = E2ePeerState.ENCRYPTED) {
+        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns
+            conversation(CONVERSATION_ID, ALICE)
+        coEvery { harness.peers.state(ALICE) } returns state
+    }
+
+    @Test fun `sendReadReceipt sends the 0x07 receipt for a 1-1 encrypted peer`() = runTest {
+        val harness = Harness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true, defaultSubId = 3)
+        every { harness.receipts.sendReadReceipt(ALICE, 3, NOW) } returns true
+
+        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isTrue()
+        verify(exactly = 1) { harness.receipts.sendReadReceipt(ALICE, 3, NOW) }
+    }
+
+    @Test fun `sendReadReceipt drops when the read-receipts toggle is off`() = runTest {
+        val harness = Harness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(false)
+
+        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
+    }
+
+    @Test fun `sendReadReceipt drops for a group conversation`() = runTest {
+        val harness = Harness()
+        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns
+            conversation(CONVERSATION_ID, "$ALICE,$BOB")
+
+        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
+        // The cheap refusal runs before any settings read.
+        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
+    }
+
+    @Test fun `sendReadReceipt drops when the conversation is unknown`() = runTest {
+        val harness = Harness()
+        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns null
+
+        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
+        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
+    }
+
+    @Test fun `sendReadReceipt drops when the peer has no live session`() = runTest {
+        val harness = Harness()
+        oneToOneEncrypted(harness, state = E2ePeerState.PROBING)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true)
+
+        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
+    }
+
+    @Test fun `sendReadReceipt answers false when the radio refuses`() = runTest {
+        val harness = Harness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true, defaultSubId = 3)
+        every { harness.receipts.sendReadReceipt(ALICE, 3, NOW) } returns false
+
+        val sent = harness.source.sendReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 1) { harness.receipts.sendReadReceipt(ALICE, 3, NOW) }
     }
 }

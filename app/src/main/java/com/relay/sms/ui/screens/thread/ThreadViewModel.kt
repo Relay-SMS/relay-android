@@ -1646,7 +1646,11 @@ class ThreadViewModel @Inject constructor(
      * ([readReceiptLastSentUpToMs]) — opening the thread with
      * nothing new to report sends nothing. Best-effort: a
      * failed send leaves the watermark unrecorded, so the next
-     * mark-read episode retries with a newer one.
+     * mark-read episode retries with a newer one. Round 69 —
+     * groups send too: the group frame goes out asynchronously
+     * ([sendGroupReadReceiptNow] — the group id needs a
+     * member-list lookup), and the watermark is recorded only
+     * when that send succeeds.
      */
     private fun maybeSendReadReceipt() {
         if (!canSendReadReceipt()) return
@@ -1656,22 +1660,32 @@ class ThreadViewModel @Inject constructor(
             .maxOfOrNull { it.date } ?: 0L
         val readUpToMs = maxOf(now, newestIncoming)
         if (readUpToMs <= readReceiptLastSentUpToMs) return
+        val conv = _state.value.conversation ?: return
+        if (conv.isGroup) {
+            sendGroupReadReceiptNow(readUpToMs)
+            return
+        }
         if (sendReadReceiptNow(readUpToMs)) readReceiptLastSentUpToMs = readUpToMs
     }
 
     /**
      * Round 68 — whether a read receipt may go out right now:
-     * the (separate) toggle is on, the thread is 1:1, and it
-     * has a live E2E session (Relay-to-Relay, proven — a peer
-     * without a session has not shown it runs Relay yet).
-     * Groups are out: a group "read" needs per-member
-     * tracking, which round 68 does not build.
+     * the (separate) toggle is on, and the thread has a live
+     * E2E session (Relay-to-Relay, proven — a peer without a
+     * session has not shown it runs Relay yet). Round 69 —
+     * groups: a group thread needs the GROUP encrypted
+     * ([GroupEncryptionState.Encrypted], every member ENCRYPTED
+     * + group-capable) — the same "proven Relay" bar, per
+     * member (mirrors [canSendTyping]).
      */
     private fun canSendReadReceipt(): Boolean {
         val conv = _state.value.conversation ?: return false
-        if (conv.isGroup) return false
         if (!cachedSettings.value.encryption.readReceipts) return false
-        return _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+        return if (conv.isGroup) {
+            _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+        } else {
+            _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+        }
     }
 
     /** Round 68 — one read-receipt packet to this thread's peer, synchronously. */
@@ -1683,6 +1697,38 @@ class ThreadViewModel @Inject constructor(
         return runCatching {
             sender.sendReadReceipt(address, cachedSettings.value.sending.defaultSubId, readUpToMs)
         }.getOrDefault(false)
+    }
+
+    /**
+     * Round 69 — one group read receipt to every member of this
+     * group thread, asynchronously: the group send suspends (the
+     * group id needs a member-list lookup), so it runs in
+     * [viewModelScope] and the watermark is recorded only when
+     * the send succeeds — a failed send leaves it unrecorded,
+     * so the next mark-read episode retries. A second episode
+     * landing while this send is still in flight passes the
+     * dedup check and sends again: the receipt is idempotent,
+     * so the duplicate is harmless. A launch cancelled before
+     * it runs (e.g. from `onCleared`) leaves the watermark
+     * unrecorded too, so the next mark-read episode retries
+     * with a newer one.
+     */
+    private fun sendGroupReadReceiptNow(readUpToMs: Long) {
+        val conv = _state.value.conversation ?: return
+        val members = conv.takeIf { it.isGroup }?.addresses?.map { it.raw } ?: return
+        if (members.isEmpty()) return
+        val sender = runCatching { e2eEntryPoint() }.getOrNull()?.readReceiptSender()
+            ?: return
+        viewModelScope.launch {
+            val sent = runCatching {
+                sender.sendGroupReadReceipt(
+                    members,
+                    cachedSettings.value.sending.defaultSubId,
+                    readUpToMs,
+                )
+            }.getOrDefault(false)
+            if (sent) readReceiptLastSentUpToMs = readUpToMs
+        }
     }
 
     /**

@@ -7,6 +7,8 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.crypto.AeadCipher
+import com.relay.sms.core.result.Outcome
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
@@ -32,7 +34,26 @@ import java.util.Base64
  *      "mime":"<original MIME>",
  *      "size":<plaintext bytes>,
  *      "sha256":"<hex SHA-256 of the plaintext>",
- *      "name":"<filename or null>"}
+ *      "name":"<filename or null>",
+ *      "cap":"<base64, encrypted caption or null>"}
+ *
+ * Round 69 — the caption: the MMS text part is plaintext, so a
+ * captioned encrypted MMS still leaked its caption. The sender
+ * now encrypts the caption with the same per-file key
+ * ([encryptCaption]) and carries the ciphertext in the key
+ * message ([MediaKey.captionB64], JSON field `cap`) — the same
+ * envelope as the file ([AeadCipher], `[version:1][iv:12]
+ * [ciphertext+tag]`), base64'd, with the file id as AAD so a
+ * caption cannot be transplanted onto another file's key. The
+ * receiver decrypts it with the key ([decryptCaption]) and shows
+ * the plaintext; a key without `cap` (an old sender, or no
+ * caption) falls back to the plain MMS text part. `cap` is
+ * opaque to [decode]: a malformed value never rejects the key
+ * (the media must still decrypt) — it just decrypts to nothing.
+ * A caption longer than [MAX_CAPTION_BYTES] UTF-8 bytes cannot
+ * ride the key message (99 fragments × 106 bytes — the key JSON
+ * must fit); the gates refuse such a send visibly instead of
+ * sending the caption plain.
  *
  * - [MediaKey.id] is random per file (16 hex chars) and also names
  *   the ciphertext part file (`relay-media-<id>.bin`) — the id is
@@ -80,6 +101,15 @@ object E2eMediaKeyMessage {
     const val SHA256_HEX_CHARS: Int = 64
 
     /**
+     * Round 69 — the longest caption that can ride a key message,
+     * in UTF-8 bytes. The key JSON must fit the fragment budget
+     * (99 fragments × 106 bytes); 2 KB of caption is ~2.8 KB of
+     * base64 inside a ~3.1 KB key JSON, far inside it. Longer
+     * captions are refused by the gates, never sent plain.
+     */
+    const val MAX_CAPTION_BYTES: Int = 2048
+
+    /**
      * The MIME type of a ciphertext MMS part: opaque bytes, never
      * the original MIME — a carrier or another app must not try to
      * render or transcode encrypted bytes as media.
@@ -118,6 +148,17 @@ object E2eMediaKeyMessage {
         val sha256Hex: String,
         /** The original filename, or null when there is none. */
         val fileName: String?,
+        /**
+         * Round 69 — the caption, encrypted with this file's key
+         * (see [E2eMediaKeyMessage.encryptCaption]): base64 of the
+         * [AeadCipher] envelope over the caption's UTF-8 bytes,
+         * with the file id as AAD. Null when the sender sent no
+         * caption, or the sender predates caption encryption — the
+         * receiver then falls back to the plain MMS text part.
+         * Defaulted so existing construction sites (and old
+         * stored rows) keep compiling: no caption.
+         */
+        val captionB64: String? = null,
     ) {
 
         init {
@@ -138,7 +179,8 @@ object E2eMediaKeyMessage {
                 mime == other.mime &&
                 sizeBytes == other.sizeBytes &&
                 sha256Hex == other.sha256Hex &&
-                fileName == other.fileName
+                fileName == other.fileName &&
+                captionB64 == other.captionB64
         }
 
         override fun hashCode(): Int {
@@ -148,12 +190,13 @@ object E2eMediaKeyMessage {
             result = 31 * result + sizeBytes.hashCode()
             result = 31 * result + sha256Hex.hashCode()
             result = 31 * result + (fileName?.hashCode() ?: 0)
+            result = 31 * result + (captionB64?.hashCode() ?: 0)
             return result
         }
 
         override fun toString(): String =
             "MediaKey(id=$id, key=<32-byte key>, mime=$mime, sizeBytes=$sizeBytes, " +
-                "sha256Hex=$sha256Hex, fileName=$fileName)"
+                "sha256Hex=$sha256Hex, fileName=$fileName, captionPresent=${captionB64 != null})"
     }
 
     /** A random file id: 16 lowercase hex chars. */
@@ -208,8 +251,65 @@ object E2eMediaKeyMessage {
                 size = key.sizeBytes,
                 sha256 = key.sha256Hex,
                 name = key.fileName,
+                cap = key.captionB64,
             ),
         )
+    }
+
+    /**
+     * Round 69 — encrypts a caption under a file's media key, for
+     * the key message's `cap` field: the [AeadCipher] envelope
+     * over the caption's UTF-8 bytes, base64'd, with the file id
+     * as AAD. Returns null for a blank caption (no `cap` — the
+     * receiver falls back to the plain text part, which is empty
+     * anyway) or an encryption failure. Never throws.
+     */
+    fun encryptCaption(
+        cipher: AeadCipher,
+        key: ByteArray,
+        fileId: String,
+        caption: String,
+    ): String? {
+        if (caption.isBlank()) return null
+        val envelope = when (
+            val result = cipher.encryptRaw(
+                key,
+                caption.toByteArray(Charsets.UTF_8),
+                fileId.toByteArray(Charsets.UTF_8),
+            )
+        ) {
+            is Outcome.Success -> result.value
+            is Outcome.Failure -> return null
+        }
+        return runCatching { Base64.getEncoder().encodeToString(envelope) }.getOrNull()
+    }
+
+    /**
+     * Round 69 — decrypts a key's encrypted caption ([MediaKey
+     * .captionB64]) under its own per-file key, with the file id
+     * as AAD. Returns null when there is no encrypted caption (an
+     * old sender, or no caption — the caller falls back to the
+     * plain MMS text part), when the base64 is malformed, or when
+     * the GCM tag fails (a caption transplanted onto another
+     * file's key, or a mangled envelope). Never throws, and never
+     * returns ciphertext: a failure is a missing caption, not a
+     * caption to display.
+     */
+    fun decryptCaption(cipher: AeadCipher, key: MediaKey): String? {
+        val encoded = key.captionB64 ?: return null
+        val envelope = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+            ?: return null
+        val plaintext = when (
+            val result = cipher.decryptRaw(
+                key.key,
+                envelope,
+                key.id.toByteArray(Charsets.UTF_8),
+            )
+        ) {
+            is Outcome.Success -> result.value
+            is Outcome.Failure -> return null
+        }
+        return plaintext.toString(Charsets.UTF_8)
     }
 
     /**
@@ -217,7 +317,10 @@ object E2eMediaKeyMessage {
      * anything malformed — bad JSON, an unknown version, a
      * non-hex id, a key that is not base64 for exactly 32 bytes,
      * a blank MIME, a negative size, a non-hex SHA-256. Never
-     * throws on input.
+     * throws on input. A malformed `cap` is not malformed for
+     * this purpose (round 69): it decodes through and decrypts
+     * to nothing on the receive side, so the media still
+     * decrypts and the caption falls back to plain.
      */
     fun decode(text: String): MediaKey? {
         val parsed = runCatching {
@@ -243,6 +346,10 @@ object E2eMediaKeyMessage {
                 sizeBytes = parsed.size,
                 sha256Hex = parsed.sha256,
                 fileName = parsed.name,
+                // Round 69 — `cap` is opaque here: a malformed
+                // value never rejects the key, it just decrypts
+                // to nothing on the receive side.
+                captionB64 = parsed.cap,
             )
         } else {
             null
@@ -251,8 +358,11 @@ object E2eMediaKeyMessage {
 
     /**
      * The JSON wire shape. Field names are the contract — `v`,
-     * `id`, `key`, `mime`, `size`, `sha256`, `name`. `name` has a
-     * default so a sender that omits it still decodes (null).
+     * `id`, `key`, `mime`, `size`, `sha256`, `name`, `cap`.
+     * `name` has a default so a sender that omits it still
+     * decodes (null); `cap` has one so a pre-round-69 key
+     * message (no caption field at all) still decodes — the
+     * receiver falls back to the plain text part.
      */
     @Serializable
     private data class MediaKeyJson(
@@ -263,5 +373,6 @@ object E2eMediaKeyMessage {
         val size: Long,
         val sha256: String,
         val name: String? = null,
+        val cap: String? = null,
     )
 }

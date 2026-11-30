@@ -41,10 +41,12 @@ import java.nio.ByteBuffer
  * handshake gate and surface as a visible gibberish bubble —
  * the same reason typing and presence never travel as text.
  *
- * 1:1 only: the frame carries no group id, and a group "read"
- * needs per-member tracking (who read what), which round 68
- * does not build — the sender gates groups out, and the
- * receiver resolves the sender's 1:1 conversation only.
+ * 1:1 only: the frame carries no group id. A group "read"
+ * needs per-member tracking (who read what), which round 69
+ * builds as its own frame ([GroupReadReceiptPacket], type
+ * `0x08` — the group id plus the timestamp) with the
+ * per-member watermarks kept in [com.relay.sms.data.local
+ * .datastore.GroupReadReceiptStore].
  *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  */

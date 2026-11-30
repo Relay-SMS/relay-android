@@ -24,4 +24,11 @@ data class MessageState(
     val reactionIsOwn: Boolean = false,
     val read: Boolean,
     val starred: Boolean,
+    /**
+     * Round 69 — when the peer first read this outgoing message,
+     * epoch millis, or null when never read. First-read only: the
+     * stamp query only writes it while it is null, so the states
+     * watch sees at most one null → value transition per message.
+     */
+    val readAt: Long? = null,
 )

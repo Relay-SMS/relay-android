@@ -107,6 +107,8 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `sync_error` | `{"type":"sync_error","code":"hub_no_sms_access","message":"…"}` |
 | Server → client | `hub_status` | `{"type":"hub_status","is_default_sms":false}` |
 | Server → client | `typing` | `{"type":"typing","conversation_id":"123","sender":"+14845551234","typing":true,"t":1732800000000}` |
+| Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000}` |
+| Client → server | `send_read_receipt` | `{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 
 Flow: the desktop sends `sync_request` after auth. The phone answers
 `sync_started` (totals + the current max message id as the cursor),
@@ -137,9 +139,11 @@ its messages, oldest first — so a first text from a new number
 notifies on the desktop like any other (the desktop notifies only
 from `message_new`). `message_updated` is
 partial — only changed fields are present (`status`, `reaction`,
-`read`, `starred`); a removed reaction rides as
+`read`, `starred`, `read_at`); a removed reaction rides as
 `"reaction_removed": true`, since a null `reaction` would be
-omitted on encode and read as "unchanged".
+omitted on encode and read as "unchanged". A `read_at` on the
+update is the peer's first-read time for an outgoing message —
+an absent `read_at` never clears a stored read time.
 
 `sync_error` codes: `hub_no_sms_access` (READ_SMS missing on the
 phone — the debug build needs the manual grant, since only one app
@@ -188,6 +192,38 @@ peer typing packet with no conversation is dropped before any
 forward), and a receiver that does not know the conversation drops
 the frame silently. A linked device never SENDS typing — display
 only, by design.
+
+`presence` (round 69) is the presence frame, hub → client only:
+the mirror of `typing` for presence. When the hub receives a peer
+presence packet (round 67 data SMS, type 0x06 — VIEWING on
+thread-open plus a 20 s heartbeat, STOP on leave), it forwards the
+PEER's presence state to every authenticated session, so a linked
+device can show "Active now" / "Last seen …" in the thread header,
+the same rendering as the phone. The hub's OWN user viewing is
+local to the hub phone and is never forwarded. `conversation_id`
+is the hub conversation id as a decimal string; `sender` is the
+CANONICAL peer address; `viewing` `true` is VIEWING / heartbeat,
+`false` is STOP. `t` is the hub receipt time in epoch millis —
+INFORMATIONAL ONLY: receivers expire on their OWN clock from
+receipt (45 s, same as the phone) and must never use `t` for
+expiry (clock skew). Best-effort on both sides, like typing: the
+hub forwards only for conversations it can resolve, and a
+receiver that does not know the conversation drops the frame
+silently. A linked device never SENDS presence — display only, by
+design.
+
+`send_read_receipt` (round 69) is the read-receipt request frame,
+client → server only: a linked device that just marked a 1:1
+encrypted thread read asks the hub to send the 1:1 read receipt
+(the 0x07 data SMS) for it. `conversation_id` is the hub
+conversation id as a decimal string; `read_up_to` is the "read up
+to" watermark in epoch millis — everything dated at or before it
+has been read. The phone gates it (its own read-receipts toggle,
+1:1 only, live E2E session) and sends the receipt through the same
+sender as its own receipts; a gated frame is dropped silently, and
+the phone answers NOTHING either way — the desktop sends this
+fire-and-forget and never waits for a reply. Group reads never
+ride this frame (the group receipt has its own frame).
 
 CONVERSATION: `id`, `thread_id` (may be null), `addresses`,
 `display_name`, `custom_name`, `title` (the phone's computed title —
@@ -240,13 +276,26 @@ renders "This message couldn't be decrypted." instead of a bubble).
 The raw ciphertext is NEVER synced — the `ciphertext` column stays
 on the hub; linked devices get the flags, not the bytes.
 
+Round 69 adds the optional `read_at` (MESSAGE + `message_updated`):
+the peer's first-read time for an outgoing message, epoch millis —
+the receipt's "read up to" timestamp from the round-68 1:1 read
+receipts. Omitted while the message was never read (a frame from
+an older hub has no `read_at` at all, and still parses). First-read
+only: the hub stamps it once (`read_at IS NULL` in the stamp query)
+and never rewrites it, so a later receipt for the same conversation
+leaves it alone; the states watch pushes it on `message_updated`
+the moment the receipt lands, so linked devices update without a
+full re-sync. A client that stores it must never clear it on a
+frame that omits it.
+
 MESSAGE: `id`, `conversation_id`, `address` (the sender, not the
 group), `body`, `type` (`sms` | `mms`), `direction` (`incoming` |
 `outgoing`), `date`, `date_sent`, `read`, `starred`, `status`
 (`pending` | `sent` | `delivered` | `failed` | `received` |
 `scheduled`), `error_code`, `reply_to_message_id` (a phone Room id),
-`reaction`, `attachments` (ATTACHMENT metadata: `id`, `mime_type`,
-`file_name`, `size_bytes`, `width`, `height`, `duration_ms`).
+`reaction`, `read_at`, `attachments` (ATTACHMENT metadata: `id`,
+`mime_type`, `file_name`, `size_bytes`, `width`, `height`,
+`duration_ms`).
 Slice 3 adds the optional `client_message_id` (see below) — present
 only on messages the desktop itself sent, omitted otherwise.
 

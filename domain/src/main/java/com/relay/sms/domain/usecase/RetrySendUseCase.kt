@@ -270,6 +270,10 @@ class RetrySendUseCase @Inject constructor(
             maxTotalBytes = cap,
             date = msg.date,
             subId = msg.subId,
+            // Round 69 — the stored caption re-encrypts with the
+            // first file's fresh key, exactly like the first send
+            // (the mirror row keeps the plaintext sender copy).
+            caption = rebuild.textBody,
         )
         return when (prepared) {
             is E2eMediaGate.PrepareResult.Encrypted -> {
@@ -278,11 +282,14 @@ class RetrySendUseCase @Inject constructor(
                     // — ce dernier force le genre AUDIO dans le SMIL,
                     // alors que la partie chiffrée est un octet-stream
                     // OTHER (cf. SendVoiceMmsUseCase).
+                    // Round 69 — an encrypted re-send carries NO
+                    // plain caption: it rides the first file's key
+                    // message, like the first send.
                     mmsDispatcher.sendMediaMms(
                         localMessageId = msg.id,
                         recipients = listOf(msg.address),
                         attachments = prepared.attachments,
-                        textBody = rebuild.textBody,
+                        textBody = null,
                         subId = msg.subId,
                         requestDeliveryReport = false,
                     )

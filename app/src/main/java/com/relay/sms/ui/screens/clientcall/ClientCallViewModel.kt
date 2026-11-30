@@ -61,10 +61,13 @@ data class ClientCallPopup(
  * Both instances read the same engine flow, so they can never
  * disagree about whether a call is live.
  *
- * The tablet never answers or ends a call: there is no public API
- * for either on a linked device, and the call audio stays on the
- * phone. The popup's only action is the chat button (text them
- * instead), and dialing just asks the hub to place the call.
+ * The tablet never answers a call: there is no public API
+ * for answering on a linked device, and the call audio stays on
+ * the phone. Ending is different — it needs no audio, so the
+ * popup's hangup button asks the hub to end the call
+ * (`end_call_request`, [endCall]). The popup's other action is
+ * the chat button (text them instead), and dialing just asks
+ * the hub to place the call.
  *
  * Hub mode renders nothing: the flows are gated on the device
  * mode, like `ConversationsViewModel.clientSyncUi`, and the engine
@@ -158,6 +161,21 @@ class ClientCallViewModel @Inject constructor(
                     syncEngine.get().noteDialFailed(number)
                     _events.trySend(Event.DialFailed(dialFailureOf(result.error)))
                 }
+            }
+        }
+    }
+
+    /**
+     * Ends the current call on the hub phone: the frame goes out
+     * and the phone's `call_state` `ended` dismisses the popup. A
+     * failure leaves the popup up — the call is still ringing,
+     * so the user can tap the hangup button again.
+     */
+    fun endCall() {
+        viewModelScope.launch {
+            when (val result = actionSender.endCall()) {
+                is Outcome.Success -> Unit
+                is Outcome.Failure -> Timber.w("ClientCallViewModel: ending the call failed: %s", result.error)
             }
         }
     }

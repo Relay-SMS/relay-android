@@ -111,6 +111,7 @@ fun SyncedMessage.toData(): SyncedMessageData? {
         attachments = attachments.mapNotNull { it.toData() },
         encrypted = encrypted,
         decryptFailed = decryptFailed,
+        readAt = readAt,
     )
 }
 
