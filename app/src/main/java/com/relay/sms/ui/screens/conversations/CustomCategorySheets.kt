@@ -366,7 +366,7 @@ fun CustomCategoryEditDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    // The palette row wraps: 11 swatches at 32dp would
+                    // The palette row wraps: 16 swatches at 32dp would
                     // overflow a narrow dialog in a single Row.
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

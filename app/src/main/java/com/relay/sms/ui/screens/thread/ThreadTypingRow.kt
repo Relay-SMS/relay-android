@@ -7,20 +7,24 @@
 
 package com.relay.sms.ui.screens.thread
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.ui.components.GroupMessageAvatar
+import com.relay.sms.ui.components.GroupSenderAvatarCircle
 import com.relay.sms.ui.components.TypingIndicatorBubble
-import com.relay.sms.ui.theme.RelayText
 
 /**
  * Round 67 — the typing-indicator row, as a LazyColumn item.
@@ -38,39 +42,66 @@ import com.relay.sms.ui.theme.RelayText
  * padding (24dp, room for a reaction badge), where the composer
  * starts. Nothing renders when nobody is typing — the item is
  * only emitted then, so it never shifts the message indices.
+ *
+ * Round 71 — in a GROUP the row shows the typers' avatars to the
+ * LEFT of the dots bubble (photo, else initials — one avatar per
+ * typer, overlapping when several type) and no name text: the
+ * avatars carry the identity, as on Kristin's screenshot. The 1:1
+ * row is unchanged — the bare bubble, no avatar. TalkBack still
+ * announces who is typing (the same "Alice is typing" string,
+ * built from the avatar labels).
  */
 @Composable
 fun ThreadTypingRow(
     isPeerTyping: Boolean,
-    typingSenderNames: List<String>,
+    typingAvatars: List<GroupMessageAvatar>,
     modifier: Modifier = Modifier,
 ) {
     if (isPeerTyping) {
         TypingIndicatorBubble(
             modifier = modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         )
-    } else if (typingSenderNames.isNotEmpty()) {
+    } else if (typingAvatars.isNotEmpty()) {
+        val names = typingAvatars.map { it.label }
+        val description = if (names.size == 1) {
+            stringResource(R.string.typing_sender_single, names.first())
+        } else {
+            stringResource(R.string.typing_senders_multiple, names.joinToString(", "))
+        }
         Row(
-            modifier = modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+            modifier = modifier
+                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp)
+                .semantics { contentDescription = description },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (typingSenderNames.size == 1) {
-                    stringResource(
-                        R.string.typing_sender_single,
-                        typingSenderNames.first(),
-                    )
-                } else {
-                    stringResource(
-                        R.string.typing_senders_multiple,
-                        typingSenderNames.joinToString(", "),
-                    )
-                },
-                style = RelayText.Timestamp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            TypingAvatarStack(avatars = typingAvatars)
+            Spacer(modifier = Modifier.width(12.dp))
             TypingIndicatorBubble()
+        }
+    }
+}
+
+/**
+ * Round 71 — the overlapping avatar stack for the group typing
+ * row: 28dp circles, each offset 22dp after the previous one (6dp
+ * of overlap, measured on Kristin's screenshot), the later avatars
+ * drawing on top of the earlier ones. Each circle carries the 2dp
+ * background ring ([GroupSenderAvatarCircle]), so the front avatar
+ * reads as cut out from the one behind it.
+ */
+@Composable
+private fun TypingAvatarStack(avatars: List<GroupMessageAvatar>) {
+    Box(
+        modifier = Modifier
+            .width(((avatars.size - 1) * 22 + 28).dp)
+            .height(28.dp),
+    ) {
+        avatars.forEachIndexed { index, avatar ->
+            GroupSenderAvatarCircle(
+                avatar = avatar,
+                size = 28.dp,
+                modifier = Modifier.offset(x = (index * 22).dp),
+            )
         }
     }
 }

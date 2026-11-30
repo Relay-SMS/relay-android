@@ -25,8 +25,10 @@ import com.relay.sms.data.voice.VoiceRecorder
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageWindowSpec
+import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.repository.ContactPhotoWriteResult
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.repository.SetReactionResult
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.DeviceMode
@@ -49,8 +51,11 @@ import com.relay.sms.e2e.PresencePolicy
 import com.relay.sms.e2e.ReadReceiptPolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.e2e.TypingIndicatorSender
+import com.relay.sms.sync.client.ClientActionSenderEntryPoint
 import com.relay.sms.sync.client.ClientSendManagerEntryPoint
 import com.relay.sms.sync.client.ClientSyncEngineEntryPoint
+import com.relay.sms.sync.client.ClientTypingSender
+import com.relay.sms.sync.client.ClientTypingSenderEntryPoint
 import com.relay.sms.system.notifications.ActiveConversationTracker
 import com.relay.sms.system.sync.ContactPhotoWriteBack
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -167,13 +172,17 @@ class ThreadViewModel @Inject constructor(
      * Round 62 — typing indicators (send side): whether a START
      * packet is currently out for this thread, the heartbeat job
      * refreshing it, and when the last START went out (the
-     * heartbeat policy reads it). All three are touched only
-     * from [onTypingDraftChanged] / [stopTyping] /
-     * [armTypingHeartbeat].
+     * heartbeat policy reads it). Round 71 — [typingLastKeystrokeAtMs]
+     * is when the last real keystroke landed, so the client-mode
+     * heartbeat can STOP the signal after 5 s of idle instead of
+     * heartbeating forever while a non-empty draft sits untouched
+     * (hub mode never reads it). All four are touched only from
+     * [onTypingDraftChanged] / [stopTyping] / [armTypingHeartbeat].
      */
     private var typingActive = false
     private var typingHeartbeatJob: Job? = null
     private var typingLastSentAtMs: Long = 0L
+    private var typingLastKeystrokeAtMs: Long = 0L
 
     /**
      * Round 67 — last active / presence (send side): whether a
@@ -722,6 +731,23 @@ class ThreadViewModel @Inject constructor(
          * moves to the newest one.
          */
         val delayedSend: DelayedSend? = null,
+        /**
+         * Round 71 item 21 — the scheduled messages for THIS
+         * conversation still waiting to go out (PENDING, this
+         * conversation, `scheduledAt` ASC; the delayed-send
+         * banner's row is excluded — the banner already shows
+         * it). The thread renders them inline below the newest
+         * message, at 50% opacity, each with a Cancel pill.
+         * Observed from the scheduled-message repository
+         * (vault-masked there, like the Scheduled list screen);
+         * in client mode only this device's own schedules (a
+         * `clientMessageId` — hub-created schedules are not
+         * mirrored to a linked device, same scope as the
+         * Scheduled list). Empty on JVM unit tests: the
+         * entry-point resolution fails there and the observation
+         * never starts.
+         */
+        val pendingScheduled: List<ScheduledMessage> = emptyList(),
     )
 
     /**
@@ -1267,6 +1293,37 @@ class ThreadViewModel @Inject constructor(
             scheduleDeferredMarkRead()
         }.launchIn(viewModelScope)
 
+        // Round 71 item 21 — scheduled messages inline in the
+        // thread: the pending schedules for THIS conversation,
+        // observed live so a schedule created here (or on a linked
+        // device, via the `schedule_message` frame) appears below
+        // the newest message, and a cancelled / fired one leaves
+        // with it. The delayed-send banner's row is excluded by
+        // the filter (the banner already shows it) — the combine
+        // with the banner id re-runs the filter when a delayed
+        // send starts or clears, so the row never flashes inline
+        // in between. The repository is resolved via the entry
+        // point (the constructor is at the Detekt 20-parameter
+        // cap); a failed resolution (JVM unit tests with a mocked
+        // context) leaves the list empty and the thread works
+        // without the inline bubbles.
+        viewModelScope.launch {
+            val scheduledRepo = scheduledRepositoryOrNull() ?: return@launch
+            combine(
+                scheduledRepo.observePending(),
+                state.map { it.delayedSend?.id }.distinctUntilChanged(),
+            ) { rows, delayedId ->
+                ScheduledInline.pendingScheduledForConversation(
+                    rows = rows,
+                    conversationId = conversationId,
+                    isClientMode = cachedSettings.value.mode == DeviceMode.CLIENT,
+                    delayedSendId = delayedId,
+                )
+            }.collect { pending ->
+                _state.update { it.copy(pendingScheduled = pending) }
+            }
+        }
+
         // E2E — the peer state + notices for this conversation, observed
         // live (see [E2eThreadEntryPoint] for why the entry point, not
         // the constructor). A failed resolution (JVM tests with a mocked
@@ -1436,9 +1493,13 @@ class ThreadViewModel @Inject constructor(
      * so the next keystroke retries. Round 65 — groups send
      * too (the group frame, one data SMS per member); the 1:1
      * send is synchronous, the group send is async
-     * ([sendTypingNow]).
+     * ([sendTypingNow]). Round 71 — every real keystroke also
+     * refreshes the idle clock ([typingLastKeystrokeAtMs]): in
+     * client mode the heartbeat stops the signal 5 s after the
+     * last one instead of heartbeating a stale draft.
      */
     private fun onTypingDraftChanged(draftEmpty: Boolean) {
+        typingLastKeystrokeAtMs = System.currentTimeMillis()
         when (TypingIndicatorPolicy.typingAction(typingActive, draftEmpty)) {
             TypingIndicatorPolicy.TypingAction.START -> {
                 if (!canSendTyping()) return
@@ -1482,10 +1543,34 @@ class ThreadViewModel @Inject constructor(
      * optimistically (the heartbeat re-sends every 5 s, so a
      * failed group send is retried, not lost). A STOP launched
      * from [onCleared] may be cancelled before it runs — the
-     * receiver's 10 s expiry is the safety net there.
+     * receiver's 10 s expiry is the safety net there. Round 71 —
+     * a tablet thread sends the `send_typing` frame to the hub
+     * instead ([sendClientTypingNow]); the debounce around it
+     * (START once, heartbeat, STOP on send / clear / leave) is
+     * shared with this path.
      */
     private fun sendTypingNow(typing: Boolean): Boolean {
         val conv = _state.value.conversation ?: return false
+        return if (_state.value.isClientMode) {
+            sendClientTypingNow(typing)
+        } else {
+            sendHubTypingNow(conv, typing)
+        }
+    }
+
+    /**
+     * Round 62/65 — the hub half of [sendTypingNow], split out so
+     * the client branch fits Detekt's ReturnCount cap: a group
+     * thread sends the group frame, one data SMS per member, via
+     * [TypingIndicatorSender.sendGroupTyping] — that call suspends
+     * (the group id needs a member-list lookup), so it runs in
+     * [viewModelScope] and this returns `true` optimistically (the
+     * heartbeat re-sends every 5 s, so a failed group send is
+     * retried, not lost). A STOP launched from [onCleared] may be
+     * cancelled before it runs — the receiver's 10 s expiry is the
+     * safety net there.
+     */
+    private fun sendHubTypingNow(conv: Conversation, typing: Boolean): Boolean {
         val sender = runCatching { e2eEntryPoint() }.getOrNull()?.typingSender() ?: return false
         return if (conv.isGroup) {
             val members = conv.addresses.map { it.raw }
@@ -1505,6 +1590,27 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Round 71 — tablet typing send: one `send_typing` frame to
+     * the hub for this thread (START when [typing] is true, STOP
+     * when false), via [ClientTypingSender]. The channel send
+     * suspends, so it runs in [viewModelScope] and this returns
+     * `true` optimistically, like the group path: the heartbeat
+     * re-sends every 4 s, so a failed frame is retried, not lost.
+     * NonCancellable so a STOP launched from [onCleared] still
+     * lands after the scope starts closing — the receiver's 10 s
+     * expiry is the fallback if the link is already down, not the
+     * plan. A sender Hilt cannot serve (JVM unit tests) reads as
+     * a failed send, so no START ever goes out there.
+     */
+    private fun sendClientTypingNow(typing: Boolean): Boolean {
+        val sender = clientTypingSenderOrNull() ?: return false
+        viewModelScope.launch(NonCancellable) {
+            runCatching { sender.sendTyping(conversationId, typing) }
+        }
+        return true
+    }
+
     /** Round 62 — one typing packet to this thread's peer, synchronously. */
     private fun sendTypingPacket(typing: Boolean, sender: TypingIndicatorSender): Boolean {
         val conv = _state.value.conversation ?: return false
@@ -1521,7 +1627,9 @@ class ThreadViewModel @Inject constructor(
      * thread is left. Round 65 — a group STOP is async
      * ([sendTypingNow] launches it), so one launched from
      * [onCleared] may be cancelled before it runs; the
-     * receiver's 10 s expiry is the safety net there.
+     * receiver's 10 s expiry is the safety net there. Round 71 —
+     * a tablet STOP is async the same way, but NonCancellable
+     * ([sendClientTypingNow]), so it lands from [onCleared] too.
      */
     private fun stopTyping() {
         if (!typingActive) return
@@ -1536,7 +1644,10 @@ class ThreadViewModel @Inject constructor(
      * policy ([TypingIndicatorPolicy.heartbeatDue]) and re-sends
      * START when due. It also watches the gates — an emptied
      * draft or a lost session stops the signal instead of
-     * heartbeating into the void.
+     * heartbeating into the void. Round 71 — client mode
+     * heartbeats every 4 s (the desktop's interval) and stops
+     * the signal 5 s after the last keystroke ([isTypingIdleTimedOut]);
+     * hub mode keeps the 5 s heartbeat and never idles out.
      */
     private fun armTypingHeartbeat() {
         typingHeartbeatJob?.cancel()
@@ -1548,20 +1659,49 @@ class ThreadViewModel @Inject constructor(
             var keepGoing = true
             while (typingActive && keepGoing) {
                 delay(1_000L)
-                if (!typingActive || _state.value.draft.isBlank() || !canSendTyping()) {
-                    // The draft emptied or the session/toggle went away:
-                    // stop the signal instead of heartbeating into the void.
+                // The draft emptied, the session/toggle went away,
+                // or (client mode) the user stopped typing 5 s ago:
+                // stop the signal instead of heartbeating into the
+                // void. (Named boolean, not an inline 4-way
+                // condition — Detekt's ComplexCondition threshold
+                // is 4.)
+                val stopNow = !typingActive || _state.value.draft.isBlank() ||
+                    !canSendTyping() || isTypingIdleTimedOut()
+                if (stopNow) {
                     stopTyping()
                     keepGoing = false
                 } else {
                     val now = System.currentTimeMillis()
-                    if (TypingIndicatorPolicy.heartbeatDue(typingLastSentAtMs, now)) {
+                    if (typingHeartbeatDue(now)) {
                         if (sendTypingNow(typing = true)) typingLastSentAtMs = now
                     }
                 }
             }
         }
     }
+
+    /**
+     * Round 71 — whether a heartbeat is due: the tablet re-sends
+     * START every 4 s while typing (the desktop's interval,
+     * safely inside the peer's 10 s expiry). Hub mode keeps the
+     * phone's 5 s policy.
+     */
+    private fun typingHeartbeatDue(nowMs: Long): Boolean =
+        if (_state.value.isClientMode) {
+            nowMs - typingLastSentAtMs >= CLIENT_TYPING_HEARTBEAT_MS
+        } else {
+            TypingIndicatorPolicy.heartbeatDue(typingLastSentAtMs, nowMs)
+        }
+
+    /**
+     * Round 71 — whether the tablet user has gone idle: no real
+     * keystroke for 5 s (the desktop's rule). Hub mode never
+     * idles out — a non-empty draft keeps heartbeating there, as
+     * before.
+     */
+    private fun isTypingIdleTimedOut(): Boolean =
+        _state.value.isClientMode &&
+            System.currentTimeMillis() - typingLastKeystrokeAtMs >= CLIENT_TYPING_IDLE_STOP_MS
 
     /**
      * Round 67 — last active / presence: the thread's presence
@@ -1693,7 +1833,10 @@ class ThreadViewModel @Inject constructor(
      * when that send succeeds. Round 70 — the watermark and
      * dedup now live in [ReadReceiptPolicy] (same numbers, same
      * behaviour); the leave path is separate
-     * ([maybeSendLeaveReadReceipt]).
+     * ([maybeSendLeaveReadReceipt]). Round 71 item 3 — in client
+     * mode the 1:1 receipt rides a `send_read_receipt` frame to
+     * the hub ([sendClientReadReceiptNow]) instead of a data SMS;
+     * groups stay hub-only (the hub drops a group on this frame).
      */
     private fun maybeSendReadReceipt() {
         if (!canSendReadReceipt()) return
@@ -1704,11 +1847,20 @@ class ThreadViewModel @Inject constructor(
         val readUpToMs = ReadReceiptPolicy.readUpToMs(now, newestIncoming)
         if (!ReadReceiptPolicy.shouldSend(readUpToMs, readReceiptLastSentUpToMs)) return
         val conv = _state.value.conversation ?: return
+        // One if/else chain, not a return per branch — Detekt's
+        // ReturnCount threshold is 4 and the group + client-mode
+        // branches would each add one. Round 71 item 3 — a linked
+        // device has no radio: the receipt rides a
+        // `send_read_receipt` frame to the hub instead (async,
+        // watermark recorded on success — the same shape as the
+        // group send below).
         if (conv.isGroup) {
             sendGroupReadReceiptNow(readUpToMs)
-            return
+        } else if (_state.value.isClientMode) {
+            sendClientReadReceiptNow(readUpToMs)
+        } else if (sendReadReceiptNow(readUpToMs)) {
+            readReceiptLastSentUpToMs = readUpToMs
         }
-        if (sendReadReceiptNow(readUpToMs)) readReceiptLastSentUpToMs = readUpToMs
     }
 
     /**
@@ -1781,6 +1933,30 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
+     * Round 71 item 3 — one read receipt to the hub for this 1:1
+     * thread: the `send_read_receipt` frame (the desktop's shape —
+     * hub conversation id + `read_up_to` watermark), sent
+     * fire-and-forget through the client write-back sender (the
+     * phone answers nothing either way and re-gates it with its
+     * own toggle + live session). Async like
+     * [sendGroupReadReceiptNow]: the watermark is recorded only
+     * when the frame goes out, so a failed send retries on the
+     * next mark-read episode. A launch cancelled before it runs
+     * (e.g. from `onCleared`) leaves it unrecorded too. The
+     * sender is null when Hilt cannot serve it (JVM unit tests
+     * with a mocked context) — the receipt is simply not sent.
+     */
+    private fun sendClientReadReceiptNow(readUpToMs: Long) {
+        viewModelScope.launch {
+            val sender = clientActionSenderOrNull() ?: return@launch
+            val sent = runCatching {
+                sender.sendReadReceipt(conversationId, readUpToMs)
+            }.getOrDefault(false)
+            if (sent) readReceiptLastSentUpToMs = readUpToMs
+        }
+    }
+
+    /**
      * Round 69 — one group read receipt to every member of this
      * group thread, asynchronously: the group send suspends (the
      * group id needs a member-list lookup), so it runs in
@@ -1795,8 +1971,14 @@ class ThreadViewModel @Inject constructor(
      * with a newer one.
      */
     private fun sendGroupReadReceiptNow(readUpToMs: Long) {
+        // Round 71 item 3 — group receipts never ride the
+        // `send_read_receipt` frame (the hub drops a group on it:
+        // exactly 1 address), and this device has no radio for
+        // the group frame either — nothing to send from a linked
+        // device.
+        if (_state.value.isClientMode) return
         val conv = _state.value.conversation ?: return
-        val members = conv.takeIf { it.isGroup }?.addresses?.map { it.raw } ?: return
+        val members = conv.takeIf { it.isGroup }?.addresses?.map { it.raw }.orEmpty()
         if (members.isEmpty()) return
         val sender = runCatching { e2eEntryPoint() }.getOrNull()?.readReceiptSender()
             ?: return
@@ -2160,6 +2342,34 @@ class ThreadViewModel @Inject constructor(
                         context.getString(com.relay.sms.R.string.thread_schedule_failed),
                         isError = true,
                     ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Round 71 item 21 — cancels an inline scheduled message from
+     * its Cancel pill: the same use case as Settings → Scheduled
+     * messages (and the delayed-send banner), so in client mode
+     * the `cancel_scheduled` frame goes first and a failed send
+     * leaves the row pending. No confirm dialog — the pill is the
+     * confirmation, like the banner's Cancel — and no success
+     * snackbar: the bubble disappearing is the feedback. A refused
+     * cancel (already claimed by the worker) or a failed one says
+     * so instead of silently leaving the bubble in place.
+     */
+    fun cancelScheduledMessage(id: Long) {
+        viewModelScope.launch {
+            val outcome = cancelScheduled(id)
+            val cancelled = (outcome as? Outcome.Success)?.value == true
+            if (!cancelled) {
+                val res = if (outcome is Outcome.Failure) {
+                    com.relay.sms.R.string.thread_schedule_failed
+                } else {
+                    com.relay.sms.R.string.scheduled_cancel_too_late
+                }
+                _events.tryEmit(
+                    Event.ShowSnackbar(context.getString(res), isError = true),
                 )
             }
         }
@@ -2945,6 +3155,33 @@ class ThreadViewModel @Inject constructor(
         ).clientSendManager()
 
     /**
+     * Round 71 item 21 — the scheduled-message store, via the
+     * entry point (see [clientSendManager]). Null when Hilt
+     * cannot serve it (JVM unit tests with a mocked context) —
+     * the thread simply shows no inline schedules there.
+     */
+    private fun scheduledRepositoryOrNull(): ScheduledMessageRepository? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ScheduledRepositoryEntryPoint::class.java,
+            ).scheduledMessageRepository()
+        }.getOrNull()
+
+    /**
+     * Round 71 item 3 — the client write-back sender, via the
+     * entry point (see [clientSendManager]); null when Hilt
+     * cannot serve it (JVM unit tests with a mocked context).
+     */
+    private fun clientActionSenderOrNull(): com.relay.sms.sync.client.ClientActionSender? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ClientActionSenderEntryPoint::class.java,
+            ).clientActionSender()
+        }.getOrNull()
+
+    /**
      * Client mode C5 — asks the downloader for an attachment's bytes
      * (tap-to-download, or the bubble's auto-request on render). A
      * no-op in hub mode: the screen only wires the callback in client
@@ -2981,6 +3218,20 @@ class ThreadViewModel @Inject constructor(
             context,
             E2eThreadEntryPoint::class.java,
         )
+
+    /**
+     * Round 71 — tablet typing send: the client sender, via the
+     * entry point (the constructor is at the Detekt 20-parameter
+     * cap). Null when Hilt cannot serve it (JVM unit tests with
+     * a mocked context) — the caller treats that as a failed send.
+     */
+    private fun clientTypingSenderOrNull(): ClientTypingSender? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ClientTypingSenderEntryPoint::class.java,
+            ).clientTypingSender()
+        }.getOrNull()
 
     /**
      * Round 67 — presence: the sender and the store, via the
@@ -3213,10 +3464,10 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
-    fun setAppearance(bubbleColorArgb: Int?, avatarUri: String?) {
+    fun setAppearance(bubbleColorArgb: Int?, avatarUri: String?, bubbleGradientId: String? = null) {
         viewModelScope.launch {
             val previous = _state.value.conversation
-            toggleConvState.setAppearance(conversationId, bubbleColorArgb, avatarUri)
+            toggleConvState.setAppearance(conversationId, bubbleColorArgb, avatarUri, bubbleGradientId)
             // Round 57 — a NEW avatar on a 1:1 thread also lands on
             // the system contact (so it survives deleting the app).
             // The appearance dialog passes the avatar through
@@ -3234,6 +3485,80 @@ class ThreadViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Round 71 (item 15) — applies the Background section's choice
+     * from the picker. The image is downscaled and stored first
+     * ([ChatBackgroundStore]); only a successful store reaches the
+     * Room write, so a failed pick leaves the old background
+     * untouched. A solid colour or a clear also deletes the stored
+     * image file. The write is local-only (no sync frame — the
+     * tablet picks its own background), in hub mode and in client
+     * mode alike. The store is built from the injected context,
+     * like [recentReactionsStore]: the constructor is at the
+     * Detekt 20-parameter limit.
+     */
+    private val backgroundStore =
+        com.relay.sms.ui.appearance.ChatBackgroundStore(context.filesDir)
+
+    fun applyBackgroundChoice(choice: com.relay.sms.ui.theme.BackgroundChoice) {
+        viewModelScope.launch {
+            when (choice) {
+                com.relay.sms.ui.theme.BackgroundChoice.None -> {
+                    backgroundStore.delete(conversationId)
+                    toggleConvState.setBackground(conversationId, null, null, null)
+                    showAppearanceSaved()
+                }
+                is com.relay.sms.ui.theme.BackgroundChoice.SolidColor -> {
+                    backgroundStore.delete(conversationId)
+                    toggleConvState.setBackground(conversationId, null, choice.argb, null)
+                    showAppearanceSaved()
+                }
+                is com.relay.sms.ui.theme.BackgroundChoice.NewImage -> {
+                    val path = kotlinx.coroutines.withContext(io) {
+                        context.contentResolver.openInputStream(choice.uri)?.use { stream ->
+                            backgroundStore.saveImage(conversationId, stream)
+                        }
+                    }
+                    if (path == null) {
+                        _events.tryEmit(
+                            Event.ShowSnackbar(
+                                context.getString(
+                                    com.relay.sms.R.string.appearance_background_save_failed,
+                                ),
+                            ),
+                        )
+                    } else {
+                        toggleConvState.setBackground(
+                            conversationId,
+                            path,
+                            null,
+                            choice.brightness,
+                        )
+                        showAppearanceSaved()
+                    }
+                }
+                is com.relay.sms.ui.theme.BackgroundChoice.KeepImage -> {
+                    val currentPath = _state.value.conversation?.backgroundImagePath
+                    if (currentPath != null) {
+                        toggleConvState.setBackground(
+                            conversationId,
+                            currentPath,
+                            null,
+                            choice.brightness,
+                        )
+                        showAppearanceSaved()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showAppearanceSaved() {
+        _events.tryEmit(
+            Event.ShowSnackbar(context.getString(com.relay.sms.R.string.appearance_saved)),
+        )
     }
 
     /**
@@ -3413,6 +3738,23 @@ class ThreadViewModel @Inject constructor(
     private suspend fun doSendVoice() {
         val conv = _state.value.conversation ?: return
         val reviewing = _state.value.voice as? VoiceState.Reviewing ?: return
+        // Round 71 — no length limit by default: a long recording
+        // can grow past the carrier's 280 KB MMS cap. Refuse it
+        // HERE, with the specific message, instead of letting the
+        // carrier drop it silently — the same shape as the
+        // attachment cap re-check in `dispatchPendingAttachments`.
+        // The draft stays in Reviewing (not deleted, still
+        // playable) so the user can listen, then discard and
+        // re-record shorter — or turn the limit switch on. This
+        // fires before EITHER dispatch branch, so hub and client
+        // mode share the message (the client branch would
+        // otherwise surface the generic attach-cap refusal via
+        // `MediaBudget`). The use case itself refuses again as a
+        // backstop (`SendVoiceMmsUseCase.refusPrealable`).
+        if (reviewing.sizeBytes > CARRIER_PAYLOAD_CAP_BYTES) {
+            _events.tryEmit(Event.ShowSnackbar(snackVoiceTooLarge()))
+            return
+        }
         _state.update { it.copy(isSendingVoice = true) }
         playbackController.stop()
         // Client mode C5 — a voice send from a linked device goes
@@ -3959,6 +4301,7 @@ class ThreadViewModel @Inject constructor(
         }
     }
     private fun snackAttachCapReached(): String = context.getString(com.relay.sms.R.string.snack_thread_attach_cap_reached)
+    private fun snackVoiceTooLarge(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_too_large)
     private fun snackVoiceSent(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_sent)
     private fun snackNumbersBlocked(): String = context.getString(com.relay.sms.R.string.snack_thread_numbers_blocked)
 
@@ -4036,6 +4379,17 @@ class ThreadViewModel @Inject constructor(
          * envoi légitime "j'ai re-réfléchi 2 min plus tard".
          */
         const val REACTION_DEDUP_WINDOW_MS: Long = 60_000L
+
+        /**
+         * Round 71 — tablet typing send: the heartbeat interval in
+         * client mode (the desktop's 4 s, safely inside the peer's
+         * 10 s expiry) and the idle stop (STOP 5 s after the last
+         * keystroke, the desktop's rule). Hub mode keeps the
+         * phone's 5 s heartbeat ([TypingIndicatorPolicy]) and never
+         * idles out.
+         */
+        const val CLIENT_TYPING_HEARTBEAT_MS: Long = 4_000L
+        const val CLIENT_TYPING_IDLE_STOP_MS: Long = 5_000L
     }
 }
 

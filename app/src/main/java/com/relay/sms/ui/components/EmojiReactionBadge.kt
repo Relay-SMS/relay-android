@@ -118,6 +118,14 @@ fun EmojiReactionBadge(
  * tapping the badge never removes the reaction (see the [EmojiReactionBadge]
  * KDoc above — a tap must not clear a reaction that may not be yours).
  * Round 54 — the picker now shows who reacted and only toggles off your own.
+ *
+ * Round 71 — [senderAvatar] draws the sender's avatar at the
+ * bubble's bottom-START corner (incoming group messages only):
+ * the reaction badge hangs off the bottom-END for incoming (the
+ * opposite corner — "côté opposé au speaker"), so the two never
+ * compete for the same spot. An avatar-only bubble reserves 6dp
+ * below the bubble for the part of the circle that hangs past its
+ * bottom edge; with a reaction the 20dp reserve already covers it.
  */
 @Composable
 fun BubbleReactionOverlay(
@@ -125,11 +133,22 @@ fun BubbleReactionOverlay(
     isOutgoing: Boolean,
     bubbleColor: Color,
     onReactionBadgeTap: () -> Unit,
+    /**
+     * Round 71 — the sender's avatar for an INCOMING group message
+     * (see [GroupMessageAvatar]): drawn at the bubble's bottom-start
+     * corner. `null` in 1:1 threads and on outgoing bubbles — the
+     * sender there is the user, who gets no avatar. Ignored on
+     * outgoing bubbles even when non-null.
+     */
+    senderAvatar: GroupMessageAvatar? = null,
     content: @Composable () -> Unit,
 ) {
     // Round 52 emoji fix — a blank or invisible-only stored emoji must
     // not paint a pill (see the KDoc above): render the bare content.
-    if (reactionEmoji == null || !IncomingReactionDecoder.isVisibleEmoji(reactionEmoji)) {
+    val visibleReaction = reactionEmoji?.takeIf { IncomingReactionDecoder.isVisibleEmoji(it) }
+    // Round 71 — the avatar is incoming-only (see the KDoc above).
+    val avatar = senderAvatar?.takeIf { !isOutgoing }
+    if (visibleReaction == null && avatar == null) {
         content()
         return
     }
@@ -141,25 +160,44 @@ fun BubbleReactionOverlay(
     // Alignment is inside the padding, so the badge still straddles the
     // bubble's bottom edge exactly as before; the item just owns the space
     // the badge hangs into now.
-    Box(modifier = Modifier.padding(bottom = 20.dp)) {
+    // Round 71 — the avatar hangs 6dp past the edge (its centre sits
+    // 8dp above it, measured on Kristin's screenshot), so an
+    // avatar-only bubble reserves 6dp instead; with a reaction the
+    // 20dp reserve already covers the avatar too.
+    Box(modifier = Modifier.padding(bottom = if (visibleReaction != null) 20.dp else 6.dp)) {
         content()
-        EmojiReactionBadge(
-            emoji = reactionEmoji,
-            bubbleColor = bubbleColor,
-            onClick = onReactionBadgeTap,
-            modifier = Modifier
-                .align(if (isOutgoing) Alignment.BottomStart else Alignment.BottomEnd)
-                // Feedback round 5 — the badge hung 12dp below the edge, so it
-                // overlapped the bubble's bottom by its height minus 12dp
-                // (~15dp: the 10dp bottom padding plus 5dp of the text or the
-                // timestamp above it, measured on the dark-mode screenshot).
-                // At 20dp it overlaps only ~7dp, inside the bottom padding,
-                // and clears both the text and the time while still
-                // straddling the edge.
-                .offset(
-                    x = if (isOutgoing) (-8).dp else 8.dp,
-                    y = 20.dp,
-                ),
-        )
+        if (visibleReaction != null) {
+            EmojiReactionBadge(
+                emoji = visibleReaction,
+                bubbleColor = bubbleColor,
+                onClick = onReactionBadgeTap,
+                modifier = Modifier
+                    .align(if (isOutgoing) Alignment.BottomStart else Alignment.BottomEnd)
+                    // Feedback round 5 — the badge hung 12dp below the edge, so it
+                    // overlapped the bubble's bottom by its height minus 12dp
+                    // (~15dp: the 10dp bottom padding plus 5dp of the text or the
+                    // timestamp above it, measured on the dark-mode screenshot).
+                    // At 20dp it overlaps only ~7dp, inside the bottom padding,
+                    // and clears both the text and the time while still
+                    // straddling the edge.
+                    .offset(
+                        x = if (isOutgoing) (-8).dp else 8.dp,
+                        y = 20.dp,
+                    ),
+            )
+        }
+        if (avatar != null) {
+            // Round 71 — 28dp circle, centre 4dp right and 8dp above
+            // the bubble's bottom-start corner (measured on Kristin's
+            // screenshot): it overlaps the corner and hangs 6dp below
+            // the bottom edge, like the badge on its own corner.
+            GroupSenderAvatarCircle(
+                avatar = avatar,
+                size = 28.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = (-10).dp, y = 6.dp),
+            )
+        }
     }
 }

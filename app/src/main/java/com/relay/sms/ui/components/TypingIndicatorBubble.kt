@@ -45,24 +45,25 @@ import com.relay.sms.ui.theme.bubbleIncomingColor
  * (was 12dp), +2dp top and bottom, so the bubble reads less
  * cramped on device.
  *
- * Round 67 — taller again: the vertical padding is 17dp
- * (+3dp top and bottom), as Kristin asked — the bubble keeps
- * growing with the thread's breathing room.
- *
- * One shared infinite transition per dot, phase-shifted by the
- * dot's index so the dots rise and fall in sequence: a 900 ms
- * cycle (rise 300 ms, fall 300 ms, rest 300 ms) with the alpha
- * dipping to 0.45 at the top of the rise — the "slightly
- * flashing". The animation is purely local: it starts when the
- * composable enters and stops when it leaves, so it never runs
- * while nobody is typing.
+ * Round 71 — the bubble shape matches the incoming Solo bubble
+ * (24dp corners, 6dp tail on the speaker side) so it reads as round
+ * as the messages — Kristin spotted the old uniform 18dp looking
+ * less round than the bubbles.
  */
 @Composable
 fun TypingIndicatorBubble(modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = modifier
-            .background(bubbleIncomingColor(cs), RoundedCornerShape(18.dp))
+            .background(
+                bubbleIncomingColor(cs),
+                RoundedCornerShape(
+                    topStart = 24.dp,
+                    topEnd = 24.dp,
+                    bottomStart = 6.dp,
+                    bottomEnd = 24.dp,
+                ),
+            )
             .padding(horizontal = 16.dp, vertical = 17.dp),
         contentAlignment = Alignment.Center,
     ) {

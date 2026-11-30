@@ -221,6 +221,15 @@ class NoteThreadViewModel @Inject constructor(
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    /**
+     * Round 71 item 18 — the note reply arming ([NoteReplyController]):
+     * the composer shows the reply chip while a target is armed,
+     * and the next save quotes it. Held outside the ViewModel's
+     * own function list so the class stays under Detekt's
+     * TooManyFunctions and LargeClass thresholds.
+     */
+    val reply = NoteReplyController()
+
     private val _events = oneShotEvents<Event>()
     val events = _events
 
@@ -477,7 +486,9 @@ class NoteThreadViewModel @Inject constructor(
         val revision = draftRevision
         viewModelScope.launch {
             _state.update { it.copy(isSaving = true) }
-            val inserted = runCatching { noteRepo.insertMessage(noteId, body) }.getOrNull()
+            val inserted = runCatching {
+                noteRepo.insertMessage(noteId, body, replyToMessageId = reply.target?.id)
+            }.getOrNull()
             if (inserted == null) {
                 _state.update { it.copy(isSaving = false) }
                 _events.tryEmit(
@@ -530,6 +541,10 @@ class NoteThreadViewModel @Inject constructor(
                     draft = if (draftIntact) "" else it.draft,
                 )
             }
+            // Round 71 item 18 — the reply landed: drop the
+            // armed target (a failed save above keeps it, so the
+            // user can retry with the quote).
+            reply.cancelReply()
             if (draftIntact) noteRepo.setDraft(noteId, null)
             if (failed > 0) {
                 _events.tryEmit(
@@ -760,7 +775,17 @@ class NoteThreadViewModel @Inject constructor(
                 )
                 return@launch
             }
-            when (val result = sendGateway.saveNoteMessage(noteId, body, attachments)) {
+            when (
+                val result = sendGateway.saveNoteMessage(
+                    noteId,
+                    body,
+                    attachments,
+                    // Round 71 item 18 — the armed reply rides
+                    // the frame as its local target id; the
+                    // gateway resolves it to the hub id.
+                    replyToLocalMessageId = reply.target?.id,
+                )
+            ) {
                 is Outcome.Success -> {
                     withContext(io) {
                         staged.forEach { runCatching { File(it.path).delete() } }
@@ -773,6 +798,10 @@ class NoteThreadViewModel @Inject constructor(
                             draft = if (draftIntact) "" else it.draft,
                         )
                     }
+                    // Round 71 item 18 — the reply landed: drop
+                    // the armed target (a failed save below keeps
+                    // it for a retry).
+                    reply.cancelReply()
                     if (draftIntact) noteRepo.setDraft(noteId, null)
                 }
 
@@ -854,7 +883,12 @@ class NoteThreadViewModel @Inject constructor(
     // clip stages as a pending audio chip and saves with the entry;
     // there is no pre-save playback review in v1.)
 
-    /** Starts a recording (the screen checks RECORD_AUDIO first). Max 120 s / 280 KB (MMS-era caps). */
+    /**
+     * Starts a recording (the screen checks RECORD_AUDIO first).
+     * Round 71 — the caps are a switch now: by default a recording
+     * runs until stopped (120 s / 280 KB only when "Limit voice
+     * message length" is ON in Settings → Sending).
+     */
     fun startRecording() {
         if (_state.value.voiceState is VoiceState.Recording) return
         viewModelScope.launch { runCatching { voiceRecorder.pruneOld() } }
@@ -897,9 +931,11 @@ class NoteThreadViewModel @Inject constructor(
     }
 
     /**
-     * Stages a finished voice clip: the recorder's file (≤280 KB)
+     * Stages a finished voice clip: the recorder's file
      * copies into `notes_outgoing` and the original is deleted, so no
-     * plaintext clip lingers in the recorder's directory.
+     * plaintext clip lingers in the recorder's directory. Notes save
+     * locally, so no MMS cap applies here — the recorder's length
+     * switch still caps the recording itself when it is ON.
      */
     private fun stageVoiceClip(result: VoiceRecorder.Result) {
         viewModelScope.launch(io) {

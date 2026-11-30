@@ -118,7 +118,7 @@
     <string name="action_rename_group">Rinomina il gruppo…</string>
     <string name="rename_group_title">Nome del gruppo</string>
     <string name="rename_group_placeholder">Famiglia, escursioni…</string>
-    <string name="rename_group_hint">Questo nome resta su questo telefono. I membri vedono comunque il suo numero.</string>
+    <string name="rename_group_hint">Questo nome è condiviso con il gruppo. Tutti i membri lo vedono e chiunque può modificarlo.</string>
     <string name="group_renamed">Gruppo rinominato</string>
     <string name="group_avatar_cd">Gruppo</string>
     <string name="action_call">Chiama</string>
@@ -422,11 +422,19 @@
     <string name="vault_biometric_subtitle">Confermi la sua identità per aprire la cartella privata.</string>
     <string name="vault_biometric_pending">In attesa dell\'impronta…</string>
     <!-- v1.11.0 — Sujet 5 apparence par contact -->
-    <string name="appearance_dialog_title">Colori chat</string>
+    <string name="appearance_dialog_title">Chat colors and background</string>
     <string name="appearance_section_bubble_color">Colore del fumetto inviato</string>
     <string name="appearance_pick_avatar">Scegli dalla galleria</string>
     <string name="appearance_reset_avatar">Usa l\'immagine predefinita</string>
     <string name="appearance_saved">Aspetto aggiornato</string>
+    <!-- Round 71 (item 15) — custom background per chat: the new strings use
+         the English label in every locale (no established translation). -->
+    <string name="appearance_section_background">Background</string>
+    <string name="appearance_background_choose_image">Choose image</string>
+    <string name="appearance_background_choose_color">Choose a color</string>
+    <string name="appearance_background_clear">Remove background</string>
+    <string name="appearance_background_brightness">Background brightness</string>
+    <string name="appearance_background_save_failed">Couldn\'t save that image</string>
     <!-- Round 57 — contact-photo write-back: a photo picked for a 1:1 contact is also saved to the system contact, so it survives deleting the app. -->
     <string name="contact_photo_saved">Foto salvata nel tuo contatto</string>
     <string name="contact_photo_no_contact">Salvata in Relay — non c\'è ancora un contatto per questo numero</string>
@@ -456,6 +464,17 @@
     <string name="appearance_color_brand_red">Rosso del marchio</string>
     <string name="appearance_color_burnt_orange">Arancione bruciato</string>
     <string name="appearance_color_slate_blue_grey">Grigio-blu ardesia</string>
+    <string name="appearance_color_olive">Olive</string>
+    <string name="appearance_color_forest_green">Forest green</string>
+    <string name="appearance_color_teal">Teal</string>
+    <string name="appearance_color_dusty_rose">Dusty rose</string>
+    <string name="appearance_color_warm_amber">Warm amber</string>
+    <string name="appearance_color_neutral_grey">Neutral grey</string>
+    <string name="appearance_gradient_olive">Olive gradient</string>
+    <string name="appearance_gradient_blue">Blue gradient</string>
+    <string name="appearance_gradient_violet">Violet gradient</string>
+    <string name="appearance_gradient_teal">Teal gradient</string>
+    <string name="appearance_section_bubble_gradient">Gradient</string>
     <string name="appearance_color_selected">selezionato</string>
     <!-- v1.12.0 — vault move with locked session -->
     <string name="error_session_locked">Sblocchi l\'app per spostare questa conversazione</string>
@@ -565,6 +584,11 @@
     <string name="settings_send_delay_hint">Trattieni un messaggio per qualche secondo dopo aver premuto Invia, così puoi ancora annullarlo.</string>
     <string name="settings_send_delay_off">Disattivato</string>
     <string name="settings_send_delay_seconds">%1$d secondi</string>
+
+    <string name="settings_voice_compatible_title">Compatible voice format</string>
+    <string name="settings_voice_compatible_desc">Record voice messages in the older narrowband format (AMR-NB) for maximum carrier compatibility. Off by default: recordings use the clearer wideband format (AMR-WB).</string>
+    <string name="settings_voice_limit_title">Limit voice message length</string>
+    <string name="settings_voice_limit_desc">Stop recordings automatically at 2 minutes (280 KB), the old limit. Off by default: recordings run until you stop them. A message over the 280 KB MMS cap cannot be sent.</string>
     <string name="settings_group_mms">MMS di gruppo</string>
     <string name="settings_group_mms_hint">Un solo MMS a tutti, e ogni risposta torna al gruppo. I messaggi inviati da un gruppo partono allora sempre come MMS, testo compreso. Imposti «Il mio numero di telefono» perché i messaggi di gruppo ricevuti possano escluderla dall\'elenco dei membri.</string>
     <string name="settings_my_number">Il mio numero di telefono</string>
@@ -851,6 +875,7 @@
 
     <!-- Round 64 — bottom menu -->
     <string name="bottom_menu_messages">Messaggi</string>
+    <string name="bottom_menu_scheduled">Programmati</string>
 
     <!-- v1.8.0 — bug 3 fix: exposes PreviewMode + NotificationStyle in the UI. -->
     <string name="settings_notif_preview">Anteprima sulla schermata di blocco</string>
@@ -1067,6 +1092,7 @@
     <string name="snack_thread_attach_sent">Allegato inviato</string>
     <string name="snack_thread_attach_copy_failed">Impossibile leggere l\'allegato</string>
     <string name="snack_thread_attach_cap_reached">Limite MMS raggiunto (280 KB). Tolga un allegato o accorci il testo.</string>
+    <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
     <string name="snack_thread_voice_sent">Messaggio vocale inviato</string>
     <string name="snack_thread_numbers_blocked">Numero/i bloccati</string>
     <!-- v1.25.3 (audit M21) — the trash icon used to unblock instantly on a single tap. -->
@@ -1120,8 +1146,6 @@
     <string name="scheduled_interrupted_explainer">Un messaggio interrotto può essere stato inviato oppure no — non c\'è modo di saperlo. Inviarlo di nuovo potrebbe recapitarlo due volte.</string>
     <string name="scheduled_interrupted_when">Invio interrotto, era previsto per: %1$s</string>
     <string name="scheduled_cancel_too_late">Troppo tardi per annullare: questo messaggio è già in corso di invio.</string>
-    <string name="settings_scheduled_messages">Messaggi programmati</string>
-    <string name="settings_scheduled_messages_desc">Veda e gestisca gli SMS programmati</string>
     <string name="thread_schedule_action">Programma…</string>
     <string name="thread_schedule_message_title">Programma un messaggio</string>
     <string name="thread_schedule_message_hint">Scrivi un messaggio…</string>

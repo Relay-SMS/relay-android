@@ -157,6 +157,14 @@ fun MediaAttachmentBubble(
     /** v1.3.3 #7 — étiquette d'expéditeur ; voir [MessageBubble] pour la sémantique. */
     senderLabel: String? = null,
     /**
+     * Round 71 — the sender's avatar for an INCOMING group message
+     * (see [GroupMessageAvatar]): drawn at the bubble's bottom-start
+     * corner by [BubbleReactionOverlay]. `null` in 1:1 threads and on
+     * outgoing bubbles. The 21st parameter — the Detekt
+     * 20-parameter threshold is suppressed above.
+     */
+    senderAvatar: GroupMessageAvatar? = null,
+    /**
      * Feedback round 5 — thread search highlight for the caption, same
      * semantics as [MessageBubble.searchHighlight]: every occurrence of the
      * query in `message.body`, current when the search is sitting on this
@@ -189,8 +197,9 @@ fun MediaAttachmentBubble(
      * Notes — the note's bubble colour (the AppearanceDialog palette,
      * WCAG-safe for white text), or null for the default brand blue.
      * Outgoing only, like [MessageBubble.customBubbleColorArgb].
-     * The 20th parameter: the Detekt long-parameter-list threshold
-     * is 20, and the text bubble already sits at it.
+     * Was the 20th parameter: the round-71 sender avatar above is
+     * the 21st, past the Detekt 20-parameter threshold (suppressed
+     * above, like the text bubble).
      */
     customBubbleColorArgb: Int? = null,
 ) {
@@ -263,12 +272,33 @@ fun MediaAttachmentBubble(
                 onLongClick = onLongPress,
             ),
         ) {
+            // Round 71 item 18 — the reply quote, at the top of
+            // the media stack: a box in the bubble's own fill
+            // ([bgColor]) carrying the darker quote inside it.
+            // A media bubble has no solid text box to embed the
+            // quote in (the image IS the bubble), so the quote
+            // gets its own bubble-coloured box flush against the
+            // preview — the same stack as the caption box below
+            // it, not a separate card floating above the bubble.
+            // With a caption, the quote still sits above the
+            // image (first in the stack, like the text bubble);
+            // the caption keeps its own box below.
             if (repliedToPreview != null) {
-                ReplyQuoteCard(
-                    preview = repliedToPreview,
-                    isOutgoingHost = isOut,
-                    modifier = Modifier.padding(bottom = 2.dp),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(bgColor)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    ReplyQuoteCard(
+                        preview = repliedToPreview,
+                        bubbleColor = bgColor,
+                        textColor = if (isOut) outgoingTextColor else cs.onSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.size(4.dp))
             }
             if (!senderLabel.isNullOrBlank()) {
                 Text(
@@ -299,6 +329,10 @@ fun MediaAttachmentBubble(
                         // picker (never removes); the callback rides
                         // [BubbleMenuToggles] (see [MessageBubble]).
                         onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
+                        // Round 71 — the sender's avatar on an incoming
+                        // group bubble (bottom-start corner, opposite
+                        // the badge).
+                        senderAvatar = senderAvatar,
                     ) {
                         MediaPreview(
                             attachment,

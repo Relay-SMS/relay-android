@@ -42,11 +42,13 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
@@ -1285,6 +1287,35 @@ private fun SendingSectionContent(
                         )
                     },
                     chevron = true,
+                )
+            }
+            // Round 71 — voice message codec: the default is the
+            // clearer wideband format (AMR-WB); the switch falls
+            // back to the universally accepted narrowband format
+            // (AMR-NB) for carriers that reject wideband clips.
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.Mic,
+                    title = stringResource(R.string.settings_voice_compatible_title),
+                    checked = sending.voiceCompatibleFormat,
+                    onCheckedChange = { v ->
+                        onUpdate { it.copy(sending = it.sending.copy(voiceCompatibleFormat = v)) }
+                    },
+                    infoText = stringResource(R.string.settings_voice_compatible_desc),
+                )
+            }
+            // Round 71 — voice message length limit: OFF by default
+            // (record until stopped); ON restores the old 120 s /
+            // 280 KB auto-stop.
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.HourglassEmpty,
+                    title = stringResource(R.string.settings_voice_limit_title),
+                    checked = sending.limitVoiceLength,
+                    onCheckedChange = { v ->
+                        onUpdate { it.copy(sending = it.sending.copy(limitVoiceLength = v)) }
+                    },
+                    infoText = stringResource(R.string.settings_voice_limit_desc),
                 )
             }
             item {

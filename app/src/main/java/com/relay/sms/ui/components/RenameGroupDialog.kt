@@ -31,8 +31,8 @@ import com.relay.sms.ui.theme.RelayText
  * v1.28.3 — nommer ou renommer un groupe. Le même dialogue sert au menu du fil et à l'appui
  * long dans la liste : une seule surface, une seule règle ([GroupName.normalize]).
  *
- * Le texte d'aide dit ce que l'utilisateur ne peut pas deviner : le nom reste sur ce téléphone.
- * Sans lui, « Pat voit toujours mon numéro » passerait pour un défaut.
+ * Le texte d'aide dit ce que l'utilisateur ne peut pas deviner : le nom est partagé avec le
+ * groupe (round 71 — synchronisé entre les membres Relay, n'importe qui peut le modifier).
  *
  * @param current le nom choisi actuel, `null` s'il n'y en a pas.
  * @param onConfirm reçoit la saisie brute ; l'appelant la normalise. Vide = retirer le nom.

@@ -88,6 +88,7 @@ import com.relay.sms.ui.components.AppearanceDialog
 import com.relay.sms.ui.components.AttachmentKind
 import com.relay.sms.ui.components.AttachmentPickerSheet
 import com.relay.sms.ui.components.BubbleMenuToggles
+import com.relay.sms.ui.components.ComposerReplyChip
 import com.relay.sms.ui.components.EmojiPickerButton
 import com.relay.sms.ui.components.EmojiPickerPanel
 import com.relay.sms.ui.components.EmojiPickerTab
@@ -105,6 +106,7 @@ import com.relay.sms.ui.components.RelayEmptyState
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelaySnackbarVisuals
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.screens.details.NoteDetailsPanel
@@ -126,7 +128,8 @@ import java.io.File
  *     ⋮ → panel. NO call icon, NO search magnifier in v1;
  *   - entries render through [NoteMessageItem] (delete + copy +
  *     translate; forward since round 60, per-entry pin + banner
- *     since round 63 — no reply or reactions, and no retry);
+ *     since round 63, reply since round 71 item 18 — no reactions,
+ *     and no retry);
  *   - the composer is [NoteComposerBar] (no schedule; tap-to-record
  *     voice) with the thread's emoji/GIF/sticker picker panel below
  *     it (round 36 — a GIF or sticker stages through the note
@@ -229,6 +232,16 @@ fun NoteThreadScreen(
             }
         }
     }
+
+    // Round 71 item 18 — the reply-quote lookup: each entry
+    // resolves its quoted target in O(1) by local id (the
+    // thread's `messageById` pattern). Every entry is the user's
+    // own, so the quote's sender is always "You" ([youLabel]).
+    val youLabel = stringResource(R.string.chat_you)
+    val deletedLabel = stringResource(R.string.thread_reply_deleted)
+    val messageById = remember(messages) { messages.associateBy { it.id } }
+    fun previewFor(msg: NoteMessage): ReplyQuotePreview? =
+        noteReplyPreviewFor(msg, messageById, youLabel, deletedLabel)
 
     // — Scroll bookkeeping (the thread's shape, simplified: no search
     // anchor, no sticky date pill) —
@@ -493,6 +506,14 @@ fun NoteThreadScreen(
                             // reaction badge in notes (no reactions).
                             toggles = noteEntryToggles(msg, note, viewModel, onSmartAction),
                             onPhoneClick = { pickingPhoneNumber = it },
+                            // Round 71 item 18 — Reply in the bubble
+                            // menu (arms the reply in the ViewModel)
+                            // and the entry's embedded quote (null
+                            // when it is not a reply). Wired in
+                            // client mode too: the tablet saves via
+                            // the hub, like any other entry.
+                            onReply = { viewModel.reply.startReply(msg) },
+                            repliedToPreview = previewFor(msg),
                             downloadStates = state.noteDownloads,
                             onRequestDownload = if (state.isClientMode) {
                                 { id -> viewModel.requestNoteDownload(id) }
@@ -877,10 +898,14 @@ private fun NoteThreadDialogs(
         AppearanceDialog(
             currentBubbleColorArgb = note.bubbleColorArgb,
             onDismiss = { appearanceOpen = false },
-            onConfirm = { colorArgb ->
+            onConfirm = { colorArgb, _ ->
+                // Notes have no gradient: the picker hides its
+                // gradient section for them ([showGradients]), so
+                // the gradient pick is always null here.
                 appearanceOpen = false
                 viewModel.setBubbleColor(colorArgb)
             },
+            showGradients = false,
         )
     }
 
@@ -974,6 +999,30 @@ private fun NoteThreadBottomBar(
                 .onSizeChanged { abovePanelHeightPx = it.height }
                 .then(if (picker.isOpen) Modifier else Modifier.navigationBarsPadding()),
         ) {
+            // Round 71 item 18 — the reply chip above the composer
+            // while a reply is armed (the thread's shape):
+            // cancelling drops the target without sending; saving
+            // clears it through `NoteThreadViewModel.save`. The
+            // preview resolves against the loaded entries, like
+            // the list's quotes; the sender is always "You". The
+            // `remember` stays unconditional (above the `if`) so
+            // the composition slots stay stable when the chip
+            // appears and disappears.
+            val youLabel = stringResource(R.string.chat_you)
+            val deletedLabel = stringResource(R.string.thread_reply_deleted)
+            val messageById = remember(state.messages) {
+                state.messages.associateBy { it.id }
+            }
+            val replyingTo by viewModel.reply.replyingTo.collectAsStateWithLifecycle()
+            val replyPreview = replyingTo?.let { target ->
+                noteReplyPreviewFor(target, messageById, youLabel, deletedLabel)
+            }
+            replyPreview?.let { preview ->
+                ComposerReplyChip(
+                    preview = preview,
+                    onCancel = viewModel.reply::cancelReply,
+                )
+            }
             PendingAttachmentsBar(
                 pending = state.pendingAttachments.map { staged ->
                     PendingAttachmentChipData(

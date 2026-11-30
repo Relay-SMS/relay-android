@@ -55,6 +55,18 @@ internal object BubbleColorPalette {
      * deep_orange≈orange, royal≈brand_blue, eggplant≈indigo, bordeaux≈purple,
      * steel≈slate_grey). Ajout de `mauve` (#6D4AFF, vibe ProtonMail, 5.15:1)
      * et `framboise` (#C2185B, 5.86:1). 10 teintes distinctes.
+     *
+     * Round 71 — ajout de `olive` (#6F6A59, 5.41:1, demande de Kristin).
+     * 11 teintes distinctes.
+     *
+     * Round 71 item 14 — 5 teintes de plus, inspirées des familles du
+     * sélecteur Signal (capture de Kristin) sans en copier les valeurs
+     * exactes : vert forêt, sarcelle, rose poudré, ambre chaud, gris
+     * neutre. Ratios vérifiés par calcul WCAG (script, pas à l'œil) :
+     * forêt #1B5E20 7.87:1, sarcelle #00695C 6.61:1, rose poudré
+     * #8E3B46 7.33:1, ambre chaud #B45309 5.02:1, gris neutre #616161
+     * 6.19:1. 16 teintes distinctes. Le cramoisi plus vif est écarté :
+     * trop proche du rouge marque existant (#C62828).
      */
     data class Option(val color: Color, val nameRes: Int)
 
@@ -74,5 +86,16 @@ internal object BubbleColorPalette {
         Option(Color(0xFFE65100), com.relay.sms.R.string.appearance_color_burnt_orange),
         // Gris bleu
         Option(Color(0xFF455A64), com.relay.sms.R.string.appearance_color_slate_blue_grey),
+        // Tons terreux
+        Option(Color(0xFF6F6A59), com.relay.sms.R.string.appearance_color_olive),
+        // Verts (round 71 item 14 — familles Signal, valeurs Relay)
+        Option(Color(0xFF1B5E20), com.relay.sms.R.string.appearance_color_forest_green),
+        Option(Color(0xFF00695C), com.relay.sms.R.string.appearance_color_teal),
+        // Rose poudré (round 71 item 14)
+        Option(Color(0xFF8E3B46), com.relay.sms.R.string.appearance_color_dusty_rose),
+        // Ambre chaud (round 71 item 14)
+        Option(Color(0xFFB45309), com.relay.sms.R.string.appearance_color_warm_amber),
+        // Gris neutre (round 71 item 14)
+        Option(Color(0xFF616161), com.relay.sms.R.string.appearance_color_neutral_grey),
     )
 }

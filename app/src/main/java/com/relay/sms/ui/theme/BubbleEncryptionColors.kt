@@ -157,6 +157,55 @@ internal fun resolveComposerButtonColors(
 }
 
 /**
+ * Round 71 item 18 — how far a reply quote darkens its host
+ * bubble toward black: 18% — the quote still reads as the same
+ * colour family, just darker (the screenshot's darker box inside
+ * the bubble). The same step the pressed green uses (20%) would
+ * read as a press state; 18% is visibly darker without it.
+ */
+private const val REPLY_QUOTE_DARKEN = 0.18f
+
+/**
+ * Round 71 item 18 — the reply quote's background: the host
+ * bubble's ACTUAL colour darkened toward black by
+ * [REPLY_QUOTE_DARKEN]. Pure (unit-testable on plain JVM), and
+ * colour-agnostic by construction: green `#3BA803` → `#308A02`,
+ * brand blue `#1E4FD8` → `#1941B1`, a custom colour `#C2185B` →
+ * `#9F144B`, incoming light `#E9E9EB` → `#BFBFC1`, incoming dark
+ * `#2A2A2A` → `#222222`. A gradient bubble resolves to its
+ * effective base colour first (the caller passes the resolved
+ * [BubbleColors.background]), so the quote is a darker shade of
+ * the colour the bubble actually shows.
+ *
+ * The darkening is an explicit per-channel scale in sRGB space,
+ * NOT Compose `lerp`: `lerp` interpolates in Oklab in this
+ * Compose version (proven by the round-71 verification run —
+ * it produced `#2B8002` for the green, not `#308A02`), so its
+ * hexes depend on the Compose version and cannot be stated by
+ * hand. Scaling the channels by `1 - [REPLY_QUOTE_DARKEN]`
+ * is version-stable and is exactly the "18% toward black"
+ * the tests pin.
+ *
+ * Readability: darkening only ever RAISES the contrast of the
+ * white outgoing text (white on the darker green is 4.41:1, up
+ * from 3.09:1; white on the darker blue is 8.63:1, up from
+ * 6.63:1) and of the dark incoming text in light mode
+ * (`onSurface` on the darker incoming grey is 9.38:1); in dark
+ * mode the incoming text is light, so darkening its background
+ * raises its contrast too. The quote therefore always keeps the
+ * host bubble's own text colour.
+ */
+internal fun darkerQuoteColor(bubbleColor: Color): Color {
+    val keep = 1f - REPLY_QUOTE_DARKEN
+    return Color(
+        red = bubbleColor.red * keep,
+        green = bubbleColor.green * keep,
+        blue = bubbleColor.blue * keep,
+        alpha = bubbleColor.alpha,
+    )
+}
+
+/**
  * Round 47 — true when a bubble's text colour sits on a saturated
  * fill (blue, custom, or the plain green) rather than on a
  * neutral surface. [com.relay.sms.ui.components.BubbleTimestamp]

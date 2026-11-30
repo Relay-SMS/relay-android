@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -163,6 +164,7 @@ import com.relay.sms.e2e.E2eThreadNotices
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.smartactions.SmartActionIntents
 import com.relay.sms.sync.client.ClientCallState
+import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.AttachmentKind
 import com.relay.sms.ui.components.AttachmentPickerSheet
 import com.relay.sms.ui.components.AudioMessageBubble
@@ -177,6 +179,7 @@ import com.relay.sms.ui.components.EmojiPickerButton
 import com.relay.sms.ui.components.EmojiPickerPanel
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.EmojiPickerTabStore
+import com.relay.sms.ui.components.GroupMessageAvatar
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
 import com.relay.sms.ui.components.MessageBubble
@@ -190,6 +193,10 @@ import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.ScheduleMenuActions
 import com.relay.sms.ui.components.SchedulePresetMenu
 import com.relay.sms.ui.components.SearchHighlight
+import com.relay.sms.ui.components.ThreadBackground
+import com.relay.sms.ui.components.groupSenderAvatar
+import com.relay.sms.ui.components.replyQuoteSenderLabel
+import com.relay.sms.ui.components.resolveGroupTypingAvatars
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.components.stickerSendUri
@@ -199,6 +206,8 @@ import com.relay.sms.ui.screens.clientcall.ClientCallStatusRow
 import com.relay.sms.ui.screens.clientcall.ClientCallViewModel
 import com.relay.sms.ui.security.copyToClipboardSensitive
 import com.relay.sms.ui.theme.BrandDanger
+import com.relay.sms.ui.theme.BubbleGradient
+import com.relay.sms.ui.theme.ConversationBackground
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.MessageTextSize
 import com.relay.sms.ui.theme.RelayText
@@ -306,6 +315,20 @@ fun ThreadScreen(
     }
     val snackbarHost = remember { SnackbarHostState() }
     val context = LocalContext.current
+    // Round 71 (item 15) — the conversation's custom background:
+    // the resolved model (`null` = the default theme background),
+    // its stored image file, and the group-avatar ring colour that
+    // goes with it (theme background by default, the solid colour,
+    // transparent over an image — see
+    // [ConversationBackground.avatarRingColor]).
+    val threadBackground = ConversationBackground.from(state.conversation)
+    val backgroundStore = remember { ChatBackgroundStore(context.filesDir) }
+    val backgroundImageFile = remember(threadBackground?.imagePath) {
+        threadBackground?.imagePath?.let { backgroundStore.resolveFile(it) }
+    }
+    val avatarRingColor = threadBackground?.avatarRingColor(
+        MaterialTheme.colorScheme.background,
+    ) ?: MaterialTheme.colorScheme.background
     val listState = rememberLazyListState()
     val formatters = rememberChatFormatters()
     val haptic = LocalHapticFeedback.current
@@ -630,19 +653,69 @@ fun ThreadScreen(
     // the reversed list at index 0 when present and the messages
     // shift by one. Round 67 — the typing row leads too, below the
     // notices when both show: it is the first item (index 0) while
-    // someone types. [leadingItemCount] is the combined shift —
+    // someone types. Round 71 item 21 — the inline scheduled
+    // bubbles lead as well, between the typing row and the notices
+    // (latest fire time lowest, closest to the bottom): they are
+    // future-dated, so they sit below the newest message with the
+    // notices, and the typing row — live activity — stays the
+    // bottom-most item. [leadingItemCount] is the combined shift —
     // the newest message's LazyColumn index — and
     // [ThreadListIndexing] maps between chronological message
-    // indices and LazyColumn indices through it.
+    // indices and LazyColumn indices through it, so the search/pin
+    // jumps, the sticky date pill, the gradient and the at-bottom
+    // check all keep working with the extra items in place.
     val trailingNoticeCount = if (e2eNoticePlacement.trailing.isNotEmpty()) 1 else 0
     val typingItemCount =
         if (state.isPeerTyping || state.typingSenderNames.isNotEmpty()) 1 else 0
-    val leadingItemCount = trailingNoticeCount + typingItemCount
+    val scheduledItems = remember(state.pendingScheduled) {
+        ScheduledInline.scheduledFeedOrder(state.pendingScheduled)
+    }
+    val scheduledItemCount = scheduledItems.size
+    val leadingItemCount = trailingNoticeCount + typingItemCount + scheduledItemCount
     val messageCount = state.messages.size
     // The LazyColumn feed, newest first: `asReversed` is a view, not
     // a copy. `itemsIndexed` below maps each position back to its
     // chronological index for separators, notices and neighbours.
     val reversedMessages = remember(state.messages) { state.messages.asReversed() }
+    // Round 71 item 14 — the viewport-anchored gradient: each
+    // visible OUTGOING bubble's colour is interpolated between the
+    // gradient's top and bottom colours by its position among the
+    // visible outgoing bubbles (topmost visible = top colour,
+    // bottommost visible = bottom colour). `derivedStateOf` on the
+    // layout info re-applies the gradient as the user scrolls, and
+    // on `state.messages` when messages land; with no gradient (or
+    // no visible outgoing bubble) the map is empty and every bubble
+    // falls back to the solid colour or the default. The list is
+    // REVERSED (index 0 = newest = bottom of the screen), so the
+    // TOP of the screen is the HIGHEST LazyColumn index — the
+    // visible outgoing ids sort by lazy index descending before
+    // the interpolation. Incoming bubbles never enter the map
+    // (their colour is untouched, as today). The per-bubble ARGB
+    // rides the existing `customBubbleColorArgb` parameter — the
+    // bubbles need no new parameter (they sit at the Detekt
+    // 20-parameter limit) and `resolveBubbleColors` needs no change.
+    val gradientColorsByMessageId by remember(leadingItemCount) {
+        derivedStateOf {
+            val preset = BubbleGradient.byId(state.conversation?.bubbleGradientId)
+                ?: return@derivedStateOf emptyMap<Long, Int>()
+            val messages = state.messages
+            if (messages.isEmpty()) return@derivedStateOf emptyMap<Long, Int>()
+            val visibleOutgoingTopToBottom = listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { info ->
+                    val chronoIndex = ThreadListIndexing.chronoIndexForLazy(
+                        info.index,
+                        messages.size,
+                        leadingItemCount,
+                    ) ?: return@mapNotNull null
+                    val msg = messages.getOrNull(chronoIndex) ?: return@mapNotNull null
+                    if (!msg.isOutgoing) return@mapNotNull null
+                    info.index to msg.id
+                }
+                .sortedByDescending { (lazyIndex, _) -> lazyIndex }
+                .map { (_, id) -> id }
+            BubbleGradient.colorsForVisibleOutgoing(preset, visibleOutgoingTopToBottom)
+        }
+    }
     // Feedback round 5 — jump to the current search match. Plain scroll, not
     // animated: a jump can span hundreds of messages, and animateScrollToItem
     // over that distance is visibly choppy (same reason as the first-paint
@@ -816,6 +889,24 @@ fun ThreadScreen(
     // never yanked down.
     LaunchedEffect(typingItemCount) {
         if (typingItemCount > 0 && wasAtBottom) {
+            listState.scrollToItem(0)
+        }
+    }
+    // Round 71 item 21 — the scheduled-bubble auto-scroll: a
+    // schedule created while the user is at the bottom (from this
+    // thread's schedule dialog, or arriving from a linked device)
+    // appears below the newest message, and LazyColumn preserves
+    // the scroll position by item key — so without this it would
+    // land BELOW the viewport, the same cut-off the round-44
+    // new-message effect fixed. Keyed on the count, but only a
+    // GROWTH scrolls: a cancel shrinks the count and must not yank
+    // the reader down. Same `wasAtBottom` SNAPSHOT guard as the
+    // typing effect — a scrolled-up reader is never yanked down.
+    var previousScheduledCount by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(scheduledItemCount) {
+        val grew = scheduledItemCount > previousScheduledCount
+        previousScheduledCount = scheduledItemCount
+        if (grew && wasAtBottom) {
             listState.scrollToItem(0)
         }
     }
@@ -1021,6 +1112,14 @@ fun ThreadScreen(
     // Names and group titles pass through unchanged; the stored number is
     // never modified.
     val title = state.conversation?.title.orEmpty().formatPhoneNumberForDisplay()
+    // Round 71 — the members line under a NAMED group's title ("Mark,
+    // Michelle, (467) 46..."): the same joined names/numbers the
+    // header shows when the group has no name (see
+    // [namedGroupMembersLine]). Null everywhere else — the header
+    // shows the number (1:1) or nothing (unnamed group) as today.
+    val groupMembersLine = remember(state.conversation) {
+        namedGroupMembersLine(state.conversation)
+    }
     // v1.23.x — numéro en sous-titre de l'en-tête pour une conversation 1-to-1 QUI A un nom de
     // contact (sinon le titre EST déjà le numéro, inutile de le répéter). Permet de voir tout de
     // suite quel numéro on a ouvert (ex. distinguer un numéro FR d'un numéro étranger).
@@ -1058,12 +1157,25 @@ fun ThreadScreen(
     // `LocalContext.current` reads are not configuration-aware, and lint fails
     // the build on them inside a lambda passed to a composable.
     val voicePermissionDenied = stringResource(R.string.voice_permission_denied)
-    val contactDisplayName = state.conversation?.displayName
     val messageById = remember(state.messages) {
         state.messages.associateBy { it.id }
     }
+
+    // Round 71 item 18 — the quote names its ACTUAL sender
+    // ([replyQuoteSenderLabel]): in a group the per-sender name
+    // from [state.memberNames], never the conversation name (the
+    // old code used the conversation's display name, so every
+    // group quote was labelled with the group name); outgoing
+    // targets are always "You".
     fun previewOf(tgt: Message): ReplyQuotePreview = ReplyQuotePreview(
-        senderLabel = if (tgt.isOutgoing) youLabel else (contactDisplayName ?: tgt.address),
+        senderLabel = replyQuoteSenderLabel(
+            isOutgoing = tgt.isOutgoing,
+            isGroup = state.conversation?.isGroup == true,
+            targetAddress = tgt.address,
+            memberNames = state.memberNames,
+            conversationDisplayName = state.conversation?.displayName,
+            youLabel = youLabel,
+        ),
         body = tgt.body.take(140),
         isFromSelf = tgt.isOutgoing,
     )
@@ -1100,6 +1212,9 @@ fun ThreadScreen(
             ThreadHeader(
                 title = title,
                 subtitleNumber = headerSubtitleNumber,
+                // Round 71 — the members line under a named group's
+                // title (null everywhere else — see [groupMembersLine]).
+                groupMembersLine = groupMembersLine,
                 // Round 67 — presence replaces the number under the
                 // name on a Relay-to-Relay conversation (null
                 // elsewhere). The whole name/number/status area
@@ -1133,6 +1248,15 @@ fun ThreadScreen(
                 // The ⋮ opens the details side panel directly (no
                 // overflow menu any more) — same as tapping the name.
                 onDetails = { detailsPanelOpen = true },
+                // Round 71 — item 12: in a group thread, tapping
+                // the NAME renames the group (the avatar still
+                // opens Details, like the ⋮). Hidden in client
+                // mode, like the Details panel's Rename row.
+                onTitleClick = if (state.conversation?.isGroup == true && !state.isClientMode) {
+                    { renameOpen = true }
+                } else {
+                    null
+                },
                 onSearchClick = { threadSearchOpen = true },
                 onMoreClick = { detailsPanelOpen = true },
             )
@@ -1538,7 +1662,15 @@ fun ThreadScreen(
         var pinnedBannerHeightPx by remember { mutableStateOf(0) }
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        LazyColumn(
+                // Round 71 (item 15) — the custom background behind
+                // the messages only: the header (Scaffold topBar)
+                // and the composer (bottomBar) keep their surfaces.
+                ThreadBackground(
+                    background = threadBackground,
+                    imageFile = backgroundImageFile,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
             // Round 43 — REVERSED: the list is bottom-anchored by
@@ -1564,11 +1696,50 @@ fun ThreadScreen(
             // it never shifts the message indices otherwise.
             if (typingItemCount > 0) {
                 item(key = "typing-indicator", contentType = "typing-indicator") {
+                    // Round 71 — the group typing row shows the typers'
+                    // avatars (photo, else initials) beside the dots
+                    // bubble, resolved from the typing addresses +
+                    // names + member photos; the 1:1 row ignores them.
+                    val typingAvatars = remember(
+                        state.typingSenderAddresses,
+                        state.typingSenderNames,
+                        state.memberPhotos,
+                    ) {
+                        resolveGroupTypingAvatars(
+                            state.typingSenderAddresses,
+                            state.typingSenderNames,
+                            state.memberPhotos,
+                            ringColor = avatarRingColor,
+                        )
+                    }
                     ThreadTypingRow(
                         isPeerTyping = state.isPeerTyping,
-                        typingSenderNames = state.typingSenderNames,
+                        typingAvatars = typingAvatars,
                     )
                 }
+            }
+            // Round 71 item 21 — the inline scheduled bubbles: one
+            // item per pending schedule for this conversation, below
+            // the newest message (after the typing row, before the
+            // trailing notices in the reversed feed — see
+            // [leadingItemCount] above: future-dated, so they sit
+            // lowest). Each is the outgoing bubble at 50% opacity
+            // with its Cancel pill; tapping Cancel cancels the row
+            // and the bubble leaves with it (the flow re-emits).
+            // Keyed by scheduled id, so a cancel / fire never
+            // disturbs the scroll anchor or the message indices —
+            // the same key stability the messages rely on.
+            items(
+                scheduledItems,
+                key = { "scheduled-${it.id}" },
+                contentType = { "scheduled-inline" },
+            ) { scheduled ->
+                ScheduledInlineItem(
+                    scheduled = scheduled,
+                    isThreadEncrypted = isThreadEncrypted,
+                    customBubbleColorArgb = state.conversation?.bubbleColorArgb,
+                    onCancel = { id -> viewModel.cancelScheduledMessage(id) },
+                )
             }
             // E2E — notices newer than the last message (usually the
             // activation notice, recorded before the first encrypted
@@ -1662,7 +1833,28 @@ fun ThreadScreen(
                     // Relay — l'étiquette d'expéditeur ne s'affiche QUE dans les
                     // groupes ; en 1:1, aucune étiquette au-dessus des bulles.
                     isGroup = state.conversation?.isGroup == true,
-                    bubbleColorArgb = state.conversation?.bubbleColorArgb,
+                    // Round 71 — the sender's avatar on an INCOMING group
+                    // bubble (photo, else initials, from the member maps):
+                    // groups only — 1:1 threads and outgoing bubbles
+                    // never get one.
+                    senderAvatar = if (state.conversation?.isGroup == true && msg.isIncoming) {
+                        groupSenderAvatar(
+                            msg.address,
+                            state.memberNames,
+                            state.memberPhotos,
+                            ringColor = avatarRingColor,
+                        )
+                    } else {
+                        null
+                    },
+                    // Round 71 item 14 — the gradient's interpolated
+                    // colour for this bubble when it is visible and
+                    // outgoing, else the conversation's solid colour
+                    // (or null = default). Incoming bubbles never
+                    // carry a gradient colour (the map holds outgoing
+                    // ids only), so their rendering is untouched.
+                    bubbleColorArgb = gradientColorsByMessageId[msg.id]
+                        ?: state.conversation?.bubbleColorArgb,
                     smishingReasons = state.smishingVerdicts[msg.id] ?: emptyList(),
                     playbackProvider = playbackProvider,
                     repliedToPreview = previewFor(msg),
@@ -2303,11 +2495,12 @@ fun ThreadScreen(
                         }
                     },
                     // The panel only changes the avatar — the bubble
-                    // colour passes through untouched.
+                    // colour AND gradient pass through untouched.
                     onSetAvatar = { uri ->
                         viewModel.setAppearance(
                             state.conversation?.bubbleColorArgb,
                             uri,
+                            state.conversation?.bubbleGradientId,
                         )
                     },
                     // Round 45 — the regular-SMS handshake retry,
@@ -2361,15 +2554,25 @@ fun ThreadScreen(
             },
         )
     }
-    // v1.11.0 — Sujet 5 apparence : dialog couleur bulle (Chat colors).
+    // v1.11.0 — Sujet 5 apparence : dialog couleur bulle (Chat colors and background).
     if (appearanceOpen) {
         com.relay.sms.ui.components.AppearanceDialog(
             currentBubbleColorArgb = state.conversation?.bubbleColorArgb,
             onDismiss = { appearanceOpen = false },
-            onConfirm = { color ->
-                // The dialog only changes the colour — the avatar
-                // passes through untouched.
-                viewModel.setAppearance(color, state.conversation?.avatarUri)
+            onConfirm = { color, gradient ->
+                // The dialog only changes the colour / gradient —
+                // the avatar passes through untouched.
+                viewModel.setAppearance(color, state.conversation?.avatarUri, gradient)
+                appearanceOpen = false
+            },
+            currentBubbleGradientId = state.conversation?.bubbleGradientId,
+            // Round 71 (item 15) — the Background section: the
+            // choice applies through the ViewModel (image file +
+            // Room write, local-only) and closes the picker.
+            currentBackground = threadBackground,
+            currentBackgroundImageFile = backgroundImageFile,
+            onBackgroundConfirm = { choice ->
+                viewModel.applyBackgroundChoice(choice)
                 appearanceOpen = false
             },
         )
@@ -2676,6 +2879,13 @@ private fun ThreadHeader(
      * opens the Details panel like tapping the name or number.
      */
     presenceStatus: PresenceStatus? = null,
+    /**
+     * Round 71 — the members line under a NAMED group's title
+     * ("Mark, Michelle, (467) 46..."): shown INSTEAD of the number
+     * (groups have none) when the group has a chosen name. Null
+     * everywhere else — the header renders as today.
+     */
+    groupMembersLine: String? = null,
     isGroup: Boolean,
     avatarUri: String?,
     /** Feedback round 10 — 1-to-1 thread with a non-contact: grey person avatar. */
@@ -2684,6 +2894,13 @@ private fun ThreadHeader(
     onBack: () -> Unit,
     onCall: () -> Unit,
     onDetails: () -> Unit,
+    /**
+     * Round 71 — item 12: in a group thread, tapping the NAME
+     * renames the group. Null everywhere else (1:1 threads, and
+     * linked devices where renaming is hidden) — the name area
+     * then stays part of the Details tap, as today.
+     */
+    onTitleClick: (() -> Unit)? = null,
     /** Feedback round 5 — opens the in-conversation search pill. */
     onSearchClick: () -> Unit,
     /** The ⋮ opens the details side panel directly (no overflow menu). */
@@ -2747,7 +2964,21 @@ private fun ThreadHeader(
                 // the pinned-thread screenshot (measured 17dp; 16dp is the
                 // standard step, within 1px).
                 Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                // Round 71 — item 12: in a group thread the NAME
+                // itself renames the group (the avatar keeps
+                // opening Details, like the ⋮) — [onTitleClick]
+                // is null everywhere else, and the Column stays
+                // plain text then, inside the Details tap.
+                Column(
+                    modifier = Modifier.weight(1f).then(
+                        if (onTitleClick != null) {
+                            Modifier.clickable(onClick = onTitleClick)
+                                .semantics { role = Role.Button }
+                        } else {
+                            Modifier
+                        },
+                    ),
+                ) {
                     Text(
                         text = title,
                         style = RelayText.ThreadTitle,
@@ -2761,6 +2992,17 @@ private fun ThreadHeader(
                     // as the number); the number shows otherwise.
                     if (presenceStatus != null) {
                         PresenceSubtitle(status = presenceStatus)
+                    } else if (groupMembersLine != null) {
+                        // Round 71 — a named group shows its members
+                        // under the name, same 12sp as the number,
+                        // truncated with an ellipsis like the title.
+                        Text(
+                            text = groupMembersLine,
+                            style = RelayText.Timestamp.copy(fontSize = 12.sp),
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     } else if (subtitleNumber != null) {
                         Text(
                             text = subtitleNumber,
@@ -4403,7 +4645,11 @@ private class ThreadMessageItemActions(
  * `smishingReasons`, `simLabel` sont passés comme valeurs ; pas de capture du `state` global au
  * parent. `simLabel` (String `@Stable`) est dérivé de `msg.subId` côté parent — déjà couvert par
  * le trigger `msg`.
+ *
+ * Round 71 — the 20th parameter ([senderAvatar]) trips the Detekt
+ * long-parameter-list threshold, suppressed like the bubbles.
  */
+@Suppress("LongParameterList")
 @Composable
 private fun ThreadMessageItem(
     msg: Message,
@@ -4413,6 +4659,13 @@ private fun ThreadMessageItem(
     conversationDisplayName: String?,
     /** Relay — `true` si le fil est un groupe : seul ce cas montre l'étiquette. */
     isGroup: Boolean = false,
+    /**
+     * Round 71 — the sender's avatar for this message in a GROUP
+     * (see [GroupMessageAvatar]): the bubbles draw it at the
+     * bottom-start corner. `null` in 1:1 threads and on outgoing
+     * messages — the caller resolves it from the member maps.
+     */
+    senderAvatar: GroupMessageAvatar? = null,
     bubbleColorArgb: Int?,
     smishingReasons: List<com.relay.sms.domain.smishing.SmishingReason>,
     playbackProvider: () -> com.relay.sms.data.voice.VoicePlaybackController.PlaybackState,
@@ -4684,6 +4937,7 @@ private fun ThreadMessageItem(
                         showTimestamp = showTimestamp,
                         showStatus = showStatus,
                         senderLabel = senderLabel,
+                        senderAvatar = senderAvatar,
                         playbackProvider = playbackProvider,
                         repliedToPreview = repliedToPreview,
                         searchHighlight = searchHighlight,
@@ -4725,6 +4979,7 @@ private fun ThreadMessageItem(
                         showTimestamp = showTimestamp,
                         showStatus = showStatus,
                         senderLabel = senderLabel,
+                        senderAvatar = senderAvatar,
                         // Round 69 — the per-chat colour on the voice
                         // bubble too (outgoing only, like the text
                         // bubble: resolveBubbleColors ignores it
@@ -4769,7 +5024,15 @@ private fun ThreadMessageItem(
                         onPhoneClick = actions.onPhoneClick,
                         repliedToPreview = repliedToPreview,
                         senderLabel = senderLabel,
+                        senderAvatar = senderAvatar,
                         searchHighlight = searchHighlight,
+                        // Round 71 item 14 — the media bubble takes
+                        // the same per-bubble colour as the text and
+                        // voice bubbles (solid or gradient-resolved):
+                        // the call site used to omit it, so a photo
+                        // or file bubble never took the chat colour
+                        // while the text bubbles did.
+                        customBubbleColorArgb = bubbleColorArgb,
                         // Client mode C5 — the download states + the
                         // tap-to-download callback (null in hub mode, so
                         // the bubbles never ask).
@@ -4806,6 +5069,7 @@ private fun ThreadMessageItem(
                         onPhoneClick = actions.onPhoneClick,
                         repliedToPreview = repliedToPreview,
                         senderLabel = senderLabel,
+                        senderAvatar = senderAvatar,
                         customBubbleColorArgb = bubbleColorArgb,
                         smishingReasons = smishingReasons,
                         searchHighlight = searchHighlight,

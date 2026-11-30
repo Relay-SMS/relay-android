@@ -35,6 +35,7 @@ import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.NoteRepository
+import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.settings.AdvancedSettings
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.DeviceMode
@@ -186,6 +187,16 @@ class ConversationsViewModel @Inject constructor(
      * sheet — a display-only miss).
      */
     private val customCategoryRepo: CustomCategoryRepository? = null,
+    /**
+     * Round 71 — the scheduled-messages repository, for the bottom
+     * menu's "Scheduled" item ([hasScheduledMessages]). Nullable
+     * with a null default, same precedent as [typingManager] /
+     * [blockedRepo] / [customCategoryRepo] above: Hilt provides it
+     * in production; the existing tests keep compiling untouched (a
+     * null repo means no scheduled messages — the item never shows —
+     * a display-only miss).
+     */
+    private val scheduledRepo: ScheduledMessageRepository? = null,
 ) : ViewModel() {
 
     private val archivedFlag: Boolean = savedStateHandle.get<Boolean>("archived") ?: false
@@ -267,6 +278,22 @@ class ConversationsViewModel @Inject constructor(
      */
     val vaultHasContent: StateFlow<Boolean> = repo.observeVaultCount()
         .map { it > 0 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /**
+     * Round 71 — whether at least one scheduled message is still
+     * actionable, as a SEPARATE flow (same shape as
+     * [vaultHasContent], same reason). The bottom menu's "Scheduled"
+     * item shows only then; when the last scheduled message is
+     * sent, cancelled or deleted the count flow goes to 0 and the
+     * item disappears. The count itself comes from
+     * [ScheduledMessageRepository.observeVisibleCount] — pending +
+     * failed rows, so a failed row keeps its entry point (its retry
+     * / remove actions live on the Scheduled screen).
+     */
+    val hasScheduledMessages: StateFlow<Boolean> = (
+        scheduledRepo?.observeVisibleCount() ?: flowOf(0)
+        ).map { it > 0 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Client mode C2 — re-issues the sync request after an error (the Retry affordance). */

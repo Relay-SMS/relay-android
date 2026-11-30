@@ -10,16 +10,8 @@ package com.relay.sms.ui.screens.scheduled
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,10 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -59,16 +48,12 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.usecase.CancelScheduledMessageUseCase
 import com.relay.sms.domain.usecase.DeleteScheduledMessageUseCase
 import com.relay.sms.domain.usecase.RetryScheduledMessageUseCase
-import com.relay.sms.ui.components.GroupMemberAvatar
-import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayEmptyState
-import com.relay.sms.ui.components.RelayGroupAvatar
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.theme.RelayText
-import com.relay.sms.ui.util.ChatFormatters
 import com.relay.sms.ui.util.rememberChatFormatters
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -84,10 +69,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.DateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import javax.inject.Inject
 
 /**
@@ -104,6 +85,12 @@ import javax.inject.Inject
  * qu'un envoi était abandonné il quittait la liste sans laisser de trace, et l'utilisateur
  * n'avait ni l'information, ni le moyen de relancer. Les échecs sont désormais visibles, avec
  * relance et retrait explicites.
+ *
+ * Round 71 item 22 — the rows themselves live in [ScheduledMessagesContent]:
+ * each entry renders as a thread row (avatar left, thread-style bubble at
+ * full opacity, Cancel / Retry / Delete pill underneath), grouped under
+ * the day headers. This file keeps the ViewModel, the scaffold, the empty
+ * state and the confirm dialogs.
  */
 @HiltViewModel
 class ScheduledMessagesViewModel @Inject constructor(
@@ -245,8 +232,9 @@ fun ScheduledMessagesScreen(
     // Day-group labels (Today / Tomorrow / weekday / short date) reuse the
     // chat formatters, like the conversations list.
     val formatters = rememberChatFormatters()
-    // Resolved here, not at the call site: the LazyColumn scope block is
-    // not a @Composable context, so stringResource cannot run in it.
+    // Resolved here and passed down to [ScheduledMessagesContent]:
+    // the day headers need them, and resolving them once here keeps
+    // the content a pure function of its inputs (see its test).
     val todayLabel = stringResource(R.string.date_today)
     val tomorrowLabel = stringResource(R.string.date_tomorrow)
 
@@ -316,89 +304,26 @@ fun ScheduledMessagesScreen(
                 )
             }
         } else {
-            LazyColumn(
+            // Round 71 item 22 — the list itself (thread-like rows under
+            // the day headers) lives in [ScheduledMessagesContent], so
+            // the instrumented test can mount it without Hilt. The
+            // retry still toasts here: the snackbar host is this
+            // screen's, not the content's.
+            ScheduledMessagesContent(
+                pending = pending,
+                failed = failed,
+                recipients = recipients,
+                formatters = formatters,
+                todayLabel = todayLabel,
+                tomorrowLabel = tomorrowLabel,
+                onCancelRequest = { confirmCancelFor = it },
+                onRetry = { msg ->
+                    viewModel.retryMessage(msg.id)
+                    scope.launch { snackbarHost.showSnackbar(retriedMessage) }
+                },
+                onDeleteRequest = { confirmDeleteFor = it },
                 modifier = Modifier.fillMaxSize().padding(padding),
-                verticalArrangement = Arrangement.Top,
-            ) {
-                // L'en-tête « En attente » n'a de sens que s'il y a une seconde section à en
-                // distinguer : sans échec, la liste reste exactement celle d'avant.
-                if (pending.isNotEmpty() && failed.isNotEmpty()) {
-                    item(key = "header-pending") {
-                        SectionHeader(title = stringResource(R.string.scheduled_section_pending))
-                    }
-                }
-                // Pending rows grouped by send day (Today / Tomorrow / …),
-                // like the conversations list groups by last-message day.
-                // Without failures there is no "Pending" header, so the
-                // first day header opens the list.
-                pendingDayGroups(
-                    pending = pending,
-                    opensList = failed.isEmpty(),
-                    formatters = formatters,
-                    todayLabel = todayLabel,
-                    tomorrowLabel = tomorrowLabel,
-                    recipients = recipients,
-                    onCancelRequest = { confirmCancelFor = it },
-                )
-                if (failed.isNotEmpty()) {
-                    // v1.28.3 (F20) — la section accueille désormais deux natures de lignes.
-                    // Tant qu'elle n'en contient qu'une, elle s'annonce comme avant ; dès qu'un
-                    // envoi interrompu s'y trouve, le titre et l'explication le disent, sans
-                    // quoi l'utilisateur lirait « Échecs » au-dessus d'un message peut-être
-                    // parti — l'erreur exactement dans le mauvais sens.
-                    val interrompus = failed.any { it.state == ScheduledMessage.State.INTERRUPTED }
-                    item(key = "header-failed") {
-                        SectionHeader(
-                            title = stringResource(
-                                if (interrompus) {
-                                    R.string.scheduled_section_failed_or_interrupted
-                                } else {
-                                    R.string.scheduled_section_failed
-                                },
-                            ),
-                            explainer = stringResource(R.string.scheduled_failed_explainer) +
-                                if (interrompus) {
-                                    "\n" + stringResource(R.string.scheduled_interrupted_explainer)
-                                } else {
-                                    ""
-                                },
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    items(failed, key = { "failed-${it.id}" }) { msg ->
-                        ScheduledRow(
-                            message = msg,
-                            resolvedRecipients = recipients[msg.id] ?: emptyList(),
-                            // v1.28.3 (F20) — un envoi interrompu n'est pas un envoi échoué, et
-                            // le lui faire dire serait mentir dans le sens dangereux : il est
-                            // peut-être parti. Il partage la section parce qu'il y trouve les
-                            // deux seules actions qui lui conviennent — relancer, retirer — mais
-                            // il porte son propre libellé.
-                            whenLabelRes = if (msg.state == ScheduledMessage.State.INTERRUPTED) {
-                                R.string.scheduled_interrupted_when
-                            } else {
-                                R.string.scheduled_failed_when
-                            },
-                            whenColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            trailing = {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RelayTextButton(
-                                        text = stringResource(R.string.action_retry),
-                                        onClick = {
-                                            viewModel.retryMessage(msg.id)
-                                            scope.launch { snackbarHost.showSnackbar(retriedMessage) }
-                                        },
-                                    )
-                                    RelayDestructiveButton(
-                                        text = stringResource(R.string.action_delete),
-                                        onClick = { confirmDeleteFor = msg },
-                                    )
-                                }
-                            },
-                        )
-                    }
-                }
-            }
+            )
         }
     }
 
@@ -463,243 +388,5 @@ fun ScheduledMessagesScreen(
                 )
             },
         )
-    }
-}
-
-/** En-tête de section, avec un explicatif optionnel sous le titre. */
-@Composable
-private fun SectionHeader(
-    title: String,
-    explainer: String? = null,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-) {
-    Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp)) {
-        Text(
-            text = title.uppercase(Locale.ROOT),
-            style = RelayText.SectionHeader,
-            color = color,
-        )
-        if (explainer != null) {
-            Text(
-                text = explainer,
-                style = RelayText.Timestamp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/**
- * Ligne commune aux deux sections : même corps, mêmes destinataires, même date. Seuls le libellé
- * de date et les actions de fin varient. Factorisée pour qu'une évolution du rendu n'ait pas à
- * être répliquée — donc à terme désynchronisée — entre attente et échec.
- *
- * Géométrie de la ligne de conversation : avatar 48dp + 17dp d'air,
- * destinataires en 17sp/500, corps en 15sp secondaire, date en 13sp —
- * les actions (envoyer maintenant / supprimer) sont des boutons texte bleu /
- * rouge en fin de ligne.
- */
-@Composable
-private fun ScheduledRow(
-    message: ScheduledMessage,
-    whenLabelRes: Int,
-    whenColor: Color,
-    trailing: @Composable () -> Unit,
-    resolvedRecipients: List<ScheduledRecipient> = emptyList(),
-) {
-    val cs = MaterialTheme.colorScheme
-    // The recipients line shows contact names once resolved (like the
-    // conversation list); until then — or with no contacts access — the
-    // raw numbers, exactly as before.
-    val recipients = if (resolvedRecipients.isNotEmpty()) {
-        resolvedRecipients.joinToString(", ") { it.label }
-    } else {
-        message.addresses.joinToString(", ") { it.toString() }
-    }
-    val whenLabel = remember(message.scheduledAt) {
-        // Format date+time locale system — pas de lib externe, DateFormat AOSP.
-        val df = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-        df.format(Date(message.scheduledAt))
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 72.dp)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ScheduledAvatar(
-            recipientsLabel = recipients,
-            resolvedRecipients = resolvedRecipients,
-        )
-        Spacer(Modifier.width(17.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.scheduled_to, recipients),
-                style = RelayText.ConvoName,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = message.body,
-                style = RelayText.Preview,
-                color = cs.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(whenLabelRes, whenLabel),
-                style = RelayText.Timestamp,
-                color = whenColor,
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        trailing()
-    }
-}
-
-/**
- * The leading avatar of a scheduled row: the two overlapping member
- * minis for a group (first two recipients), the single avatar
- * otherwise — the contact photo when the contact has one, the grey
- * person glyph for an unknown number, initials from the contact name
- * otherwise. With no resolved recipients yet (the lookup hasn't
- * emitted, or contacts are unreachable), the plain initials avatar
- * from the recipient text — the rendering this screen had before.
- */
-@Composable
-private fun ScheduledAvatar(
-    recipientsLabel: String,
-    resolvedRecipients: List<ScheduledRecipient>,
-) {
-    if (resolvedRecipients.size > 1) {
-        RelayGroupAvatar(
-            members = resolvedRecipients.take(2).map {
-                GroupMemberAvatar(
-                    label = it.label,
-                    isUnknownContact = it.isUnknownContact,
-                    photoUri = it.photoUri,
-                )
-            },
-        )
-    } else if (resolvedRecipients.size == 1) {
-        val recipient = resolvedRecipients[0]
-        RelayAvatar(
-            label = recipient.label,
-            customUri = recipient.photoUri,
-            isUnknownContact = recipient.isUnknownContact,
-        )
-    } else {
-        RelayAvatar(label = recipientsLabel)
-    }
-}
-
-/**
- * Day-group header for the pending list, in the conversation list's
- * date-header style: sentence case (unlike the uppercased section
- * headers above), same text style, colour and paddings.
- */
-@Composable
-private fun DayHeader(text: String, topPadding: Dp) {
-    Text(
-        text = text,
-        style = RelayText.SectionHeader,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(
-            start = 16.dp,
-            end = 16.dp,
-            top = topPadding,
-            bottom = 4.dp,
-        ),
-    )
-}
-
-/** Midnight starting the day that holds [timestampMillis], same locale as the formatters. */
-private fun startOfDayMillis(timestampMillis: Long, locale: Locale): Long {
-    return Calendar.getInstance(locale).apply {
-        timeInMillis = timestampMillis
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-}
-
-/**
- * Future-facing day label for the pending groups: Today / Tomorrow /
- * full weekday name within the next six days / short day+month after
- * that. The conversations list's past-date grouper does not fit —
- * scheduled sends point forward, not back. Today/Tomorrow are injected
- * as translated strings, like [ChatFormatters.daySeparatorLabel]. A
- * past-due pending message (worker not yet run) reads as Today.
- */
-private fun ChatFormatters.futureDayLabel(
-    dayStartMillis: Long,
-    todayLabel: String,
-    tomorrowLabel: String,
-    now: Calendar = Calendar.getInstance(locale),
-): String {
-    val todayStart = startOfDayMillis(now.timeInMillis, locale)
-    val tomorrowStart = Calendar.getInstance(locale).apply {
-        timeInMillis = todayStart
-        add(Calendar.DATE, 1)
-    }.timeInMillis
-    val weekOut = Calendar.getInstance(locale).apply {
-        timeInMillis = todayStart
-        add(Calendar.DATE, 6)
-    }.timeInMillis
-    return when {
-        dayStartMillis <= todayStart -> todayLabel
-        dayStartMillis == tomorrowStart -> tomorrowLabel
-        dayStartMillis <= weekOut -> weekdayFull.format(Date(dayStartMillis))
-        else -> dateMedium.format(Date(dayStartMillis))
-    }
-}
-
-/**
- * Emits the pending messages grouped by send day, each group under its
- * day header. The list is already scheduledAt-sorted, so `groupBy`
- * keeps the groups earliest-first and the order inside each group. The
- * first header takes the 16dp top padding when it opens the list, 12dp
- * when the "Pending" section header sits above it — the conversation
- * list's rule. Extracted from the screen for the same Detekt reason as
- * the conversations list's section emitter.
- */
-private fun LazyListScope.pendingDayGroups(
-    pending: List<ScheduledMessage>,
-    opensList: Boolean,
-    formatters: ChatFormatters,
-    todayLabel: String,
-    tomorrowLabel: String,
-    recipients: Map<Long, List<ScheduledRecipient>>,
-    onCancelRequest: (ScheduledMessage) -> Unit,
-) {
-    val locale = formatters.locale
-    val now = Calendar.getInstance(locale)
-    val grouped = pending.groupBy { startOfDayMillis(it.scheduledAt, locale) }
-    var firstHeader = true
-    for ((dayStart, rows) in grouped) {
-        item(key = "header-day-$dayStart") {
-            DayHeader(
-                text = formatters.futureDayLabel(dayStart, todayLabel, tomorrowLabel, now),
-                topPadding = if (firstHeader && opensList) 16.dp else 12.dp,
-            )
-        }
-        firstHeader = false
-        items(rows, key = { "pending-${it.id}" }) { msg ->
-            ScheduledRow(
-                message = msg,
-                resolvedRecipients = recipients[msg.id] ?: emptyList(),
-                whenLabelRes = R.string.scheduled_when,
-                whenColor = MaterialTheme.colorScheme.primary,
-                trailing = {
-                    RelayTextButton(
-                        text = stringResource(R.string.action_cancel),
-                        onClick = { onCancelRequest(msg) },
-                    )
-                },
-            )
-        }
     }
 }

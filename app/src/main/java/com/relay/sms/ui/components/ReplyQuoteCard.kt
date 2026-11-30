@@ -13,12 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -32,14 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
-import com.relay.sms.ui.theme.brandBlue
-import com.relay.sms.ui.theme.brandBlueStripe
-import com.relay.sms.ui.theme.onBrandBlue
+import com.relay.sms.ui.theme.darkerQuoteColor
 
 /**
  * Compact preview of the message a reply is targeting (#8). Captured at the moment the user
@@ -58,83 +54,86 @@ data class ReplyQuotePreview(
 )
 
 /**
- * Mini-quote card rendered **above** a chat bubble whose row is a contextual reply. Visually
- * a thin colored stripe + 1–2 lines of the quoted body, restrained so it never overpowers the
- * reply itself. The card inherits the bubble's max width so it doesn't push the speaker side
- * outside the row.
+ * Round 71 item 18 — the sender label for a reply quote, as a
+ * pure function (unit-testable on plain JVM). The label is the
+ * ACTUAL sender, never the conversation name:
  *
- * The card is intentionally non-interactive: tapping it does not jump to the quoted message
- * (that would be a v1.2 nicety — for now we keep recomposition surface to a minimum).
+ *   - an outgoing target is always "You" ([youLabel]);
+ *   - in a GROUP, an incoming target resolves through
+ *     [memberNames] (the per-sender names, round 61) and falls
+ *     back to the raw [targetAddress] when the sender is not a
+ *     known member — the old code used the conversation's display
+ *     name here, so every group quote was mislabelled with the
+ *     group name;
+ *   - in a 1:1 thread, an incoming target is the conversation's
+ *     display name, else the raw address.
+ */
+internal fun replyQuoteSenderLabel(
+    isOutgoing: Boolean,
+    isGroup: Boolean,
+    targetAddress: String,
+    memberNames: Map<String, String>,
+    conversationDisplayName: String?,
+    youLabel: String,
+): String = when {
+    isOutgoing -> youLabel
+    isGroup -> memberNames[targetAddress] ?: targetAddress
+    else -> conversationDisplayName ?: targetAddress
+}
+
+/**
+ * Mini-quote rendered **inside** a chat bubble whose row is a
+ * contextual reply (round 71 item 18 — Kristin's redesign: the
+ * old card sat ABOVE the bubble as a separate element with a
+ * left accent stripe, which read as a second bubble; the quote
+ * now lives embedded at the top of the replying bubble itself,
+ * as in her screenshot).
+ *
+ * The box is a slightly darker shade of the bubble's ACTUAL
+ * colour ([darkerQuoteColor]: green → darker green, blue →
+ * darker blue, custom colour → darker shade of itself,
+ * incoming grey → darker grey — computed, never hardcoded
+ * per colour). The caller passes the resolved bubble colour
+ * ([bubbleColor]) and the bubble's own text colour
+ * ([textColor]) — the quote keeps the host's text, so white
+ * stays white on outgoing and `onSurface` stays on incoming.
+ * The name is bold on the first line, the quoted text is a
+ * single line truncated with an ellipsis on the second.
+ *
+ * The quote is intentionally non-interactive: tapping it does
+ * not jump to the quoted message (as before).
  */
 @Composable
 fun ReplyQuoteCard(
     preview: ReplyQuotePreview,
-    isOutgoingHost: Boolean,
+    bubbleColor: Color,
+    textColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val cs = MaterialTheme.colorScheme
-    // The card sits in the same color family as the host bubble so the eye reads them as one
-    // structure: tinted variants on incoming (surfaceContainerHighest), primary-toned on
-    // outgoing. The accent stripe uses the complementary tone — never error red — so the
-    // information stays calm.
-    // v1.2.3 audit U17: alpha 0.78f on primary + onPrimary body alpha 0.82f composited to
-    // ~5.5:1, right at the WCAG AA edge. Bumping container alpha to 0.88f gets us cleanly above
-    // the 4.5:1 threshold for body text on outgoing bubbles.
-    // Round 20 — le fond sortant suit la bulle hôte ([brandBlue] : bleu de
-    // marque fixe hors couleurs dynamiques, `primary` du fond d'écran sinon),
-    // et le texte suit avec [onBrandBlue]. Cela remplace la règle Phase 8 qui
-    // figeait la carte sur le bleu de marque parce que le `primary` du thème
-    // s'éclaircissait en sombre — avec les couleurs dynamiques actives, la
-    // carte doit lire comme une seule structure avec sa bulle, comme avant.
-    val containerColor = if (isOutgoingHost) {
-        brandBlue().copy(alpha = 0.88f)
-    } else {
-        cs.surfaceContainerHighest
-    }
-    // Liseré d'accent gauche : [brandBlueStripe] côté SORTANT (bleu foncé sur
-    // le bleu fixe, primary assombri en dynamique), couleur primary
-    // INCHANGÉE côté ENTRANT.
-    val stripeColor = if (isOutgoingHost) brandBlueStripe() else cs.primary
-    val labelColor = if (isOutgoingHost) onBrandBlue() else cs.onSurface
-    val bodyColor = if (isOutgoingHost) {
-        onBrandBlue().copy(alpha = 0.9f)
-    } else {
-        cs.onSurfaceVariant
-    }
-
-    val stripeWidth = 4.dp
-    Row(
+    // The darker shade of the host bubble — the whole point of
+    // the redesign: the quote reads as part of the bubble, not
+    // as a second element. No accent stripe anymore.
+    val containerColor = darkerQuoteColor(bubbleColor)
+    Box(
         modifier = modifier
-            .widthIn(min = 80.dp, max = 320.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(containerColor)
-            // Liseré d'accent gauche PLEINE HAUTEUR, peint avec `drawBehind` sur la hauteur RÉELLE
-            // mesurée de la carte (`size.height`) → bord à bord quelle que soit la hauteur du
-            // contenu, sans dépendre d'`IntrinsicSize`/`fillMaxHeight` (qui ne couvraient pas la
-            // pleine hauteur de façon fiable). Le `clip(RoundedCornerShape)` ci-dessus arrondit ses
-            // coins gauches (effet border-radius épousant la bulle). Bleu foncé côté sortant,
-            // primary côté entrant. Le padding reprend la géométrie de la bulle (9 dp vertical,
-            // 13 dp horizontal) : le liseré vit dans la gouttière gauche, le texte s'aligne sur
-            // le corps du message sous la carte.
-            .drawBehind {
-                drawRect(color = stripeColor, size = Size(stripeWidth.toPx(), size.height))
-            }
-            .padding(start = 13.dp, end = 13.dp, top = 9.dp, bottom = 9.dp),
-        verticalAlignment = Alignment.Top,
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
     ) {
         Column {
             Text(
                 text = preview.senderLabel,
-                color = labelColor,
+                color = textColor,
                 style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = preview.body,
-                color = bodyColor,
-                style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                maxLines = 2,
+                color = textColor.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }

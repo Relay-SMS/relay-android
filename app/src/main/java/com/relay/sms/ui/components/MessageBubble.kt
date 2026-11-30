@@ -77,11 +77,10 @@ import com.relay.sms.ui.theme.resolveBubbleColors
 enum class BurstPosition { Solo, First, Middle, Last }
 
 @OptIn(ExperimentalFoundationApi::class)
-// 20 parameters, at the Detekt threshold: the notes round added
-// `onEdit` (message editing, round 36 phase 2) — it cannot be
-// dropped, and bundling the menu callbacks into a config object
-// would churn every call site for no behaviour gain. The next
-// addition needs a bundle like [BubbleMenuToggles].
+// 21 parameters, past the Detekt 20-parameter threshold: the round-71
+// group sender avatar ([senderAvatar] below) is the 21st —
+// [LongParameterList] is suppressed above, and the next addition needs a
+// bundle like [BubbleMenuToggles].
 @Suppress("LongParameterList")
 @Composable
 fun MessageBubble(
@@ -153,6 +152,15 @@ fun MessageBubble(
      * que sur la 1ʳᵉ bulle d'un burst pour ne pas surcharger visuellement.
      */
     senderLabel: String? = null,
+    /**
+     * Round 71 — the sender's avatar for an INCOMING group message
+     * (see [GroupMessageAvatar]): drawn at the bubble's bottom-start
+     * corner by [BubbleReactionOverlay]. `null` in 1:1 threads and on
+     * outgoing bubbles. The 21st parameter — the bubble sits at the
+     * Detekt 20-parameter threshold ([LongParameterList] is suppressed
+     * above); the next addition needs a bundle like [BubbleMenuToggles].
+     */
+    senderAvatar: GroupMessageAvatar? = null,
     /**
      * v1.11.0 — Sujet 5 apparence : couleur ARGB personnalisée pour la bulle
      * SORTANTE de cette conversation. `null` = la couleur par défaut — le bleu
@@ -280,9 +288,10 @@ fun MessageBubble(
         horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top,
     ) {
-        // Stack the optional reply quote ABOVE the bubble — same horizontal alignment so it
-        // visually anchors to the same side as the bubble. Inline column to keep the row
-        // layout intact.
+        // The reply quote lives INSIDE the bubble (round 71 item
+        // 18): embedded at the top of the bubble's own fill, on a
+        // slightly darker shade of the bubble's actual colour
+        // ([darkerQuoteColor]) — never a separate card above it.
         // `weight(1f, fill = false)` : la bulle prend la largeur qu'il lui faut (plafonnée
         // à 320 dp) sans s'étirer sur toute la ligne ; une bulle courte garde sa largeur
         // naturelle, et l'alignement d'entrée ou de sortie est inchangé.
@@ -290,13 +299,6 @@ fun MessageBubble(
             modifier = Modifier.weight(1f, fill = false),
             horizontalAlignment = if (isOut) Alignment.End else Alignment.Start,
         ) {
-            if (repliedToPreview != null) {
-                ReplyQuoteCard(
-                    preview = repliedToPreview,
-                    isOutgoingHost = isOut,
-                    modifier = Modifier.padding(bottom = 2.dp),
-                )
-            }
             // v1.3.0 — wrap dans BubbleReactionOverlay : no-op si pas de réaction (early
             // return interne), sinon affiche le cercle emoji en chevauchement.
             BubbleReactionOverlay(
@@ -314,6 +316,9 @@ fun MessageBubble(
                 // the bubble is at the Detekt 20-parameter limit, so it has
                 // no slot of its own.
                 onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
+                // Round 71 — the sender's avatar on an incoming group
+                // bubble (bottom-start corner, opposite the badge).
+                senderAvatar = senderAvatar,
             ) {
                 Box(
                     modifier = Modifier
@@ -382,6 +387,34 @@ fun MessageBubble(
                     // "tap pour réessayer" reste sans ambiguïté. L'URL reste visible en
                     // texte brut ; l'utilisateur peut copier-coller ou retry puis cliquer.
                     Column {
+                        // Round 71 item 18 — the reply quote,
+                        // embedded at the top of the bubble on a
+                        // darker shade of the bubble's actual
+                        // colour. The quote keeps the host's text
+                        // colour ([textColor] is the bubble text
+                        // outgoing, `onSurface` incoming — the
+                        // big-emoji case included: an emoji-only
+                        // reply has no fill, but the quote box
+                        // carries its own darker background, so
+                        // it still reads the bubble colour).
+                        if (repliedToPreview != null) {
+                            ReplyQuoteCard(
+                                preview = repliedToPreview,
+                                bubbleColor = if (isOut) {
+                                    outgoingBaseColor
+                                } else {
+                                    com.relay.sms.ui.theme.bubbleIncomingColor(cs)
+                                },
+                                textColor = if (isOut) {
+                                    bubbleColors.text
+                                } else {
+                                    cs.onSurface
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                            )
+                        }
                         if (!senderLabel.isNullOrBlank()) {
                             // v1.3.3 #7 — étiquette en gras + couleur de contraste ; padding-bottom
                             // 2dp pour aérer sans agrandir trop la bulle.

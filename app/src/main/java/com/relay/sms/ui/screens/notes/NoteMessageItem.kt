@@ -36,6 +36,7 @@ import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BurstPosition
 import com.relay.sms.ui.components.MessageBubble
+import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.screens.thread.isLastOfSenderRun
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
@@ -47,15 +48,17 @@ import com.relay.sms.ui.theme.RelayText
  * ([NoteMessage.toDisplayMessage]: OUTGOING, RECEIVED, no status)
  * and renders through the thread's dumb bubbles:
  *
- *   - a lone audio attachment → [AudioMessageBubble] (delete only);
+ *   - a lone audio attachment → [AudioMessageBubble] (delete + reply);
  *   - any other attachment → [NoteMediaAttachmentBubble] (delete +
  *     copy when there is a caption, forward + pin since round 60);
  *   - text only → [MessageBubble] (delete + copy + translate,
  *     forward + pin since round 60).
  *
- * No reply and no reactions — the note thread has none of those
- * (no peer to reply to, no reaction store for entries). The mapped
- * message never
+ * Round 71 item 18 — replies ARE supported now: the bubble menu
+ * offers Reply ([onReply]), and a replying entry renders its
+ * embedded quote ([repliedToPreview]) through the same bubbles as
+ * an SMS reply. Reactions are still absent (no reaction store for
+ * entries). The mapped message never
  * leaves this renderer: it is never passed into an SMS path.
  *
  * Timestamps follow the thread's rule ([isLastOfSenderRun]: one per
@@ -72,6 +75,11 @@ import com.relay.sms.ui.theme.RelayText
  * [MessageBubble] branch): a media entry's caption is not editable
  * this round.
  */
+// 21 parameters, past the Detekt 20-parameter threshold: the round-71
+// item-18 reply pair ([onReply] + [repliedToPreview] below) is the 20th
+// and 21st — [LongParameterList] is suppressed above, following the
+// thread bubbles ([MessageBubble], [MediaAttachmentBubble]).
+@Suppress("LongParameterList")
 @Composable
 fun NoteMessageItem(
     noteMessage: NoteMessage,
@@ -110,6 +118,20 @@ fun NoteMessageItem(
     downloadStates: Map<Long, ClientDownloadState> = emptyMap(),
     /** Round 36 phase 2 — client mode: requests one note attachment's bytes, by local id. */
     onRequestDownload: ((Long) -> Unit)? = null,
+    /**
+     * Round 71 item 18 — null = no Reply entry (the pre-round-71
+     * behaviour). The screen arms the reply in the ViewModel;
+     * the entry's own quote renders from [repliedToPreview].
+     */
+    onReply: (() -> Unit)? = null,
+    /**
+     * Round 71 item 18 — the embedded quote for a replying entry
+     * (resolved by the screen from the entry's
+     * `replyToMessageId`). Null = not a reply. Forwarded to the
+     * bubble that renders this entry, like the thread's
+     * `repliedToPreview`.
+     */
+    repliedToPreview: ReplyQuotePreview? = null,
 ) {
     val display = remember(noteMessage) { noteMessage.toDisplayMessage() }
     val displayPrev = remember(prev) { prev?.toDisplayMessage() }
@@ -129,6 +151,8 @@ fun NoteMessageItem(
                 onTogglePlay = { onTogglePlayback(audio) },
                 onSeekTo = onSeekPlaybackTo,
                 onDelete = onDelete,
+                onReply = onReply,
+                repliedToPreview = repliedToPreview,
                 showTimestamp = showTimestamp,
                 showStatus = false,
                 customBubbleColorArgb = customBubbleColorArgb,
@@ -143,6 +167,8 @@ fun NoteMessageItem(
                 showTimestamp = showTimestamp,
                 customBubbleColorArgb = customBubbleColorArgb,
                 onDelete = onDelete,
+                onReply = onReply,
+                repliedToPreview = repliedToPreview,
                 onCopy = onCopy,
                 onForward = onForward,
                 toggles = toggles,
@@ -156,6 +182,8 @@ fun NoteMessageItem(
                 showStatus = false,
                 burstPosition = burst,
                 onDelete = onDelete,
+                onReply = onReply,
+                repliedToPreview = repliedToPreview,
                 onTranslate = onTranslate,
                 onCopy = onCopy,
                 onEdit = onEdit,

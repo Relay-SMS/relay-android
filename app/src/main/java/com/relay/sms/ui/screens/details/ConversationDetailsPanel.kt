@@ -194,7 +194,7 @@ private enum class DetailsMediaTab { Photos, Videos, Files }
  * Content, per Kristin's mockup: big avatar with a camera badge
  * (tap = change the conversation photo; 1:1 only — a group has no
  * single photo to change), name and number, the action rows
- * (Schedule / Export to PDF / Chat colors / Mute / Block / Delete,
+ * (Schedule / Export to PDF / Chat colors and background / Mute / Block / Delete,
  * plus Add to contacts on a 1:1 without a saved contact, Rename on
  * a group, and Move to/out of the vault), the group members, and
  * the Photos / Videos / Files tabs grouped by date, like the
@@ -216,7 +216,7 @@ private enum class DetailsMediaTab { Photos, Videos, Files }
  * Notes — the note variant ([NoteDetailsPanel]) shares the shell
  * ([DetailsPanelShell]) and the media-tab helpers, with its own
  * content: the note avatar (no camera badge), the note actions
- * (Rename / Export to PDF / Chat colors / Delete — no Schedule,
+ * (Rename / Export to PDF / Chat colors and background / Delete — no Schedule,
  * Mute, Block, contacts, Vault, or Members), and the note's
  * attachments through [NoteMediaTile].
  */
@@ -1696,7 +1696,7 @@ private fun DetailsActionRows(
  * A disabled row (Schedule, Export) keeps its greyed look
  * ([DISABLED_ALPHA], as before) and registers no click, so it
  * reads as unavailable rather than dead. The group can never be
- * empty — Schedule, Export, Chat colors, Mute and Block are
+ * empty — Schedule, Export, Chat colors and background, Mute and Block are
  * unconditional — and an empty group renders nothing anyway (the
  * background lives on each segment, not on the group).
  */

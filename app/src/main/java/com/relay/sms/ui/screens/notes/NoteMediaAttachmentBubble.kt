@@ -22,6 +22,7 @@ import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.MediaAttachmentBubble
 import com.relay.sms.ui.components.MediaPreviewOverrides
+import com.relay.sms.ui.components.ReplyQuotePreview
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -60,14 +61,26 @@ fun NoteMediaAttachmentBubble(
     onForward: (() -> Unit)? = null,
     /**
      * Round 60 (i) — the bubble menu toggles: the note's pin state
-     * + handler, and the smart-action handler. Reply and react
-     * stay null (notes have neither).
+     * + handler, and the smart-action handler. React stays null
+     * (notes have no reactions); reply rides [onReply] since
+     * round 71 item 18.
      */
     toggles: BubbleMenuToggles? = null,
     /** Round 36 phase 2 — client mode: the note download states, keyed by local attachment id. */
     downloadStates: Map<Long, ClientDownloadState> = emptyMap(),
     /** Round 36 phase 2 — client mode: requests one note attachment's bytes, by local id. */
     onRequestDownload: ((Long) -> Unit)? = null,
+    /**
+     * Round 71 item 18 — null = no Reply entry. Forwarded to
+     * [MediaAttachmentBubble] (which used to hardcode it to null
+     * for notes).
+     */
+    onReply: (() -> Unit)? = null,
+    /**
+     * Round 71 item 18 — the embedded quote for a replying entry.
+     * Null = not a reply. Forwarded to [MediaAttachmentBubble].
+     */
+    repliedToPreview: ReplyQuotePreview? = null,
 ) {
     val attachments = noteMessage.attachments
     val models = remember { mutableStateMapOf<Long, Any?>() }
@@ -115,7 +128,8 @@ fun NoteMediaAttachmentBubble(
         showTimestamp = showTimestamp,
         showStatus = false,
         onDelete = onDelete,
-        onReply = null,
+        onReply = onReply,
+        repliedToPreview = repliedToPreview,
         onReact = null,
         onCopy = onCopy,
         onForward = onForward,

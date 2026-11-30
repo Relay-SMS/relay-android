@@ -118,7 +118,7 @@
     <string name="action_rename_group">Rename the group…</string>
     <string name="rename_group_title">Group name</string>
     <string name="rename_group_placeholder">Family, hiking…</string>
-    <string name="rename_group_hint">This name stays on this phone. Members still see your number.</string>
+    <string name="rename_group_hint">This name is shared with the group. Every member sees it, and anyone can change it.</string>
     <string name="group_renamed">Group renamed</string>
     <string name="group_avatar_cd">Group</string>
     <string name="action_call">Call</string>
@@ -420,11 +420,19 @@
     <string name="vault_biometric_subtitle">Confirm your identity to open the private folder.</string>
     <string name="vault_biometric_pending">Waiting for fingerprint…</string>
     <!-- v1.11.0 — Sujet 5 apparence par contact -->
-    <string name="appearance_dialog_title">Chat colors</string>
+    <string name="appearance_dialog_title">Chat colors and background</string>
     <string name="appearance_section_bubble_color">Outgoing bubble color</string>
     <string name="appearance_pick_avatar">Choose from gallery</string>
     <string name="appearance_reset_avatar">Use default avatar</string>
     <string name="appearance_saved">Appearance updated</string>
+    <!-- Round 71 (item 15) — custom background per chat: the new strings use
+         the English label in every locale (no established translation). -->
+    <string name="appearance_section_background">Background</string>
+    <string name="appearance_background_choose_image">Choose image</string>
+    <string name="appearance_background_choose_color">Choose a color</string>
+    <string name="appearance_background_clear">Remove background</string>
+    <string name="appearance_background_brightness">Background brightness</string>
+    <string name="appearance_background_save_failed">Couldn\'t save that image</string>
     <!-- Round 57 — contact-photo write-back: a photo picked for a 1:1 contact is also saved to the system contact, so it survives deleting the app. -->
     <string name="contact_photo_saved">Photo saved to your contact</string>
     <string name="contact_photo_no_contact">Saved in Relay — there\'s no contact for this number yet</string>
@@ -454,6 +462,17 @@
     <string name="appearance_color_brand_red">Brand red</string>
     <string name="appearance_color_burnt_orange">Burnt orange</string>
     <string name="appearance_color_slate_blue_grey">Slate blue-grey</string>
+    <string name="appearance_color_olive">Olive</string>
+    <string name="appearance_color_forest_green">Forest green</string>
+    <string name="appearance_color_teal">Teal</string>
+    <string name="appearance_color_dusty_rose">Dusty rose</string>
+    <string name="appearance_color_warm_amber">Warm amber</string>
+    <string name="appearance_color_neutral_grey">Neutral grey</string>
+    <string name="appearance_gradient_olive">Olive gradient</string>
+    <string name="appearance_gradient_blue">Blue gradient</string>
+    <string name="appearance_gradient_violet">Violet gradient</string>
+    <string name="appearance_gradient_teal">Teal gradient</string>
+    <string name="appearance_section_bubble_gradient">Gradient</string>
     <string name="appearance_color_selected">selected</string>
     <!-- v1.12.0 — vault move with locked session -->
     <string name="error_session_locked">Unlock the app to move this conversation</string>
@@ -563,6 +582,11 @@
     <string name="settings_send_delay_hint">Hold a message for a few seconds after you tap Send, so you can still cancel it.</string>
     <string name="settings_send_delay_off">Off</string>
     <string name="settings_send_delay_seconds">%1$d seconds</string>
+
+    <string name="settings_voice_compatible_title">Compatible voice format</string>
+    <string name="settings_voice_compatible_desc">Record voice messages in the older narrowband format (AMR-NB) for maximum carrier compatibility. Off by default: recordings use the clearer wideband format (AMR-WB).</string>
+    <string name="settings_voice_limit_title">Limit voice message length</string>
+    <string name="settings_voice_limit_desc">Stop recordings automatically at 2 minutes (280 KB), the old limit. Off by default: recordings run until you stop them. A message over the 280 KB MMS cap cannot be sent.</string>
     <string name="settings_group_mms">Group MMS</string>
     <string name="settings_group_mms_hint">One MMS to everyone, and every reply comes back to the group. Messages sent from a group then always go as MMS, text included. Set \"My phone number\" so received group messages can leave you out of the member list.</string>
     <string name="settings_my_number">My phone number</string>
@@ -848,6 +872,7 @@
 
     <!-- Round 64 — bottom menu -->
     <string name="bottom_menu_messages">Messages</string>
+    <string name="bottom_menu_scheduled">Scheduled</string>
 
     <!-- v1.8.0 — bug 3 fix: exposes PreviewMode + NotificationStyle in the UI. -->
     <string name="settings_notif_preview">Lock-screen preview</string>
@@ -1063,6 +1088,7 @@
     <string name="snack_thread_attach_sent">Attachment sent</string>
     <string name="snack_thread_attach_copy_failed">Cannot read attachment</string>
     <string name="snack_thread_attach_cap_reached">MMS limit reached (280 KB). Remove an attachment or shorten the text.</string>
+    <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
     <string name="snack_thread_voice_sent">Voice message sent</string>
     <string name="snack_thread_numbers_blocked">Number(s) blocked</string>
     <!-- v1.25.3 (audit M21) — the trash icon used to unblock instantly on a single tap. -->
@@ -1116,8 +1142,6 @@
     <string name="scheduled_interrupted_explainer">An interrupted message may or may not have been sent — there is no way to know. Sending it again could deliver it twice.</string>
     <string name="scheduled_interrupted_when">Sending interrupted, was due: %1$s</string>
     <string name="scheduled_cancel_too_late">Too late to cancel: this message is already being sent.</string>
-    <string name="settings_scheduled_messages">Scheduled messages</string>
-    <string name="settings_scheduled_messages_desc">View and manage scheduled SMS</string>
     <string name="thread_schedule_action">Schedule…</string>
     <string name="thread_schedule_message_title">Schedule a message</string>
     <string name="thread_schedule_message_hint">Type a message…</string>

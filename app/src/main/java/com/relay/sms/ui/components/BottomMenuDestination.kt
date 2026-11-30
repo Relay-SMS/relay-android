@@ -8,12 +8,17 @@
 package com.relay.sms.ui.components
 
 /**
- * Round 64 — the bottom menu's two destinations (Messages left,
- * Vault right). Lives in its own file so [RelayBottomMenu] is not
+ * Round 64 — the bottom menu's destinations (Messages left, Vault
+ * right). Lives in its own file so [RelayBottomMenu] is not
  * flagged by Detekt's MatchingDeclarationName (the rule counts only
  * the enum here, not the composable).
+ *
+ * Round 71 — [SCHEDULED] joins them, rightmost: "Scheduled
+ * messages" moved out of the conversation-list overflow menu into
+ * the bottom menu, showing only while a scheduled message exists.
  */
 enum class BottomMenuDestination {
     MESSAGES,
     VAULT,
+    SCHEDULED,
 }

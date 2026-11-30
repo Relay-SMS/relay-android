@@ -126,6 +126,8 @@ import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.components.bottomMenuSelectAction
+import com.relay.sms.ui.components.bottomMenuVisible
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.screens.notes.SwipeableNoteRow
 import com.relay.sms.ui.theme.RelayText
@@ -265,8 +267,12 @@ fun ConversationsScreen(
     onOpenVault: () -> Unit,
     onOpenArchived: () -> Unit,
     onOpenBlocked: () -> Unit,
-    // Feedback round 8 — Scheduled messages moved here from Settings: it
-    // lives in the 3-dot menu under "New group".
+    // Feedback round 8 — Scheduled messages moved here from Settings.
+    // Round 71 — it no longer lives in the 3-dot menu: it is the
+    // "Scheduled" item of the bottom menu (see
+    // [ConversationsBottomBar]), shown only while a scheduled
+    // message exists. The callback itself is unchanged: AppRoot
+    // still navigates to the ScheduledMessages screen.
     onOpenScheduledMessages: () -> Unit = {},
     // Round 64 — the categories management screen (create / rename /
     // reorder / delete), reached from the tab row's "Manage" pill and
@@ -287,6 +293,11 @@ fun ConversationsScreen(
     // Round 64 — whether the Vault holds at least one conversation:
     // the bottom menu (Messages / Vault) shows only then.
     val vaultHasContent by viewModel.vaultHasContent.collectAsStateWithLifecycle()
+    // Round 71 — whether a scheduled message is still actionable:
+    // the bottom menu's "Scheduled" item shows only then, and the
+    // menu as a whole shows when either the Vault or Scheduled has
+    // content (see [ConversationsBottomBar]).
+    val hasScheduledMessages by viewModel.hasScheduledMessages.collectAsStateWithLifecycle()
     // Client mode C2 — the row-gesture gating, decided once (see
     // [rowGating]): the row lambdas below read the flags.
     val gating = rowGating(isPanicDecoy, state.selectionMode, isClientMode)
@@ -676,7 +687,6 @@ fun ConversationsScreen(
                                             onMarkAllRead = { showMarkAllReadConfirm = true },
                                             onCreateContact = createContactAction,
                                             onNewGroup = onComposeGroup,
-                                            onOpenScheduledMessages = onOpenScheduledMessages,
                                             onOpenArchived = onOpenArchived,
                                             onOpenSettings = onOpenSettings,
                                             onInviteFriends = inviteFriends,
@@ -806,7 +816,6 @@ fun ConversationsScreen(
                                     onMarkAllRead = { showMarkAllReadConfirm = true },
                                     onCreateContact = createContactAction,
                                     onNewGroup = onComposeGroup,
-                                    onOpenScheduledMessages = onOpenScheduledMessages,
                                     onOpenArchived = onOpenArchived,
                                     onOpenSettings = onOpenSettings,
                                     onInviteFriends = inviteFriends,
@@ -825,8 +834,10 @@ fun ConversationsScreen(
             ConversationsBottomBar(
                 archived = archived,
                 vaultHasContent = vaultHasContent,
+                hasScheduledMessages = hasScheduledMessages,
                 isPanicDecoy = isPanicDecoy,
                 onOpenVault = onOpenVault,
+                onOpenScheduledMessages = onOpenScheduledMessages,
             )
         },
     ) { padding ->
@@ -1309,24 +1320,36 @@ fun ConversationsScreen(
  * Round 64 — the conversation list's bottom menu (Messages / Vault),
  * extracted from [ConversationsScreen] so its branches do not push
  * that function over Detekt's complexity threshold. Visible only when
- * the Vault has content, and never in a panic-decoy session (a Vault
- * item would reveal the feature exists) or in the archived list.
- * Messages is selected here; tapping Vault opens it (single-top, see
- * AppRoot), tapping Messages is a no-op (already here).
+ * the Vault or Scheduled has content, and never in a panic-decoy
+ * session (a Vault item would reveal the feature exists) or in the
+ * archived list. Messages is selected here; tapping Vault opens it
+ * (single-top, see AppRoot), tapping Messages is a no-op (already
+ * here).
+ *
+ * Round 71 — a third item, Scheduled, joins the menu (rightmost),
+ * rendered only while a scheduled message exists; the menu as a
+ * whole now shows when EITHER the Vault or Scheduled has content
+ * (see [bottomMenuVisible]). Tapping Scheduled opens the existing
+ * ScheduledMessages screen (same destination the overflow menu used
+ * to navigate to).
  */
 @Composable
 private fun ConversationsBottomBar(
     archived: Boolean,
     vaultHasContent: Boolean,
+    hasScheduledMessages: Boolean,
     isPanicDecoy: Boolean,
     onOpenVault: () -> Unit,
+    onOpenScheduledMessages: () -> Unit,
 ) {
-    if (!archived && vaultHasContent && !isPanicDecoy) {
+    if (bottomMenuVisible(archived, vaultHasContent, hasScheduledMessages, isPanicDecoy)) {
         RelayBottomMenu(
             selected = BottomMenuDestination.MESSAGES,
             onSelect = { destination ->
-                if (destination == BottomMenuDestination.VAULT) onOpenVault()
+                bottomMenuSelectAction(destination, onOpenVault, onOpenScheduledMessages)
             },
+            vaultHasContent = vaultHasContent,
+            hasScheduledMessages = hasScheduledMessages,
         )
     }
 }
@@ -1851,7 +1874,6 @@ private fun ConversationsOverflowMenu(
     onMarkAllRead: () -> Unit,
     onCreateContact: () -> Unit,
     onNewGroup: () -> Unit,
-    onOpenScheduledMessages: () -> Unit,
     onOpenArchived: () -> Unit,
     onOpenSettings: () -> Unit,
     onInviteFriends: () -> Unit,
@@ -1909,19 +1931,6 @@ private fun ConversationsOverflowMenu(
                 onNewGroup()
             },
         )
-        // Feedback round 8 — Scheduled messages moved here from Settings: it
-        // lives in this menu, under "New group".
-        // Client mode C3 — wired: schedules go via the
-        // `schedule_message` frame, and the scheduler is gated so
-        // local rows never fire here.
-        DropdownMenuItem(
-            leadingIcon = { Icon(painterResource(R.drawable.ic_schedule), contentDescription = null) },
-            text = { Text(stringResource(R.string.settings_scheduled_messages)) },
-            onClick = {
-                onDismiss()
-                onOpenScheduledMessages()
-            },
-        )
         // Archived chats used to live as an icon on the top bar; it now
         // lives here, so the bar stays a title plus the overflow. Same
         // destination, same behaviour — just reached from the menu.
@@ -1929,6 +1938,12 @@ private fun ConversationsOverflowMenu(
         // bottom menu (Messages / Vault), which shows only when the
         // Vault has content. The panic-decoy hiding that used to live
         // here moved with it (the whole menu is suppressed in decoy).
+        // Round 71 — Scheduled left this menu too: it is now the
+        // "Scheduled" item of the bottom menu, shown only while a
+        // scheduled message exists. (Client mode C3 — schedules still
+        // go via the `schedule_message` frame, and the scheduler is
+        // gated so local rows never fire on a linked device; only
+        // this entry point moved.)
         if (!archived) {
             DropdownMenuItem(
                 leadingIcon = {

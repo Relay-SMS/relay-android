@@ -39,6 +39,7 @@ import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BubbleTimestamp
 import com.relay.sms.ui.components.E2eMediaDecryptPendingRow
+import com.relay.sms.ui.components.GroupMessageAvatar
 import com.relay.sms.ui.components.MediaAttachmentBubble
 import com.relay.sms.ui.components.MediaPreviewOverrides
 import com.relay.sms.ui.components.MessageTextWithLinks
@@ -61,7 +62,9 @@ import java.io.File
  * on [com.relay.sms.ui.screens.notes.NoteMediaAttachmentBubble].
  *
  * Three states, from the key rows (pending is DERIVED — the
- * message row never changes on a key arrival):
+ * message row never changes on a key arrival, except the
+ * round-71 caption restore, which writes a decrypted caption
+ * into the body):
  * - **Pending** — any relay-media attachment has no key yet: the
  *   pending row ("Waiting to decrypt…"), not a bubble. The
  *   wrapper collects the key Flows, so the row flips to the
@@ -124,6 +127,13 @@ fun EncryptedMediaBubble(
     showTimestamp: Boolean,
     showStatus: Boolean,
     senderLabel: String?,
+    /**
+     * Round 71 — the sender's avatar for an INCOMING group message
+     * (see [GroupMessageAvatar]): forwarded to the delegated bubble,
+     * which draws it at the bottom-start corner. `null` in 1:1
+     * threads and on outgoing bubbles.
+     */
+    senderAvatar: GroupMessageAvatar? = null,
     playbackProvider: () -> VoicePlaybackController.PlaybackState,
     repliedToPreview: ReplyQuotePreview?,
     searchHighlight: SearchHighlight,
@@ -198,10 +208,12 @@ fun EncryptedMediaBubble(
         // each keyless file. This fires on thread open AND when a
         // part arrives while the thread is open (a new bubble
         // composes); the requester rate-limits to one request per
-        // (sender, file) per hour, so re-renders are no-ops. A
-        // part that arrives while the thread is closed gets its
-        // request on the next open — the MMS ingest path owns the
-        // true arrival hook, not this bubble.
+        // (sender, file) per hour, so re-renders are no-ops.
+        // Round 71 — a part that arrives while the thread is
+        // closed gets its request at ingest
+        // (TraitementMmsRecu.demanderClesManquantes); this render
+        // is the backstop for a request the ingest path could not
+        // send, or that went out before the key could be answered.
         LaunchedEffect(pendingFileIds) {
             for (fileId in pendingFileIds) {
                 mediaKeyRequester.requestMediaKey(message.address, fileId, message.subId)
@@ -376,6 +388,7 @@ fun EncryptedMediaBubble(
                 showTimestamp = showTimestamp,
                 showStatus = showStatus,
                 senderLabel = senderLabel,
+                senderAvatar = senderAvatar,
                 // Client mode never sees ciphertext parts (the
                 // hub serves decrypted bytes), so no download.
                 onRequestDownload = null,
@@ -399,6 +412,7 @@ fun EncryptedMediaBubble(
                 onPhoneClick = onPhoneClick,
                 repliedToPreview = repliedToPreview,
                 senderLabel = senderLabel,
+                senderAvatar = senderAvatar,
                 searchHighlight = searchHighlight,
                 previewOverrides = overrides,
             )

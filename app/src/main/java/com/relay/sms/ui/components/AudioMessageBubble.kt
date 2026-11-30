@@ -137,6 +137,13 @@ fun AudioMessageBubble(
     /** v1.3.3 #7 — étiquette d'expéditeur ; voir [MessageBubble] pour la sémantique. */
     senderLabel: String? = null,
     /**
+     * Round 71 — the sender's avatar for an INCOMING group message
+     * (see [GroupMessageAvatar]): drawn at the bubble's bottom-start
+     * corner by [BubbleReactionOverlay]. `null` in 1:1 threads and on
+     * outgoing bubbles.
+     */
+    senderAvatar: GroupMessageAvatar? = null,
+    /**
      * Client mode C5 — asks the downloader for this clip's bytes.
      * Null in hub mode. The bubble auto-requests when its bytes are
      * missing and plays once they land — no visible state change: a
@@ -277,13 +284,6 @@ fun AudioMessageBubble(
         androidx.compose.foundation.layout.Column(
             horizontalAlignment = if (isOut) Alignment.End else Alignment.Start,
         ) {
-            if (repliedToPreview != null) {
-                ReplyQuoteCard(
-                    preview = repliedToPreview,
-                    isOutgoingHost = isOut,
-                    modifier = Modifier.padding(bottom = 2.dp),
-                )
-            }
             // v1.3.0 — wrap dans BubbleReactionOverlay (no-op sans réaction).
             BubbleReactionOverlay(
                 reactionEmoji = message.reactionEmoji,
@@ -293,6 +293,9 @@ fun AudioMessageBubble(
                 // (never removes); the callback rides [BubbleMenuToggles]
                 // (see [MessageBubble]).
                 onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
+                // Round 71 — the sender's avatar on an incoming group
+                // bubble (bottom-start corner, opposite the badge).
+                senderAvatar = senderAvatar,
             ) {
                 Box(
                     modifier = Modifier
@@ -308,6 +311,21 @@ fun AudioMessageBubble(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                   androidx.compose.foundation.layout.Column {
+                    // Round 71 item 18 — the reply quote,
+                    // embedded at the top of the bubble on a
+                    // darker shade of its fill ([bgColor]), like
+                    // the text bubble. [labelColor] is the
+                    // bubble's text colour in both directions.
+                    if (repliedToPreview != null) {
+                        ReplyQuoteCard(
+                            preview = repliedToPreview,
+                            bubbleColor = bgColor,
+                            textColor = labelColor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                        )
+                    }
                     if (!senderLabel.isNullOrBlank()) {
                         // The label sits on the bubble fill in both directions now
                         // (the outgoing bubble is solid): the bubble's text
