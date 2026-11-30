@@ -65,6 +65,19 @@ class SyncEngineE2eTest {
 
         override fun observeNotices(): Flow<List<SyncedE2eNotice>> = noticesFlow
 
+        // Round 71 — the presence snapshot: the engine sends it
+        // after every sync, next to the E2E sets.
+        /** What [presenceSnapshot] answers. */
+        var presenceEntries: List<SyncedPresenceEntry> = emptyList()
+
+        /** When set, [presenceSnapshot] throws this instead of answering. */
+        var presenceSnapshotError: Throwable? = null
+
+        override suspend fun presenceSnapshot(): List<SyncedPresenceEntry> {
+            presenceSnapshotError?.let { throw it }
+            return presenceEntries
+        }
+
         val verifiedSets = mutableListOf<Pair<String, Boolean>>()
         var verifiedResult: ActionResult = ActionResult(ok = true)
 
@@ -113,6 +126,16 @@ class SyncEngineE2eTest {
         override suspend fun sendTyping(conversationId: Long, typing: Boolean): Boolean {
             typings += conversationId to typing
             return typingResult
+        }
+
+        // Round 71 — a linked device's group rename: the engine
+        // forwards `rename_conversation` here, and answers nothing.
+        val renames = mutableListOf<Pair<Long, String?>>()
+        var renameResult: Boolean = true
+
+        override suspend fun renameGroup(conversationId: Long, name: String?): Boolean {
+            renames += conversationId to name
+            return renameResult
         }
 
         // Round 48 — media-key arrivals: the engine re-pushes
@@ -254,6 +277,89 @@ class SyncEngineE2eTest {
             assertThat(types).contains("sync_complete")
             assertThat(types).doesNotContain("e2e_safety_numbers")
             assertThat(types).doesNotContain("e2e_notices")
+        }
+    }
+
+    // -- Round 71: presence_snapshot ------------------------------------
+
+    @Test fun `a sync sends the presence snapshot after the E2E sets`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        val e2e = FakeE2eSyncSource()
+        e2e.peersSnapshot = listOf(peer())
+        e2e.noticesSnapshot = listOf(notice())
+        e2e.presenceEntries = listOf(
+            SyncedPresenceEntry(conversationId = "123", lastSeen = 1_732_800_000_000L),
+            SyncedPresenceEntry(conversationId = "124", lastSeen = 1_732_800_000_100L),
+        )
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val types = sent.map { it.frameType() }
+            assertThat(types).contains("presence_snapshot")
+            // The snapshot rides after the E2E sets, and the
+            // scheduled snapshot rides after it — the custom
+            // categories stay the last post-snapshot frame.
+            val numbers = types.indexOf("e2e_safety_numbers")
+            val notices = types.indexOf("e2e_notices")
+            val snapshot = types.indexOf("presence_snapshot")
+            val scheduled = types.indexOf("scheduled_messages")
+            val categories = types.indexOf("custom_categories")
+            assertThat(notices).isEqualTo(numbers + 1)
+            assertThat(snapshot).isEqualTo(notices + 1)
+            assertThat(scheduled).isEqualTo(snapshot + 1)
+            assertThat(categories).isEqualTo(scheduled + 1)
+
+            val frame = sent.first { it.frameType() == "presence_snapshot" }.asObject()
+            val entries = frame["entries"]!!.jsonArray.map { it.jsonObject }
+            assertThat(entries).hasSize(2)
+            assertThat(entries[0]["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+            assertThat(entries[0]["last_seen"]?.jsonPrimitive?.content)
+                .isEqualTo("1732800000000")
+            assertThat(entries[1]["conversation_id"]?.jsonPrimitive?.content).isEqualTo("124")
+            assertThat(entries[1]["last_seen"]?.jsonPrimitive?.content)
+                .isEqualTo("1732800000100")
+        }
+    }
+
+    @Test fun `a sync sends an empty presence snapshot when the phone has no last-seen`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            // An empty snapshot is a real state — the receiver
+            // clears its map — so the frame still goes out.
+            val frame = sent.first { it.frameType() == "presence_snapshot" }.asObject()
+            assertThat(frame["entries"]!!.jsonArray).isEmpty()
+        }
+    }
+
+    @Test fun `a failed presence read skips that frame but the sync still completes`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        val e2e = FakeE2eSyncSource()
+        e2e.presenceSnapshotError = IllegalStateException("store unreadable")
+        e2e.noticesSnapshot = listOf(notice())
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val types = sent.map { it.frameType() }
+            assertThat(types).contains("sync_complete")
+            assertThat(types).contains("custom_categories")
+            assertThat(types).doesNotContain("presence_snapshot")
+            assertThat(types).doesNotContain("sync_error")
+        }
+    }
+
+    @Test fun `a session without an E2E source sends no presence snapshot`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).doesNotContain("presence_snapshot")
         }
     }
 

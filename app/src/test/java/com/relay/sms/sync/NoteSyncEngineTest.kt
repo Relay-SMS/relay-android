@@ -40,6 +40,9 @@ class NoteSyncEngineTest {
         var actionResult: ActionResult = ActionResult(ok = true)
         val calls = mutableListOf<String>()
 
+        /** Round 71 item 18 — the quoted target's hub id from the last save. */
+        var lastSaveReplyTo: Long? = null
+
         fun store(message: SyncedNoteMessage) {
             val noteId = message.noteId.toLong()
             val list = messagesByNote.getOrPut(noteId) { mutableListOf() }
@@ -95,8 +98,10 @@ class NoteSyncEngineTest {
             noteId: Long,
             body: String,
             attachments: List<SyncProtocol.SendAttachment>?,
+            replyToMessageId: Long?,
         ): SaveNoteMessageResult {
             calls += "saveNoteMessage:$noteId"
+            lastSaveReplyTo = replyToMessageId
             return saveResult(clientMessageId, noteId, body, attachments)
         }
 
@@ -320,6 +325,62 @@ class NoteSyncEngineTest {
             assertThat(sent.single().asObject()["code"]?.jsonPrimitive?.content)
                 .isEqualTo("unknown_note")
             assertThat(source.calls).isEmpty()
+        }
+    }
+
+    @Test fun `save_note_message forwards the quoted target to the source`() = runTest {
+        // Round 71 item 18 — the desktop sends
+        // reply_to_message_id on the frame; the phone must
+        // accept it and hand the hub id to the store.
+        val source = FakeNoteSyncSource()
+        runNoteEngine(source) { engine, sent ->
+            engine.onSaveNoteMessage(
+                SyncProtocol.SaveNoteMessage(
+                    "uuid-1",
+                    "7",
+                    "got it",
+                    replyToMessageId = "41",
+                ),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(1)
+            assertThat(sent.single().asObject()["type"]?.jsonPrimitive?.content)
+                .isEqualTo("note_message_saved")
+            assertThat(source.lastSaveReplyTo).isEqualTo(41L)
+        }
+    }
+
+    @Test fun `save_note_message without a quote forwards null`() = runTest {
+        val source = FakeNoteSyncSource()
+        runNoteEngine(source) { engine, sent ->
+            engine.onSaveNoteMessage(
+                SyncProtocol.SaveNoteMessage("uuid-1", "7", "hello"),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(1)
+            assertThat(source.lastSaveReplyTo).isNull()
+        }
+    }
+
+    @Test fun `save_note_message with an unparseable quote drops the link but saves`() = runTest {
+        val source = FakeNoteSyncSource()
+        runNoteEngine(source) { engine, sent ->
+            engine.onSaveNoteMessage(
+                SyncProtocol.SaveNoteMessage(
+                    "uuid-1",
+                    "7",
+                    "hello",
+                    replyToMessageId = "abc",
+                ),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(1)
+            assertThat(sent.single().asObject()["type"]?.jsonPrimitive?.content)
+                .isEqualTo("note_message_saved")
+            assertThat(source.lastSaveReplyTo).isNull()
         }
     }
 

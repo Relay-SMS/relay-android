@@ -174,6 +174,7 @@ class FakeNoteRepository(
         date: Long,
         hubNoteMessageId: Long?,
         clientMessageId: String?,
+        replyToMessageId: Long?,
     ): NoteMessage {
         val inserted = NoteMessage(
             id = nextMessageId++,
@@ -181,6 +182,7 @@ class FakeNoteRepository(
             noteId = noteId,
             body = body,
             date = date,
+            replyToMessageId = replyToMessageId,
         )
         hubNoteMessageId?.let { hubMessageIdsByLocal[inserted.id] = it }
         clientMessageId?.let { clientMessageIdsByLocal[inserted.id] = it }

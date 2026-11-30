@@ -1636,4 +1636,140 @@ class MigrationTest {
             assertThat(c.getLong(0)).isEqualTo(1L)
         }
     }
+
+    @Test
+    fun migrate33To34_addsBubbleGradientId_nullForExistingRows() {
+        // Round 71 item 14 — the full chain to v34 (the
+        // `migrateAll` test above proves the chain runs; this one
+        // proves the new column): existing rows project NULL = no
+        // gradient, so they keep the solid colour or default they
+        // already had — and the column accepts a preset id.
+        helper.createDatabase(TEST_DB, 1).use { db -> seedV1Row(db) }
+        val migrated = helper.runMigrationsAndValidate(
+            TEST_DB,
+            AppDatabase.SCHEMA_VERSION,
+            true,
+            *Migrations.ALL,
+        )
+
+        migrated.query("SELECT bubble_gradient_id FROM conversations WHERE id = 1").use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.isNull(0)).isTrue()
+        }
+        migrated.execSQL(
+            "UPDATE conversations SET bubble_gradient_id = 'olive' WHERE id = 1",
+        )
+        migrated.query("SELECT bubble_gradient_id FROM conversations WHERE id = 1").use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getString(0)).isEqualTo("olive")
+        }
+    }
+
+    @Test
+    fun migrate33To34_addsBackgroundColumns_nullForExistingRows() {
+        // Round 71 (item 15) — the same v34 step also carries the
+        // custom-background columns (one migration for both items,
+        // so the 33→34 step stays single): existing rows project
+        // NULL on all three = the default theme background, and
+        // each column accepts a value and reads it back. The
+        // gradient column from item 14 is asserted too, so the
+        // merged step is proven whole.
+        helper.createDatabase(TEST_DB, 1).use { db -> seedV1Row(db) }
+        val migrated = helper.runMigrationsAndValidate(
+            TEST_DB,
+            AppDatabase.SCHEMA_VERSION,
+            true,
+            *Migrations.ALL,
+        )
+
+        migrated.query(
+            "SELECT background_image_path, background_color_argb, background_brightness, " +
+                "bubble_gradient_id FROM conversations WHERE id = 1",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.isNull(0)).isTrue()
+            assertThat(c.isNull(1)).isTrue()
+            assertThat(c.isNull(2)).isTrue()
+            assertThat(c.isNull(3)).isTrue()
+        }
+        migrated.execSQL(
+            "UPDATE conversations SET background_image_path = 'chat-backgrounds/bg_1.jpg', " +
+                "background_brightness = 0.75 WHERE id = 1",
+        )
+        migrated.query(
+            "SELECT background_image_path, background_color_argb, background_brightness " +
+                "FROM conversations WHERE id = 1",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getString(0)).isEqualTo("chat-backgrounds/bg_1.jpg")
+            assertThat(c.isNull(1)).isTrue()
+            assertThat(c.getDouble(2)).isWithin(0.001).of(0.75)
+        }
+        // Clearing writes all three back to NULL (the clear path
+        // must never leave a stale brightness behind).
+        migrated.execSQL(
+            "UPDATE conversations SET background_image_path = NULL, " +
+                "background_color_argb = NULL, background_brightness = NULL WHERE id = 1",
+        )
+        migrated.query(
+            "SELECT background_image_path, background_color_argb, background_brightness " +
+                "FROM conversations WHERE id = 1",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.isNull(0)).isTrue()
+            assertThat(c.isNull(1)).isTrue()
+            assertThat(c.isNull(2)).isTrue()
+        }
+    }
+
+    @Test
+    fun migrate34To35_addsNoteReplyColumn_nullForExistingRows() {
+        // Round 71 item 18 — the full chain to v35 (the
+        // `migrateAll` test above proves the chain runs; this one
+        // proves the new column): existing rows project NULL = not
+        // a reply, and the column accepts a target id and reads it
+        // back. Seeded after the migration (the note tables do not
+        // exist at v1, so there is no v1 row to carry forward).
+        helper.createDatabase(TEST_DB, 1).use { db -> seedV1Row(db) }
+        val migrated = helper.runMigrationsAndValidate(
+            TEST_DB,
+            AppDatabase.SCHEMA_VERSION,
+            true,
+            *Migrations.ALL,
+        )
+
+        migrated.execSQL(
+            "INSERT INTO notes (uuid, title, created_at, updated_at) " +
+                "VALUES ('uuid-note-1', 'Courses', 1700000000000, 1700000000000)",
+        )
+        migrated.execSQL(
+            "INSERT INTO note_messages (uuid, note_id, body, date) " +
+                "VALUES ('uuid-msg-1', 1, 'lait', 1700000000000)",
+        )
+        migrated.execSQL(
+            "INSERT INTO note_messages (uuid, note_id, body, date) " +
+                "VALUES ('uuid-msg-2', 1, 'et du pain', 1700000001000)",
+        )
+        // A fresh row projects NULL: no entry quoted anything
+        // before this version.
+        migrated.query(
+            "SELECT reply_to_message_id FROM note_messages WHERE uuid = 'uuid-msg-2'",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.isNull(0)).isTrue()
+        }
+        // The column accepts a target id (the second entry quotes
+        // the first) and reads it back.
+        migrated.execSQL(
+            "UPDATE note_messages SET reply_to_message_id = " +
+                "(SELECT id FROM note_messages WHERE uuid = 'uuid-msg-1') " +
+                "WHERE uuid = 'uuid-msg-2'",
+        )
+        migrated.query(
+            "SELECT reply_to_message_id FROM note_messages WHERE uuid = 'uuid-msg-2'",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getLong(0)).isEqualTo(1L)
+        }
+    }
 }

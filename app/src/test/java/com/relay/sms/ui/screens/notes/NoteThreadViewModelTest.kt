@@ -237,6 +237,52 @@ class NoteThreadViewModelTest {
         assertThat(h.repo.setDraftCalls.last()).isEqualTo(NOTE_ID to null)
     }
 
+    @Test fun `startReply arms the target and cancelReply clears it`() = runTest(dispatcher) {
+        val h = harness()
+        val target = message(id = 1L, body = "Milk, eggs, bread")
+        h.repo.messagesFlow.value = listOf(target)
+        advanceUntilIdle()
+
+        h.vm.reply.startReply(target)
+        assertThat(h.vm.reply.target).isEqualTo(target)
+
+        h.vm.reply.cancelReply()
+        assertThat(h.vm.reply.target).isNull()
+    }
+
+    @Test fun `save with an armed reply stores the reply link and clears the armed target`() =
+        runTest(dispatcher) {
+            val h = harness()
+            val target = h.repo.insertMessage(NOTE_ID, "Milk, eggs, bread")
+            h.vm.reply.startReply(target)
+            h.vm.updateDraft("got it")
+            advanceUntilIdle()
+
+            h.vm.save()
+            advanceUntilIdle()
+
+            assertThat(h.repo.messagesFlow.value).hasSize(2)
+            val reply = h.repo.messagesFlow.value.last()
+            assertThat(reply.body).isEqualTo("got it")
+            assertThat(reply.replyToMessageId).isEqualTo(target.id)
+            // The reply landed: the composer chip is gone.
+            assertThat(h.vm.reply.target).isNull()
+            assertThat(h.vm.state.value.draft).isEmpty()
+        }
+
+    @Test fun `save with no armed reply stores no reply link`() = runTest(dispatcher) {
+        val h = harness()
+        h.repo.insertMessage(NOTE_ID, "Milk, eggs, bread")
+        h.vm.updateDraft("another thought")
+        advanceUntilIdle()
+
+        h.vm.save()
+        advanceUntilIdle()
+
+        assertThat(h.repo.messagesFlow.value).hasSize(2)
+        assertThat(h.repo.messagesFlow.value.last().replyToMessageId).isNull()
+    }
+
     @Test fun `save with a staged attachment stores the original bytes`() = runTest(dispatcher) {
         val h = harness()
         h.stageImage()

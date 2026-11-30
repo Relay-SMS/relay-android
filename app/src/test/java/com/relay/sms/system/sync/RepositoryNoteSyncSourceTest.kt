@@ -273,6 +273,80 @@ class RepositoryNoteSyncSourceTest {
         assertThat(staged.exists()).isFalse()
     }
 
+    @Test fun `saveNoteMessage stores the quoted target when it is in the same note`() = runTest {
+        // Round 71 item 18 — the desktop sends
+        // reply_to_message_id on the frame; the hub stores the
+        // link on the entry so it syncs back out.
+        val f = Fixture()
+        coEvery { f.noteRepository.findNoteById(7L) } returns note()
+        coEvery { f.noteRepository.findMessageById(41L) } returns message(id = 41L, noteId = 7L)
+        coEvery {
+            f.noteRepository.insertMessage(any(), any(), any(), any(), any(), any(), any())
+        } returns message()
+
+        val result = f.source.saveNoteMessage(
+            "uuid-1",
+            7L,
+            "got it",
+            null,
+            replyToMessageId = 41L,
+        )
+
+        assertThat(result).isEqualTo(SaveNoteMessageResult.Saved(42L))
+        coVerify {
+            f.noteRepository.insertMessage(7L, "got it", any(), any(), any(), "uuid-1", 41L)
+        }
+    }
+
+    @Test fun `saveNoteMessage drops the quote when the target is unknown`() = runTest {
+        // Round 71 item 18 — a bogus target drops the link,
+        // never the save: the entry still lands, just without
+        // its quote.
+        val f = Fixture()
+        coEvery { f.noteRepository.findNoteById(7L) } returns note()
+        coEvery { f.noteRepository.findMessageById(41L) } returns null
+        coEvery {
+            f.noteRepository.insertMessage(any(), any(), any(), any(), any(), any(), any())
+        } returns message()
+
+        val result = f.source.saveNoteMessage(
+            "uuid-1",
+            7L,
+            "got it",
+            null,
+            replyToMessageId = 41L,
+        )
+
+        assertThat(result).isEqualTo(SaveNoteMessageResult.Saved(42L))
+        coVerify {
+            f.noteRepository.insertMessage(7L, "got it", any(), any(), any(), "uuid-1", null)
+        }
+    }
+
+    @Test fun `saveNoteMessage drops the quote when the target is in another note`() = runTest {
+        // Round 71 item 18 — a cross-note id is not a quote for
+        // this note: the link drops, the entry still saves.
+        val f = Fixture()
+        coEvery { f.noteRepository.findNoteById(7L) } returns note()
+        coEvery { f.noteRepository.findMessageById(41L) } returns message(id = 41L, noteId = 99L)
+        coEvery {
+            f.noteRepository.insertMessage(any(), any(), any(), any(), any(), any(), any())
+        } returns message()
+
+        val result = f.source.saveNoteMessage(
+            "uuid-1",
+            7L,
+            "got it",
+            null,
+            replyToMessageId = 41L,
+        )
+
+        assertThat(result).isEqualTo(SaveNoteMessageResult.Saved(42L))
+        coVerify {
+            f.noteRepository.insertMessage(7L, "got it", any(), any(), any(), "uuid-1", null)
+        }
+    }
+
     @Test fun `saveNoteMessage rolls back when an attachment fails`() = runTest {
         val f = Fixture()
         coEvery { f.noteRepository.findNoteById(7L) } returns note()

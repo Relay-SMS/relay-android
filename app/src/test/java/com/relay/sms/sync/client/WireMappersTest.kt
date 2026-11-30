@@ -215,6 +215,32 @@ class WireMappersTest {
         assertThat(data!!.bubbleColorArgb).isNull()
     }
 
+    // -- Round 71 item 14: the gradient preset id rides the wire → mirror mapping --
+
+    @Test fun `conversation toData carries the chat gradient id`() {
+        val data = sampleConversation().copy(chatGradient = "olive").toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.bubbleGradientId).isEqualTo("olive")
+    }
+
+    @Test fun `conversation toData defaults the chat gradient to null`() {
+        // An older hub omits the field — the mirror row stores no
+        // gradient, and the thread renders the solid colour or the
+        // default accent.
+        val data = sampleConversation().toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.bubbleGradientId).isNull()
+    }
+
+    @Test fun `conversation toData drops an unknown chat gradient instead of the row`() {
+        // A corrupt wire value must never drop the conversation:
+        // the gradient parses to null (no gradient) and the row
+        // still lands.
+        val data = sampleConversation().copy(chatGradient = "rainbow").toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.bubbleGradientId).isNull()
+    }
+
     private fun sampleMessage(
         id: String = "50",
         conversationId: String = "7",
@@ -341,6 +367,30 @@ class WireMappersTest {
         assertThat(data.hubNoteId).isEqualTo(7L)
         assertThat(data.body).isEqualTo("Milk, eggs")
         assertThat(data.edited).isTrue()
+    }
+
+    @Test fun `SyncedNoteMessage toData maps the quoted target hub id`() {
+        // Round 71 item 18 — the wire's reply_to_message_id is
+        // the target's HUB id; the mirror resolves it to a local
+        // id on upsert.
+        val data = sampleNoteMessage().copy(replyToMessageId = "41").toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.replyToHubMessageId).isEqualTo(41L)
+    }
+
+    @Test fun `SyncedNoteMessage toData drops an unparseable reply target but keeps the row`() {
+        val data = sampleNoteMessage().copy(replyToMessageId = "abc").toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.hubMessageId).isEqualTo(42L)
+        assertThat(data.replyToHubMessageId).isNull()
+    }
+
+    @Test fun `SyncedNoteMessage toData has no reply target when the hub omits it`() {
+        // An older hub sends no reply_to_message_id — the
+        // default reads as "not a reply".
+        val data = sampleNoteMessage().toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.replyToHubMessageId).isNull()
     }
 
     @Test fun `SyncedNoteMessage toData drops a row whose note id does not parse`() {

@@ -9,9 +9,12 @@ package com.relay.sms.sync.client
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.sync.SyncedPresenceEntry
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Test
 
 /**
@@ -104,6 +107,72 @@ class ServerFrameParserTest {
     @Test fun `wrongly shaped typing frame is Malformed`() {
         val frame = ServerFrameParser.parse("""{"type":"typing","conversation_id":"123"}""")
         assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `presence parses with all fields`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"presence","conversation_id":"123","sender":"+33612345678",""" +
+                """"viewing":true,"t":1732800000000}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.Presence::class.java)
+        val value = (frame as ServerFrame.Presence).value
+        assertThat(value.conversationId).isEqualTo("123")
+        assertThat(value.sender).isEqualTo("+33612345678")
+        assertThat(value.viewing).isTrue()
+        assertThat(value.t).isEqualTo(1_732_800_000_000L)
+    }
+
+    @Test fun `wrongly shaped presence frame is Malformed`() {
+        val frame = ServerFrameParser.parse("""{"type":"presence","conversation_id":"123"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `presence_snapshot parses with entries`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"presence_snapshot","entries":""" +
+                """[{"conversation_id":"123","last_seen":1732800000000},""" +
+                """{"conversation_id":"124","last_seen":1732800001000}]}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.PresenceSnapshot::class.java)
+        val value = (frame as ServerFrame.PresenceSnapshot).value
+        assertThat(value.entries).hasSize(2)
+        assertThat(value.entries[0].conversationId).isEqualTo("123")
+        assertThat(value.entries[0].lastSeen).isEqualTo(1_732_800_000_000L)
+        assertThat(value.entries[1].conversationId).isEqualTo("124")
+        assertThat(value.entries[1].lastSeen).isEqualTo(1_732_800_001_000L)
+    }
+
+    @Test fun `an empty presence_snapshot parses as an empty snapshot`() {
+        val frame = ServerFrameParser.parse("""{"type":"presence_snapshot","entries":[]}""")
+        assertThat(frame).isInstanceOf(ServerFrame.PresenceSnapshot::class.java)
+        assertThat((frame as ServerFrame.PresenceSnapshot).value.entries).isEmpty()
+    }
+
+    @Test fun `presence_snapshot parses the last_seen object-map fallback`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"presence_snapshot","last_seen":""" +
+                """{"123":1732800000000,"124":1732800001000}}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.PresenceSnapshot::class.java)
+        val value = (frame as ServerFrame.PresenceSnapshot).value
+        assertThat(value.entries).hasSize(2)
+        assertThat(value.entries).contains(
+            SyncedPresenceEntry("123", 1_732_800_000_000L),
+        )
+        assertThat(value.entries).contains(
+            SyncedPresenceEntry("124", 1_732_800_001_000L),
+        )
+    }
+
+    @Test fun `wrongly shaped presence_snapshot frame is Malformed`() {
+        // Neither the entries array nor the last_seen map: not a
+        // snapshot at all, so the frame must not wipe the map.
+        val frame = ServerFrameParser.parse("""{"type":"presence_snapshot"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+        val badEntry = ServerFrameParser.parse(
+            """{"type":"presence_snapshot","entries":[{"conversation_id":"123"}]}""",
+        )
+        assertThat(badEntry).isEqualTo(ServerFrame.Malformed)
     }
 
     @Test fun `custom_categories parses with categories and assignments`() {
@@ -351,6 +420,27 @@ class ServerFrameParserTest {
         val obj: JsonObject = SyncProtocol.json.parseToJsonElement(json).jsonObject
         assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("end_call_request")
         assertThat(obj.size).isEqualTo(1)
+    }
+
+    @Test fun `encodeSendTyping carries type, conversation id and typing`() {
+        val start = ClientFrames.encodeSendTyping(SyncProtocol.SendTyping("42", true))
+        val startObj: JsonObject = SyncProtocol.json.parseToJsonElement(start).jsonObject
+        assertThat(startObj["type"]?.jsonPrimitive?.content).isEqualTo("send_typing")
+        assertThat(startObj["conversation_id"]?.jsonPrimitive?.content).isEqualTo("42")
+        assertThat(startObj["typing"]?.jsonPrimitive?.boolean).isTrue()
+        val stop = ClientFrames.encodeSendTyping(SyncProtocol.SendTyping("42", false))
+        val stopObj: JsonObject = SyncProtocol.json.parseToJsonElement(stop).jsonObject
+        assertThat(stopObj["typing"]?.jsonPrimitive?.boolean).isFalse()
+    }
+
+    @Test fun `encodeSendReadReceipt carries type, hub conversation id and watermark`() {
+        val json = ClientFrames.encodeSendReadReceipt(
+            SyncProtocol.SendReadReceipt("7", 1732800000000L),
+        )
+        val obj: JsonObject = SyncProtocol.json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("send_read_receipt")
+        assertThat(obj["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
+        assertThat(obj["read_up_to"]?.jsonPrimitive?.long).isEqualTo(1732800000000L)
     }
 
     // -- Round 36 phase 2: notes --------------------------------------

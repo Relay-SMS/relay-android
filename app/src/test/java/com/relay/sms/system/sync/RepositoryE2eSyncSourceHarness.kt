@@ -7,6 +7,7 @@
 
 package com.relay.sms.system.sync
 
+import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
@@ -18,6 +19,7 @@ import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.EncryptionSettings
 import com.relay.sms.domain.settings.SendingSettings
+import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eGroupStateProvider
 import com.relay.sms.e2e.E2eMediaKeyStore
@@ -67,6 +69,13 @@ internal class RepositoryE2eSyncSourceHarness {
     val typing = mockk<TypingIndicatorSender>()
     val groupStates = mockk<E2eGroupStateProvider>()
 
+    // Round 71 — the persisted last-seen timestamps for
+    // `presence_snapshot`.
+    val lastSeen = mockk<PresenceLastSeenStore>()
+
+    // Round 71 — the group rename for `rename_conversation`.
+    val toggleConvState = mockk<ToggleConversationStateUseCase>()
+
     val source = RepositoryE2eSyncSource(
         peerRepository = peers,
         accountManager = accounts,
@@ -81,6 +90,8 @@ internal class RepositoryE2eSyncSourceHarness {
         readReceiptSender = receipts,
         typingSender = typing,
         groupStateProvider = groupStates,
+        lastSeenStore = lastSeen,
+        toggleConvState = toggleConvState,
     )
 }
 

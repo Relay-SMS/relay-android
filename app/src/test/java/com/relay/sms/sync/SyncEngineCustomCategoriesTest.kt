@@ -51,8 +51,10 @@ class SyncEngineCustomCategoriesTest {
             advanceUntilIdle()
             val types = sent.map { it.frameType() }
             assertThat(types).contains("custom_categories")
+            // After sync_complete: category_mutes, maps_provider,
+            // scheduled_messages, then the custom categories last.
             assertThat(types.indexOf("custom_categories"))
-                .isEqualTo(types.indexOf("sync_complete") + 3)
+                .isEqualTo(types.indexOf("sync_complete") + 4)
             val frame = sent.first { it.frameType() == "custom_categories" }.asObject()
             val categories = frame["categories"]!!.jsonArray.map { it.jsonObject }
             assertThat(categories).hasSize(1)

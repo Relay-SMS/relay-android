@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.data.local.datastore.GroupNameStore
 import com.relay.sms.data.local.datastore.GroupReadReceiptStore
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
@@ -66,6 +67,10 @@ internal class E2eHandshakeHandlerHarness(
     // default: the existing suites never pass one, and the
     // handler still stamps `read_at` without it).
     groupReadStore: GroupReadReceiptStore? = null,
+    // Round 71 — the group-name last-writer-wins store (null
+    // by default: the existing suites never pass one, and the
+    // handler applies a rename unconditionally without it).
+    groupNameStore: GroupNameStore? = null,
     // Round 70 — the boot status responder (null by default:
     // the existing suites never pass one, and the handler drops
     // status requests without it).
@@ -126,8 +131,11 @@ internal class E2eHandshakeHandlerHarness(
             presenceManager = presenceManager,
             presenceSyncSink = presenceSyncSink,
         ),
-        groupReadStore = groupReadStore,
-        bootStatusResponder = bootStatusResponder,
+        optionalStores = E2eHandlerOptionalStores(
+            groupReadStore = groupReadStore,
+            bootStatusResponder = bootStatusResponder,
+            groupNameStore = groupNameStore,
+        ),
     )
 
     init {

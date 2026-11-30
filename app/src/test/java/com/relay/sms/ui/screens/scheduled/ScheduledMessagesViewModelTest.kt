@@ -9,6 +9,7 @@ package com.relay.sms.ui.screens.scheduled
 
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.ScheduledMessage
@@ -19,11 +20,14 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.usecase.CancelScheduledMessageUseCase
 import com.relay.sms.domain.usecase.DeleteScheduledMessageUseCase
 import com.relay.sms.domain.usecase.RetryScheduledMessageUseCase
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -41,6 +45,13 @@ import org.junit.jupiter.api.Test
 class ScheduledMessagesViewModelTest {
 
     private val dispatcher = UnconfinedTestDispatcher()
+
+    // Round 71 item 22 — the use cases, kept so the action tests can
+    // verify the row id the screen's Cancel / Retry / Delete pills
+    // hand to the ViewModel.
+    private lateinit var cancelUseCase: CancelScheduledMessageUseCase
+    private lateinit var retryUseCase: RetryScheduledMessageUseCase
+    private lateinit var deleteUseCase: DeleteScheduledMessageUseCase
 
     @BeforeEach
     fun setUp() {
@@ -74,11 +85,15 @@ class ScheduledMessagesViewModelTest {
         )
         val settings = mockk<SettingsRepository>()
         every { settings.flow } returns flowOf(AppSettings(mode = mode))
+        cancelUseCase = mockk(relaxed = true)
+        coEvery { cancelUseCase(any()) } returns Outcome.Success(true)
+        retryUseCase = mockk(relaxed = true)
+        deleteUseCase = mockk(relaxed = true)
         return ScheduledMessagesViewModel(
             repo,
-            mockk<CancelScheduledMessageUseCase>(relaxed = true),
-            mockk<RetryScheduledMessageUseCase>(relaxed = true),
-            mockk<DeleteScheduledMessageUseCase>(relaxed = true),
+            cancelUseCase,
+            retryUseCase,
+            deleteUseCase,
             settings,
             // Scheduled avatars — the recipients flow is WhileSubscribed
             // and these tests never collect it, so a relaxed mock is enough.
@@ -112,4 +127,42 @@ class ScheduledMessagesViewModelTest {
             assertThat(awaitItem().map { it.id }).containsExactly(4L, 5L).inOrder()
         }
     }
+
+    /**
+     * Round 71 item 22 — the Cancel pill under a pending bubble still
+     * reaches the cancel use case with that row's id (the redesign
+     * moved the affordance from a trailing text button to a pill
+     * under the bubble; the path behind it is unchanged).
+     */
+    @Test fun `cancelMessage invokes the cancel use case with the row id`() =
+        runTest(dispatcher) {
+            val vm = viewModel(DeviceMode.HUB)
+
+            vm.cancelMessage(42L)
+            advanceUntilIdle()
+
+            coVerify { cancelUseCase(42L) }
+        }
+
+    /** Round 71 item 22 — the failed row's Retry pill still retries that row. */
+    @Test fun `retryMessage invokes the retry use case with the row id`() =
+        runTest(dispatcher) {
+            val vm = viewModel(DeviceMode.HUB)
+
+            vm.retryMessage(4L)
+            advanceUntilIdle()
+
+            coVerify { retryUseCase(4L) }
+        }
+
+    /** Round 71 item 22 — the failed row's Delete pill still deletes that row. */
+    @Test fun `deleteMessage invokes the delete use case with the row id`() =
+        runTest(dispatcher) {
+            val vm = viewModel(DeviceMode.HUB)
+
+            vm.deleteMessage(5L)
+            advanceUntilIdle()
+
+            coVerify { deleteUseCase(5L) }
+        }
 }

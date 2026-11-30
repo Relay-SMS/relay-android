@@ -55,7 +55,13 @@ class E2eHandshakeHandlerBootStatusTest {
 
     private companion object {
         const val READ_UP_TO = 1_700_000_000_000L
+        const val GROUP_ID = "0123456789abcdef0123456789abcdef"
         val REQUEST_BOTH = BootStatusRequestPacket.encode(
+            presenceRequested = true,
+            readRequested = true,
+        )
+        val GROUP_REQUEST_BOTH = GroupBootStatusRequestPacket.encode(
+            GROUP_ID,
             presenceRequested = true,
             readRequested = true,
         )
@@ -77,6 +83,10 @@ class E2eHandshakeHandlerBootStatusTest {
             peers = E2ePeerRepository(peerDao),
             messageDao = messageDao,
             settings = FakeSettings(presenceIndicators = true, readReceipts = true),
+            // Round 71 — the group deps (never called on the
+            // 1:1 path this helper serves).
+            groupSessions = mockk(),
+            groupStateProvider = mockk(),
         )
     }
 
@@ -153,6 +163,51 @@ class E2eHandshakeHandlerBootStatusTest {
         val harness = E2eHandshakeHandlerHarness()
 
         val handled = harness.handler.handleDataSms(HANDLER_BOB, REQUEST_BOTH, 3, HANDLER_NOW)
+
+        assertThat(handled).isTrue()
+        assertThat(harness.sender.sent).isEmpty()
+    }
+
+    @Test
+    fun `a group status request is routed to the responder group path`() = runTest {
+        val responder = mockk<BootStatusResponder>()
+        coEvery { responder.onGroupStatusRequest(any(), any()) } returns true
+        val harness = E2eHandshakeHandlerHarness(bootStatusResponder = responder)
+
+        val handled = harness.handler.handleDataSms(HANDLER_BOB, GROUP_REQUEST_BOTH, 3, HANDLER_NOW)
+
+        assertThat(handled).isTrue()
+        coVerify {
+            responder.onGroupStatusRequest(
+                HANDLER_BOB,
+                GroupBootStatusRequestPacket.Decoded(
+                    groupIdHex = GROUP_ID,
+                    presenceRequested = true,
+                    readRequested = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `a blocked sender group request earns silence, not an answer`() = runTest {
+        val responder = mockk<BootStatusResponder>()
+        val harness = E2eHandshakeHandlerHarness(
+            blocked = setOf(HANDLER_BOB),
+            bootStatusResponder = responder,
+        )
+
+        val handled = harness.handler.handleDataSms(HANDLER_BOB, GROUP_REQUEST_BOTH, 3, HANDLER_NOW)
+
+        assertThat(handled).isFalse()
+        coVerify(exactly = 0) { responder.onGroupStatusRequest(any(), any()) }
+    }
+
+    @Test
+    fun `a handler without a responder drops the group request silently`() = runTest {
+        val harness = E2eHandshakeHandlerHarness()
+
+        val handled = harness.handler.handleDataSms(HANDLER_BOB, GROUP_REQUEST_BOTH, 3, HANDLER_NOW)
 
         assertThat(handled).isTrue()
         assertThat(harness.sender.sent).isEmpty()

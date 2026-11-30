@@ -10,6 +10,7 @@ package com.relay.sms.sync
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
@@ -119,5 +120,44 @@ class SyncProtocolPresenceTest {
             """{"type":"send_typing","conversation_id":"123"}""",
         )
         assertThat(parsed).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    // -- Round 71: presence_snapshot -----------------------------------
+
+    @Test fun `presence_snapshot encodes the entries array`() {
+        val encoded = SyncProtocol.encodePresenceSnapshot(
+            SyncProtocol.PresenceSnapshot(
+                entries = listOf(
+                    SyncedPresenceEntry(conversationId = "123", lastSeen = 1_732_800_000_000L),
+                    SyncedPresenceEntry(conversationId = "124", lastSeen = 1_732_800_000_100L),
+                ),
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("presence_snapshot")
+        val entries = obj["entries"]!!.jsonArray.map { it.jsonObject }
+        assertThat(entries).hasSize(2)
+        assertThat(entries[0]["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+        assertThat(entries[0]["last_seen"]?.jsonPrimitive?.content).isEqualTo("1732800000000")
+        assertThat(entries[1]["conversation_id"]?.jsonPrimitive?.content).isEqualTo("124")
+        assertThat(entries[1]["last_seen"]?.jsonPrimitive?.content).isEqualTo("1732800000100")
+        // The `type` field is routing, not payload — the decoder ignores it.
+        val decoded = SyncProtocol.json.decodeFromString<SyncProtocol.PresenceSnapshot>(encoded)
+        assertThat(decoded).isEqualTo(
+            SyncProtocol.PresenceSnapshot(
+                entries = listOf(
+                    SyncedPresenceEntry(conversationId = "123", lastSeen = 1_732_800_000_000L),
+                    SyncedPresenceEntry(conversationId = "124", lastSeen = 1_732_800_000_100L),
+                ),
+            ),
+        )
+    }
+
+    @Test fun `presence_snapshot encodes an empty snapshot`() {
+        val encoded = SyncProtocol.encodePresenceSnapshot(
+            SyncProtocol.PresenceSnapshot(entries = emptyList()),
+        )
+        val decoded = SyncProtocol.json.decodeFromString<SyncProtocol.PresenceSnapshot>(encoded)
+        assertThat(decoded.entries).isEmpty()
     }
 }

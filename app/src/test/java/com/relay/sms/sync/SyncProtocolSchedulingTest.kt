@@ -9,6 +9,7 @@ package com.relay.sms.sync
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
@@ -106,6 +107,98 @@ class SyncProtocolSchedulingTest {
         val obj = Json.parseToJsonElement(json).jsonObject
         assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("schedule_cancelled")
         assertThat(obj["client_message_id"]?.jsonPrimitive?.content).isEqualTo(CLIENT_KEY)
+        // A key ack carries no row id.
+        assertThat(obj["message_id"]).isNull()
+    }
+
+    // -- Round 71: scheduled listing + cancel by row id --------------
+
+    @Test fun `cancel_scheduled_by_id parses with the row id`() {
+        assertThat(
+            SyncProtocol.parse("""{"type":"cancel_scheduled_by_id","message_id":"4242"}"""),
+        ).isEqualTo(
+            SyncProtocol.Parsed.CancelScheduledById(
+                SyncProtocol.CancelScheduledById(messageId = "4242"),
+            ),
+        )
+    }
+
+    @Test fun `cancel_scheduled_by_id without a message id is malformed`() {
+        assertThat(SyncProtocol.parse("""{"type":"cancel_scheduled_by_id"}"""))
+            .isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `scheduled_messages encodes type and entries`() {
+        val json = SyncProtocol.encodeScheduledMessages(
+            SyncProtocol.ScheduledMessages(
+                listOf(
+                    SyncProtocol.ScheduledMessageEntry(
+                        messageId = "4242",
+                        conversationId = "123",
+                        body = "Happy birthday!",
+                        sendAt = 1_800_000_000_000L,
+                        state = "pending",
+                    ),
+                    SyncProtocol.ScheduledMessageEntry(
+                        messageId = "4243",
+                        conversationId = "124",
+                        body = "",
+                        sendAt = 1_800_000_001_000L,
+                        state = "pending",
+                        hasAttachments = true,
+                    ),
+                ),
+            ),
+        )
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("scheduled_messages")
+        val entries = obj["entries"]!!.jsonArray.map { it.jsonObject }
+        assertThat(entries).hasSize(2)
+        assertThat(entries[0]["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+        assertThat(entries[0]["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+        assertThat(entries[0]["body"]?.jsonPrimitive?.content).isEqualTo("Happy birthday!")
+        assertThat(entries[0]["send_at"]?.jsonPrimitive?.content).isEqualTo("1800000000000")
+        assertThat(entries[0]["state"]?.jsonPrimitive?.content).isEqualTo("pending")
+        // A text entry carries no attachment flag.
+        assertThat(entries[0]["has_attachments"]).isNull()
+        assertThat(entries[1]["message_id"]?.jsonPrimitive?.content).isEqualTo("4243")
+        assertThat(entries[1]["body"]?.jsonPrimitive?.content).isEqualTo("")
+        assertThat(entries[1]["has_attachments"]?.jsonPrimitive?.content).isEqualTo("true")
+    }
+
+    @Test fun `scheduled_messages encodes an empty list`() {
+        val json = SyncProtocol.encodeScheduledMessages(SyncProtocol.ScheduledMessages(emptyList()))
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("scheduled_messages")
+        assertThat(obj["entries"]!!.jsonArray).isEmpty()
+    }
+
+    @Test fun `schedule_cancelled with a row id encodes only that id`() {
+        val json = SyncProtocol.encodeScheduleCancelled(
+            SyncProtocol.ScheduleCancelled(messageId = "4242"),
+        )
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("schedule_cancelled")
+        assertThat(obj["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+        // A by-id ack carries no client key.
+        assertThat(obj["client_message_id"]).isNull()
+    }
+
+    @Test fun `message_failed with a row id encodes it for a by-id cancel failure`() {
+        val json = SyncProtocol.encodeMessageFailed(
+            SyncProtocol.MessageFailed(
+                clientMessageId = "",
+                conversationId = "",
+                code = SyncProtocol.MessageFailed.INTERNAL,
+                message = "The scheduled message could not be cancelled.",
+                messageId = "4242",
+            ),
+        )
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("message_failed")
+        assertThat(obj["client_message_id"]?.jsonPrimitive?.content).isEqualTo("")
+        assertThat(obj["conversation_id"]?.jsonPrimitive?.content).isEqualTo("")
+        assertThat(obj["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
     }
 
     private companion object {

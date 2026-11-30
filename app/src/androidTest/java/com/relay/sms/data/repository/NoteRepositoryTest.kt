@@ -22,6 +22,8 @@ import com.relay.sms.data.notes.NoteAttachmentCrypto
 import com.relay.sms.data.notes.NoteAttachmentResolverImpl
 import com.relay.sms.data.notes.NoteRepositoryImpl
 import com.relay.sms.domain.model.Attachment
+import com.relay.sms.domain.repository.SyncedNoteData
+import com.relay.sms.domain.repository.SyncedNoteMessageData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -453,6 +455,109 @@ class NoteRepositoryTest {
     fun deleteNote_onMissingNote_doesNothing() {
         runBlocking {
             repository.deleteNote(999L)
+        }
+    }
+
+    @Test
+    fun upsertSyncedMessage_withQuotedTargetAlreadyMirrored_linksIt() {
+        // Round 71 item 18 — the mirror resolves the wire's hub
+        // target id to the local id on upsert, so the quote
+        // renders on the linked device.
+        runBlocking {
+            repository.upsertSyncedNote(
+                SyncedNoteData(
+                    hubNoteId = 7L,
+                    title = "Groceries",
+                    createdAt = 1_000L,
+                    updatedAt = 1_000L,
+                    lastMessageAt = null,
+                    lastMessagePreview = null,
+                    pinned = false,
+                    archived = false,
+                ),
+            )
+            val target = repository.upsertSyncedMessage(
+                SyncedNoteMessageData(
+                    hubMessageId = 41L,
+                    hubNoteId = 7L,
+                    body = "Milk, eggs, bread",
+                    date = 2_000L,
+                    edited = false,
+                    clientMessageId = null,
+                    attachments = emptyList(),
+                ),
+            )
+            assertThat(target).isNotNull()
+
+            val reply = repository.upsertSyncedMessage(
+                SyncedNoteMessageData(
+                    hubMessageId = 42L,
+                    hubNoteId = 7L,
+                    body = "got it",
+                    date = 3_000L,
+                    edited = false,
+                    clientMessageId = null,
+                    attachments = emptyList(),
+                    replyToHubMessageId = 41L,
+                ),
+            )
+            assertThat(reply).isNotNull()
+            val stored = repository.findMessageByHubId(42L)
+            assertThat(stored).isNotNull()
+            assertThat(stored!!.replyToMessageId).isEqualTo(target!!.localId)
+        }
+    }
+
+    @Test
+    fun upsertSyncedMessage_withQuotedTargetArrivingLater_linksItWhenItLands() {
+        // Round 71 item 18 — a reply can precede its target in a
+        // snapshot (the batch order is not guaranteed): the reply
+        // waits in the pending map and links when the target's
+        // own upsert lands it.
+        runBlocking {
+            repository.upsertSyncedNote(
+                SyncedNoteData(
+                    hubNoteId = 7L,
+                    title = "Groceries",
+                    createdAt = 1_000L,
+                    updatedAt = 1_000L,
+                    lastMessageAt = null,
+                    lastMessagePreview = null,
+                    pinned = false,
+                    archived = false,
+                ),
+            )
+            val reply = repository.upsertSyncedMessage(
+                SyncedNoteMessageData(
+                    hubMessageId = 42L,
+                    hubNoteId = 7L,
+                    body = "got it",
+                    date = 3_000L,
+                    edited = false,
+                    clientMessageId = null,
+                    attachments = emptyList(),
+                    replyToHubMessageId = 41L,
+                ),
+            )
+            assertThat(reply).isNotNull()
+            // The target has not landed yet: no quote for now.
+            assertThat(repository.findMessageByHubId(42L)?.replyToMessageId).isNull()
+
+            val target = repository.upsertSyncedMessage(
+                SyncedNoteMessageData(
+                    hubMessageId = 41L,
+                    hubNoteId = 7L,
+                    body = "Milk, eggs, bread",
+                    date = 2_000L,
+                    edited = false,
+                    clientMessageId = null,
+                    attachments = emptyList(),
+                ),
+            )
+            assertThat(target).isNotNull()
+            // The target's arrival resolved the waiting reply.
+            assertThat(repository.findMessageByHubId(42L)?.replyToMessageId)
+                .isEqualTo(target!!.localId)
         }
     }
 

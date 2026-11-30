@@ -13,14 +13,18 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.mms.IntegrationMmsRecu
 import com.relay.sms.data.mms.IntegrationMmsRecu.Resultat
+import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.data.sms.SimSelfNumber
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.SendingSettings
+import com.relay.sms.e2e.E2eMediaCaptionRestorer
+import com.relay.sms.e2e.E2eMediaKeyRequester
 import com.relay.sms.pdu.EncodedStringValue
 import com.relay.sms.pdu.PduBody
+import com.relay.sms.pdu.PduPart
 import com.relay.sms.pdu.RetrieveConf
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import com.relay.sms.system.notifications.MmsFailureNotifier
@@ -52,14 +56,43 @@ class TraitementMmsRecuTest {
     }
     private val notifier = mockk<IncomingMessageNotifier>(relaxed = true)
     private val echecs = mockk<MmsFailureNotifier>(relaxed = true)
+    private val cles = mockk<E2eMediaKeyRequester>(relaxed = true)
 
     private val traitement =
-        TraitementMmsRecu(blocage, reglages, identite, simSelf, integration, messages, notifier, echecs)
+        TraitementMmsRecu(blocage, reglages, identite, simSelf, integration, messages, notifier, echecs, cles)
 
     private fun conf() = RetrieveConf().apply {
         setFrom(EncodedStringValue("$ALICE/TYPE=PLMN"))
         setDate(1_700_000_000L)
         setBody(PduBody())
+    }
+
+    /** Round 71 — un MMS portant les parties données. */
+    private fun confAvecParties(vararg parties: PduPart) = RetrieveConf().apply {
+        setFrom(EncodedStringValue("$ALICE/TYPE=PLMN"))
+        setDate(1_700_000_000L)
+        setBody(PduBody().apply { parties.forEach { addPart(it) } })
+    }
+
+    /** Round 71 — une partie média chiffrée (`relay-media-<id>.bin`, octet-stream). */
+    private fun partieChiffree(fileId: String) = PduPart().apply {
+        setContentType("application/octet-stream".toByteArray(Charsets.US_ASCII))
+        setData(byteArrayOf(1, 2, 3))
+        setContentLocation(RelayMediaFilename.fileNameFor(fileId).toByteArray(Charsets.US_ASCII))
+    }
+
+    /** Round 71 — une partie ordinaire (image, nom usuel). */
+    private fun partieOrdinaire() = PduPart().apply {
+        setContentType("image/jpeg".toByteArray(Charsets.US_ASCII))
+        setData(byteArrayOf(4, 5, 6))
+        setContentLocation("photo.jpg".toByteArray(Charsets.US_ASCII))
+    }
+
+    /** Round 71 — un binaire ordinaire : le MIME seul ne suffit pas, le nom doit être relay-media. */
+    private fun partieBinaireOrdinaire() = PduPart().apply {
+        setContentType("application/octet-stream".toByteArray(Charsets.US_ASCII))
+        setData(byteArrayOf(7, 8))
+        setContentLocation("fichier.bin".toByteArray(Charsets.US_ASCII))
     }
 
     private suspend fun traiter(resultat: Resultat, conf: RetrieveConf = conf()): TraitementMmsRecu.Issue {
@@ -267,6 +300,117 @@ class TraitementMmsRecuTest {
         assertThat(vus).containsExactly(null)
     }
 
+    /** Round 71 — la clé est demandée dès l'arrivée, pas à la prochaine ouverture du fil. */
+    @Test
+    fun `une partie chiffree ecrite demande sa cle a l'expediteur des l'arrivee`() = runTest {
+        val issue = traiter(Resultat.Ecrit(ID), confAvecParties(partieChiffree(FILE_ID)))
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 1) { cles.requestMediaKey(ALICE, FILE_ID, 1, any()) }
+    }
+
+    /** Round 71 — une demande par fichier, pas une par partie confondue : deux fichiers, deux demandes. */
+    @Test
+    fun `chaque partie chiffree demande sa propre cle`() = runTest {
+        traiter(Resultat.Ecrit(ID), confAvecParties(partieChiffree(FILE_ID), partieChiffree(AUTRE_FILE_ID)))
+
+        coVerify(exactly = 1) { cles.requestMediaKey(ALICE, FILE_ID, 1, any()) }
+        coVerify(exactly = 1) { cles.requestMediaKey(ALICE, AUTRE_FILE_ID, 1, any()) }
+    }
+
+    /** Round 71 — ni le MIME seul ni un nom ordinaire ne déclenche de demande. */
+    @Test
+    fun `une partie ordinaire ne demande aucune cle`() = runTest {
+        traiter(Resultat.Ecrit(ID), confAvecParties(partieOrdinaire(), partieBinaireOrdinaire()))
+
+        coVerify(exactly = 0) { cles.requestMediaKey(any(), any(), any(), any()) }
+    }
+
+    /** Round 71 — la ligne est écrite même si le média ne l'est pas : la clé est demandée aussi. */
+    @Test
+    fun `un media non ecrit demande sa cle aussi`() = runTest {
+        val issue = traiter(Resultat.EcritIncomplet(ID), confAvecParties(partieChiffree(FILE_ID)))
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = true, consigner = true))
+        coVerify(exactly = 1) { cles.requestMediaKey(ALICE, FILE_ID, 1, any()) }
+    }
+
+    /** Round 71 — sans nouvelle écriture, rien de nouveau à demander : la passe précédente a déjà demandé. */
+    @Test
+    fun `sans nouvelle ecriture, aucune cle n'est demandee`() = runTest {
+        val conf = confAvecParties(partieChiffree(FILE_ID))
+        val sansEcriture = listOf(
+            Resultat.DejaComplet(ID),
+            Resultat.Complete(ID),
+            Resultat.ToujoursIncomplet(ID),
+            Resultat.Disparu,
+        )
+        for (resultat in sansEcriture) {
+            traiter(resultat, conf)
+        }
+
+        coVerify(exactly = 0) { cles.requestMediaKey(any(), any(), any(), any()) }
+    }
+
+    /** Round 71 — une demande qui lève ne change pas le sort du PDU, comme une notification qui lève. */
+    @Test
+    fun `une demande de cle qui leve ne change pas le sort du PDU`() = runTest {
+        val clesQuiLevent = mockk<E2eMediaKeyRequester> {
+            coEvery { requestMediaKey(any(), any(), any(), any()) } throws IllegalStateException("radio")
+        }
+        val traitementLocal = TraitementMmsRecu(
+            blocage, reglages, identite, simSelf, integration, messages, notifier, echecs, clesQuiLevent,
+        )
+        coEvery { integration.integrer(any(), any(), any(), any(), any(), any()) } returns Resultat.Ecrit(ID)
+
+        val issue = traitementLocal.traiter(confAvecParties(partieChiffree(FILE_ID)), CLE, 1, null) { true }
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 1) { notifier.notifyIncoming(ALICE, any(), ID, CONVERSATION) }
+    }
+
+    /** Round 71 — la clé est déjà arrivée : la notification porte la légende, pas le libellé média. */
+    @Test
+    fun `une legende deja dechiffrable est notifiee au lieu du libelle media`() = runTest {
+        val restaurateur = mockk<E2eMediaCaptionRestorer> {
+            coEvery { restoreForMessage(ID) } returns E2eMediaCaptionRestorer.RestoredCaption(
+                messageId = ID,
+                conversationId = CONVERSATION,
+                address = ALICE,
+                caption = "beach day",
+                wasUnread = true,
+            )
+        }
+        val traitementLocal = TraitementMmsRecu(
+            blocage, reglages, identite, simSelf, integration, messages, notifier, echecs, cles,
+            restaurateur,
+        )
+        coEvery { integration.integrer(any(), any(), any(), any(), any(), any()) } returns Resultat.Ecrit(ID)
+
+        val issue = traitementLocal.traiter(conf(), CLE, 1, null) { true }
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 1) { notifier.notifyIncoming(ALICE, "beach day", ID, CONVERSATION) }
+    }
+
+    /** Round 71 — sans légende à restaurer (clé pas encore là), la notification garde le libellé média. */
+    @Test
+    fun `sans legende a restaurer, la notification garde le libelle media`() = runTest {
+        val restaurateur = mockk<E2eMediaCaptionRestorer> {
+            coEvery { restoreForMessage(ID) } returns null
+        }
+        val traitementLocal = TraitementMmsRecu(
+            blocage, reglages, identite, simSelf, integration, messages, notifier, echecs, cles,
+            restaurateur,
+        )
+        coEvery { integration.integrer(any(), any(), any(), any(), any(), any()) } returns Resultat.Ecrit(ID)
+
+        val issue = traitementLocal.traiter(conf(), CLE, 1, null) { true }
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 1) { notifier.notifyIncoming(ALICE, "[MMS]", ID, CONVERSATION) }
+    }
+
     private companion object {
         const val ID = 42L
         const val CONVERSATION = 7L
@@ -274,5 +418,9 @@ class TraitementMmsRecuTest {
         const val BOB = "+33600000002"
         const val MOI = "+33600000009"
         val CLE = "b".repeat(64)
+
+        /** Round 71 — deux ids de fichiers relay-media (16 hex). */
+        const val FILE_ID = "0123456789abcdef"
+        const val AUTRE_FILE_ID = "fedcba9876543210"
     }
 }

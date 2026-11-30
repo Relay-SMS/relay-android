@@ -69,6 +69,10 @@ internal class E2eReceiveManagerHarness(
     // MEDIA_KEY_REQUEST test passes a mock; the rest default
     // to null (requests dropped), like the manager.
     mediaKeyRequester: E2eMediaKeyRequester? = null,
+    // Round 71 — the key-arrival caption restore: the
+    // media-caption test passes a mock; the rest default to
+    // null (no restore), like the manager.
+    captionRestorer: E2eMediaCaptionRestorer? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -128,6 +132,7 @@ internal class E2eReceiveManagerHarness(
         settings = settings,
         recorder = recorder,
         mediaKeyRequester = mediaKeyRequester,
+        captionRestorer = captionRestorer,
     )
 
     private var nextMsgId = 100L

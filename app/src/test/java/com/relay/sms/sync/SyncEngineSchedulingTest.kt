@@ -10,6 +10,8 @@ package com.relay.sms.sync
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 
@@ -160,6 +162,143 @@ class SyncEngineSchedulingTest {
             assertThat(failed["code"]?.jsonPrimitive?.content)
                 .isEqualTo(SyncProtocol.MessageFailed.INTERNAL)
             assertThat(failed["message"]?.jsonPrimitive?.content).doesNotContain("boom")
+        }
+    }
+
+    // -- Round 71: cancel by row id -------------------------------------
+
+    @Test fun `cancel_scheduled_by_id routes to the source and answers schedule_cancelled with the row id`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onCancelScheduledById(SyncProtocol.CancelScheduledById(messageId = "4242"))
+            advanceUntilIdle()
+            assertThat(source.cancelByIds).containsExactly(4242L)
+            assertThat(sent.map { it.frameType() }).containsExactly("schedule_cancelled")
+            val ack = sent.first().asObject()
+            assertThat(ack["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+            // A by-id ack carries no client key.
+            assertThat(ack["client_message_id"]).isNull()
+        }
+    }
+
+    @Test fun `cancel_scheduled_by_id with a non-numeric id acks without reaching the source`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onCancelScheduledById(SyncProtocol.CancelScheduledById(messageId = "not-a-number"))
+            advanceUntilIdle()
+            assertThat(source.cancelByIds).isEmpty()
+            assertThat(sent.map { it.frameType() }).containsExactly("schedule_cancelled")
+            val ack = sent.first().asObject()
+            assertThat(ack["message_id"]?.jsonPrimitive?.content).isEqualTo("not-a-number")
+        }
+    }
+
+    @Test fun `a failed cancel by id answers message_failed with the row id and empty keys`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.cancelByIdResult = CancelResult.Failed(
+            code = SyncProtocol.MessageFailed.INTERNAL,
+            message = "The scheduled message could not be cancelled.",
+        )
+        runEngine(source) { engine, sent ->
+            engine.onCancelScheduledById(SyncProtocol.CancelScheduledById(messageId = "4242"))
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).containsExactly("message_failed")
+            val failed = sent.first().asObject()
+            // A cancel by row id carries no client key — the desktop
+            // matches the failure by its outstanding request, via
+            // `message_id` — and no conversation.
+            assertThat(failed["client_message_id"]?.jsonPrimitive?.content).isEqualTo("")
+            assertThat(failed["conversation_id"]?.jsonPrimitive?.content).isEqualTo("")
+            assertThat(failed["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+            assertThat(failed["code"]?.jsonPrimitive?.content)
+                .isEqualTo(SyncProtocol.MessageFailed.INTERNAL)
+        }
+    }
+
+    @Test fun `a throwing source on cancel by id answers message_failed internal and keeps the socket up`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.cancelByIdError = IllegalStateException("boom")
+        runEngine(source) { engine, sent ->
+            engine.onCancelScheduledById(SyncProtocol.CancelScheduledById(messageId = "4242"))
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).containsExactly("message_failed")
+            val failed = sent.first().asObject()
+            assertThat(failed["code"]?.jsonPrimitive?.content)
+                .isEqualTo(SyncProtocol.MessageFailed.INTERNAL)
+            assertThat(failed["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+            assertThat(failed["message"]?.jsonPrimitive?.content).doesNotContain("boom")
+        }
+    }
+
+    // -- Round 71: scheduled_messages snapshot ---------------------------
+
+    @Test fun `a sync sends the pending schedules after the snapshot`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        source.pendingScheduled = listOf(
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4242",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = 1_800_000_000_000L,
+                state = "pending",
+            ),
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4243",
+                conversationId = "124",
+                body = "",
+                sendAt = 1_800_000_001_000L,
+                state = "pending",
+                hasAttachments = true,
+            ),
+        )
+        runEngine(source) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val types = sent.map { it.frameType() }
+            assertThat(types).contains("sync_complete")
+            assertThat(types).contains("scheduled_messages")
+            // The snapshot rides after the snapshot and before the
+            // custom categories, which stay the last post-snapshot
+            // frame.
+            assertThat(types.indexOf("scheduled_messages"))
+                .isEqualTo(types.indexOf("custom_categories") - 1)
+            val frame = sent.first { it.frameType() == "scheduled_messages" }.asObject()
+            val entries = frame["entries"]!!.jsonArray.map { it.jsonObject }
+            assertThat(entries).hasSize(2)
+            assertThat(entries[0]["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+            assertThat(entries[0]["body"]?.jsonPrimitive?.content).isEqualTo("Happy birthday!")
+            assertThat(entries[1]["message_id"]?.jsonPrimitive?.content).isEqualTo("4243")
+            assertThat(entries[1]["has_attachments"]?.jsonPrimitive?.content).isEqualTo("true")
+        }
+    }
+
+    @Test fun `a sync sends an empty scheduled snapshot when nothing is pending`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        runEngine(source) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            // An empty snapshot is a real state — the receiver
+            // clears its phone-originated entries — so the frame
+            // still goes out.
+            val frame = sent.first { it.frameType() == "scheduled_messages" }.asObject()
+            assertThat(frame["entries"]!!.jsonArray).isEmpty()
+        }
+    }
+
+    @Test fun `a failed scheduled read skips that frame but the sync still completes`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        source.pendingScheduledError = IllegalStateException("store unreadable")
+        runEngine(source) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val types = sent.map { it.frameType() }
+            assertThat(types).contains("sync_complete")
+            assertThat(types).contains("custom_categories")
+            assertThat(types).doesNotContain("scheduled_messages")
+            assertThat(types).doesNotContain("sync_error")
         }
     }
 

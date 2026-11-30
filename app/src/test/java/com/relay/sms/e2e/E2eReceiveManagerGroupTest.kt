@@ -81,6 +81,12 @@ class E2eReceiveManagerGroupTest {
         val groupSessions = mockk<E2eGroupSessionManager>()
         val context = mockk<Context>()
 
+        // Round 71 — relaxed: the key-arrival restore returns
+        // null by default (no message to restore), so the
+        // existing group-key tests keep asserting no
+        // notification; the caption test stubs a restore.
+        val captionRestorer = mockk<E2eMediaCaptionRestorer>(relaxed = true)
+
         val peers = E2ePeerRepository(peerDao)
         val sessions = E2eSessionStore(sessionDao, aliceCrypto, fakeKeyManager())
         val accountManager = E2eAccountManager(accountDao, aliceCrypto, fakeKeyManager())
@@ -105,6 +111,7 @@ class E2eReceiveManagerGroupTest {
             mediaKeys = mediaKeys,
             groupSessions = groupSessions,
             context = context,
+            captionRestorer = captionRestorer,
         )
 
         init {
@@ -484,6 +491,32 @@ class E2eReceiveManagerGroupTest {
             harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a group media key arrival restores the caption and re-notifies when unread`() = runTest {
+        val harness = Harness()
+        val json = mediaKeyJson()
+        coEvery {
+            harness.groupSessions.decryptGroupMessage(any(), any())
+        } returns GroupDecrypted(json, GROUP_ID, MEMBERS, KEY_ID)
+        coEvery { harness.captionRestorer.restoreForFileId("0123456789abcdef") } returns
+            E2eMediaCaptionRestorer.RestoredCaption(
+                messageId = MSG_ID,
+                conversationId = CONV_ID,
+                address = BOB,
+                caption = "beach day",
+                wasUnread = true,
+            )
+
+        harness.feed(
+            harness.groupFragments(harness.envelope(), E2eWireFormat.PayloadType.GROUP_MEDIA_KEY),
+        )
+
+        coVerify(exactly = 1) { harness.captionRestorer.restoreForFileId("0123456789abcdef") }
+        coVerify(exactly = 1) {
+            harness.notifier.notifyIncoming(BOB, "beach day", MSG_ID, CONV_ID)
+        }
     }
 
     @Test

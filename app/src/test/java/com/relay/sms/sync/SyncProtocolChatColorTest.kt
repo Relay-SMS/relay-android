@@ -50,6 +50,29 @@ class SyncProtocolChatColorTest {
         )
     }
 
+    @Test fun `set_chat_color parses a gradient pick`() {
+        // Round 71 item 14 — a gradient pick sends no colour and
+        // the preset id; absent is null, like the colour.
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_chat_color","conversation_id":"123","gradient":"olive"}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetChatColor(
+                SyncProtocol.SetChatColor(conversationId = "123", gradient = "olive"),
+            ),
+        )
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_chat_color","conversation_id":"123","color":"#C2185B"}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetChatColor(
+                SyncProtocol.SetChatColor(conversationId = "123", color = "#C2185B"),
+            ),
+        )
+    }
+
     @Test fun `set_chat_color without a conversation id is malformed`() {
         assertThat(SyncProtocol.parse("""{"type":"set_chat_color","color":"#C2185B"}"""))
             .isEqualTo(SyncProtocol.Parsed.Malformed)
@@ -87,5 +110,25 @@ class SyncProtocolChatColorTest {
         )
         val clearedObj = Json.parseToJsonElement(cleared).jsonObject
         assertThat(clearedObj["conversation"]!!.jsonObject.containsKey("chat_color")).isFalse()
+    }
+
+    @Test fun `conversation_updated carries chat_gradient when set and omits it when null`() {
+        // Round 71 item 14 — the gradient id rides the same frame
+        // as the colour, and the two are mutually exclusive: a row
+        // with a gradient carries no chat_color.
+        val encoded = SyncProtocol.encodeConversationUpdated(
+            SyncProtocol.ConversationUpdated(
+                sampleConversation(id = 123).copy(chatColor = null, chatGradient = "olive"),
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["conversation"]!!.jsonObject["chat_gradient"]?.jsonPrimitive?.content)
+            .isEqualTo("olive")
+        assertThat(obj["conversation"]!!.jsonObject.containsKey("chat_color")).isFalse()
+        val cleared = SyncProtocol.encodeConversationUpdated(
+            SyncProtocol.ConversationUpdated(sampleConversation(id = 123)),
+        )
+        val clearedObj = Json.parseToJsonElement(cleared).jsonObject
+        assertThat(clearedObj["conversation"]!!.jsonObject.containsKey("chat_gradient")).isFalse()
     }
 }

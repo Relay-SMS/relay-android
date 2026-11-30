@@ -149,9 +149,13 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return actionResult
     }
 
-    override suspend fun setChatColor(conversationId: Long, color: String?): ActionResult {
+    override suspend fun setChatColor(
+        conversationId: Long,
+        color: String?,
+        gradient: String?,
+    ): ActionResult {
         actionError?.let { throw it }
-        actions += ActionCall("set_chat_color", conversationId, color = color)
+        actions += ActionCall("set_chat_color", conversationId, color = color, gradient = gradient)
         return actionResult
     }
 
@@ -255,6 +259,33 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         cancelError?.let { throw it }
         cancels += clientMessageId
         return cancelResult
+    }
+
+    // -- Round 71: scheduled listing + cancel by row id --------------
+    // Same shape as the cancel surface: the snapshot is a
+    // configurable list, the cancel records its call and answers
+    // from a configurable result.
+
+    var pendingScheduled: List<SyncProtocol.ScheduledMessageEntry> = emptyList()
+
+    /** When set, [pendingScheduledMessages] throws this instead of answering. */
+    var pendingScheduledError: Throwable? = null
+
+    override suspend fun pendingScheduledMessages(): List<SyncProtocol.ScheduledMessageEntry> {
+        pendingScheduledError?.let { throw it }
+        return pendingScheduled
+    }
+
+    val cancelByIds = mutableListOf<Long>()
+    var cancelByIdResult: CancelResult = CancelResult.Cancelled
+
+    /** When set, [cancelScheduledMessageById] throws this instead of answering. */
+    var cancelByIdError: Throwable? = null
+
+    override suspend fun cancelScheduledMessageById(messageId: Long): CancelResult {
+        cancelByIdError?.let { throw it }
+        cancelByIds += messageId
+        return cancelByIdResult
     }
 
     // -- Create conversation from the desktop ---------------------------
@@ -516,6 +547,8 @@ internal data class ActionCall(
     val value: Boolean? = null,
     val emoji: String? = null,
     val color: String? = null,
+    /** Round 71 item 14 — the gradient preset id on a `set_chat_color` call, when one was sent. */
+    val gradient: String? = null,
 )
 
 /** A minimal conversation for tests; override what the test cares about. */

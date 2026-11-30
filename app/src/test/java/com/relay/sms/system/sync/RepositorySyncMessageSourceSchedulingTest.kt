@@ -23,6 +23,7 @@ import com.relay.sms.domain.usecase.DeleteScheduledMessageUseCase
 import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import com.relay.sms.domain.usecase.RetrySendUseCase
 import com.relay.sms.domain.usecase.ScheduleMessageUseCase
+import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.UnblockNumberUseCase
 import com.relay.sms.sync.CancelResult
@@ -31,9 +32,13 @@ import com.relay.sms.sync.SyncMessageSource
 import com.relay.sms.sync.SyncProtocol
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import java.io.File
 
 /**
  * Phase 2 — the glue's scheduled-send behavior, against mocked
@@ -303,6 +308,179 @@ class RepositorySyncMessageSourceSchedulingTest {
         )
     }
 
+    // -- cancel by row id (round 71) -------------------------------------
+
+    @Test fun `cancel by id deletes the scheduled row through the phone delete path`() = runTest {
+        coEvery { scheduledMessages.findById(4242L) } returns
+            scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null)
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { deleteScheduled.invoke(4242L) } returns Outcome.Success(Unit)
+
+        assertThat(source.cancelScheduledMessageById(4242L)).isEqualTo(CancelResult.Cancelled)
+        coVerify(exactly = 1) { deleteScheduled.invoke(4242L) }
+    }
+
+    @Test fun `cancel by id of an unknown id acks without touching the delete path`() = runTest {
+        coEvery { scheduledMessages.findById(4242L) } returns null
+
+        assertThat(source.cancelScheduledMessageById(4242L)).isEqualTo(CancelResult.Cancelled)
+        coVerify(exactly = 0) { deleteScheduled.invoke(any()) }
+    }
+
+    @Test fun `cancel by id of a vault schedule is ignored like an unknown id`() = runTest {
+        coEvery { scheduledMessages.findById(4242L) } returns
+            scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null)
+        coEvery { repository.findById(123L) } returns conversation(inVault = true)
+
+        assertThat(source.cancelScheduledMessageById(4242L)).isEqualTo(CancelResult.Cancelled)
+        coVerify(exactly = 0) { deleteScheduled.invoke(any()) }
+    }
+
+    @Test fun `cancel by id of an already fired schedule acks and deletes its trace row`() = runTest {
+        coEvery { scheduledMessages.findById(4242L) } returns
+            scheduled(id = 4242L, scheduledAt = SEND_AT, state = ScheduledMessage.State.SENT)
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { deleteScheduled.invoke(4242L) } returns Outcome.Success(Unit)
+
+        assertThat(source.cancelScheduledMessageById(4242L)).isEqualTo(CancelResult.Cancelled)
+        coVerify(exactly = 1) { deleteScheduled.invoke(4242L) }
+    }
+
+    @Test fun `a delete failure on cancel by id maps to internal`() = runTest {
+        coEvery { scheduledMessages.findById(4242L) } returns
+            scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null)
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { deleteScheduled.invoke(4242L) } throws IllegalStateException("boom")
+
+        assertThat(source.cancelScheduledMessageById(4242L)).isEqualTo(
+            CancelResult.Failed(
+                code = SyncProtocol.MessageFailed.INTERNAL,
+                message = "The scheduled message could not be cancelled.",
+            ),
+        )
+    }
+
+    // -- pending snapshot (round 71) -------------------------------------
+
+    @Test fun `pending lists map phone-created pending rows in flow order`() = runTest {
+        every { scheduledMessages.observePending() } returns flowOf(
+            listOf(
+                scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null),
+                scheduled(id = 4243L, scheduledAt = SEND_AT + 60_000L, clientMessageId = null),
+            ),
+        )
+
+        assertThat(source.pendingScheduledMessages()).containsExactly(
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4242",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = SEND_AT,
+                state = "pending",
+            ),
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4243",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = SEND_AT + 60_000L,
+                state = "pending",
+            ),
+        ).inOrder()
+    }
+
+    @Test fun `a desktop-created row is excluded from the pending list`() = runTest {
+        every { scheduledMessages.observePending() } returns flowOf(
+            listOf(
+                scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = CLIENT_KEY),
+                scheduled(id = 4243L, scheduledAt = SEND_AT, clientMessageId = null),
+            ),
+        )
+
+        assertThat(source.pendingScheduledMessages()).containsExactly(
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4243",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = SEND_AT,
+                state = "pending",
+            ),
+        )
+    }
+
+    @Test fun `a row with no conversation is excluded from the pending list`() = runTest {
+        every { scheduledMessages.observePending() } returns flowOf(
+            listOf(
+                scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null, conversationId = null),
+                scheduled(id = 4243L, scheduledAt = SEND_AT, clientMessageId = null),
+            ),
+        )
+
+        assertThat(source.pendingScheduledMessages()).containsExactly(
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4243",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = SEND_AT,
+                state = "pending",
+            ),
+        )
+    }
+
+    @Test fun `a settled row is excluded from the pending list`() = runTest {
+        every { scheduledMessages.observePending() } returns flowOf(
+            listOf(
+                scheduled(id = 4242L, scheduledAt = SEND_AT, clientMessageId = null, state = ScheduledMessage.State.SENT),
+                scheduled(id = 4243L, scheduledAt = SEND_AT, clientMessageId = null, state = ScheduledMessage.State.FAILED),
+                scheduled(id = 4244L, scheduledAt = SEND_AT, clientMessageId = null),
+            ),
+        )
+
+        assertThat(source.pendingScheduledMessages()).containsExactly(
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4244",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = SEND_AT,
+                state = "pending",
+            ),
+        )
+    }
+
+    @Test fun `a row with attachments is flagged in the pending list`() = runTest {
+        every { scheduledMessages.observePending() } returns flowOf(
+            listOf(
+                scheduled(
+                    id = 4242L,
+                    scheduledAt = SEND_AT,
+                    clientMessageId = null,
+                    attachments = listOf(
+                        SendMediaMmsUseCase.AttachmentPayload(File("photo.jpg"), "image/jpeg"),
+                    ),
+                ),
+            ),
+        )
+
+        assertThat(source.pendingScheduledMessages()).containsExactly(
+            SyncProtocol.ScheduledMessageEntry(
+                messageId = "4242",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = SEND_AT,
+                state = "pending",
+                hasAttachments = true,
+            ),
+        )
+    }
+
+    @Test fun `a failed pending read propagates instead of answering an empty list`() = runTest {
+        every { scheduledMessages.observePending() } returns flow {
+            throw IllegalStateException("store unreadable")
+        }
+
+        val result = runCatching { source.pendingScheduledMessages() }
+        assertThat(result.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
+    }
+
     private companion object {
         /** Far-future send time (2027) — always ahead of the test clock. */
         private const val SEND_AT = 1_800_000_000_000L
@@ -314,14 +492,17 @@ private fun scheduled(
     scheduledAt: Long = 1_800_000_000_000L,
     clientMessageId: String? = CLIENT_KEY,
     state: ScheduledMessage.State = ScheduledMessage.State.PENDING,
+    conversationId: Long? = 123L,
+    attachments: List<SendMediaMmsUseCase.AttachmentPayload> = emptyList(),
 ) = ScheduledMessage(
     id = id,
-    conversationId = 123L,
+    conversationId = conversationId,
     addresses = listOf(PhoneAddress.of("+15551234567")),
     body = "Happy birthday!",
     scheduledAt = scheduledAt,
     subId = null,
     state = state,
     createdAt = 0L,
+    attachments = attachments,
     clientMessageId = clientMessageId,
 )

@@ -122,6 +122,21 @@ class ConversationMirrorSyncTest {
         assertThat(db.conversationDao().findById(first.localId)?.bubbleColorArgb).isNull()
     }
 
+    @Test fun `a re-sync applies the hub gradient and clears it when the hub clears it`() = runTest {
+        // Round 71 item 14 — the hub's gradient preset id lands on
+        // the mirror row like the colour, so the client's thread
+        // renders the same gradient from the row exactly like the
+        // hub does; a null on the re-sync clears a gradient the hub
+        // user removed (or one the client set optimistically and
+        // the hub refused).
+        val first = mirror.upsertSyncedConversation(convData(7, bubbleGradientId = "olive"))
+        assertThat(db.conversationDao().findById(first.localId)?.bubbleGradientId)
+            .isEqualTo("olive")
+        val second = mirror.upsertSyncedConversation(convData(7, bubbleGradientId = null))
+        assertThat(second.localId).isEqualTo(first.localId)
+        assertThat(db.conversationDao().findById(first.localId)?.bubbleGradientId).isNull()
+    }
+
     @Test fun `upserting the same message twice keeps one row`() = runTest {
         val conv = mirror.upsertSyncedConversation(convData(7))
         val first = mirror.upsertSyncedMessage(msgData(50, 7))
@@ -488,6 +503,7 @@ class ConversationMirrorSyncTest {
         pinnedHubId: Long? = null,
         pinnedAt: Long? = null,
         bubbleColorArgb: Int? = null,
+        bubbleGradientId: String? = null,
     ) = SyncedConversationData(
         hubConversationId = hubId,
         title = "Alice",
@@ -503,6 +519,7 @@ class ConversationMirrorSyncTest {
         pinnedMessageHubId = pinnedHubId,
         pinnedMessageAt = pinnedAt,
         bubbleColorArgb = bubbleColorArgb,
+        bubbleGradientId = bubbleGradientId,
     )
 
     private fun msgData(

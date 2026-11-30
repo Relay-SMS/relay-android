@@ -27,6 +27,7 @@ import com.relay.sms.domain.repository.SyncedNoteResult
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.EncryptionSettings
+import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncWakelock
@@ -35,6 +36,7 @@ import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.SyncedNote
 import com.relay.sms.sync.SyncedNoteMessage
+import com.relay.sms.sync.SyncedPresenceEntry
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -272,6 +274,10 @@ class ClientSyncEngineTest {
         // `custom_categories` frames mirror into (a relaxed mock
         // by default: the engine drops the frames without it).
         customCategorySyncDao: CustomCategorySyncDao? = null,
+        // Round 71 — the presence store the `presence` and
+        // `presence_snapshot` frames feed (null by default: the
+        // engine drops presence frames without it).
+        presenceManager: PresenceManager? = null,
     ): Harness {
         val channel = FakeChannel()
         val mirror = FakeMirror()
@@ -360,6 +366,7 @@ class ClientSyncEngineTest {
             displaySeams = ClientDisplaySeams(
                 typingManager = typingManager,
                 customCategorySyncDao = customCategorySyncDao,
+                presenceManager = presenceManager,
             ),
         )
         engine.stallWatchdogTimeoutMs = 0L
@@ -972,6 +979,246 @@ class ClientSyncEngineTest {
         // No assertion on state: the test fails if this throws.
         h.channel.emit(typingFrame("123", "+14845551234", typing = true))
         runCurrent()
+    }
+
+    // -- Round 71: presence frames ----------------------------------
+
+    /** The presence store's settings seam (same fake as PresenceManagerTest). */
+    private class FakePresenceSettings(presenceIndicators: Boolean) : AppSettingsSource {
+        private val value = AppSettings(
+            encryption = EncryptionSettings(presenceIndicators = presenceIndicators),
+        )
+        override val flow: Flow<AppSettings> = flowOf(value)
+        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
+        override suspend fun hydratedOrNull(): AppSettings? = value
+        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
+    }
+
+    private fun presenceFrame(hubId: String, sender: String, viewing: Boolean): ServerFrame.Presence =
+        ServerFrame.Presence(
+            SyncProtocol.Presence(
+                conversationId = hubId,
+                sender = sender,
+                viewing = viewing,
+                t = 1_732_800_000_000L,
+            ),
+        )
+
+    private fun presenceSnapshotFrame(
+        entries: List<SyncedPresenceEntry>,
+    ): ServerFrame.PresenceSnapshot =
+        ServerFrame.PresenceSnapshot(SyncProtocol.PresenceSnapshot(entries))
+
+    @Test fun `a presence VIEWING marks the 1-1 conversation active and STOP clears it`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+        // runCurrent, not advanceUntilIdle: the store arms a 45 s
+        // expiry on VIEWING, and advancing virtual time past it
+        // would clear the indicator before the assertion (same
+        // reason as the typing tests' 10 s expiry).
+        h.channel.emit(presenceFrame("123", "+14845551234", viewing = true))
+        runCurrent()
+        assertThat(manager.isActive(11L)).isTrue()
+        assertThat(manager.lastSeenMsFor(11L)).isNotNull()
+
+        h.channel.emit(presenceFrame("123", "+14845551234", viewing = false))
+        runCurrent()
+        assertThat(manager.isActive(11L)).isFalse()
+        assertThat(manager.lastSeenMsFor(11L)).isNotNull()
+    }
+
+    @Test fun `a presence frame for an unknown conversation is dropped`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(presenceFrame("999", "+14845551234", viewing = true))
+        runCurrent()
+
+        assertThat(manager.lastSeenMs.value).isEmpty()
+    }
+
+    @Test fun `a presence frame with a non-numeric conversation id is dropped`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(presenceFrame("not-a-number", "+14845551234", viewing = true))
+        runCurrent()
+
+        assertThat(manager.lastSeenMs.value).isEmpty()
+    }
+
+    @Test fun `a presence frame in a group is dropped`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(presenceFrame("123", "+15557654321", viewing = true))
+        runCurrent()
+
+        assertThat(manager.lastSeenMs.value).isEmpty()
+    }
+
+    @Test fun `a presence frame is dropped when the client toggle is off`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = false), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(presenceFrame("123", "+14845551234", viewing = true))
+        runCurrent()
+
+        assertThat(manager.isActive(11L)).isFalse()
+        assertThat(manager.lastSeenMs.value).isEmpty()
+    }
+
+    @Test fun `a presence frame without a store is dropped`() = runTest {
+        // The harness default: no presence manager (the existing
+        // engine tests construct it this way).
+        val h = harness()
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        // No assertion on state: the test fails if this throws.
+        h.channel.emit(presenceFrame("123", "+14845551234", viewing = true))
+        runCurrent()
+    }
+
+    @Test fun `a presence snapshot replaces the map wholesale`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        coEvery { h.conversationDao.findByHubConversationId(124L) } returns
+            typingRow(localId = 12L, hubId = 124L, addressesCsv = "+15557654321")
+        coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        // Seed two conversations live, then a snapshot naming
+        // only one of them (plus an unknown id): the unnamed
+        // conversation drops out, the unknown entry drops silently.
+        h.channel.emit(presenceFrame("123", "+14845551234", viewing = true))
+        runCurrent()
+        h.channel.emit(presenceFrame("124", "+15557654321", viewing = true))
+        runCurrent()
+        assertThat(manager.lastSeenMs.value).hasSize(2)
+
+        val now = System.currentTimeMillis()
+        h.channel.emit(
+            presenceSnapshotFrame(
+                listOf(
+                    SyncedPresenceEntry("123", now - 1_000L),
+                    SyncedPresenceEntry("999", now - 1_000L),
+                ),
+            ),
+        )
+        runCurrent()
+        assertThat(manager.lastSeenMs.value).containsExactly(11L, now - 1_000L)
+        assertThat(manager.isActive(11L)).isTrue()
+    }
+
+    @Test fun `a presence snapshot marks stale entries last-seen only`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        coEvery { h.conversationDao.findByHubConversationId(124L) } returns
+            typingRow(localId = 12L, hubId = 124L, addressesCsv = "+15557654321")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        // The snapshot's timestamps are used verbatim: a 1 s old
+        // entry is active, a 60 s old one is last-seen only.
+        val now = System.currentTimeMillis()
+        h.channel.emit(
+            presenceSnapshotFrame(
+                listOf(
+                    SyncedPresenceEntry("123", now - 1_000L),
+                    SyncedPresenceEntry("124", now - 60_000L),
+                ),
+            ),
+        )
+        runCurrent()
+        assertThat(manager.isActive(11L)).isTrue()
+        assertThat(manager.isActive(12L)).isFalse()
+        assertThat(manager.lastSeenMsFor(12L)).isEqualTo(now - 60_000L)
+    }
+
+    @Test fun `an empty presence snapshot clears the map`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(presenceFrame("123", "+14845551234", viewing = true))
+        runCurrent()
+        assertThat(manager.lastSeenMs.value).hasSize(1)
+
+        h.channel.emit(presenceSnapshotFrame(emptyList()))
+        runCurrent()
+        assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.activeConversationIds.value).isEmpty()
+    }
+
+    @Test fun `a presence snapshot drops group entries`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        val now = System.currentTimeMillis()
+        h.channel.emit(
+            presenceSnapshotFrame(listOf(SyncedPresenceEntry("123", now - 1_000L))),
+        )
+        runCurrent()
+        assertThat(manager.lastSeenMs.value).isEmpty()
+    }
+
+    @Test fun `a presence snapshot is dropped when the client toggle is off`() = runTest {
+        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = false), this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        val now = System.currentTimeMillis()
+        h.channel.emit(
+            presenceSnapshotFrame(listOf(SyncedPresenceEntry("123", now - 1_000L))),
+        )
+        runCurrent()
+        assertThat(manager.lastSeenMs.value).isEmpty()
     }
 
     // -- Round 67 item 14: custom categories ------------------------

@@ -57,6 +57,11 @@ class SyncEngineSlice5Test {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes.
                 "maps_provider",
+                // Round 71 — the pending-schedule snapshot rides
+                // right after the presence snapshot (absent here:
+                // no E2E source), before the custom categories
+                // (empty here: the fake has no pending schedules).
+                "scheduled_messages",
                 // Round 67 item 14 — the custom-category state rides
                 // last, after the maps provider (empty here: the fake
                 // has no custom categories).
@@ -198,6 +203,11 @@ class SyncEngineSlice5Test {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes.
                 "maps_provider",
+                // Round 71 — the pending-schedule snapshot rides
+                // right after the presence snapshot (absent here:
+                // no E2E source), before the custom categories
+                // (empty here: the fake has no pending schedules).
+                "scheduled_messages",
                 // Round 67 item 14 — the custom-category state rides
                 // last, after the maps provider (empty here: the fake
                 // has no custom categories).

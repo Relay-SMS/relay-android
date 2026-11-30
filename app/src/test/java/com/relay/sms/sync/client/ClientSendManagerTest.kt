@@ -863,6 +863,65 @@ class ClientSendManagerTest {
         coVerify(exactly = 0) { h.noteRepo.deleteMessage(any()) }
     }
 
+    @Test fun `saveNoteMessage sends the quoted target hub id on the frame`() = runTest {
+        // Round 71 item 18 — a reply from a linked device sends
+        // the target's HUB id on save_note_message, and the
+        // optimistic row carries the LOCAL target id so the quote
+        // shows immediately on the tablet.
+        val h = harness()
+        coEvery { h.noteRepo.noteHubId(3L) } returns 30L
+        coEvery { h.noteRepo.messageHubId(41L) } returns 410L
+        coEvery {
+            h.noteRepo.insertMessage(any(), any(), any(), any(), any(), any(), any())
+        } returns noteMessage()
+
+        val deferred = async {
+            h.manager.saveNoteMessage(
+                3L,
+                "got it",
+                emptyList(),
+                "uuid-1",
+                replyToLocalMessageId = 41L,
+            )
+        }
+        runCurrent()
+        assertThat(h.channel.sent).hasSize(1)
+        val frame = h.channel.sent.single().asObject()
+        assertThat(frame.frameType()).isEqualTo("save_note_message")
+        assertThat(frame["reply_to_message_id"]?.jsonPrimitive?.content).isEqualTo("410")
+        coVerify {
+            h.noteRepo.insertMessage(3L, "got it", any(), any(), any(), "uuid-1", 41L)
+        }
+
+        h.manager.onNoteMessageSaved(
+            SyncProtocol.NoteMessageSaved("uuid-1", "42", "7"),
+        )
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Success(11L))
+    }
+
+    @Test fun `saveNoteMessage without a quote omits reply_to_message_id from the frame`() =
+        runTest {
+            val h = harness()
+            seedNoteSave(h)
+
+            val deferred = async {
+                h.manager.saveNoteMessage(3L, "hello", emptyList(), "uuid-1")
+            }
+            runCurrent()
+            assertThat(h.channel.sent).hasSize(1)
+            val frame = h.channel.sent.single().asObject()
+            assertThat(frame.containsKey("reply_to_message_id")).isFalse()
+
+            h.manager.onNoteMessageSaved(
+                SyncProtocol.NoteMessageSaved("uuid-1", "42", "7"),
+            )
+            advanceUntilIdle()
+
+            assertThat(deferred.await()).isEqualTo(Outcome.Success(11L))
+        }
+
     @Test fun `saveNoteMessage to an unsynced note fails without a frame`() = runTest {
         val h = harness()
         // The relaxed mock answers 0L for a `Long?` return — the

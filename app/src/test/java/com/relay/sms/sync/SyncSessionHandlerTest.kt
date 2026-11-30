@@ -708,6 +708,68 @@ class SyncSessionHandlerTest {
         }
     }
 
+    // -- Round 71: rename_conversation ------------------------------------
+
+    @Test fun `an authenticated rename_conversation reaches the engine and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = mockk<E2eSyncSource>(relaxed = true)
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(
+            source,
+            this,
+            send = { engineSent += it },
+            wakelock = NoOpSyncWakelock,
+            e2eSource = e2e,
+        )
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            harness.handler.onText(
+                """{"type":"rename_conversation","conversation_id":"11","custom_name":"Family"}""",
+            )
+            advanceUntilIdle()
+            coVerify { e2e.renameGroup(11L, "Family") }
+            // Fire-and-forget: the engine answers nothing, either way.
+            assertThat(engineSent).isEmpty()
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `an unauthenticated rename_conversation fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"rename_conversation","conversation_id":"11","custom_name":"Family"}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
+    @Test fun `a malformed rename_conversation is a protocol violation and closes`() = runTest {
+        val source = FakeSyncMessageSource()
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(source, this, send = { engineSent += it }, wakelock = NoOpSyncWakelock)
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            // Missing `conversation_id`: the frame cannot be decoded.
+            harness.handler.onText("""{"type":"rename_conversation","custom_name":"Family"}""")
+            assertThat(harness.closes).hasSize(1)
+            val error = Json.parseToJsonElement(harness.sent.last()).jsonObject
+            assertThat(error["type"]?.jsonPrimitive?.content).isEqualTo("error")
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
     // -- Slice 5: contact frames ----------------------------------------
 
     @Test fun `an unauthenticated contacts_request fails with protocol and closes`() = runTest {
@@ -826,6 +888,44 @@ class SyncSessionHandlerTest {
         assertThat(error["type"]?.jsonPrimitive?.content).isEqualTo("error")
         assertThat(harness.closes).isEmpty()
         assertThat(harness.handler.isAuthenticated).isTrue()
+    }
+
+    // -- Round 71: cancel by row id --------------------------------------
+
+    @Test fun `an unauthenticated cancel_scheduled_by_id fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"cancel_scheduled_by_id","message_id":"4242"}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
+    @Test fun `an authenticated cancel_scheduled_by_id reaches the engine and answers schedule_cancelled`() = runTest {
+        val source = FakeSyncMessageSource()
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(source, this, send = { engineSent += it }, wakelock = NoOpSyncWakelock)
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+            assertThat(harness.handler.isAuthenticated).isTrue()
+
+            harness.handler.onText(
+                """{"type":"cancel_scheduled_by_id","message_id":"4242"}""",
+            )
+            advanceUntilIdle()
+            assertThat(source.cancelByIds).containsExactly(4242L)
+            assertThat(engineSent).hasSize(1)
+            val ack = Json.parseToJsonElement(engineSent.first()).jsonObject
+            assertThat(ack["type"]?.jsonPrimitive?.content).isEqualTo("schedule_cancelled")
+            assertThat(ack["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
     }
 
     // -- Round 3: contact photo -----------------------------------------

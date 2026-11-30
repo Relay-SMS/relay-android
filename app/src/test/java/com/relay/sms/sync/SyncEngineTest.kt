@@ -59,6 +59,11 @@ class SyncEngineTest {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes.
                 "maps_provider",
+                // Round 71 — the pending-schedule snapshot rides
+                // right after the presence snapshot (absent here:
+                // no E2E source), before the custom categories
+                // (empty here: the fake has no pending schedules).
+                "scheduled_messages",
                 // Round 67 item 14 — the custom-category state rides
                 // last, after the maps provider (empty here: the fake
                 // has no custom categories).
@@ -165,6 +170,10 @@ class SyncEngineTest {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes, in both modes.
                 "maps_provider",
+                // Round 71 — the pending-schedule snapshot rides
+                // right after the presence snapshot (absent here:
+                // no E2E source), in both modes.
+                "scheduled_messages",
                 // Round 67 item 14 — the custom-category state rides
                 // last, after the maps provider, in both modes.
                 "custom_categories",
@@ -777,6 +786,29 @@ class SyncEngineTest {
             assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
             assertThat(result["code"]?.jsonPrimitive?.content)
                 .isEqualTo(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION)
+        }
+    }
+
+    @Test fun `set_chat_color dispatches the gradient id with no color`() = runTest {
+        // Round 71 item 14 — the gradient rides the same frame:
+        // the engine forwards the preset id to the source, with a
+        // null colour (mutually exclusive on the row).
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onSetChatColor(
+                SyncProtocol.SetChatColor(conversationId = "123", gradient = "olive"),
+            )
+            advanceUntilIdle()
+            assertThat(source.actions).containsExactly(
+                ActionCall("set_chat_color", 123L, gradient = "olive"),
+            ).inOrder()
+            val results = sent.filter { it.frameType() == "action_result" }.map { it.asObject() }
+            assertThat(results).hasSize(1)
+            // `containsExactly` alone returns an `Ordered`: in last
+            // position the method would be non-void and JUnit would
+            // silently skip it — hence the void `inOrder()` last.
+            assertThat(results.map { it["ok"]?.jsonPrimitive?.content })
+                .containsExactly("true").inOrder()
         }
     }
 

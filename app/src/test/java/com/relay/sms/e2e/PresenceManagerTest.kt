@@ -57,6 +57,10 @@ class PresenceManagerTest {
         override suspend fun record(conversationId: Long, seenAtMs: Long) {
             recorded += conversationId to seenAtMs
         }
+        val replaced = mutableListOf<Map<Long, Long>>()
+        override suspend fun replaceAll(entries: Map<Long, Long>) {
+            replaced += entries
+        }
     }
 
     private val conversationId = 7L
@@ -235,5 +239,105 @@ class PresenceManagerTest {
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         assertThat(store.recorded).isEmpty()
         assertThat(manager.lastSeenMsFor(conversationId)).isNull()
+    }
+
+    // Round 71 — the snapshot replaces the map wholesale: a
+    // conversation it does not name drops out, and the values
+    // are used verbatim (never re-stamped with the receipt time).
+    @Test
+    fun `a snapshot replaces the last-seen map wholesale`() = runTest {
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val otherId = 8L
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
+        manager.onPresenceReceived(otherId, viewing = true, nowMs = 1_000L)
+
+        manager.applySnapshot(mapOf(conversationId to 5_000L), nowMs = 100_000L)
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(5_000L)
+        assertThat(manager.lastSeenMsFor(otherId)).isNull()
+        assertThat(manager.lastSeenMs.value).containsExactly(conversationId, 5_000L)
+    }
+
+    // Round 71 — the snapshot re-derives the active set from
+    // its own timestamps: a recent entry counts as viewing, a
+    // stale one reads as last-seen only.
+    @Test
+    fun `a snapshot marks recent entries active and stale ones last-seen only`() = runTest {
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val otherId = 8L
+        manager.applySnapshot(
+            mapOf(conversationId to 99_000L, otherId to 50_000L),
+            nowMs = 100_000L,
+        )
+        assertThat(manager.isActive(conversationId)).isTrue()
+        assertThat(manager.isActive(otherId)).isFalse()
+        assertThat(manager.lastSeenMsFor(otherId)).isEqualTo(50_000L)
+    }
+
+    // Round 71 — an entry that was active from a live receipt
+    // drops out of the active set when the snapshot carries a
+    // stale timestamp for it: the active set follows the new
+    // map, so no mark outlives its timestamp.
+    @Test
+    fun `a snapshot with a stale timestamp clears a live active mark`() = runTest {
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 99_000L)
+        assertThat(manager.isActive(conversationId)).isTrue()
+
+        manager.applySnapshot(mapOf(conversationId to 50_000L), nowMs = 100_000L)
+        assertThat(manager.isActive(conversationId)).isFalse()
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(50_000L)
+    }
+
+    // Round 71 — an empty snapshot is a real state: it clears
+    // the map and the active set.
+    @Test
+    fun `an empty snapshot clears the map and the active set`() = runTest {
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
+        assertThat(manager.isActive(conversationId)).isTrue()
+
+        manager.applySnapshot(emptyMap(), nowMs = 100_000L)
+        assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.activeConversationIds.value).isEmpty()
+    }
+
+    // Round 71 — a snapshot-active entry expires after 45 s
+    // like a live receipt, while its timestamp survives for
+    // "Last seen …".
+    @Test
+    fun `a snapshot-active entry expires after 45 seconds`() = runTest {
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        manager.applySnapshot(mapOf(conversationId to 99_000L), nowMs = 100_000L)
+        assertThat(manager.isActive(conversationId)).isTrue()
+
+        advanceTimeBy(45_000L)
+        runCurrent()
+        assertThat(manager.isActive(conversationId)).isFalse()
+        assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(99_000L)
+    }
+
+    // Round 71 — the snapshot persists wholesale: the dropped
+    // conversation leaves the store too, so a restart cannot
+    // resurrect it from the persisted copy.
+    @Test
+    fun `a snapshot persists wholesale via replaceAll`() = runTest {
+        val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L, 8L to 1_000L))
+        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this, store)
+        runCurrent()
+        manager.applySnapshot(mapOf(conversationId to 5_000L), nowMs = 100_000L)
+        assertThat(store.replaced).containsExactly(mapOf(conversationId to 5_000L))
+        assertThat(store.recorded).isEmpty()
+    }
+
+    // Round 71 — the toggle gates the snapshot like a live
+    // receipt: nothing changes, nothing persists.
+    @Test
+    fun `toggle off drops the snapshot`() = runTest {
+        val store = FakePresenceLastSeenStore()
+        val manager = PresenceManager(FakeSettings(presenceIndicators = false), this, store)
+        manager.applySnapshot(mapOf(conversationId to 5_000L), nowMs = 100_000L)
+        assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.activeConversationIds.value).isEmpty()
+        assertThat(store.replaced).isEmpty()
     }
 }
