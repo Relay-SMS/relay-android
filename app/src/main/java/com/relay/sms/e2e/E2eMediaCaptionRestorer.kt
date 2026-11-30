@@ -1,0 +1,159 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import com.relay.sms.core.result.runCatchingCancellable
+import com.relay.sms.data.local.db.dao.AttachmentDao
+import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.mms.RelayMediaFilename
+import com.relay.sms.data.repository.ConversationMirror
+import timber.log.Timber
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Round 71 — the key-arrival body restore for encrypted-media
+ * captions.
+ *
+ * The thread already shows a captioned encrypted MMS the moment
+ * its key lands ([E2eMediaResolver.effectiveCaption] reads the
+ * key live), but the conversation list and the notification do
+ * not: the list reads the stored `lastMessagePreview` and the
+ * notification was posted once, at arrival, with the media
+ * label — both frozen from when the MMS arrived with an empty
+ * body (the sender omits the plain text part on encrypted
+ * dispatch). This restorer closes that gap by writing the
+ * decrypted caption into the message body once the key exists,
+ * so the list preview, search, sync and the notification all
+ * read the same text the bubble already shows.
+ *
+ * Two arrival orders, one restorer:
+ * - **MMS first, key second** — the key-arrival hook
+ *   ([E2eReceiveManager], 1:1 `MEDIA_KEY` and group
+ *   `GROUP_MEDIA_KEY`) calls [restoreForFileId]: the part is
+ *   already stored, the caption decrypts now, the body and
+ *   preview are restored, and the caller re-posts the
+ *   notification with the caption when the message is still
+ *   unread.
+ * - **Key first, MMS second** — the sender sends key messages
+ *   BEFORE dispatching the MMS, so this is the common order:
+ *   the key-arrival hook finds no message yet and does
+ *   nothing, and the MMS-ingest hook
+ *   ([com.relay.sms.system.receiver.TraitementMmsRecu]) calls
+ *   [restoreForMessage] right after the write, before the
+ *   notification goes out — the body and preview are restored
+ *   and the notification carries the caption from the start.
+ *
+ * Guards (all best-effort — a failure here must never break
+ * the receive path; the thread still shows the caption live):
+ * - Only an empty-bodied message is restored: a non-blank body
+ *   is a plain caption from an old sender, already stored.
+ * - Only the first relay-media attachment's key that decrypts
+ *   a caption wins (only the first file's key message carries
+ *   one — see [E2eMediaKeyMessage]).
+ * - The write itself ([ConversationMirror
+ *   .restoreEncryptedCaption]) is idempotent and guarded by
+ *   the mirror's newest-wins preview rule, so a late key never
+ *   overwrites a newer message's preview, and a second arrival
+ *   for the same file is a no-op.
+ */
+@Singleton
+class E2eMediaCaptionRestorer @Inject constructor(
+    private val mediaKeys: E2eMediaKeyStore,
+    private val resolver: E2eMediaResolver,
+    private val attachmentDao: AttachmentDao,
+    private val messageDao: MessageDao,
+    private val mirror: ConversationMirror,
+) {
+
+    /** A restored caption, with what the caller needs to re-notify. */
+    data class RestoredCaption(
+        /** The Room id of the message whose body was restored. */
+        val messageId: Long,
+        /** The conversation the message belongs to. */
+        val conversationId: Long,
+        /** The sender's address, for the notification. */
+        val address: String,
+        /** The decrypted caption, now stored as the body. */
+        val caption: String,
+        /** False when the user already read the message. */
+        val wasUnread: Boolean,
+    )
+
+    /**
+     * Restores the caption for the message carrying the
+     * ciphertext part named for [fileId]
+     * (`relay-media-<fileId>.bin`). Null when no key has
+     * arrived, the key carries no caption, the part has no
+     * message yet (key-first order — the ingest hook retries
+     * later), or the message needs no restore.
+     */
+    suspend fun restoreForFileId(fileId: String): RestoredCaption? {
+        val attachment = bestEffort {
+            attachmentDao.findByFileName(RelayMediaFilename.fileNameFor(fileId))
+        } ?: return null
+        return restoreForMessage(attachment.messageId)
+    }
+
+    /**
+     * Restores the caption for one message, from the first of
+     * its relay-media attachments whose key decrypts one. Null
+     * when the message is gone, already has a body, has no
+     * relay-media attachment or no caption yet, or the mirror
+     * reports nothing was written.
+     */
+    suspend fun restoreForMessage(messageId: Long): RestoredCaption? {
+        val message = bestEffort { messageDao.findById(messageId) }
+            ?.takeIf { it.body.isBlank() } ?: return null
+        val caption = captionForMessage(messageId) ?: return null
+        val restored = bestEffort { mirror.restoreEncryptedCaption(messageId, caption) } ?: false
+        return if (restored) {
+            RestoredCaption(
+                messageId = messageId,
+                conversationId = message.conversationId,
+                address = message.address,
+                caption = caption,
+                wasUnread = !message.read,
+            )
+        } else {
+            null
+        }
+    }
+
+    /**
+     * The first decrypted caption among the message's
+     * relay-media attachments, in attachment order. Null when
+     * none carries a key with a decryptable caption.
+     */
+    private suspend fun captionForMessage(messageId: Long): String? {
+        val attachments = bestEffort { attachmentDao.findForMessage(messageId) }.orEmpty()
+        for (attachment in attachments) {
+            val fileId = RelayMediaFilename.parse(attachment.fileName) ?: continue
+            val caption = captionForFileId(fileId)
+            if (caption != null) return caption
+        }
+        return null
+    }
+
+    /** The decrypted caption on one file's key, or null. */
+    private suspend fun captionForFileId(fileId: String): String? {
+        val key = bestEffort { mediaKeys.get(fileId) } ?: return null
+        return bestEffort { resolver.decryptCaption(key) }?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Best-effort read/write: a DAO failure (or a resolver
+     * failure) is a missed restore, not a receive-path failure
+     * — the caption still shows live in the thread. Never
+     * swallows cancellation.
+     */
+    private suspend fun <T> bestEffort(block: suspend () -> T): T? =
+        runCatchingCancellable { block() }
+            .onFailure { Timber.w(it, "E2E media: caption restore read failed") }
+            .getOrNull()
+}

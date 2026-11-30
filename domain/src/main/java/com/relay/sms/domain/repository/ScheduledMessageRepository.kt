@@ -20,6 +20,14 @@ interface ScheduledMessageRepository {
     fun observeFailed(): Flow<List<ScheduledMessage>>
 
     /**
+     * Round 71 — how many scheduled messages are still actionable (pending + failed, see
+     * `ScheduledMessageDao.observeVisibleCount`). The bottom menu's "Scheduled" item shows
+     * only while this is non-zero, mirroring the Vault count
+     * (`ConversationRepository.observeVaultCount`).
+     */
+    fun observeVisibleCount(): Flow<Int>
+
+    /**
      * v1.28.3 (F20) — envois non réglés, **hors de toute règle d'affichage**.
      *
      * Réservé au filet de replanification du démarrage. [observePending] ne convient pas : il

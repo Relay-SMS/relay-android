@@ -89,12 +89,19 @@ interface NoteSyncSource {
      * with [NoteMessageFailed.UPLOAD_EXPIRED]. [clientMessageId]
      * is the client's dedup key: an entry already carrying it is
      * returned, never duplicated.
+     *
+     * Round 71 item 18 — [replyToMessageId] is the entry this one
+     * replies to, as the hub's Room id (the frame's
+     * `reply_to_message_id`); null = not a reply. The hub stores
+     * it only when the target exists in this note — a bogus or
+     * cross-note id drops the link, never the save.
      */
     suspend fun saveNoteMessage(
         clientMessageId: String,
         noteId: Long,
         body: String,
         attachments: List<SendAttachment>?,
+        replyToMessageId: Long? = null,
     ): SaveNoteMessageResult
 
     /** Applies `edit_note_message`: updates the row + marks it edited. */

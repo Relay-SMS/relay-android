@@ -7,7 +7,10 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
@@ -39,9 +42,26 @@ import javax.inject.Singleton
  * frame to a non-Relay phone would be silently dropped by its
  * OS, but there is no reason to spend the segment finding that
  * out. A peer with a session but no 1:1 thread (a group-only
- * member) is skipped too: the responder would have nothing to
- * report it on, so the segment would be wasted. Groups are a
- * follow-up, not this item.
+ * member) is skipped by THIS pass — the group pass below
+ * reaches them instead.
+ *
+ * Round 71 — groups: the same pass, per encrypted group. One
+ * [GroupBootStatusRequestPacket] goes out to EACH member of
+ * every group whose state is [GroupEncryptionState.Encrypted]
+ * (every member ENCRYPTED + group-capable — so a group-only
+ * member, skipped by the 1:1 pass above, is reached here, and
+ * a group that is still setting up or has a non-Relay member
+ * earns nothing). The group id needs the full member list
+ * (thread + ourselves), resolved through [E2eGroupSessionManager
+ * .resolveMemberList] — a group whose list cannot be resolved
+ * (our own number unknown and no stored distribution) is
+ * skipped silently. A member in two groups gets one request
+ * per group (each asks about a different group), and a member
+ * with a 1:1 thread gets both a 1:1 and a group request — the
+ * two ask about different threads, so there is no dedup
+ * between the passes. Same once-per-boot flag covers both
+ * passes: one [requestOnBoot] call sends 1:1 + groups, and a
+ * second call sends nothing.
  *
  * Toggle gating: the request's flags carry the requester's own
  * toggles (presence → [BootStatusRequestPacket.FLAG_PRESENCE],
@@ -63,6 +83,12 @@ class BootStatusRequester @Inject constructor(
     private val conversationRepo: ConversationRepository,
     private val dataSmsSender: E2eDataSmsSender,
     private val settings: AppSettingsSource,
+    // Round 71 — the group pass: the group conversations, the
+    // member list the group id is derived from, and the
+    // encryption state that gates the send.
+    private val conversationDao: ConversationDao,
+    private val groupSessions: E2eGroupSessionManager,
+    private val groupStateProvider: E2eGroupStateProvider,
 ) {
     private val lock = Any()
 
@@ -70,8 +96,9 @@ class BootStatusRequester @Inject constructor(
     private var requested: Boolean = false
 
     /**
-     * Sends one status request to each encrypted 1:1 peer, once
-     * per boot. A second call in the same process (a duplicate
+     * Sends one status request to each encrypted 1:1 peer and
+     * to each member of each encrypted group, once per boot. A
+     * second call in the same process (a duplicate
      * `BOOT_COMPLETED` delivery) sends nothing and returns 0.
      * Returns how many requests the radio accepted. Never throws.
      */
@@ -84,21 +111,39 @@ class BootStatusRequester @Inject constructor(
     }
 
     /**
-     * The request pass: the flags from this phone's toggles, then
-     * one data SMS per encrypted peer that has a 1:1 thread. A
-     * peer whose send the radio refuses still counts as attempted
-     * (no retry — best-effort), and a peer whose 1:1 lookup
-     * throws is skipped without failing the rest.
+     * The request pass: the flags from this phone's toggles,
+     * then the 1:1 pass ([requestOneToOne]) and the group pass
+     * ([requestGroups]). A peer whose send the radio refuses
+     * still counts as attempted (no retry — best-effort), and a
+     * peer whose 1:1 lookup throws is skipped without failing
+     * the rest.
      */
     private suspend fun requestAll(): Int {
         val current = settings.hydratedOrNull() ?: AppSettings()
         val encryption = current.encryption
         if (!encryption.presenceIndicators && !encryption.readReceipts) return 0
-        val packet = BootStatusRequestPacket.encode(
-            presenceRequested = encryption.presenceIndicators,
-            readRequested = encryption.readReceipts,
-        )
         val subId = current.sending.defaultSubId
+        return requestOneToOne(
+            encryption.presenceIndicators,
+            encryption.readReceipts,
+            subId,
+        ) + requestGroups(
+            encryption.presenceIndicators,
+            encryption.readReceipts,
+            subId,
+        )
+    }
+
+    /** The 1:1 pass: one request per encrypted peer that has a 1:1 thread. */
+    private suspend fun requestOneToOne(
+        presenceRequested: Boolean,
+        readRequested: Boolean,
+        subId: Int?,
+    ): Int {
+        val packet = BootStatusRequestPacket.encode(
+            presenceRequested = presenceRequested,
+            readRequested = readRequested,
+        )
         val addresses = peers.allPeers()
             .filter { it.state == E2ePeerState.ENCRYPTED }
             .mapNotNull { peer ->
@@ -113,6 +158,61 @@ class BootStatusRequester @Inject constructor(
         return sent
     }
 
+    /**
+     * The group pass (round 71): one request per member of
+     * each encrypted group. A group whose state read or member
+     * list throws is skipped without failing the rest.
+     */
+    private suspend fun requestGroups(
+        presenceRequested: Boolean,
+        readRequested: Boolean,
+        subId: Int?,
+    ): Int {
+        val groups = runCatching { conversationDao.snapshotGroupConversations() }.getOrNull()
+            ?: return 0
+        var sent = 0
+        for (group in groups) {
+            sent += runCatching {
+                requestGroup(group, presenceRequested, readRequested, subId)
+            }.getOrDefault(0)
+        }
+        return sent
+    }
+
+    /**
+     * One group's requests: the group must be fully encrypted
+     * here, and its full member list must resolve (the group id
+     * is derived from it). One data SMS per thread member, under
+     * the group-request kind. Returns how many the radio accepted.
+     */
+    private suspend fun requestGroup(
+        group: ConversationEntity,
+        presenceRequested: Boolean,
+        readRequested: Boolean,
+        subId: Int?,
+    ): Int {
+        val thread = PhoneAddress.list(group.addressesCsv).map { it.raw }
+        if (runCatching { groupStateProvider.groupState(thread) }.getOrNull() !=
+            GroupEncryptionState.Encrypted
+        ) {
+            return 0
+        }
+        val full = runCatching { groupSessions.resolveMemberList(thread) }.getOrNull()
+            ?: return 0
+        val packet = runCatching {
+            GroupBootStatusRequestPacket.encode(
+                E2eGroupWireFormat.deriveGroupIdHex(full),
+                presenceRequested,
+                readRequested,
+            )
+        }.getOrNull() ?: return 0
+        var sent = 0
+        for (address in thread) {
+            if (sendGroupRequest(address, packet, subId)) sent++
+        }
+        return sent
+    }
+
     /** One status-request data SMS on the handshake port; `true` when the radio accepted it. */
     private fun sendRequest(address: String, packet: ByteArray, subId: Int?): Boolean =
         runCatching {
@@ -122,6 +222,18 @@ class BootStatusRequester @Inject constructor(
                 port = E2eHandshake.E2E_DATA_SMS_PORT,
                 data = packet,
                 kind = DataSmsKind.BOOT_STATUS_REQUEST,
+            )
+        }.getOrDefault(false)
+
+    /** One group status-request data SMS on the handshake port; `true` when the radio accepted it. */
+    private fun sendGroupRequest(address: String, packet: ByteArray, subId: Int?): Boolean =
+        runCatching {
+            dataSmsSender.sendDataMessage(
+                address = address,
+                subId = subId,
+                port = E2eHandshake.E2E_DATA_SMS_PORT,
+                data = packet,
+                kind = DataSmsKind.GROUP_BOOT_STATUS_REQUEST,
             )
         }.getOrDefault(false)
 }

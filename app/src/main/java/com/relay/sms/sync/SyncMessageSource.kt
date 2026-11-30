@@ -220,8 +220,13 @@ interface SyncMessageSource {
      * ([color] null clears it back to the default accent). A
      * malformed color answers `ok: false` code `invalid_request`;
      * an unknown or vault conversation answers `unknown_conversation`.
+     * Round 71 item 14 — [gradient] is the preset id from the
+     * frame's `gradient` field (`null` clears the gradient); an
+     * unknown id is `invalid_request` too. Colour and gradient are
+     * mutually exclusive: applying one clears the other on the row,
+     * so the frame's two fields are applied together.
      */
-    suspend fun setChatColor(conversationId: Long, color: String?): ActionResult
+    suspend fun setChatColor(conversationId: Long, color: String?, gradient: String? = null): ActionResult
 
     // -- Phase 2: scheduled sends --------------------------------------
 
@@ -267,6 +272,40 @@ interface SyncMessageSource {
      * creates a fresh schedule — no tombstone blocks it.
      */
     suspend fun cancelScheduledMessage(clientMessageId: String): CancelResult
+
+    /**
+     * Round 71 — the phone's pending scheduled messages, as the
+     * `scheduled_messages` snapshot entries (one per pending row,
+     * earliest-send first). The read is vault-masked exactly like
+     * the phone's own Scheduled Messages screen (a vault
+     * conversation's schedule stays hidden while the vault is
+     * locked in this session), and it THROWS on a read failure —
+     * the engine skips the frame then, never sending an empty
+     * snapshot that would wrongly clear the desktop's list. An
+     * empty list is a real state (nothing pending) and still
+     * sends: the desktop clears its phone-originated entries.
+     * Only phone-created rows appear here (a desktop-created row
+     * carries a client key — the desktop already tracks it, so it
+     * is excluded); sent, failed, cancelled and interrupted rows
+     * never appear; neither do rows with no conversation (nothing
+     * to display them under).
+     */
+    suspend fun pendingScheduledMessages(): List<SyncProtocol.ScheduledMessageEntry>
+
+    /**
+     * Round 71 — cancels the scheduled message with the phone's
+     * row id ([messageId]), through the phone's EXISTING delete
+     * path (cancel the scheduled work + delete the row) — the
+     * same path [cancelScheduledMessage] uses. IDEMPOTENT: an
+     * unknown id (already cancelled, deleted, or never scheduled),
+     * an id whose message already fired, and an id in a vault
+     * conversation (the desktop must never address vault content
+     * — it is ignored, like an unknown id, so the answer reveals
+     * nothing about the row) all ack as [CancelResult.Cancelled].
+     * Only a genuine internal failure (the lookup or the delete
+     * itself throwing) answers [CancelResult.Failed].
+     */
+    suspend fun cancelScheduledMessageById(messageId: Long): CancelResult
 
     // -- Create conversation from the desktop --------------------------
 
@@ -641,6 +680,17 @@ sealed interface UploadResult {
  * re-emits the conversation list and the engine pushes a
  * `conversation_updated` carrying the new color to every session
  * (desktop and client-mode tablets alike).
+ *
+ * Round 71 item 14 — [chatGradient] is the same idea for the
+ * gradient: the stable preset id (`olive`, `blue`, `violet`,
+ * `teal` — see `BubbleGradient`), or null when the conversation
+ * uses no gradient. The two colours live in code on both sides,
+ * so the wire carries only the id. A gradient and a solid colour
+ * are mutually exclusive on a row: when one is set the other is
+ * null on the wire too, so a client never has to guess which
+ * wins. An unknown id parses to "no gradient" on the client
+ * (the mirror mapper drops it, like a malformed colour) — a
+ * corrupt gradient must never drop the conversation.
  */
 @Serializable
 data class SyncedConversation(
@@ -662,6 +712,7 @@ data class SyncedConversation(
     @SerialName("pinned_message_at") val pinnedMessageAt: Long?,
     @SerialName("encrypted") val encrypted: Boolean = false,
     @SerialName("chat_color") val chatColor: String? = null,
+    @SerialName("chat_gradient") val chatGradient: String? = null,
 )
 
 /**
@@ -802,7 +853,13 @@ data class SyncedNote(
  * saved (the hub stamps the key on the row at save time).
  * [edited] is the "Edited" marker — true once the entry's text
  * was edited; it defaults to `false` so a frame from an older hub
- * still parses.
+ * still parses. [replyToMessageId] is the entry this one replies
+ * to, as the hub's Room id in a decimal string (round 71 item
+ * 18) — null = not a reply; it defaults to null so a frame from
+ * an older hub (or an older desktop) still parses, and with
+ * `encodeDefaults = false` it is omitted on the wire while null.
+ * The desktop sends it on `save_note_message` and parses it back
+ * from `note_messages_batch` / `note_message_new`.
  */
 @Serializable
 data class SyncedNoteMessage(
@@ -813,6 +870,7 @@ data class SyncedNoteMessage(
     @SerialName("attachments") val attachments: List<SyncedAttachment>,
     @SerialName("edited") val edited: Boolean = false,
     @SerialName("client_message_id") val clientMessageId: String? = null,
+    @SerialName("reply_to_message_id") val replyToMessageId: String? = null,
 )
 
 /**

@@ -912,7 +912,12 @@ class ConversationRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?) =
+    override suspend fun setAppearance(
+        id: Long,
+        bubbleColorArgb: Int?,
+        avatarUri: String?,
+        bubbleGradientId: String?,
+    ) =
         withContext(io) {
             // v1.11.0 audit S5 — whitelist `content://` pour avatar_uri.
             // PickVisualMedia ne retourne que ce scheme par contrat Android,
@@ -931,24 +936,56 @@ class ConversationRepositoryImpl @Inject constructor(
             // the previous color on refusal — the same optimistic +
             // frame pattern as [setPinned]. The hub echoes the color
             // back on `conversation_updated`, which confirms it on
-            // every linked device.
+            // every linked device. Round 71 item 14 — the GRADIENT
+            // rides the same frame (and the same revert): a change
+            // to either the colour or the gradient sends, and a
+            // refusal restores both previous values.
             if (clientActions.isClientMode()) {
-                val previousColor = conversationDao.findById(id)?.bubbleColorArgb
-                conversationDao.setAppearance(id, bubbleColorArgb, safeAvatarUri)
-                if (previousColor != bubbleColorArgb) {
+                val previous = conversationDao.findById(id)
+                val previousColor = previous?.bubbleColorArgb
+                val previousGradient = previous?.bubbleGradientId
+                conversationDao.setAppearance(id, bubbleColorArgb, safeAvatarUri, bubbleGradientId)
+                if (previousColor != bubbleColorArgb || previousGradient != bubbleGradientId) {
                     val colorHex = bubbleColorArgb?.let { "#%06X".format(it and 0xFFFFFF) }
-                    clientActions.sendAction(ClientAction.SetChatColor(id, colorHex)) {
-                        conversationDao.setBubbleColor(id, previousColor)
+                    clientActions.sendAction(
+                        ClientAction.SetChatColor(id, colorHex, bubbleGradientId),
+                    ) {
+                        conversationDao.setBubbleColorAndGradient(id, previousColor, previousGradient)
                     }
                 }
             } else {
-                conversationDao.setAppearance(id, bubbleColorArgb, safeAvatarUri)
+                conversationDao.setAppearance(id, bubbleColorArgb, safeAvatarUri, bubbleGradientId)
             }
         }
 
-    override suspend fun setChatColor(id: Long, bubbleColorArgb: Int?) =
+    override suspend fun setChatColor(
+        id: Long,
+        bubbleColorArgb: Int?,
+        bubbleGradientId: String?,
+    ) =
         withContext(io) {
-            conversationDao.setBubbleColor(id, bubbleColorArgb)
+            conversationDao.setBubbleColorAndGradient(id, bubbleColorArgb, bubbleGradientId)
+        }
+
+    /**
+     * Round 71 (item 15) — the background write. LOCAL-ONLY by
+     * design: no `clientActions` send, no frame — the hub never
+     * learns about it, so a tablet in client mode keeps the
+     * background IT chose (and the hub's `conversation_updated`
+     * frames never carry background fields to overwrite it with).
+     * The brightness is clamped to 0.0–1.0 on the way in; the
+     * caller upholds "one of image / colour" (the DAO writes all
+     * three columns together, so a half-written background is
+     * impossible).
+     */
+    override suspend fun setBackground(
+        id: Long,
+        imagePath: String?,
+        colorArgb: Int?,
+        brightness: Float?,
+    ) =
+        withContext(io) {
+            conversationDao.setBackground(id, imagePath, colorArgb, brightness?.coerceIn(0f, 1f))
         }
     override suspend fun markRead(id: Long) = withContext(io) {
         // Client mode C3 — never touch `content://sms` here: this

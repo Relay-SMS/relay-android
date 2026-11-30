@@ -34,6 +34,25 @@ data class Conversation(
     val draft: String?,
     /** v1.11.0 — couleur ARGB de la bulle sortante. `null` = bleu marque par défaut. */
     val bubbleColorArgb: Int? = null,
+    /**
+     * Round 71 (item 15) — custom background per chat, local-only.
+     * [backgroundImagePath] is the `filesDir`-relative image file
+     * (or null), [backgroundColorArgb] the solid-colour background
+     * (or null) — exactly one is set at a time — and
+     * [backgroundBrightness] the wallpaper brightness 0.0–1.0 (or
+     * null = per-theme default). All null = default theme background.
+     */
+    val backgroundImagePath: String? = null,
+    val backgroundColorArgb: Int? = null,
+    val backgroundBrightness: Float? = null,
+    /**
+     * Round 71 item 14 — id du preset de dégradé de la bulle
+     * sortante (`BubbleGradient.Preset.id`), ou `null` pour pas de
+     * dégradé. S'exclut avec [bubbleColorArgb] : le picker efface
+     * l'autre au choix, et le dégradé gagne au rendu si les deux
+     * sont posés.
+     */
+    val bubbleGradientId: String? = null,
     /** v1.11.0 — URI `content://` d'un avatar custom choisi par l'user. `null` = fallback contact natif. */
     val avatarUri: String? = null,
     /**
@@ -43,7 +62,11 @@ data class Conversation(
      * noire est la seule source de vérité, et une conversation redevient normale au déblocage.
      */
     val blocked: Boolean = false,
-    /** v1.28.3 — nom choisi par l'utilisateur pour un groupe, local au téléphone. Cf. [GroupName]. */
+    /**
+     * v1.28.3 — nom choisi par l'utilisateur pour un groupe.
+     * Round 71 — synchronisé entre les membres Relay du groupe
+     * (paquet de nom `0x0B`) ; cf. [GroupName].
+     */
     val customName: String? = null,
     /**
      * Feedback round 5 — message épinglé du fil (un seul par conversation)

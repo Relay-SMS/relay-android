@@ -51,6 +51,17 @@ import kotlinx.serialization.serializer
  * carries no conversation — the desktop matches by
  * `client_message_id`). The protocol version stays 1.
  *
+ * Round 71 adds the scheduled-listing types (`scheduled_messages`,
+ * `cancel_scheduled_by_id`) in the same envelope: the phone sends
+ * its pending schedules after every snapshot, and the desktop
+ * cancels a phone-created schedule by the phone's row id. The ack
+ * reuses `schedule_cancelled`, matched by `message_id` when
+ * present (else by `client_message_id`, as before); failures reuse
+ * `message_failed` with an empty `client_message_id` (a cancel by
+ * row id carries no client key — the desktop matches by its
+ * outstanding request, via the `message_id` the failure carries)
+ * and an empty `conversation_id`. The protocol version stays 1.
+ *
  * Slice 5 adds the contact-sync types (`contacts_request` …
  * `contacts_error`) in the same envelope, plus one optional field
  * on `sync_started` (`total_contacts`); avatars travel through the
@@ -128,6 +139,15 @@ import kotlinx.serialization.serializer
  * (its own typing-indicators toggle, live E2E session — group
  * state for groups) and answers nothing — a gated frame is
  * dropped silently. The protocol version stays 1.
+ *
+ * Round 71 adds the presence backfill type
+ * (`presence_snapshot`) in the same envelope: the hub sends its
+ * full per-conversation last-seen map after every snapshot, on
+ * every (re)connect, so a linked device that missed the
+ * fire-and-forget `presence` heartbeats still learns the current
+ * values. The receiver replaces its presence map wholesale and
+ * uses the snapshot's timestamps verbatim (never re-stamped).
+ * The protocol version stays 1.
  *
  * Round 69 item 12 adds the read-receipt field (`read_at`) in
  * the same envelope: an optional epoch-millis field on
@@ -531,6 +551,44 @@ object SyncProtocol {
         @SerialName("t") val t: Long,
     )
 
+    /**
+     * Round 71 — server → client: the FULL per-conversation
+     * last-seen snapshot (the presence backfill). Sent after
+     * every snapshot (right after `sync_complete`, next to the
+     * E2E sets — after `e2e_notices`, before
+     * `custom_categories`), on every `sync_request`, so a
+     * linked device that missed the fire-and-forget `presence`
+     * heartbeats while it was away still learns the phone's
+     * current last-seen values. The phone is the source of
+     * truth, so the receiver replaces its presence map with
+     * this one wholesale — an empty list means no conversation
+     * has a last-seen yet, and clears the receiver's map.
+     * [entries] is most-recently-seen first; each entry's
+     * `last_seen` is the peer's last activity time in epoch
+     * millis, used verbatim by the receiver — never re-stamped
+     * with the receipt time (clock skew). 1:1 only: the phone
+     * stores last-seen per 1:1 conversation, so a group id
+     * never appears here.
+     */
+    @Serializable
+    data class PresenceSnapshot(
+        @SerialName("entries") val entries: List<SyncedPresenceEntry>,
+    )
+
+    /**
+     * Round 71 — the `presence_snapshot` fallback shape, decode
+     * only: the same snapshot as an object map (`last_seen`:
+     * hub conversation id → last activity epoch millis). The
+     * phone sends ONLY the entries array ([PresenceSnapshot]);
+     * receivers accept this shape for robustness (SYNC_PROTOCOL
+     * .md) — a sender that only ever builds the map still lands.
+     * There is deliberately no encoder: nothing we send uses it.
+     */
+    @Serializable
+    data class PresenceSnapshotMap(
+        @SerialName("last_seen") val lastSeen: Map<String, Long>,
+    )
+
     // -- Slice 3: send + write-back types (SYNC_PROTOCOL.md, Slice 3) --
 
     /**
@@ -641,6 +699,11 @@ object SyncProtocol {
      * Server → client: the phone refused or failed the send. The
      * desktop marks the optimistic row failed and offers a retry.
      * Refusals are never protocol violations — the socket stays up.
+     *
+     * Round 71 — [messageId] is present only for a failure of
+     * `cancel_scheduled_by_id`: a cancel by row id carries no
+     * client key ([clientMessageId] is empty there), so the
+     * desktop matches the failure by `message_id` instead.
      */
     @Serializable
     data class MessageFailed(
@@ -648,6 +711,7 @@ object SyncProtocol {
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("code") val code: String,
         @SerialName("message") val message: String,
+        @SerialName("message_id") val messageId: String? = null,
     ) {
         companion object {
             /** The linked app doesn't hold the default SMS role — sending is impossible. */
@@ -1022,10 +1086,81 @@ object SyncProtocol {
      * to `cancel_scheduled`, matched by [clientMessageId]. A genuine
      * internal failure answers `message_failed` instead, with an
      * empty `conversation_id` (a cancel carries no conversation).
+     *
+     * Round 71 — also the ack to `cancel_scheduled_by_id`,
+     * matched by [messageId] when present: a phone-created schedule
+     * has no client key, so [clientMessageId] is absent there and
+     * the ack carries only `message_id`. The desktop matches by
+     * `message_id` when the field is present, else by
+     * `client_message_id`.
      */
     @Serializable
     data class ScheduleCancelled(
-        @SerialName("client_message_id") val clientMessageId: String,
+        @SerialName("client_message_id") val clientMessageId: String? = null,
+        @SerialName("message_id") val messageId: String? = null,
+    )
+
+    /**
+     * Round 71 — server → client: the FULL pending-schedule
+     * snapshot (the phone-originated listing). Sent after every
+     * snapshot (right after `presence_snapshot`, before
+     * `custom_categories`), on every `sync_request`, so a linked
+     * device learns the phone's pending schedules without waiting
+     * for a change. The phone is the source of truth, so the
+     * receiver replaces its view of phone-originated schedules
+     * with this one wholesale — an empty list means nothing is
+     * pending, and clears the receiver's phone-originated
+     * entries. [entries] is earliest-send first. Schedules the
+     * desktop itself created are NOT in here: the desktop already
+     * tracks those by their client key (reconciled via
+     * `message_scheduled` / `message_new`), so the snapshot is
+     * exactly the set the desktop cannot otherwise learn.
+     */
+    @Serializable
+    data class ScheduledMessages(
+        @SerialName("entries") val entries: List<ScheduledMessageEntry>,
+    )
+
+    /**
+     * Round 71 — one entry of [ScheduledMessages]: one pending
+     * scheduled row the phone created. [messageId] is the phone's
+     * scheduled-row id as a decimal string — the key the desktop
+     * cancels by, and the key it tracks the entry under.
+     * [conversationId] is the hub conversation id as a decimal
+     * string; [body] is the text (empty for an image-only MMS
+     * schedule); [sendAt] is the scheduled time in epoch millis;
+     * [state] is always `"pending"` (sent, failed, cancelled and
+     * interrupted rows never appear here). [hasAttachments] is
+     * true for an MMS schedule — the desktop shows it as such,
+     * it never renders it as a text-only schedule. A schedule
+     * with attachments is still cancellable by [messageId],
+     * exactly like a text one.
+     */
+    @Serializable
+    data class ScheduledMessageEntry(
+        @SerialName("message_id") val messageId: String,
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("body") val body: String,
+        @SerialName("send_at") val sendAt: Long,
+        @SerialName("state") val state: String,
+        @SerialName("has_attachments") val hasAttachments: Boolean = false,
+    )
+
+    /**
+     * Round 71 — client → server: cancel the scheduled message
+     * with the phone's row id ([messageId], decimal string) — the
+     * cancel for a schedule the PHONE created, which has no client
+     * key to cancel by. Idempotent like [CancelScheduled]: an
+     * unknown id (already cancelled, deleted, or never scheduled),
+     * an id whose message already fired, and an id in a vault
+     * conversation (which the desktop must never address) all ack
+     * as cancelled — the schedule is gone, or was never the
+     * desktop's to cancel. Only a genuine internal failure
+     * answers `message_failed`.
+     */
+    @Serializable
+    data class CancelScheduledById(
+        @SerialName("message_id") val messageId: String,
     )
 
     // -- Slice 5: contact sync (SYNC_PROTOCOL.md, Slice 5) -----------
@@ -1451,11 +1586,23 @@ object SyncProtocol {
      * other linked devices. Last write wins, no marker: a color
      * change is a single conversation-row write, and the row's
      * `conversation_updated` is the ordering.
+     *
+     * Round 71 item 14 — [gradient] is the optional gradient preset
+     * id (`olive`, `blue`, `violet`, `teal`; null / absent clears
+     * the gradient). A malformed (unknown) id is `invalid_request`
+     * too. Colour and gradient are mutually exclusive on the row:
+     * setting one clears the other, so a frame carrying both
+     * applies the gradient and clears the colour — a client that
+     * wants a gradient sends `color: null, gradient: <id>`, and a
+     * client that wants a solid sends `color: <hex>` with no
+     * gradient. An older hub ignores the unknown `gradient` key
+     * (`ignoreUnknownKeys`) and applies the colour only.
      */
     @Serializable
     data class SetChatColor(
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("color") val color: String? = null,
+        @SerialName("gradient") val gradient: String? = null,
     )
 
     // -- Round 36 phase 2: notes sync (SYNC_PROTOCOL.md, Notes sync) --
@@ -1553,6 +1700,13 @@ object SyncProtocol {
      * ([uploadIndex] + metadata) per file, uploaded beforehand with
      * `kind: "note"`. Answered by `note_message_saved` or
      * `note_message_failed`.
+     *
+     * Round 71 item 18 — [replyToMessageId] is the entry this one
+     * replies to, as the hub's Room id in a decimal string; null =
+     * not a reply. It defaults to null so a frame from an older
+     * client (or an older desktop) still parses — the phone
+     * accepts it, stores it on the entry, and sends it back in
+     * `note_messages_batch` / `note_message_new`.
      */
     @Serializable
     data class SaveNoteMessage(
@@ -1560,6 +1714,7 @@ object SyncProtocol {
         @SerialName("note_id") val noteId: String,
         @SerialName("body") val body: String,
         @SerialName("attachments") val attachments: List<SendAttachment>? = null,
+        @SerialName("reply_to_message_id") val replyToMessageId: String? = null,
     )
 
     /** Server → client: the `save_note_message` ack — the entry's hub id. */
@@ -1778,8 +1933,9 @@ object SyncProtocol {
      * read-receipts toggle, 1:1 only, live E2E session) and
      * sends the 0x07 data SMS through its own [com.relay.sms.e2e
      * .ReadReceiptSender] path; a gated frame is dropped silently — NO reply frame
-     * either way, so the desktop sends this fire-and-forget and
-     * never waits for an answer.
+     * either way, so a linked device sends this fire-and-forget and
+     * never waits for an answer. Round 71 item 3 — the tablet
+     * sends it too, from the thread ViewModel's mark-read path.
      */
     @Serializable
     data class SendReadReceipt(
@@ -1807,6 +1963,32 @@ object SyncProtocol {
     data class SendTyping(
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("typing") val typing: Boolean,
+    )
+
+    /**
+     * Round 71 — client → server: a linked device asks the hub
+     * to rename a group ([conversationId] is the hub
+     * conversation id as a decimal string, the protocol rule) —
+     * [customName] is the new name, or null / absent to clear
+     * it. The phone normalizes the name ([com.relay.sms.domain
+     * .model.GroupName], 40 chars, invisible characters
+     * stripped), applies it to the conversation, and broadcasts
+     * it to the group's Relay members as the 0x0B group-name
+     * data SMS — the same path as the phone's own rename — so
+     * every member sees the new name. A gated frame is dropped
+     * silently — NO reply frame either way, so a linked device
+     * sends this fire-and-forget and never waits for an answer.
+     * The phone answers with the usual `conversation_updated`
+     * push (the renamed conversation, with the new
+     * `custom_name`), so the renaming device learns the
+     * normalized name back through the normal sync. Group-only:
+     * a 1:1 conversation id is dropped silently (the rename UI
+     * is group-only, and a 1:1 name has no group id to address).
+     */
+    @Serializable
+    data class RenameConversation(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("custom_name") val customName: String? = null,
     )
 
     /**
@@ -1848,6 +2030,7 @@ object SyncProtocol {
         data class AttachmentUploadChunk(val value: SyncProtocol.AttachmentUploadChunk) : Parsed
         data class ScheduleMessage(val value: SyncProtocol.ScheduleMessage) : Parsed
         data class CancelScheduled(val value: SyncProtocol.CancelScheduled) : Parsed
+        data class CancelScheduledById(val value: SyncProtocol.CancelScheduledById) : Parsed
         data class ContactsRequest(val value: SyncProtocol.ContactsRequest) : Parsed
         data class AvatarRequest(val value: SyncProtocol.AvatarRequest) : Parsed
         data class CreateConversation(val value: SyncProtocol.CreateConversation) : Parsed
@@ -1893,6 +2076,7 @@ object SyncProtocol {
         data class RetryE2eProbe(val value: SyncProtocol.RetryE2eProbe) : E2eCommand
         data class SendReadReceipt(val value: SyncProtocol.SendReadReceipt) : E2eCommand
         data class SendTyping(val value: SyncProtocol.SendTyping) : E2eCommand
+        data class RenameConversation(val value: SyncProtocol.RenameConversation) : E2eCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -1950,6 +2134,7 @@ object SyncProtocol {
         "attachment_upload_chunk" -> decode<AttachmentUploadChunk>(obj)?.let(Parsed::AttachmentUploadChunk) ?: Parsed.Malformed
         "schedule_message" -> decode<ScheduleMessage>(obj)?.let(Parsed::ScheduleMessage) ?: Parsed.Malformed
         "cancel_scheduled" -> decode<CancelScheduled>(obj)?.let(Parsed::CancelScheduled) ?: Parsed.Malformed
+        "cancel_scheduled_by_id" -> decode<CancelScheduledById>(obj)?.let(Parsed::CancelScheduledById) ?: Parsed.Malformed
         "contacts_request" -> decode<ContactsRequest>(obj)?.let(Parsed::ContactsRequest) ?: Parsed.Malformed
         "avatar_request" -> decode<AvatarRequest>(obj)?.let(Parsed::AvatarRequest) ?: Parsed.Malformed
         "create_conversation" -> decode<CreateConversation>(obj)?.let(Parsed::CreateConversation) ?: Parsed.Malformed
@@ -1994,6 +2179,8 @@ object SyncProtocol {
         "retry_e2e_probe" -> decode<RetryE2eProbe>(obj)?.let(Parsed::RetryE2eProbe) ?: Parsed.Malformed
         "send_read_receipt" -> decode<SendReadReceipt>(obj)?.let(Parsed::SendReadReceipt) ?: Parsed.Malformed
         "send_typing" -> decode<SendTyping>(obj)?.let(Parsed::SendTyping) ?: Parsed.Malformed
+        "rename_conversation" -> decode<RenameConversation>(obj)?.let(Parsed::RenameConversation)
+            ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 
@@ -2046,6 +2233,10 @@ object SyncProtocol {
     /** Round 69 — encodes a `presence` frame (hub → client). */
     fun encodePresence(value: Presence): String = withType(value, "presence").toString()
 
+    /** Round 71 — encodes a `presence_snapshot` frame (hub → client). */
+    fun encodePresenceSnapshot(value: PresenceSnapshot): String =
+        withType(value, "presence_snapshot").toString()
+
     fun encodeCategoryMutes(value: CategoryMutes): String =
         withType(value, "category_mutes").toString()
 
@@ -2082,6 +2273,10 @@ object SyncProtocol {
 
     fun encodeScheduleCancelled(value: ScheduleCancelled): String =
         withType(value, "schedule_cancelled").toString()
+
+    /** Round 71 — encodes a `scheduled_messages` frame (hub → client). */
+    fun encodeScheduledMessages(value: ScheduledMessages): String =
+        withType(value, "scheduled_messages").toString()
 
     fun encodeContacts(value: Contacts): String = withType(value, "contacts").toString()
 

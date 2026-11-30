@@ -1147,6 +1147,46 @@ object Migrations {
         }
     }
 
+    /**
+     * Round 71 — schema v34 holds TWO items' additive columns on
+     * `conversations` (one migration, so the 33→34 step stays
+     * single — the items landed in the same round):
+     *
+     * Item 15 — custom background per chat: three new nullable
+     * columns — `background_image_path` (TEXT, the `filesDir`-
+     * relative image file, or null), `background_color_argb`
+     * (INTEGER, the solid-colour background, or null) and
+     * `background_brightness` (REAL, 0.0–1.0, or null = the
+     * per-theme default dimming). Existing rows keep NULL = the
+     * default theme background.
+     *
+     * Item 14 — the gradient preset id for the outgoing bubbles:
+     * one new nullable column, `bubble_gradient_id` — the stable
+     * preset id (`olive`, `blue`, `violet`, `teal`), `NULL` = no
+     * gradient. Existing rows project NULL = the solid colour (or
+     * default) they already had, and no row is touched.
+     */
+    val MIGRATION_33_34: Migration = object : Migration(33, 34) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `conversations` ADD COLUMN `background_image_path` TEXT")
+            db.execSQL("ALTER TABLE `conversations` ADD COLUMN `background_color_argb` INTEGER")
+            db.execSQL("ALTER TABLE `conversations` ADD COLUMN `background_brightness` REAL")
+            db.execSQL("ALTER TABLE `conversations` ADD COLUMN `bubble_gradient_id` TEXT")
+        }
+    }
+
+    /**
+     * Round 71 item 18 — one nullable column: `note_messages.reply_to_message_id` (the local
+     * id of the entry in the same note this one replies to, NULL = not a reply — the SMS
+     * `messages.reply_to_message_id` pattern). Strictly additive: existing rows keep NULL
+     * (no entry quoted anything before this version).
+     */
+    val MIGRATION_34_35: Migration = object : Migration(34, 35) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `note_messages` ADD COLUMN `reply_to_message_id` INTEGER")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1181,5 +1221,7 @@ object Migrations {
         MIGRATION_30_31,
         MIGRATION_31_32,
         MIGRATION_32_33,
+        MIGRATION_33_34,
+        MIGRATION_34_35,
     )
 }

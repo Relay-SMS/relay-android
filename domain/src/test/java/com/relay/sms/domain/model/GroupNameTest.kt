@@ -20,4 +20,22 @@ class GroupNameTest {
         assertThat(GroupName.normalize("")).isNull()
         assertThat(GroupName.normalize("   ")).isNull()
     }
+
+    /** Round 71 — le nom tient dans 109 octets UTF-8, même en caractères multi-octets. */
+    @Test
+    fun `plafonne a 109 octets utf-8 sur une frontiere de caractere`() {
+        // 40 caractères CJK = 120 octets : tronqué à 36 caractères (108 octets).
+        assertThat(GroupName.normalize("家".repeat(40))).isEqualTo("家".repeat(36))
+        // 40 emoji = 160 octets : tronqué à 27 emoji (108 octets), jamais coupé en deux.
+        assertThat(GroupName.normalize("😀".repeat(40))).isEqualTo("😀".repeat(27))
+        // Un nom ASCII de 40 caractères tient tel quel.
+        assertThat(GroupName.normalize("a".repeat(40))).hasLength(40)
+    }
+
+    @Test
+    fun `truncateUtf8 ne coupe jamais un caractere multi-octets`() {
+        assertThat(GroupName.truncateUtf8("ab😀cd", 3)).isEqualTo("ab")
+        assertThat(GroupName.truncateUtf8("ab😀cd", 6)).isEqualTo("ab😀")
+        assertThat(GroupName.truncateUtf8("ab😀cd", 100)).isEqualTo("ab😀cd")
+    }
 }

@@ -35,6 +35,7 @@ class ScheduleMessageClientBranchTest {
 
         override fun observePending(): Flow<List<ScheduledMessage>> = flowOf(emptyList())
         override fun observeFailed(): Flow<List<ScheduledMessage>> = flowOf(emptyList())
+        override fun observeVisibleCount(): Flow<Int> = flowOf(0)
         override suspend fun allUnsettled(): List<ScheduledMessage> = rows.values.toList()
         override suspend fun schedule(
             conversationId: Long?,

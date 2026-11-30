@@ -7,13 +7,16 @@
 
 package com.relay.sms.di
 
+import com.relay.sms.data.local.datastore.DataStoreGroupNameStore
 import com.relay.sms.data.local.datastore.DataStoreGroupReadReceiptStore
 import com.relay.sms.data.local.datastore.DataStorePresenceLastSeenStore
+import com.relay.sms.data.local.datastore.GroupNameStore
 import com.relay.sms.data.local.datastore.GroupReadReceiptStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.E2eSendGate
+import com.relay.sms.domain.e2e.GroupNameSyncGateway
 import com.relay.sms.e2e.E2eCrypto
 import com.relay.sms.e2e.E2eDataSmsSender
 import com.relay.sms.e2e.E2eDataSmsSenderImpl
@@ -21,6 +24,7 @@ import com.relay.sms.e2e.E2eFailureRecorder
 import com.relay.sms.e2e.E2eGroupSessionManager
 import com.relay.sms.e2e.E2eMediaGateImpl
 import com.relay.sms.e2e.E2eSendManager
+import com.relay.sms.e2e.GroupNameSyncGatewayImpl
 import com.relay.sms.e2e.PresenceSyncSink
 import com.relay.sms.e2e.UnavailableE2eCrypto
 import com.relay.sms.e2e.VodozemacCrypto
@@ -100,6 +104,28 @@ abstract class E2eModule {
     @Binds
     @Singleton
     abstract fun bindGroupReadReceiptStore(impl: DataStoreGroupReadReceiptStore): GroupReadReceiptStore
+
+    /**
+     * Round 71 — the group-name last-writer-wins state: the
+     * handshake handler's and the group-name sender's store,
+     * bound to the small DataStore file so each group's winning
+     * rename survives restarts and install-overs. Lives here,
+     * next to the last-seen and group-read-receipt bindings
+     * (same reason: `RepositoryModule` is at Detekt's
+     * `TooManyFunctions` ceiling).
+     */
+    @Binds
+    @Singleton
+    abstract fun bindGroupNameStore(impl: DataStoreGroupNameStore): GroupNameStore
+
+    /**
+     * Round 71 — the group-name broadcast gateway: the rename
+     * use case's seam, bound to the sender-backed
+     * implementation. Lives here, next to the store bindings.
+     */
+    @Binds
+    @Singleton
+    abstract fun bindGroupNameSyncGateway(impl: GroupNameSyncGatewayImpl): GroupNameSyncGateway
 
     /**
      * Round 69 — the hub's peer-presence forward to linked devices

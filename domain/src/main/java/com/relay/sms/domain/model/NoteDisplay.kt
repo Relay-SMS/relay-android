@@ -30,6 +30,12 @@ package com.relay.sms.domain.model
  * means "sent in the clear over the carrier", and a note never
  * leaves the device. Side effect, and intended: a text-only entry
  * shows the lock on its timestamp line, like any encrypted message.
+ *
+ * Round 71 item 18 — the mapped message carries the reply
+ * link ([NoteMessage.replyToMessageId] → [Message.replyToMessageId]),
+ * so a note reply renders its embedded quote through the same
+ * bubbles as an SMS reply. The quote's sender is always "You"
+ * (every entry is the user's own — see `noteReplyPreviewFor`).
  */
 fun NoteMessage.toDisplayMessage(): Message = Message(
     id = id,
@@ -49,6 +55,7 @@ fun NoteMessage.toDisplayMessage(): Message = Message(
     scheduledAt = null,
     attachments = attachments,
     encrypted = true,
+    replyToMessageId = replyToMessageId,
 )
 
 /**

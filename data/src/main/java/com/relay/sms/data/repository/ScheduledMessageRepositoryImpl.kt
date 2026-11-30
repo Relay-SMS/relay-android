@@ -50,6 +50,16 @@ class ScheduledMessageRepositoryImpl @Inject constructor(
         masquerLeCoffre(dao.observeFailed())
 
     /**
+     * Round 71 — the bottom menu's "Scheduled" count. Deliberately NOT vault-masked, like
+     * `ConversationRepositoryImpl.observeVaultCount`: the count carries no content, and the
+     * menu stays hidden in a panic-decoy session. (Masking would need a second query for
+     * the vault-only rows combined with the session state; the screen itself still masks
+     * vault rows, so a locked-vault-only row shows an empty Scheduled screen — the same
+     * trade-off the Vault tab already makes.)
+     */
+    override fun observeVisibleCount(): Flow<Int> = dao.observeVisibleCount().flowOn(io)
+
+    /**
      * v1.28.3 (F20) — délibérément **non masqué**, contrairement aux deux flux ci-dessus.
      *
      * Rien de ce que rend cette fonction n'est affiché : elle sert au filet de replanification

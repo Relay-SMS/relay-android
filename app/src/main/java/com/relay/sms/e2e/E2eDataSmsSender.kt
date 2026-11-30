@@ -182,6 +182,24 @@ enum class DataSmsKind(val failureTag: String) {
      * from a failed presence send in the error log.
      */
     BOOT_STATUS_REQUEST("e2e-boot-status-request-send"),
+
+    /**
+     * Round 71 — a group boot status request (a 23-byte data
+     * SMS on the handshake port, type `0x0A` — see
+     * [GroupBootStatusRequestPacket]). Its own kind so a failed
+     * group request send is separable from a failed 1:1 request
+     * in the error log.
+     */
+    GROUP_BOOT_STATUS_REQUEST("e2e-group-boot-status-request-send"),
+
+    /**
+     * Round 71 — a group-name packet (a variable-length data
+     * SMS on the handshake port, type `0x0B` — see
+     * [GroupNamePacket]). Its own kind so a failed group-name
+     * send is separable from a failed group request send in the
+     * error log.
+     */
+    GROUP_NAME("e2e-group-name-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */

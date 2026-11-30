@@ -36,7 +36,11 @@ import javax.inject.Singleton
  *   MEDIA_KEY_REQUEST control message. Triggered when a pending
  *   part is first rendered — opening a thread that contains one,
  *   or a part arriving while the thread is open (see
- *   [com.relay.sms.ui.screens.thread.EncryptedMediaBubble]).
+ *   [com.relay.sms.ui.screens.thread.EncryptedMediaBubble]) —
+ *   and, since round 71, when the MMS lands at ingest (see
+ *   [com.relay.sms.system.receiver.TraitementMmsRecu]), so a
+ *   part that arrives while the thread is closed is already
+ *   unlocked when the thread opens.
  *   Rate-limited to one request per (sender, file) per hour, in
  *   memory, like the group request: a part that stays keyless
  *   must not spam the sender on every thread open. Skipped when

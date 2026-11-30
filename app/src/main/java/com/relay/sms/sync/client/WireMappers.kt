@@ -22,6 +22,7 @@ import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.SyncedNote
 import com.relay.sms.sync.SyncedNoteMessage
 import com.relay.sms.sync.parseChatColorArgb
+import com.relay.sms.ui.theme.BubbleGradient
 
 /**
  * Client mode — wire → mirror mapping. Pure functions, unit-tested.
@@ -139,6 +140,14 @@ fun SyncedConversation.toData(): SyncedConversationData? {
         // null (default accent) rather than failing the whole row:
         // a corrupt color must never drop the conversation.
         bubbleColorArgb = chatColor?.parseChatColorArgb(),
+        // Round 71 item 14 — the gradient preset id rides the same
+        // way: a known id lands on the mirror row, an unknown one
+        // parses to null (no gradient) rather than failing the row
+        // — a corrupt gradient must never drop the conversation.
+        // The hub never sends both a colour and a gradient (they
+        // are mutually exclusive on the row), so no precedence
+        // rule is needed here.
+        bubbleGradientId = chatGradient?.takeIf { BubbleGradient.isKnownId(it) },
     )
 }
 
@@ -189,5 +198,9 @@ fun SyncedNoteMessage.toData(): SyncedNoteMessageData? {
         edited = edited,
         clientMessageId = clientMessageId,
         attachments = attachments.mapNotNull { it.toNoteData() },
+        // Round 71 item 18 — the quoted target's hub id; an
+        // unparseable id drops the quote (the entry still
+        // syncs), never the row.
+        replyToHubMessageId = replyToMessageId?.let(::parseHubId),
     )
 }

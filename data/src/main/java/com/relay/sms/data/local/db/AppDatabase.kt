@@ -284,6 +284,19 @@ abstract class AppDatabase : RoomDatabase() {
         //   envelope). Strictly additive: existing rows keep NULL
         //   (no encrypted caption — the thread falls back to the
         //   plain MMS text part).
-        const val SCHEMA_VERSION = 33
+        // v34 (2026-11-30, round 71): two items share one step —
+        //   item 14 adds `conversations.bubble_gradient_id` (the
+        //   gradient preset id for the outgoing bubbles, NULL = no
+        //   gradient) and item 15 adds `background_image_path` TEXT,
+        //   `background_color_argb` INTEGER and `background_brightness`
+        //   REAL (the per-chat custom background, NULL = the default
+        //   theme background). Strictly additive: existing rows keep
+        //   NULL on all four columns.
+        // v35 (2026-11-30, round 71 item 18): one nullable column —
+        //   `note_messages.reply_to_message_id` (the local id of the
+        //   entry in the same note this one replies to, NULL = not a
+        //   reply). Strictly additive: existing rows keep NULL (no
+        //   entry quoted anything before this version).
+        const val SCHEMA_VERSION = 35
     }
 }

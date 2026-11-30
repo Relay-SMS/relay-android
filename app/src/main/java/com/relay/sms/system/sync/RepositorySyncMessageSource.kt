@@ -24,6 +24,7 @@ import com.relay.sms.domain.model.Contact
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.model.SendReport
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactPhotoWriteResult
@@ -71,6 +72,7 @@ import com.relay.sms.sync.VpnAddressProvider
 import com.relay.sms.sync.parseChatColorArgb
 import com.relay.sms.sync.toChatColorHex
 import com.relay.sms.ui.components.stickerSendUri
+import com.relay.sms.ui.theme.BubbleGradient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +132,14 @@ import com.relay.sms.domain.model.MessageState as DomainMessageState
  * desktop cancel goes through the phone's own
  * [DeleteScheduledMessageUseCase] (cancel the scheduled work + delete
  * the row), so the key is free again afterwards — no tombstone.
+ *
+ * Round 71 adds the scheduled-listing surface: [pendingScheduledMessages]
+ * reads the phone's pending schedules through the screen's own
+ * vault-masked `observePending` flow (one-shot, throwing — a failed
+ * read skips the frame, never an empty snapshot), and
+ * [cancelScheduledMessageById] cancels a phone-created schedule by
+ * its row id through the same delete path as the key cancel, ignoring
+ * vault rows like unknown ids.
  *
  * Slice 5 adds the contact-sync surface: the snapshot maps the
  * provider's rows to wire DTOs (normalized numbers, blank names
@@ -242,8 +252,9 @@ class RepositorySyncMessageSource @Inject constructor(
      * re-pushes the conversation and [messagesAfter] re-includes
      * the message even when later messages were already pushed
      * past its id. The set is the only memory of a withhold: the
-     * message table never changes on a key arrival, so without
-     * it a revived message would be missed forever. Synchronized:
+     * message table never changes on a key arrival (except the
+     * round-71 caption restore, which only writes a body), so
+     * without it a revived message would be missed forever. Synchronized:
      * the engine calls the message queries from several
      * coroutines. Entries leave when the message is delivered,
      * or when it is deleted (the re-inclusion read finds
@@ -902,6 +913,79 @@ class RepositorySyncMessageSource @Inject constructor(
             }
         }
 
+    // -- Round 71: scheduled listing + cancel by row id -------------
+
+    override suspend fun pendingScheduledMessages(): List<SyncProtocol.ScheduledMessageEntry> =
+        // A throwing read (not a fail-soft flow): a database failure
+        // propagates, and the engine skips the frame — an empty list
+        // from a failed read would wrongly clear the desktop's
+        // phone-originated entries. The flow is the screen's own
+        // `observePending` (PENDING + the SENDING claim, which
+        // projects to PENDING), so vault rows are masked by the same
+        // rule, and sent / failed / cancelled / interrupted rows
+        // never appear. Only phone-created rows are listed: a row
+        // carrying a client key is the desktop's own schedule, which
+        // it already tracks — the snapshot is the set it cannot
+        // otherwise learn.
+        scheduledMessageRepository.observePending().first().mapNotNull { row ->
+            val conversationId = row.conversationId
+            if (row.state != ScheduledMessage.State.PENDING ||
+                row.clientMessageId != null ||
+                conversationId == null
+            ) {
+                null
+            } else {
+                SyncProtocol.ScheduledMessageEntry(
+                    messageId = row.id.toString(),
+                    conversationId = conversationId.toString(),
+                    body = row.body,
+                    sendAt = row.scheduledAt,
+                    state = PENDING_STATE,
+                    hasAttachments = row.attachments.isNotEmpty(),
+                )
+            }
+        }
+
+    override suspend fun cancelScheduledMessageById(messageId: Long): CancelResult =
+        sendMutex.withLock {
+            try {
+                // Idempotent, like the cancel by key: no row with
+                // this id means the schedule is already gone —
+                // cancelled, deleted, or never scheduled — or its
+                // message already fired (the SENT trace row is
+                // deleted too, like the key path deletes it).
+                // Either way the schedule is gone: ack, don't fail.
+                val scheduled = scheduledMessageRepository.findById(messageId)
+                    ?: return@withLock CancelResult.Cancelled
+                // A vault conversation's schedule is never the
+                // desktop's to cancel: ignored, like an unknown id
+                // — the ack reveals nothing about the row. A row
+                // whose conversation is gone is not vault, so it
+                // cancels normally.
+                val conversationId = scheduled.conversationId
+                if (conversationId != null &&
+                    repository.findById(conversationId)?.inVault == true
+                ) {
+                    return@withLock CancelResult.Cancelled
+                }
+                // The phone's own delete path: cancel the scheduled
+                // work + delete the row (and its attachments).
+                deleteScheduledMessage(scheduled.id)
+                CancelResult.Cancelled
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A genuine internal failure — the lookup or the
+                // delete itself threw — is the only cancel that
+                // answers `message_failed`.
+                Timber.w(e, "RepositorySyncMessageSource: cancel scheduled by id failed")
+                CancelResult.Failed(
+                    SyncProtocol.MessageFailed.INTERNAL,
+                    "The scheduled message could not be cancelled.",
+                )
+            }
+        }
+
     // -- Create conversation from the desktop ---------------------------
 
     override suspend fun createConversation(
@@ -1268,7 +1352,11 @@ class RepositorySyncMessageSource @Inject constructor(
         return ActionResult(ok = true)
     }
 
-    override suspend fun setChatColor(conversationId: Long, color: String?): ActionResult {
+    override suspend fun setChatColor(
+        conversationId: Long,
+        color: String?,
+        gradient: String?,
+    ): ActionResult {
         if (resolveActionTarget(conversationId) == null) return unknownConversation()
         // A present-but-malformed color is a client bug, not a
         // missing conversation: `invalid_request`, so the desktop
@@ -1283,7 +1371,26 @@ class RepositorySyncMessageSource @Inject constructor(
                 message = "That color isn't valid.",
             )
         }
-        repository.setChatColor(conversationId, argb)
+        // Round 71 item 14 — the gradient id is validated the same
+        // way: an unknown preset is a client bug (`invalid_request`),
+        // `null` clears. Colour and gradient are mutually exclusive
+        // on the row: applying one clears the other, so a frame
+        // carrying both applies the gradient (a client that wants a
+        // gradient sends no colour) — the repository write does the
+        // clearing in one UPDATE.
+        if (gradient != null && !BubbleGradient.isKnownId(gradient)) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                message = "That gradient isn't valid.",
+            )
+        }
+        val (finalArgb, finalGradient) = if (gradient != null) {
+            null to gradient
+        } else {
+            argb to null
+        }
+        repository.setChatColor(conversationId, finalArgb, finalGradient)
         return ActionResult(ok = true)
     }
 
@@ -1619,6 +1726,9 @@ class RepositorySyncMessageSource @Inject constructor(
     companion object {
         /** The render size `stickerSendUri` produces (512 px PNG). */
         private const val STICKER_PX = 512
+
+        /** Round 71 — the only `state` a `scheduled_messages` entry ever carries. */
+        private const val PENDING_STATE = "pending"
     }
 }
 
@@ -1889,6 +1999,10 @@ private fun Conversation.toSynced(
         // pushes a `conversation_updated` carrying it to every
         // session (desktop and client-mode tablets alike).
         chatColor = bubbleColorArgb?.toChatColorHex(),
+        // Round 71 item 14 — the gradient preset id rides the row
+        // the same way (null = no gradient; the solid colour is
+        // already null then, the two being mutually exclusive).
+        chatGradient = bubbleGradientId,
     )
 }
 

@@ -16,6 +16,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import timber.log.Timber
 import javax.inject.Inject
@@ -56,21 +57,48 @@ class DataStorePresenceLastSeenStore @Inject constructor(
             emit(emptyMap())
         }
 
+    /**
+     * Round 71 — the throwing one-shot read for the presence
+     * backfill: reads the DataStore directly, with NO catch —
+     * a read failure throws so the caller skips the snapshot
+     * frame instead of sending an empty snapshot that would
+     * wrongly clear the receiver's map. The live path keeps
+     * using [flow] (fail-soft).
+     */
+    override suspend fun snapshot(): Map<Long, Long> =
+        decode(dataStore.data.first()[KEY_LAST_SEEN])
+
     override suspend fun record(conversationId: Long, seenAtMs: Long) {
         runCatching {
             dataStore.edit { prefs ->
                 val current = decode(prefs[KEY_LAST_SEEN])
-                val updated = (current + (conversationId to seenAtMs))
-                    .entries
-                    .sortedByDescending { it.value }
-                    .take(MAX_ENTRIES)
-                    .associate { it.key to it.value }
-                prefs[KEY_LAST_SEEN] = encode(updated)
+                prefs[KEY_LAST_SEEN] = encode(capped(current + (conversationId to seenAtMs)))
             }
         }.onFailure { t ->
             Timber.w(t, "PresenceLastSeenStore: record failed")
         }
     }
+
+    override suspend fun replaceAll(entries: Map<Long, Long>) {
+        runCatching {
+            dataStore.edit { prefs ->
+                prefs[KEY_LAST_SEEN] = encode(capped(entries))
+            }
+        }.onFailure { t ->
+            Timber.w(t, "PresenceLastSeenStore: replaceAll failed")
+        }
+    }
+
+    /**
+     * Round 71 — the [MAX_ENTRIES] cap, shared by [record] and
+     * [replaceAll]: the most recently seen conversations win, so
+     * the file stays tiny no matter how the map got here.
+     */
+    private fun capped(map: Map<Long, Long>): Map<Long, Long> =
+        map.entries
+            .sortedByDescending { it.value }
+            .take(MAX_ENTRIES)
+            .associate { it.key to it.value }
 
     companion object {
         /**

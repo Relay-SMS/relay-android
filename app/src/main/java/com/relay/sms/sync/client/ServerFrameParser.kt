@@ -8,6 +8,7 @@
 package com.relay.sms.sync.client
 
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.sync.SyncedPresenceEntry
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -66,6 +67,8 @@ sealed interface ServerFrame {
     data class DialResult(val value: SyncProtocol.DialResult) : ServerFrame
     data class EndCallResult(val value: SyncProtocol.EndCallResult) : ServerFrame
     data class Typing(val value: SyncProtocol.Typing) : ServerFrame
+    data class Presence(val value: SyncProtocol.Presence) : ServerFrame
+    data class PresenceSnapshot(val value: SyncProtocol.PresenceSnapshot) : ServerFrame
     data class CustomCategories(val value: SyncProtocol.CustomCategories) : ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
     data class NoteMessagesBatch(val value: SyncProtocol.NoteMessagesBatch) : ServerFrame
@@ -224,9 +227,11 @@ object ServerFrameParser {
      * The fifth part of [parse]: the live-call frames
      * (`incoming_call`, `call_state`, `dial_result`,
      * `end_call_result`), the round-66 typing frame (`typing`),
-     * and the round-67 item-14 custom-category frame
-     * (`custom_categories`). A well-formed message of an unknown
-     * type comes back as [ServerFrame.Unknown], like in [parse].
+     * the round-69 presence frame (`presence`), the round-71
+     * presence backfill (`presence_snapshot`), and the round-67
+     * item-14 custom-category frame (`custom_categories`). A
+     * well-formed message of an unknown type comes back as
+     * [ServerFrame.Unknown], like in [parse].
      */
     private fun parseCallFrames(type: String, obj: JsonObject): ServerFrame = when (type) {
         "incoming_call" -> decode<SyncProtocol.IncomingCall>(obj)?.let(ServerFrame::IncomingCall)
@@ -239,9 +244,34 @@ object ServerFrameParser {
             ?: ServerFrame.Malformed
         "typing" -> decode<SyncProtocol.Typing>(obj)?.let(ServerFrame::Typing)
             ?: ServerFrame.Malformed
+        "presence" -> decode<SyncProtocol.Presence>(obj)?.let(ServerFrame::Presence)
+            ?: ServerFrame.Malformed
+        "presence_snapshot" -> decodePresenceSnapshot(obj) ?: ServerFrame.Malformed
         "custom_categories" -> decode<SyncProtocol.CustomCategories>(obj)
             ?.let(ServerFrame::CustomCategories) ?: ServerFrame.Malformed
         else -> ServerFrame.Unknown(type)
+    }
+
+    /**
+     * Round 71 — the `presence_snapshot` frame: the canonical
+     * entries array first ([SyncProtocol.PresenceSnapshot]); the
+     * `last_seen` object map second ([SyncProtocol
+     * .PresenceSnapshotMap]) — the fallback shape the protocol
+     * doc asks receivers to accept for robustness. Both
+     * normalize to [ServerFrame.PresenceSnapshot], so the engine
+     * never sees the difference. A frame matching neither shape
+     * is null (the caller reports Malformed) — a corrupt frame
+     * must not wipe the presence map.
+     */
+    private fun decodePresenceSnapshot(obj: JsonObject): ServerFrame.PresenceSnapshot? {
+        decode<SyncProtocol.PresenceSnapshot>(obj)?.let { return ServerFrame.PresenceSnapshot(it) }
+        return decode<SyncProtocol.PresenceSnapshotMap>(obj)?.let { map ->
+            ServerFrame.PresenceSnapshot(
+                SyncProtocol.PresenceSnapshot(
+                    map.lastSeen.map { (id, seen) -> SyncedPresenceEntry(id, seen) },
+                ),
+            )
+        }
     }
 
     private inline fun <reified T> decode(obj: JsonObject): T? =
@@ -359,6 +389,20 @@ object ClientFrames {
     /** Client mode — tablet calls: encodes an `end_call_request` (end the current call on the hub). */
     fun encodeEndCallRequest(): String =
         withType(SyncProtocol.EndCallRequest, "end_call_request").toString()
+
+    /** Round 71 — encodes a `send_typing` (this linked device's user is typing in a thread). */
+    fun encodeSendTyping(value: SyncProtocol.SendTyping): String =
+        withType(value, "send_typing").toString()
+
+    /**
+     * Round 71 item 3 — encodes a `send_read_receipt` (a linked
+     * device asks the hub to send the 1:1 read receipt for the
+     * thread it just marked read). The shape is the desktop's,
+     * unchanged: hub conversation id as a decimal string +
+     * `read_up_to` watermark in epoch millis.
+     */
+    fun encodeSendReadReceipt(value: SyncProtocol.SendReadReceipt): String =
+        withType(value, "send_read_receipt").toString()
 
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =

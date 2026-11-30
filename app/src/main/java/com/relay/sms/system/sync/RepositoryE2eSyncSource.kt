@@ -8,6 +8,7 @@
 package com.relay.sms.system.sync
 
 import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
@@ -19,6 +20,7 @@ import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eGroupStateProvider
 import com.relay.sms.e2e.E2eMediaKeyStore
@@ -38,9 +40,11 @@ import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncedE2eNotice
 import com.relay.sms.sync.SyncedE2ePeer
+import com.relay.sms.sync.SyncedPresenceEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -96,6 +100,18 @@ class RepositoryE2eSyncSource @Inject constructor(
     // one the thread ViewModel's `canSendTyping` reads).
     private val typingSender: TypingIndicatorSender,
     private val groupStateProvider: E2eGroupStateProvider,
+    // Round 71 — the persisted last-seen timestamps for
+    // `presence_snapshot`: the same store the presence manager
+    // writes (see [com.relay.sms.e2e.PresenceManager]) — the
+    // phone is authoritative, and the store already caps the
+    // map at 200 conversations.
+    private val lastSeenStore: PresenceLastSeenStore,
+    // Round 71 — the group rename for
+    // `rename_conversation`: the same use case the thread and
+    // list ViewModels rename through (normalize + store +
+    // broadcast), so a linked device's rename takes the exact
+    // path the phone's own rename takes.
+    private val toggleConvState: ToggleConversationStateUseCase,
 ) : E2eSyncSource {
 
     override suspend fun safetyNumbers(): List<SyncedE2ePeer> =
@@ -111,6 +127,26 @@ class RepositoryE2eSyncSource @Inject constructor(
 
     override fun observeNotices(): Flow<List<SyncedE2eNotice>> =
         noticeStore.observeAllNotices().map { list -> list.map { it.toSynced() } }
+
+    /**
+     * Round 71 — the `presence_snapshot` source: the persisted
+     * last-seen map, most-recently-seen first, ids as decimal
+     * strings. The store's throwing [snapshot] read is used
+     * (NOT the fail-soft flow): a read failure throws here, so
+     * the caller skips the frame instead of sending an empty
+     * snapshot that would wrongly clear the receiver's map. A
+     * genuinely empty store sends an empty snapshot — the
+     * receiver clears its map, a real state. The store already
+     * caps the map at 200 conversations, so no second cap is
+     * applied here.
+     */
+    override suspend fun presenceSnapshot(): List<SyncedPresenceEntry> =
+        lastSeenStore.snapshot()
+            .entries
+            .sortedByDescending { it.value }
+            .map { (conversationId, seenAtMs) ->
+                SyncedPresenceEntry(conversationId.toString(), seenAtMs)
+            }
 
     override fun observeMediaKeyArrivals(): Flow<String> = mediaKeys.keyArrivals
 
@@ -230,6 +266,27 @@ class RepositoryE2eSyncSource @Inject constructor(
             } else {
                 typingSender.sendGroupTyping(addresses, subId, typing)
             }
+        }
+
+    /**
+     * Round 71 — `rename_conversation`: a linked device's
+     * rename becomes the phone's own rename — the same use case
+     * the thread and list ViewModels rename through
+     * ([ToggleConversationStateUseCase.rename]: normalize,
+     * store, broadcast the 0x0B group-name packet to the
+     * group's Relay members). Group-only: a 1:1 conversation
+     * id is refused (the rename UI is group-only, and a 1:1
+     * name has no group id to address). `false` when the
+     * conversation does not exist, is not a group, or the
+     * rename threw — the caller answers nothing either way.
+     */
+    override suspend fun renameGroup(conversationId: Long, name: String?): Boolean =
+        withContext(Dispatchers.IO) {
+            val conversation = conversationDao.findById(conversationId)
+                ?: return@withContext false
+            val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
+            if (addresses.size < 2) return@withContext false
+            runCatching { toggleConvState.rename(conversationId, name) }.isSuccess
         }
 
     /**

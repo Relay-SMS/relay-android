@@ -51,6 +51,14 @@ data class SyncedNoteMessageData(
     val edited: Boolean,
     val clientMessageId: String?,
     val attachments: List<SyncedNoteAttachmentData>,
+    /**
+     * Round 71 item 18 — the entry this one replies to, as the
+     * HUB's Room id (the wire's `reply_to_message_id`). Null =
+     * not a reply. The mirror resolves it to a local id on
+     * upsert (a target that has not landed yet waits in the
+     * repository's pending map until its message arrives).
+     */
+    val replyToHubMessageId: Long? = null,
 )
 
 /** One synced note attachment's metadata, parsed from the wire — no bytes. */

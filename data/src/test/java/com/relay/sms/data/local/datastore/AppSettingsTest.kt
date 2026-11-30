@@ -28,6 +28,10 @@ class AppSettingsTest {
         // by default — messages send straight away.
         assertThat(s.sending.deliveryReports).isTrue()
         assertThat(s.sending.confirmBeforeBroadcast).isFalse()
+        // Round 71 — voice: better sound (AMR-WB) + no length limit
+        // by default; both switches are opt-in.
+        assertThat(s.sending.voiceCompatibleFormat).isFalse()
+        assertThat(s.sending.limitVoiceLength).isFalse()
         // Backups: encrypted by default
         assertThat(s.backup.encrypt).isTrue()
         // Auto-delete OFF — no surprise data loss

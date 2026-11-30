@@ -45,9 +45,11 @@ package com.relay.sms.e2e
  * a different namespace on a different transport.
  *
  * 1:1 only: the frame carries no group id, and the request goes
- * to each encrypted 1:1 peer (groups are a follow-up, not this
- * item). The response reuses the existing `0x06` presence and
- * `0x07` read-receipt packets — no new response packet types.
+ * to each encrypted 1:1 peer — groups use the group variant
+ * ([GroupBootStatusRequestPacket], round 71), which carries the
+ * group id the 1:1 frame cannot. The response reuses the
+ * existing `0x06` presence and `0x07` read-receipt packets —
+ * no new response packet types.
  *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  */

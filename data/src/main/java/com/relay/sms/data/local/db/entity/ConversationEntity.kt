@@ -81,6 +81,42 @@ data class ConversationEntity(
      */
     @ColumnInfo(name = "bubble_color_argb") val bubbleColorArgb: Int? = null,
     /**
+     * Round 71 (item 15) — custom background per chat, LOCAL-ONLY
+     * (never synced — see [com.relay.sms.data.repository
+     * .ConversationRepositoryImpl.setBackground]). Exactly one of
+     * the two is set at a time: picking an image clears the solid
+     * colour, picking a colour clears (and deletes) the image,
+     * clearing removes both. `null` / `null` = the default theme
+     * background. The image is a file, never bytes in the DB:
+     * [backgroundImagePath] is the path relative to `filesDir`
+     * (`chat-backgrounds/bg_<conversationId>.jpg`, written by
+     * `ChatBackgroundStore`, downscaled to 1080px on the long edge).
+     * [backgroundBrightness] is the wallpaper brightness, 0.0 (fully
+     * dimmed) to 1.0 (no dimming); `null` = the per-theme default
+     * (see `ConversationBackground`). It is only meaningful with an
+     * image; a solid colour ignores it.
+     *
+     * `@Transient` on the image path only: the file is not part of
+     * the backup, so a restored path would dangle. The solid colour
+     * and the brightness do restore (the brightness is inert without
+     * an image, so a restore can never show a wrong dimming).
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "background_image_path") val backgroundImagePath: String? = null,
+    @ColumnInfo(name = "background_color_argb") val backgroundColorArgb: Int? = null,
+    @ColumnInfo(name = "background_brightness") val backgroundBrightness: Float? = null,
+    /**
+     * Round 71 item 14 (schema v34) — the gradient preset id for the
+     * outgoing bubbles (`BubbleGradient.Preset.id`: `olive`, `blue`,
+     * `violet`, `teal`), or `null` for no gradient. A gradient and a
+     * solid [bubbleColorArgb] are mutually exclusive on a row: the
+     * picker clears one when the user picks the other, and the
+     * gradient wins at render time when both are somehow set. The id
+     * (not the colours) is what syncs — the colours live in code on
+     * both sides, so the wire stays a short stable id.
+     */
+    @ColumnInfo(name = "bubble_gradient_id") val bubbleGradientId: String? = null,
+    /**
      * v1.11.0 — URI persistante d'un avatar custom (image choisie depuis la
      * galerie via `ActivityResultContracts.PickVisualMedia`). `null` = fallback
      * à l'avatar contact Android natif. L'URI est `content://` granted via

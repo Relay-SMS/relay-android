@@ -16,8 +16,9 @@ import androidx.room.PrimaryKey
 /**
  * One entry in a [NoteEntity]: the user's own text and/or attachments. There is no delivery
  * lifecycle (a local save has no status), no direction (every entry is the user's own), no
- * read/starred/reaction/reply columns in v1 — see the design doc §5.5 for what is disabled
- * for note threads and why.
+ * read/starred/reaction state in v1 — see the design doc §5.5 for what is disabled
+ * for note threads and why. Round 71 item 18 adds the reply link
+ * ([replyToMessageId]): a note entry can quote another entry of the same note.
  *
  * Deleting the note deletes its entries by [ForeignKey.CASCADE]; the repository deletes the
  * attachment FILES first (files are not covered by the cascade).
@@ -66,4 +67,11 @@ data class NoteMessageEntity(
      * `note_message_updated`.
      */
     @ColumnInfo(name = "edited", defaultValue = "0") val edited: Boolean = false,
+    /**
+     * Round 71 item 18 — the LOCAL id of the entry in the same note this one replies to
+     * (the SMS `reply_to_message_id` pattern). Null = not a reply. The id is local: the
+     * wire carries the target's HUB id instead, and the mirror resolves it back to a
+     * local id on upsert (a pending map covers a target that has not landed yet).
+     */
+    @ColumnInfo(name = "reply_to_message_id") val replyToMessageId: Long? = null,
 )

@@ -254,6 +254,26 @@ data class SendingSettings(
      * exempt and the Vault stays excluded. Set in Settings → Sending.
      */
     val verificationCodeRetention: VerificationCodeRetention = VerificationCodeRetention.KEEP,
+    /**
+     * Round 71 — voice message compatibility: when `true` the
+     * recorder uses AMR-NB (8 kHz, 12.2 kbps) — the universally
+     * accepted MMS voice codec — instead of the default AMR-WB
+     * wideband (16 kHz, 12.65 kbps). For users whose carrier
+     * rejects the wideband clips. Default `false` (better sound).
+     * Set in Settings → Sending. Persisted
+     * (`send.voiceCompatibleFormat`).
+     */
+    val voiceCompatibleFormat: Boolean = false,
+    /**
+     * Round 71 — voice message length limit: when `true` the
+     * recorder stops automatically at 120 s / 280 KB, the old
+     * hard caps. Default `false` (no limit — record until you
+     * stop); a clip that grows past the carrier's 280 KB MMS cap
+     * is refused at send time with a visible error instead of
+     * being dropped silently. Set in Settings → Sending.
+     * Persisted (`send.limitVoiceLength`).
+     */
+    val limitVoiceLength: Boolean = false,
     // v1.28.3 (F26) — `retryFailedAutomatically` RETIRE. C'etait un champ fantome, comme
     // `blockShortCodes` avant lui (v1.3.5) : affiche, persiste, restitue — et jamais lu par le
     // moindre code de production. `RetrySendUseCase` ne consulte aucun reglage, et son unique

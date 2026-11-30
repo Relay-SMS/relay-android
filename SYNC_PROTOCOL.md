@@ -108,8 +108,10 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `hub_status` | `{"type":"hub_status","is_default_sms":false}` |
 | Server → client | `typing` | `{"type":"typing","conversation_id":"123","sender":"+14845551234","typing":true,"t":1732800000000}` |
 | Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000}` |
+| Server → client | `presence_snapshot` | `{"type":"presence_snapshot","entries":[{"conversation_id":"123","last_seen":1732800000000}]}` |
 | Client → server | `send_read_receipt` | `{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 | Client → server | `send_typing` | `{"type":"send_typing","conversation_id":"123","typing":true}` |
+| Client → server | `rename_conversation` | `{"type":"rename_conversation","conversation_id":"123","custom_name":"Family"}` |
 
 Flow: the desktop sends `sync_request` after auth. The phone answers
 `sync_started` (totals + the current max message id as the cursor),
@@ -213,6 +215,46 @@ receiver that does not know the conversation drops the frame
 silently. A linked device never SENDS presence — display only, by
 design.
 
+`presence_snapshot` (round 71) is the presence backfill, hub →
+client only: the CANONICAL shape is the entries array —
+`{"type":"presence_snapshot","entries":[{"conversation_id":"123","last_seen":1732800000000}]}` —
+and the phone sends ONLY this shape. (The desktop also accepts an
+object-map fallback, `{"type":"presence_snapshot","last_seen":{"123":1732800000000}}`,
+for robustness — receivers should accept it, but nothing the phone
+sends ever uses it.) The phone sends the snapshot after every
+`sync_request` — both `full` and `new_only` — right after the
+snapshot, after `e2e_notices` and before `custom_categories`, so a
+linked device learns the phone's current last-seen values on every
+(re)connect. The entries are the phone's persisted per-conversation
+last-seen timestamps (round 69 `PresenceLastSeenStore`, capped at
+200 conversations), most-recently-seen first; `conversation_id` is
+the hub conversation id as a decimal string, `last_seen` is the
+peer's last activity time in epoch millis. The phone is the source
+of truth: the receiver replaces its presence map with the snapshot
+WHOLESALE — an empty `entries` is a real state (no conversation
+has a last-seen yet) and clears the receiver's map — and uses the
+snapshot's timestamps DIRECTLY as the last-seen values, never
+re-stamping them with the receipt time (clock skew: the phone's
+clock wrote them, the receiver's clock ages them). 1:1 only: the
+phone stores last-seen per 1:1 conversation, so a group id never
+appears here. A failed read on the phone skips the frame (an empty
+set would wrongly clear the receiver's state) and the next sync
+re-sends it. The snapshot is the backfill — it does not replace
+the live `presence` frames, which keep the map fresh afterwards
+(VIEWING heartbeats, STOP on leave), and it is never sent outside
+a sync: there is no live collector for it.
+
+Group boot status check (round 71) needs NO new sync frame: on
+boot the hub sends a group status request (a `0x0A` data SMS,
+phone-to-phone — not a sync frame) to each member of each
+encrypted group, asking for the group's current presence and
+read state. The answers arrive through the existing paths: the
+member's STOP presence rides the `presence` forward above, and
+the group read receipt (`0x08`) lands through the existing
+group-receipt handling and the normal conversation/message sync
+— so a linked device sees the refreshed state with no new frame
+to parse.
+
 `send_read_receipt` (round 69) is the read-receipt request frame,
 client → server only: a linked device that just marked a 1:1
 encrypted thread read asks the hub to send the 1:1 read receipt
@@ -237,10 +279,96 @@ typing-indicators toggle, live E2E session — 1:1 peer ENCRYPTED,
 group fully encrypted) and sends the 0x04 data SMS (1:1) or the
 0x05 group frame through the same sender as its own typing; a
 gated frame is dropped silently, and the phone answers NOTHING
-either way — the desktop sends this fire-and-forget and never
-waits for a reply. The desktop debounces (START once, STOP on
-stop / send / leave / clear); the phone forwards every frame it
-receives and adds no debouncing of its own.
+either way — the linked device sends this fire-and-forget and never
+waits for a reply. The client debounces (START once, 4 s heartbeat,
+STOP on idle / stop / send / leave / clear) — the desktop since
+round 70, the tablet since round 71; the phone forwards every frame
+it receives and adds no debouncing of its own.
+
+Group name sync (round 71) needs NO new server → client frame,
+and ONE new phone-to-phone packet plus ONE new client → server
+frame:
+
+**The phone-to-phone packet — group name (`0x0B` data SMS).**
+When a member renames a group, their phone sends one data SMS
+on the handshake port (47832) to EVERY other member — the same
+invisible transport as typing (`0x05`), presence (`0x06`), and
+the group read receipt (`0x08`). The packet is variable-length
+(31..140 bytes, one data-SMS segment):
+
+`[RLYH:4][version:1=0x01][type:1=0x0B][group id:16][updated at:8, big-endian epoch ms][name len:1][name UTF-8, 0..109 bytes]`
+
+- `group id` is the 16-byte group id — the first 16 bytes of
+  SHA-256 over the sorted canonical member list (including
+  ourselves), hex-encoded — the same id every group packet
+  carries; do NOT invent a second group identity.
+- `updated at` is the renamer's wall-clock time for this rename
+  — the last-writer-wins ordering key (see below).
+- `name` is the new name as UTF-8, at most 109 bytes (a 40-char
+  name caps at 109 UTF-8 bytes on the phone before sending);
+  length 0 means the group was UN-NAMED — clearing a name is a
+  real update with its own timestamp, not the absence of one.
+- The packet is data-SMS-only, never `RLYH:` text (a
+  variable-length text would fall through an old build's
+  handshake gate and surface as visible gibberish), and carries
+  NO encryption, NO toggle, and NO group-encryption gate: it
+  syncs for plain SMS/MMS groups too, and ANY member can rename.
+  Trust is the carrier-verified data-SMS origin address (the
+  same model as typing / presence / read receipts) plus the
+  unguessable group id; a rename from a blocked sender is
+  dropped. An old build drops the unknown `0x0B` type silently
+  (its handshake decoder returns null — the error log records
+  one `e2e-decode-failed` event per packet, the same as any
+  unknown type) and keeps its local name until that member
+  updates. A member without Relay never sees the packet (the OS
+  drops the data SMS) and keeps seeing member numbers.
+
+**Conflict rule — last-writer-wins.** Each phone keeps, per
+group id, the winning rename: `(name, updated_at, sender)`.
+An incoming rename wins when its `updated_at` is LATER than
+the stored one; on an EQUAL timestamp the lexicographically
+GREATER canonical sender address wins — so every member
+converges on the same name whatever order the packets arrived
+in. A delayed or re-delivered older packet never rewinds a
+newer name. The record survives restarts (a small DataStore
+file on the phone, capped at 200 groups); the conversation
+row's `custom_name` stays the display source and is only
+rewritten when a rename wins. Known limits: the rule trusts
+the sender's wall clock (a member whose clock runs far ahead
+wins until someone renames with a later timestamp — no
+clock-skew correction, same as the read-receipt watermarks);
+and a rename for a group the receiver has NO thread for yet
+(a rename before any message in that group) is dropped — the
+name is lost on that member until someone renames again.
+
+**The hub → linked-device path — NO new frame.** The hub
+applies a winning rename to the conversation row, and the
+sync engine's conversation observer pushes the updated
+conversation to every linked device as the usual
+`conversation_updated` frame, with the new `custom_name` —
+the desktop and the tablet display it like any other
+conversation update. A linked device NEVER sends or receives
+the `0x0B` packet (it has no data-SMS path to the members);
+it only ever sees the name through `custom_name`.
+
+**The client → server frame — `rename_conversation`.** A
+linked device whose user renames a group sends
+`{"type":"rename_conversation","conversation_id":"123","custom_name":"Family"}`
+(`custom_name` null or absent clears the name). The hub
+normalizes the name (40 chars, invisible characters
+stripped — the phone is the normalizer, so a client may send
+an unnormalized name), applies it through its own rename
+path, and broadcasts the `0x0B` packet to the group's Relay
+members. Group-only: a 1:1 conversation id is dropped
+silently. Fire-and-forget — the hub answers NOTHING either
+way (a gated frame is dropped silently); the renaming device
+learns the normalized name back through the usual
+`conversation_updated` push. Desktop implementation: display
+`custom_name` from the conversation frames (nothing new to
+parse there); to rename, send `rename_conversation` — do NOT
+set the name locally first (the next sync would overwrite a
+local rename, exactly as the tablet's hidden rename row
+documents). The desktop never builds a `0x0B` packet.
 
 CONVERSATION: `id`, `thread_id` (may be null), `addresses`,
 `display_name`, `custom_name`, `title` (the phone's computed title —
@@ -257,6 +385,13 @@ uses the default accent — see "Chat color sync" below. Like
 absent, so a frame from an older hub still parses on a new client
 and a new frame still parses on an older client (unknown keys are
 ignored).
+
+Round 71 item 14 adds the optional `chat_gradient`
+(CONVERSATION) — the gradient preset id (`olive`, `blue`,
+`violet`, `teal`), or absent when the conversation uses no
+gradient — same defaults-away rule as `chat_color`. Colour and
+gradient are mutually exclusive on a row: when one is set the
+other is absent on the wire too.
 
 Round 62 — the read/dismiss signal IS `conversation_updated`:
 there is no separate read frame. When a conversation is marked
@@ -578,6 +713,9 @@ as "scheduling unavailable".
 | Client → server | `cancel_scheduled` | `{"type":"cancel_scheduled","client_message_id":"3f2a…c41d"}` |
 | Server → client | `schedule_cancelled` | `{"type":"schedule_cancelled","client_message_id":"3f2a…c41d"}` |
 | Server → client | `message_failed` | `{"type":"message_failed","client_message_id":"3f2a…c41d","conversation_id":"123","code":"internal","message":"…"}` |
+| Server → client | `scheduled_messages` | `{"type":"scheduled_messages","entries":[{"message_id":"4242","conversation_id":"123","body":"Happy birthday!","send_at":1800000000000,"state":"pending"}]}` |
+| Client → server | `cancel_scheduled_by_id` | `{"type":"cancel_scheduled_by_id","message_id":"4242"}` |
+| Server → client | `schedule_cancelled` (by-id ack) | `{"type":"schedule_cancelled","message_id":"4242"}` |
 
 `schedule_message` schedules a text message in an existing
 conversation for `send_at` (epoch millis) — the phone resolves the
@@ -653,12 +791,65 @@ an edge case, but the phone does not forbid it.) An unauthenticated
 cancel frame is a protocol violation (the socket closes), like an
 unauthenticated schedule.
 
+**Listing (round 71).** After every snapshot — right after the
+presence snapshot, before `custom_categories` — the phone sends
+`scheduled_messages`: its pending schedules, earliest-send first,
+so a linked device learns them without waiting for a change. The
+phone is the source of truth: the desktop replaces its view of
+phone-originated schedules with the snapshot wholesale — an empty
+`entries` list means nothing is pending, and clears the desktop's
+phone-originated entries. Only phone-created rows are listed: a
+row carrying a `client_message_id` is a schedule the desktop itself
+created, which it already tracks by that key (reconciled via
+`message_scheduled` / `message_new`), so it is excluded — the
+snapshot is exactly the set the desktop cannot otherwise learn.
+Sent, failed, cancelled and interrupted rows never appear, and
+neither do rows with no conversation (nothing to display them
+under). Each entry carries `message_id` (the phone's scheduled-row
+id, the key the desktop cancels by and tracks the entry under),
+`conversation_id`, `body`, `send_at` (epoch millis) and `state`
+(always `"pending"`). A schedule with attachments (an MMS) IS
+listed, with `"has_attachments": true` — the desktop shows it as an
+MMS schedule, never as a text-only one; its `body` is the caption
+and may be empty for an image-only MMS. A vault conversation's
+schedule is never listed: the snapshot applies the same vault mask
+as the phone's own Scheduled Messages screen (hidden while the
+vault is locked in this session, and in a panic-decoy session). No
+conversation title crosses in the entry — the desktop resolves it
+from its own synced conversations, falling back to the
+conversation id. A failed read skips the frame (an empty snapshot
+from a failed read would wrongly clear the desktop's list); the
+next sync re-sends it. A schedule created on the phone while the
+desktop is already connected appears only on the next reconnect —
+there is no live `scheduled_message_new` frame yet; that is a
+follow-on.
+
+**Cancel by row id (round 71).** `cancel_scheduled_by_id` cancels
+a phone-created schedule by its `message_id` — the phone-created
+schedule has no client key to cancel by. The phone cancels through
+the same delete path as `cancel_scheduled` and answers
+`schedule_cancelled` carrying `message_id` and NO
+`client_message_id` (the desktop matches by `message_id` when the
+field is present, else by `client_message_id`, as before). The
+cancel is IDEMPOTENT, like the key cancel: an unknown id (already
+cancelled, deleted, or never scheduled), an id whose message already
+fired, and an id in a vault conversation (which the desktop must
+never address — it is ignored, like an unknown id, so the ack
+reveals nothing about the row) all ack as cancelled. An id that is
+not a number names no row and acks as cancelled too — the frame
+itself is well-formed, so this is not a protocol violation. Only a
+genuine internal failure answers `message_failed`, with an empty
+`client_message_id` (a cancel by row id carries no client key — the
+desktop matches the failure by its outstanding request, via the
+`message_id` the failure carries) and an empty `conversation_id`.
+An unauthenticated cancel frame is a protocol violation (the socket
+closes), like an unauthenticated schedule.
+
 **Out of Phase 2:** scheduling a message with attachments (text
 only — the phone's own scheduler supports MMS, but the desktop
 schedule frame carries no attachments yet), editing a scheduled
-message from the desktop, listing scheduled messages on the
-desktop, and sending to a new conversation. Offline schedules
-follow the Slice 3 rule: refused, not queued.
+message from the desktop, and sending to a new conversation.
+Offline schedules follow the Slice 3 rule: refused, not queued.
 
 ## Slice 5 — contact sync (protocol version 1)
 
@@ -1092,7 +1283,7 @@ verbatim and never re-derives the override.
 
 The phone sends it after every snapshot — immediately after
 `sync_complete`, last (after the category mutes, the maps
-provider, and the E2E sets) — and whenever anything in it changes
+provider, the E2E sets, and the presence snapshot) — and whenever anything in it changes
 on the phone: a create / rename / reorder / delete, or an assign /
 unassign. A reorder on mobile re-sends the same categories in the
 new order, and the desktop re-renders its tabs in that order. An
@@ -1202,6 +1393,30 @@ choice on a linked tablet is a later round.
 
 ## Chat color sync (round 62, protocol version 1)
 
+Round 71 item 14 extends this section with the gradient: the
+optional `chat_gradient` field on CONVERSATION and the optional
+`gradient` field on the `set_chat_color` frame. The gradient is
+a named preset — the wire carries only its stable id, and the
+two colours live in code on each side (the phone's
+`BubbleGradient`, the desktop's `chatColors.ts` gradient table —
+both sides MUST use the same hex values per id):
+
+| id | top (darker) | bottom (lighter) |
+|----|--------------|------------------|
+| `olive` | `#6F6A59` | `#7A7460` |
+| `blue` | `#1E4FD8` | `#4668E8` |
+| `violet` | `#5F3DF0` | `#6D4AFF` |
+| `teal` | `#00695C` | `#0A7D6C` |
+
+Both ends of every gradient pass WCAG AA ≥ 4.5:1 vs white text.
+An unknown `chat_gradient` id parses to "no gradient" on the
+client (the row still lands); an unknown `gradient` on
+`set_chat_color` is `invalid_request` (like a malformed colour).
+The gradient shades the visible thread, not a single bubble —
+topmost visible outgoing bubble = top colour, bottommost visible
+= bottom colour, interpolated in between, re-applied on scroll;
+incoming bubbles keep their solid colour.
+
 The per-chat accent — the bubble color a user picks for one
 conversation — syncs between the phone, the desktop, and
 client-mode tablets, in all directions. It follows the
@@ -1217,7 +1432,11 @@ it does not know and ignores it; a round-62 client talking to a
 round-61 phone never receives the field and keeps its local
 choice (mixed-version behavior, documented, not an error state).
 
-Two pieces carry the color:
+Two pieces carry the color (round 71 item 14: the gradient
+rides both pieces the same way — `chat_gradient` on
+CONVERSATION, `gradient` on the frame — and the two are mutually
+exclusive, so a frame or row carrying a gradient carries no
+colour, and vice versa):
 
 - Phone → clients: the optional `chat_color` field on CONVERSATION
   (`"#RRGGBB"`, uppercase, no alpha — every color the phone's
@@ -1232,10 +1451,18 @@ Two pieces carry the color:
   Android client applies it to its mirror row
   (`bubble_color_argb`), so its thread renders from the row
   exactly like the hub does. (Unlike `maps_provider`, which
-  clients ignore, clients DO apply `chat_color`.)
+  clients ignore, clients DO apply `chat_color`.) The gradient
+  follows the same path: the hub recomputes `chat_gradient` from
+  `bubble_gradient_id` on every row build, and a linked client
+  applies it to its mirror row (`bubble_gradient_id`) the same
+  way.
 - Clients → phone: the `set_chat_color` frame
   (`{conversation_id, color}` — `color` null / absent clears back
-  to the default accent). The hub answers with `action_result`
+  to the default accent; round 71 item 14 adds the optional
+  `gradient` field — `{conversation_id, color, gradient}` — a
+  gradient pick sends `color` null with the preset id, and a
+  solid pick sends `color` with no gradient; an unknown id is
+  `invalid_request`, like a malformed color). The hub answers with `action_result`
   (`ok: false` code `invalid_request` for a malformed color,
   `unknown_conversation` for an unknown or vault conversation)
   and the applied color rides back to every session on the next
@@ -1244,7 +1471,8 @@ Two pieces carry the color:
   devices. A desktop pick applies optimistically and reverts to
   the last phone-confirmed color on refusal; a tablet pick does
   the same through its `ClientAction.SetChatColor` write-back
-  (optimistic local row + revert). `set_chat_color` before auth is
+  (optimistic local row + revert) — the gradient reverts with the
+  colour, as one write-back. `set_chat_color` before auth is
   a protocol violation, like any other post-auth frame.
 
 ## E2E safety numbers + notices (round 42, protocol version 1)
@@ -1379,7 +1607,11 @@ Wire shapes (per `notes-feature-design.md` §4.1):
   `attachments` (a list of `SyncedAttachment`, as in
   `messages_batch`), `client_message_id?`, and `edited`
   (round 36 phase 2 — the "Edited" marker; older clients ignore
-  the unknown field, new clients reading old frames get `false`).
+  the unknown field, new clients reading old frames get `false`),
+  and `reply_to_message_id?` (round 71 item 18 — the entry this
+  one replies to, the hub's Room id as a decimal string; older
+  hubs omit it, which reads as "not a reply", and older clients
+  ignore the unknown field).
 
 | Direction | Message | Shape |
 |---|---|---|
@@ -1395,7 +1627,7 @@ Wire shapes (per `notes-feature-design.md` §4.1):
 | Server → client | `note_message_saved` | `{"type":"note_message_saved","client_message_id":"…","message_id":"42","note_id":"7"}` |
 | Server → client | `note_message_failed` | `{"type":"note_message_failed","client_message_id":"…","note_id":"7","code":"unknown_note","message":"…"}` |
 | Client → server | `create_note` | `{"type":"create_note","client_note_id":"…","title":"Shopping"}` |
-| Client → server | `save_note_message` | `{"type":"save_note_message","client_message_id":"…","note_id":"7","body":"…","attachments":[…]}` |
+| Client → server | `save_note_message` | `{"type":"save_note_message","client_message_id":"…","note_id":"7","body":"…","attachments":[…],"reply_to_message_id":"42"}` |
 | Client → server | `edit_note_message` | `{"type":"edit_note_message","note_id":"7","message_id":"42","body":"…"}` |
 | Client → server | `rename_note` | `{"type":"rename_note","note_id":"7","title":"…"}` |
 | Client → server | `delete_note` | `{"type":"delete_note","note_id":"7"}` |
@@ -1436,12 +1668,23 @@ sessions learn about it via `note_new`. A refusal answers
 `save_note_message` carries a client UUID dedup key
 (`client_message_id`) and reuses the `SendAttachment` shape for
 its `attachments` array (upload references, as in
-`send_message`). Success answers `note_message_saved`; failure
+`send_message`). It also carries `reply_to_message_id?` (round
+71 item 18 — the entry this one replies to, the hub's Room id
+as a decimal string; absent = not a reply). The hub ACCEPTS it,
+stores it on the entry (only when the target exists in the same
+note — a bogus or cross-note id drops the link, never the save),
+and SENDS IT BACK in `note_messages_batch` / `note_message_new`
+/ `note_message_updated` (the `SyncedNoteMessage` field above),
+so a linked device can resolve the quote. A linked device sends
+its own reply the same way (its local target id resolved to the
+hub id before sending); the hub's echo re-links it from the hub
+id. Success answers `note_message_saved`; failure
 answers `note_message_failed` with one of `unknown_note`,
 `unknown_message`, `message_too_long`, `upload_expired`,
 `internal` (the `message_failed` codes, reused). `upload_expired`
 means the staged upload is gone — the client re-uploads and
-re-sends once, automatically (the desktop rule).
+re-sends once, automatically (the desktop rule), re-sending the
+`reply_to_message_id` with it.
 
 `edit_note_message` carries `{note_id, message_id, body}` — no
 client key (edits are idempotent). The hub answers

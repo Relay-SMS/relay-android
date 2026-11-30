@@ -99,6 +99,20 @@ class NoteRepositoryImpl @Inject constructor(
     /** Round 63 — one waiting pin: the local note + the pin date. */
     private data class PendingNotePin(val localNoteId: Long, val pinnedAt: Long?)
 
+    /**
+     * Round 71 item 18 — pending hub→local reply resolutions (the
+     * [pendingNotePins] pattern, for quotes): a synced entry whose
+     * quoted target has not arrived yet waits here, keyed by the
+     * TARGET's hub message id, until [upsertSyncedMessage] lands
+     * the target. The value is the local ids of the replying
+     * entries waiting on that target (one target can be quoted by
+     * several entries). In-memory only, like the pins: if the
+     * target never arrives (deleted on the hub first), the wait
+     * dies with the process and the reply keeps no quote — the
+     * entry itself still syncs.
+     */
+    private val pendingNoteReplies = mutableMapOf<Long, MutableList<Long>>()
+
     // ------------------------------------------------------------------ reads
 
     override fun observeAllNotes(): Flow<List<Note>> =
@@ -319,6 +333,7 @@ class NoteRepositoryImpl @Inject constructor(
         date: Long,
         hubNoteMessageId: Long?,
         clientMessageId: String?,
+        replyToMessageId: Long?,
     ): NoteMessage = withContext(io) {
         database.withTransaction {
             val id = noteMessageDao.insert(
@@ -330,6 +345,7 @@ class NoteRepositoryImpl @Inject constructor(
                     attachmentsCount = 0,
                     hubNoteMessageId = hubNoteMessageId,
                     clientMessageId = clientMessageId,
+                    replyToMessageId = replyToMessageId,
                 ),
             )
             refreshPreview(noteId)
@@ -604,6 +620,14 @@ class NoteRepositoryImpl @Inject constructor(
             val note = noteDao.findByHubId(data.hubNoteId) ?: return@withTransaction null
             val existing = noteMessageDao.findByHubId(data.hubMessageId)
                 ?: data.clientMessageId?.let { noteMessageDao.findByClientMessageId(it) }
+            // Round 71 item 18 — the quoted target resolves from
+            // its hub id to a local id; a target that has not
+            // arrived yet waits in [pendingNoteReplies] until its
+            // own upsert lands it (the snapshot-entry order is not
+            // guaranteed — a reply can precede its target).
+            val replyToLocalId = data.replyToHubMessageId?.let { hubTargetId ->
+                noteMessageDao.findByHubId(hubTargetId)?.id
+            }
             val localId = if (existing == null) {
                 noteMessageDao.insert(
                     NoteMessageEntity(
@@ -615,6 +639,7 @@ class NoteRepositoryImpl @Inject constructor(
                         hubNoteMessageId = data.hubMessageId,
                         clientMessageId = data.clientMessageId,
                         edited = data.edited,
+                        replyToMessageId = replyToLocalId,
                     ),
                 )
             } else {
@@ -629,6 +654,20 @@ class NoteRepositoryImpl @Inject constructor(
                         attachmentsCount = data.attachments.size,
                         hubNoteMessageId = data.hubMessageId,
                         edited = data.edited,
+                        // Round 71 item 18 — the echo carries the
+                        // hub's quote link: the optimistic row
+                        // already holds the LOCAL target id (the
+                        // client resolved it at save time), and
+                        // the wire resolution agrees with it; a
+                        // target that has not landed yet waits in
+                        // [pendingNoteReplies] instead of
+                        // overwriting the optimistic link with
+                        // null. `existing.replyToMessageId` is
+                        // kept whenever the wire target is
+                        // unresolvable AND the row already has
+                        // one — the hub never clears a quote.
+                        replyToMessageId = replyToLocalId
+                            ?: existing.replyToMessageId,
                     ),
                 )
                 val localAttachments = noteAttachmentDao.findForMessage(existing.id)
@@ -641,6 +680,35 @@ class NoteRepositoryImpl @Inject constructor(
             }
             upsertMessageAttachments(localId, data.attachments)
             refreshPreview(note.id)
+            // Round 71 item 18 — the reply's target has not
+            // landed yet: wait for it (the insert above stored
+            // null, the update above kept the optimistic link or
+            // null — either way the wait re-links the row when
+            // the target's own upsert lands it). The hub id is
+            // captured first: a cross-module public property
+            // cannot be smart-cast after the null check.
+            val replyToHubId = data.replyToHubMessageId
+            if (replyToHubId != null && replyToLocalId == null) {
+                val waiting = pendingNoteReplies
+                    .getOrPut(replyToHubId) { mutableListOf() }
+                // A re-upsert of the same reply (snapshot re-run)
+                // must not queue it twice — the resolution below
+                // would just re-link it, but the list would grow
+                // unboundedly while the target stays missing.
+                if (localId !in waiting) waiting.add(localId)
+            }
+            // Round 71 item 18 — the entry a pending reply was
+            // waiting for has landed: link every reply that
+            // quoted it (only for its own note — the map is keyed
+            // by hub message id, and ids are hub-global).
+            pendingNoteReplies.remove(data.hubMessageId)?.let { waiting ->
+                for (replyLocalId in waiting) {
+                    val reply = noteMessageDao.findById(replyLocalId)
+                    if (reply != null && reply.noteId == note.id) {
+                        noteMessageDao.update(reply.copy(replyToMessageId = localId))
+                    }
+                }
+            }
             // Round 63 — the entry a pending hub pin was waiting for
             // has landed: pin it (only for its own note — the map is
             // keyed by hub message id, and ids are hub-global).

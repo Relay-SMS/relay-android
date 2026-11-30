@@ -60,6 +60,14 @@ import javax.inject.Singleton
  * when the user turns the toggle back ON reappears at their next
  * heartbeat (at most 20 s later).
  *
+ * Round 71 — the backfill ([applySnapshot]): a linked device
+ * runs this same store, fed by the hub's `presence_snapshot`
+ * frame on (re)connect instead of by data SMS. The snapshot
+ * replaces the last-seen map wholesale (the hub is the source
+ * of truth) and re-derives the active set from it, so a tablet
+ * that missed the fire-and-forget heartbeats still shows the
+ * same "Active now" / "Last seen …" as the phone.
+ *
  * 1:1 only for v1: the store is keyed by conversation id, and a
  * group has no single peer — a group presence packet has no
  * defined frame yet (see [PresencePacket]), so nothing feeds a
@@ -154,6 +162,52 @@ class PresenceManager @Inject constructor(
         // already set above, so a failed write only loses the
         // cross-restart copy (the next receipt retries it).
         lastSeenStore?.record(conversationId, nowMs)
+    }
+
+    /**
+     * Round 71 — the presence backfill (`presence_snapshot`):
+     * replaces the last-seen map WHOLESALE with [entries] (local
+     * conversation ids → the phone's last activity times, used
+     * verbatim — never re-stamped with the receipt time). The
+     * phone is the source of truth: a conversation the snapshot
+     * does not name drops out of the map, and an empty snapshot
+     * clears it.
+     *
+     * The active set is re-derived from the new map, not left
+     * alone: an entry inside [PresencePolicy.ACTIVE_WINDOW_MS]
+     * of [nowMs] counts as viewing right now (its expiry is
+     * re-armed for a full window, like a fresh heartbeat — the
+     * timestamps are the phone's clock, so a skewed tablet clock
+     * can stretch "Active now" by at most one window, and the
+     * job still clears it), everything else drops out of the
+     * active set at once. Re-deriving is what keeps a stale
+     * active mark from outliving the timestamp it came from: a
+     * live receipt that predates the snapshot can never leave
+     * "Active now" stuck past its own expiry job.
+     *
+     * Persisted wholesale too ([PresenceLastSeenStore.replaceAll]):
+     * the per-entry record would leave dropped conversations in
+     * the store, and the next restart would resurrect them. A
+     * no-op when the toggle is off, like [onPresenceReceived].
+     */
+    suspend fun applySnapshot(
+        entries: Map<Long, Long>,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (!presenceIndicatorsEnabled()) return
+        val activeIds = entries
+            .filter { (_, seenAtMs) -> PresencePolicy.isActive(seenAtMs, nowMs) }
+            .keys
+        synchronized(lock) {
+            expiryJobs.values.forEach { it.cancel() }
+            expiryJobs.clear()
+            _lastSeenMs.value = entries
+            _activeConversationIds.value = activeIds
+        }
+        for (conversationId in activeIds) {
+            armExpiry(conversationId, entries.getValue(conversationId))
+        }
+        lastSeenStore?.replaceAll(entries)
     }
 
     /** For tests: whether [conversationId]'s peer is viewing right now. */

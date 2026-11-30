@@ -8,6 +8,7 @@
 package com.relay.sms.sync.client
 
 import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
+import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.TypingIndicatorManager
 import javax.inject.Inject
 
@@ -25,6 +26,13 @@ import javax.inject.Inject
  * client never sends typing and never writes categories back to
  * the hub.
  *
+ * Round 71 — the presence store the `presence` and
+ * `presence_snapshot` frames feed ([PresenceManager]): the same
+ * store the thread header already reads on the hub, so a linked
+ * device shows "Active now" / "Last seen …" from the forwarded
+ * frames exactly like the phone shows it from data SMS. The
+ * client never sends presence.
+ *
  * NOTE: the parameters have NO defaults on purpose. An @Inject
  * constructor whose parameters ALL have defaults makes Kotlin
  * generate a second, parameterless @Inject constructor, and
@@ -35,4 +43,5 @@ import javax.inject.Inject
 class ClientDisplaySeams @Inject constructor(
     val typingManager: TypingIndicatorManager?,
     val customCategorySyncDao: CustomCategorySyncDao?,
+    val presenceManager: PresenceManager?,
 )

@@ -142,6 +142,11 @@ interface NoteRepository {
      * Phase 2 — [hubNoteMessageId] / [clientMessageId] carry the sync keys: the hub's
      * `save_note_message` stores the client's dedup key ([clientMessageId]) so a retried
      * save lands on the same row; both stay null for a local save.
+     *
+     * Round 71 item 18 — [replyToMessageId] is the LOCAL id of the entry in the same note
+     * this one replies to (null = not a reply). The hub's `save_note_message` passes the
+     * hub id instead, and the mirror resolves a synced entry's hub target id to a local
+     * id on upsert (see [upsertSyncedMessage]).
      */
     suspend fun insertMessage(
         noteId: Long,
@@ -150,6 +155,7 @@ interface NoteRepository {
         date: Long = System.currentTimeMillis(),
         hubNoteMessageId: Long? = null,
         clientMessageId: String? = null,
+        replyToMessageId: Long? = null,
     ): NoteMessage
 
     /**

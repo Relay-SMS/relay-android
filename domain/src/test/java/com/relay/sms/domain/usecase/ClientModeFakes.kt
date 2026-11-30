@@ -148,6 +148,7 @@ internal class FakeClientSendGateway(
         body: String,
         attachments: List<NoteSaveAttachment>,
         clientMessageId: String?,
+        replyToLocalMessageId: Long?,
     ): Outcome<Long> = Outcome.Success(1L)
 }
 
@@ -205,6 +206,7 @@ internal class FakeConversationRepository(
 ) : ConversationRepository {
     val markReadIds = mutableListOf<Long>()
     val markUnreadIds = mutableListOf<Long>()
+    val customNames = mutableListOf<Pair<Long, String?>>()
     override fun observeAll(includeArchived: Boolean): Flow<List<Conversation>> = flowOf(emptyList())
     override fun observeVault(): Flow<List<Conversation>> = flowOf(emptyList())
     override fun observeVaultCount(): Flow<Int> = flowOf(0)
@@ -239,13 +241,30 @@ internal class FakeConversationRepository(
         TODO("not needed by this test")
 
     override suspend fun setDraft(id: Long, draft: String?) = TODO("not needed by this test")
-    override suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?) =
+    override suspend fun setAppearance(
+        id: Long,
+        bubbleColorArgb: Int?,
+        avatarUri: String?,
+        bubbleGradientId: String?,
+    ) =
         TODO("not needed by this test")
 
-    override suspend fun setChatColor(id: Long, bubbleColorArgb: Int?) =
+    override suspend fun setChatColor(id: Long, bubbleColorArgb: Int?, bubbleGradientId: String?) =
         TODO("not needed by this test")
 
-    override suspend fun setCustomName(id: Long, name: String?) = TODO("not needed by this test")
+    // Round 71 (item 15) — the background write is local-only and
+    // no client-mode test exercises it yet.
+    override suspend fun setBackground(
+        id: Long,
+        imagePath: String?,
+        colorArgb: Int?,
+        brightness: Float?,
+    ) =
+        TODO("not needed by this test")
+
+    override suspend fun setCustomName(id: Long, name: String?) {
+        customNames += id to name
+    }
     override suspend fun clearStaleDisplayName(conversationId: Long, address: String) =
         TODO("not needed by this test")
 

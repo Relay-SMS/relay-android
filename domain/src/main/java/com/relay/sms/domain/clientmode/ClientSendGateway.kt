@@ -96,12 +96,19 @@ interface ClientSendGateway {
      * stay visible. Offline → [AppError.ClientOffline]. A save to
      * a local (hub-mode) note fails validation — it has no hub id,
      * so the frame has nowhere to go.
+     *
+     * Round 71 item 18 — [replyToLocalMessageId] is the LOCAL id
+     * of the entry in this note this one replies to (null = not a
+     * reply). The manager resolves it to the hub id for the frame
+     * and stores it on the optimistic row, so the quote shows
+     * immediately on the linked device.
      */
     suspend fun saveNoteMessage(
         localNoteId: Long,
         body: String,
         attachments: List<NoteSaveAttachment>,
         clientMessageId: String? = null,
+        replyToLocalMessageId: Long? = null,
     ): Outcome<Long>
 }
 
@@ -147,6 +154,7 @@ object NoOpClientSendGateway : ClientSendGateway {
         body: String,
         attachments: List<NoteSaveAttachment>,
         clientMessageId: String?,
+        replyToLocalMessageId: Long?,
     ): Outcome<Long> =
         Outcome.Failure(AppError.Validation("client send gateway not provided"))
 }

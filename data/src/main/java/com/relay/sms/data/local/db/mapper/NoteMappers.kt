@@ -41,6 +41,7 @@ fun NoteMessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Not
         date = date,
         attachments = attachments,
         edited = edited,
+        replyToMessageId = replyToMessageId,
     )
 
 /**

@@ -14,11 +14,14 @@ import com.relay.sms.data.mms.ContenuMmsRecu
 import com.relay.sms.data.mms.IntegrationMmsRecu
 import com.relay.sms.data.mms.IntegrationMmsRecu.Resultat
 import com.relay.sms.data.mms.LecteurRetrieveConf
+import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.data.sms.SimSelfNumber
 import com.relay.sms.domain.mms.GroupMmsMembers
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.e2e.E2eMediaCaptionRestorer
+import com.relay.sms.e2e.E2eMediaKeyRequester
 import com.relay.sms.pdu.RetrieveConf
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import com.relay.sms.system.notifications.MmsFailureNotifier
@@ -53,6 +56,21 @@ class TraitementMmsRecu @Inject constructor(
     private val messageDao: MessageDao,
     private val notifier: IncomingMessageNotifier,
     private val failureNotifier: MmsFailureNotifier,
+    // Round 71 — the 1:1 media-key requester (round 67): a
+    // keyless encrypted part asks its sender for the key the
+    // moment the MMS lands, instead of waiting for the next
+    // thread open (see demanderClesManquantes).
+    private val mediaKeyRequester: E2eMediaKeyRequester,
+    // Round 71 — the key-first caption restore (the sender
+    // sends key messages BEFORE the MMS, so the key is usually
+    // already stored when the part lands — see
+    // [E2eMediaCaptionRestorer]). Nullable with a null default
+    // so the existing receiver tests — which construct the
+    // processor by hand — keep compiling untouched; Hilt always
+    // provides the real restorer. A null restorer leaves the
+    // media label in place; the key-arrival hook restores the
+    // caption later only when the MMS arrived first.
+    private val captionRestorer: E2eMediaCaptionRestorer? = null,
 ) {
 
     data class Issue(val garderLePdu: Boolean, val consigner: Boolean)
@@ -105,6 +123,7 @@ class TraitementMmsRecu @Inject constructor(
         ) {
             is Resultat.Ecrit -> {
                 notifierArrivee(contenu, resultat.messageId)
+                demanderClesManquantes(contenu, subId)
                 Issue(garderLePdu = false, consigner = true)
             }
             // v1.28.3 (F15) — LE MÉDIA EXISTAIT ET N'A PAS PU ÊTRE ÉCRIT (disque plein, renommage refusé). La
@@ -113,6 +132,7 @@ class TraitementMmsRecu @Inject constructor(
             is Resultat.EcritIncomplet -> {
                 signalerMediaNonEcrit(contenu)
                 notifierArrivee(contenu, resultat.messageId)
+                demanderClesManquantes(contenu, subId)
                 Issue(garderLePdu = true, consigner = true)
             }
             is Resultat.ToujoursIncomplet -> Issue(garderLePdu = true, consigner = true)
@@ -197,9 +217,17 @@ class TraitementMmsRecu @Inject constructor(
             if (conversationId == null) {
                 Timber.w("MMS: message %d introuvable apres ecriture", messageId)
             } else {
+                // Round 71 — the key may already have arrived (the
+                // sender sends key messages BEFORE the MMS): the
+                // caption decrypts now, the body + preview are
+                // restored, and the notification carries the
+                // caption instead of the media label. When the key
+                // has not arrived yet the restore is a no-op and
+                // the key-arrival hook restores it later.
+                val caption = captionRestorer?.restoreForMessage(messageId)?.caption
                 notifier.notifyIncoming(
                     address = contenu.expediteur,
-                    body = contenu.libelleApercu,
+                    body = caption ?: contenu.libelleApercu,
                     messageId = messageId,
                     conversationId = conversationId,
                 )
@@ -211,5 +239,40 @@ class TraitementMmsRecu @Inject constructor(
         runCatchingCancellable {
             failureNotifier.notifyFailure(MmsFailureNotifier.Reason.DOWNLOAD_FAILED, senderAddress = contenu.expediteur)
         }.onFailure { Timber.w(it, "MMS: notification d'echec non postee") }
+    }
+
+    /**
+     * Round 71 — the MMS ingest key request: a freshly written
+     * message whose parts include an encrypted-media part asks
+     * its sender for the key NOW, at ingest, instead of waiting
+     * for the next thread open (the thread-open trigger in
+     * [com.relay.sms.ui.screens.thread.EncryptedMediaBubble]
+     * stays untouched — this is its backstop, not its
+     * replacement). The key SMS and the MMS deliver
+     * independently, so a photo that arrived while the thread
+     * was closed sat on "Waiting to decrypt…" until the thread
+     * opened; the request goes out with the arrival, so the key
+     * is usually already stored when the thread opens. Only a
+     * freshly written row triggers it — a duplicate, a retry
+     * that completes nothing, or a deleted message has no new
+     * part to ask about (and the earlier pass already asked).
+     * The requester itself skips a part whose key has already
+     * landed and rate-limits to one request per (sender, file)
+     * per hour, so a retried PDU or a multi-part MMS never spams
+     * the sender — one request per keyless file, no more.
+     * Best-effort, like a notification: a failure here must
+     * never change the PDU's fate.
+     */
+    private suspend fun demanderClesManquantes(contenu: ContenuMmsRecu, subId: Int?) {
+        runCatchingCancellable {
+            for (partie in contenu.parties) {
+                if (RelayMediaFilename.isEncryptedPart(partie.mime, partie.name)) {
+                    val fileId = RelayMediaFilename.parse(partie.name)
+                    if (fileId != null) {
+                        mediaKeyRequester.requestMediaKey(contenu.expediteur, fileId, subId)
+                    }
+                }
+            }
+        }.onFailure { Timber.w(it, "MMS: media key request at ingest failed") }
     }
 }

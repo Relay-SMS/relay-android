@@ -1454,6 +1454,38 @@ class ConversationMirror @Inject constructor(
     }
 
     /**
+     * Round 71 — restores a decrypted media caption into an
+     * incoming encrypted MMS whose body arrived empty (the
+     * sender omits the plain text part on encrypted dispatch —
+     * see [com.relay.sms.e2e.E2eMediaKeyMessage]). The caption
+     * lands in `messages.body` (so search, sync and the thread
+     * all read the same text the bubble already shows via the
+     * live key) and the conversation preview is touched with
+     * it — under the same newest-wins guard as every other
+     * touch, so a caption for a message that is no longer the
+     * newest never overwrites a newer preview. The unread
+     * count is untouched (`deltaUnread = 0`): the restore is
+     * not a new message.
+     *
+     * False (writing nothing) when the row is gone, the body
+     * already holds text (a plain caption from an old sender),
+     * the row is not encrypted, or the caption is blank — the
+     * restore is idempotent, so a second arrival for the same
+     * file is a no-op. One transaction: the body and the
+     * preview never disagree.
+     */
+    suspend fun restoreEncryptedCaption(messageId: Long, caption: String): Boolean = withContext(io) {
+        database.withTransaction {
+            val message = messageDao.findById(messageId) ?: return@withTransaction false
+            if (message.body.isNotBlank() || !message.encrypted) return@withTransaction false
+            if (caption.isBlank()) return@withTransaction false
+            messageDao.update(message.copy(body = caption))
+            touchConversation(message.conversationId, message.date, caption, deltaUnread = 0)
+            true
+        }
+    }
+
+    /**
      * v1.28.9 (F17) — **remplace les pièces jointes d'un MMS reçu** par [pieces], dans une transaction,
      * et rend les `local_uri` des lignes remplacées.
      *
@@ -2354,6 +2386,11 @@ class ConversationMirror @Inject constructor(
                         displayName = survivor.displayName ?: victims.firstNotNullOfOrNull { it.displayName },
                         avatarUri = survivor.avatarUri ?: victims.firstNotNullOfOrNull { it.avatarUri },
                         bubbleColorArgb = survivor.bubbleColorArgb ?: victims.firstNotNullOfOrNull { it.bubbleColorArgb },
+                        // Round 71 item 14 — the gradient merges like
+                        // the colour: the survivor's wins, else the
+                        // first victim's.
+                        bubbleGradientId = survivor.bubbleGradientId
+                            ?: victims.firstNotNullOfOrNull { it.bubbleGradientId },
                         // D2 (audit) — concatène les brouillons non-vides (survivant + victimes) au
                         // lieu d'écraser : un texte non envoyé tapé dans un doublon ne doit pas être
                         // perdu silencieusement à la fusion.
@@ -2554,6 +2591,12 @@ class ConversationMirror @Inject constructor(
                     // client set optimistically and the hub refused
                     // (or the hub user cleared).
                     bubbleColorArgb = data.bubbleColorArgb,
+                    // Round 71 item 14 — the gradient follows the
+                    // same rule: the hub's value wins, `null`
+                    // clears a gradient the client set
+                    // optimistically and the hub refused (or the
+                    // hub user cleared).
+                    bubbleGradientId = data.bubbleGradientId,
                     pinnedMessageId = when {
                         data.pinnedMessageHubId == null -> null
                         pinnedLocalId != null -> pinnedLocalId
@@ -2822,6 +2865,10 @@ class ConversationMirror @Inject constructor(
                 // mirror row, so the client's thread renders its
                 // bubbles from the row exactly like the hub does.
                 bubbleColorArgb = data.bubbleColorArgb,
+                // Round 71 item 14 — the gradient lands the same
+                // way, so the client's thread renders the same
+                // gradient from the row exactly like the hub does.
+                bubbleGradientId = data.bubbleGradientId,
             ),
         )
 

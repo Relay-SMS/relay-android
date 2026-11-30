@@ -79,7 +79,13 @@ fun ConversationEntity.toDomain(): Conversation = Conversation(
     inVault = inVault,
     draft = draft,
     bubbleColorArgb = bubbleColorArgb,
+    /** Round 71 item 14 — id du preset de dégradé, voir `ConversationEntity`. */
+    bubbleGradientId = bubbleGradientId,
     avatarUri = avatarUri,
+    /** Round 71 (item 15) — custom background per chat (local-only). */
+    backgroundImagePath = backgroundImagePath,
+    backgroundColorArgb = backgroundColorArgb,
+    backgroundBrightness = backgroundBrightness,
     customName = customName,
     /** Feedback round 5 — message épinglé du fil + date de l'épinglage. */
     pinnedMessageId = pinnedMessageId,

@@ -116,6 +116,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.AttachmentUploadChunk -> onUploadChunk(parsed.value)
             is SyncProtocol.Parsed.ScheduleMessage -> onScheduleMessage(parsed.value)
             is SyncProtocol.Parsed.CancelScheduled -> onCancelScheduled(parsed.value)
+            is SyncProtocol.Parsed.CancelScheduledById -> onCancelScheduledById(parsed.value)
             is SyncProtocol.Parsed.ContactsRequest -> onContactsRequest()
             is SyncProtocol.Parsed.AvatarRequest -> onAvatarRequest(parsed.value)
             is SyncProtocol.Parsed.CreateConversation -> onCreateConversation(parsed.value)
@@ -141,6 +142,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.RetryE2eProbe -> onRetryE2eProbe(parsed.value)
             is SyncProtocol.Parsed.SendReadReceipt -> onSendReadReceipt(parsed.value)
             is SyncProtocol.Parsed.SendTyping -> onSendTyping(parsed.value)
+            is SyncProtocol.Parsed.RenameConversation -> onRenameConversation(parsed.value)
         }
     }
 
@@ -384,6 +386,15 @@ class SyncSessionHandler(
     }
 
     /**
+     * Round 71 — the cancel-by-row-id frame needs auth too, like
+     * the cancel-by-key frame. The engine runs it in its own job,
+     * never on the frame loop.
+     */
+    private suspend fun onCancelScheduledById(request: SyncProtocol.CancelScheduledById) {
+        withEngine { it.onCancelScheduledById(request) }
+    }
+
+    /**
      * Slice 5 — the contact frames need auth too: an unauthenticated
      * contacts or avatar frame is a protocol violation, like an
      * unauthenticated send. The engine runs each in its own job,
@@ -521,6 +532,18 @@ class SyncSessionHandler(
      */
     private suspend fun onSendTyping(request: SyncProtocol.SendTyping) {
         withEngine { it.onSendTyping(request) }
+    }
+
+    /**
+     * Round 71 — the rename frame needs auth too: an
+     * unauthenticated rename frame is a protocol violation, like
+     * an unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop — and answers nothing, either way
+     * (a gated frame is dropped silently; an applied rename
+     * needs no ack — see [SyncEngine.onRenameConversation]).
+     */
+    private suspend fun onRenameConversation(request: SyncProtocol.RenameConversation) {
+        withEngine { it.onRenameConversation(request) }
     }
 
     /**

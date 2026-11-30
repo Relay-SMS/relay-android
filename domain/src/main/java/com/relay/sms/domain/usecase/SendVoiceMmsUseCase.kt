@@ -8,6 +8,7 @@
 
 package com.relay.sms.domain.usecase
 
+import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.e2e.E2eGroupSendGate
@@ -49,8 +50,9 @@ import javax.inject.Inject
  * flag, and an encrypted voice clip dispatches via
  * [MmsDispatcher.sendMediaMms] — NOT `sendVoiceMms`, which forces
  * the AUDIO kind in the SMIL while a ciphertext part is an
- * octet-stream OTHER. The voice path has no size cap today, so
- * the gate gets none here (a Refuse can never fire for voice).
+ * octet-stream OTHER. The gate gets no size cap here (a Refuse
+ * can never fire for voice through it): the round-71 payload-cap
+ * refusal lives in [refusPrealable] and runs BEFORE the gate.
  *
  * Round 54 — group voice (design §13.7): the group-MMS path
  * ([envoiDeGroupe]) prepares through [E2eGroupSendGate.prepareGroupMediaSend]
@@ -316,11 +318,23 @@ class SendVoiceMmsUseCase @Inject constructor(
         return result
     }
 
+    /**
+     * Round 71 — the length limit is OFF by default, so a clip
+     * can grow past the carrier's MMS payload cap. Refuse it
+     * here, before any mirror row exists (nothing to retry, and
+     * the caller keeps the draft): the thread ViewModel checks
+     * first and shows the specific message, this is the backstop
+     * for any other caller. The threshold is the file size alone,
+     * same as the old recorder cap — SMIL + headers add ~1 KB on
+     * top, so a clip just under the cap still fits.
+     */
     private fun refusPrealable(recipients: List<PhoneAddress>, audioFile: File): AppError? = when {
         !defaultAppManager.isDefault() -> AppError.NotDefaultSmsApp
         recipients.isEmpty() -> AppError.Validation("no recipients")
         !audioFile.exists() || audioFile.length() == 0L ->
             AppError.Validation("audio file missing or empty")
+        audioFile.length() > MmsConstants.CARRIER_PAYLOAD_CAP_BYTES ->
+            AppError.Validation("voice message exceeds the 280 KB MMS payload cap")
         else -> null
     }
 }

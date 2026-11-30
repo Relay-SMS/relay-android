@@ -33,4 +33,15 @@ data class NoteMessage(
      * bubble; the flag crosses the wire on `SyncedNoteMessage`.
      */
     val edited: Boolean = false,
+    /**
+     * Round 71 item 18 — the entry this one replies to, as the
+     * LOCAL id of the target entry in the same note (the SMS
+     * `Message.replyToMessageId` pattern). Null = not a reply.
+     * Every entry is the user's own, so a reply here is always
+     * a reply to your own entry — the quote names its sender
+     * "You". The id is local: the sync wire carries the target's
+     * HUB id instead (`SyncedNoteMessageData.replyToHubMessageId`),
+     * and the mirror resolves it back to a local id on upsert.
+     */
+    val replyToMessageId: Long? = null,
 )

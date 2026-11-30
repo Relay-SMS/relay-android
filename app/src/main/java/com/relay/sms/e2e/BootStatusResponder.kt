@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.repository.ConversationRepository
@@ -64,12 +65,44 @@ import javax.inject.Singleton
  * dropped by the caller ([E2eHandshakeHandler]), like every
  * other handshake packet.
  *
+ * Round 71 — groups ([onGroupStatusRequest]): the same answer
+ * for a group request ([GroupBootStatusRequestPacket]). The
+ * group must resolve to a conversation here AND be fully
+ * encrypted ([GroupEncryptionState.Encrypted]) AND the
+ * requester must be one of its members — a request about a
+ * group the requester is not in earns silence, not the group's
+ * read state (a Relay peer who is not a member must not learn
+ * how far the group has read). The responses reuse the
+ * existing packets too, with one deliberate asymmetry:
+ * - Read state: a fresh 0x08 GROUP receipt
+ *   ([ReadReceiptSender.sendGroupReadReceipt]) for the group,
+ *   with the same "newest READ incoming date" rule as 1:1 —
+ *   now over the GROUP conversation — fanned out to every
+ *   member, so each member's requester-side handler stamps
+ *   the read state (and the per-member store) for the group.
+ *   The receipt goes to every member, not just the requester:
+ *   the group frame carries no single destination, and every
+ *   member learning the read state is exactly what the live
+ *   group receipt does.
+ * - Presence: a 1:1 STOP to the requester ([PresenceSender]),
+ *   the same packet as the 1:1 answer. Presence is a per-PEER
+ *   signal — the STOP says "this member was reachable now" —
+ *   and a group-scoped presence (who is viewing the group
+ *   thread) has no defined frame and no display anywhere yet
+ *   (live group presence does not exist either — see
+ *   [PresenceManager]), so there is no group presence packet
+ *   to send. The STOP stamps the requester's 1:1 last-seen
+ *   for this member when a 1:1 thread exists, and is dropped
+ *   silently for a group-only member, exactly like a 1:1 STOP
+ *   from a peer with no thread.
+ *
  * Best-effort: a failed send is swallowed — the requester asked
  * once and will ask again on its next boot, so there is nothing
- * to retry here. [onStatusRequest] never throws; it returns
- * `true` when at least one response packet was accepted by the
- * radio, `false` otherwise (no thread, no session, both signals
- * suppressed, nothing read yet, or every send refused).
+ * to retry here. [onStatusRequest] and [onGroupStatusRequest]
+ * never throw; each returns `true` when at least one response
+ * packet was accepted by the radio, `false` otherwise (no
+ * thread, no session, both signals suppressed, nothing read
+ * yet, or every send refused).
  */
 @Singleton
 class BootStatusResponder @Inject constructor(
@@ -79,6 +112,10 @@ class BootStatusResponder @Inject constructor(
     private val peers: E2ePeerRepository,
     private val messageDao: MessageDao,
     private val settings: AppSettingsSource,
+    // Round 71 — the group answer: resolving a group id to its
+    // conversation, and the encryption state that gates the answer.
+    private val groupSessions: E2eGroupSessionManager,
+    private val groupStateProvider: E2eGroupStateProvider,
 ) {
     /**
      * Answers one status request from [address]: a STOP presence
@@ -91,6 +128,19 @@ class BootStatusResponder @Inject constructor(
         address: String,
         request: BootStatusRequestPacket.Decoded,
     ): Boolean = runCatching { answer(address, request) }.getOrDefault(false)
+
+    /**
+     * Answers one GROUP status request from [address]: a STOP
+     * presence packet to the requester and/or a fresh group read
+     * receipt for the group, per the request's flags and this
+     * phone's toggles (see the class KDoc). Returns `true` when
+     * at least one response packet was accepted by the radio.
+     * Never throws.
+     */
+    suspend fun onGroupStatusRequest(
+        address: String,
+        request: GroupBootStatusRequestPacket.Decoded,
+    ): Boolean = runCatching { answerGroup(address, request) }.getOrDefault(false)
 
     /**
      * The answer pass: session + thread checks, then one
@@ -125,4 +175,71 @@ class BootStatusResponder @Inject constructor(
         }
         return answered
     }
+
+    /**
+     * The group answer pass: resolve the group ([groupTarget]),
+     * then one response packet per requested-and-enabled signal
+     * — the same two-signal shape as [answer], with the group
+     * receipt in place of the 1:1 receipt. A signal whose send
+     * the radio refuses still leaves the other one to go out.
+     */
+    private suspend fun answerGroup(
+        address: String,
+        request: GroupBootStatusRequestPacket.Decoded,
+    ): Boolean {
+        val target = groupTarget(address, request.groupIdHex) ?: return false
+        val current = settings.hydratedOrNull() ?: AppSettings()
+        val subId = current.sending.defaultSubId
+        var answered = false
+        if (request.presenceRequested && current.encryption.presenceIndicators) {
+            val sent = runCatching {
+                presenceSender.sendPresence(address, subId, viewing = false)
+            }.getOrDefault(false)
+            if (sent) answered = true
+        }
+        if (request.readRequested && current.encryption.readReceipts) {
+            val readUpTo = runCatching {
+                messageDao.newestReadIncomingDate(target.conversationId)
+            }.getOrDefault(0L)
+            if (readUpTo > 0L) {
+                val sent = runCatching {
+                    readReceiptSender.sendGroupReadReceipt(target.members, subId, readUpTo)
+                }.getOrDefault(false)
+                if (sent) answered = true
+            }
+        }
+        return answered
+    }
+
+    /**
+     * The group a status request asks about: the requester must
+     * hold a live session, the group id must resolve to a
+     * conversation here, the requester must be one of its
+     * members, and the group must be fully encrypted — anything
+     * else earns silence (see the class KDoc). Null when any
+     * check fails; a lookup that throws reads as a failed check.
+     */
+    private suspend fun groupTarget(address: String, groupIdHex: String): GroupTarget? {
+        if (peers.state(address) != E2ePeerState.ENCRYPTED) return null
+        val conversationId = runCatching {
+            groupSessions.conversationIdForGroup(groupIdHex, members = null)
+        }.getOrNull() ?: return null
+        val conversation = runCatching {
+            conversationRepo.findById(conversationId)
+        }.getOrNull() ?: return null
+        val members = conversation.addresses.map { it.raw }
+        val requesterIsMember = address.canonicalPhone() in members.map { it.canonicalPhone() }
+        val encrypted = runCatching {
+            groupStateProvider.groupState(members)
+        }.getOrNull() == GroupEncryptionState.Encrypted
+        return if (requesterIsMember && encrypted) GroupTarget(conversationId, members) else null
+    }
+
+    /** A resolved group status target: where to read, and who the receipt fans out to. */
+    private data class GroupTarget(
+        /** The group conversation id (for the read watermark). */
+        val conversationId: Long,
+        /** The thread's member addresses (the receipt's fan-out list). */
+        val members: List<String>,
+    )
 }

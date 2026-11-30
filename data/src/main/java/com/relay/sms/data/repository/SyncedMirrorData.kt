@@ -160,6 +160,17 @@ data class SyncedConversationData(
      * renders its bubbles from the row, exactly like the hub does.
      */
     val bubbleColorArgb: Int? = null,
+
+    /**
+     * Round 71 item 14 — the hub's gradient preset id (the wire
+     * `chat_gradient`, validated at the mapper — an unknown id
+     * parses to null), or null when the conversation uses no
+     * gradient. Stored on the mirror row
+     * (`ConversationEntity.bubbleGradientId`) like the colour, so
+     * the client's thread renders the same gradient from the row,
+     * exactly like the hub does.
+     */
+    val bubbleGradientId: String? = null,
 )
 
 /**

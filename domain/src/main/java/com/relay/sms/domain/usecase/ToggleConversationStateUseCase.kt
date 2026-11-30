@@ -13,6 +13,8 @@ import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.clientmode.ClientAction
 import com.relay.sms.domain.clientmode.ClientActionGateway
 import com.relay.sms.domain.clientmode.NoOpClientActionGateway
+import com.relay.sms.domain.e2e.GroupNameSyncGateway
+import com.relay.sms.domain.e2e.NoOpGroupNameSyncGateway
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.vault.VaultMover
@@ -32,6 +34,12 @@ class ToggleConversationStateUseCase @Inject constructor(
      * hub tests compiling untouched; Hilt always provides the real one.
      */
     private val clientActions: ClientActionGateway = NoOpClientActionGateway,
+    /**
+     * Round 71 — group name sync: the broadcast gateway. Default
+     * NoOp keeps the hub tests compiling untouched; Hilt always
+     * provides the real one. Same precedent as [clientActions].
+     */
+    private val groupNameSync: GroupNameSyncGateway = NoOpGroupNameSyncGateway,
 ) {
     suspend fun setPinned(id: Long, pinned: Boolean) = repo.setPinned(id, pinned)
     suspend fun setArchived(id: Long, archived: Boolean) = repo.setArchived(id, archived)
@@ -86,16 +94,41 @@ class ToggleConversationStateUseCase @Inject constructor(
         return if (sent) Outcome.Success(Unit) else Outcome.Failure(AppError.ClientOffline)
     }
 
-    /** v1.28.3 — nommer un groupe ; la saisie brute est normalisée ici, une fois pour les deux entrées. */
-    suspend fun rename(id: Long, raw: String?) =
-        repo.setCustomName(id, com.relay.sms.domain.model.GroupName.normalize(raw))
+    /**
+     * v1.28.3 — nommer un groupe ; la saisie brute est normalisée ici, une fois pour les deux
+     * entrées. Round 71 — le nom se synchronise : après l'écriture locale, le nouveau nom part
+     * vers les autres membres ([groupNameSync]) — en best-effort, sans jamais faire échouer le
+     * renommage local (un envoi refusé perd seulement la synchronisation ; le prochain
+     * renommage la retente). Hors mode client : sur un appareil lié, le renommage est masqué
+     * dans l'interface, et le téléphone hub reste la seule source des renommages.
+     */
+    suspend fun rename(id: Long, raw: String?) {
+        val name = com.relay.sms.domain.model.GroupName.normalize(raw)
+        repo.setCustomName(id, name)
+        if (runCatching { clientActions.isClientMode() }.getOrDefault(false)) return
+        runCatching { groupNameSync.broadcast(id, name, System.currentTimeMillis()) }
+    }
 
     /**
      * v1.11.0 — Sujet 5 apparence : couleur bulle sortante + avatar custom.
      * `null` sur un argument = reset au défaut (bleu marque / avatar contact).
      */
-    suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?) =
-        repo.setAppearance(id, bubbleColorArgb, avatarUri)
+    suspend fun setAppearance(
+        id: Long,
+        bubbleColorArgb: Int?,
+        avatarUri: String?,
+        bubbleGradientId: String? = null,
+    ) =
+        repo.setAppearance(id, bubbleColorArgb, avatarUri, bubbleGradientId)
+
+    /**
+     * Round 71 (item 15) — writes the per-chat custom background
+     * (image path, solid colour, brightness) — local-only, no sync
+     * frame. See [com.relay.sms.domain.repository
+     * .ConversationRepository.setBackground].
+     */
+    suspend fun setBackground(id: Long, imagePath: String?, colorArgb: Int?, brightness: Float?) =
+        repo.setBackground(id, imagePath, colorArgb, brightness)
 
     /**
      * Audit P0-1 (v1.2.0): vault toggling **must** go through [VaultMover] (impl

@@ -562,6 +562,7 @@ class ClientSendManager @Inject constructor(
         body: String,
         attachments: List<NoteSaveAttachment>,
         clientMessageId: String?,
+        replyToLocalMessageId: Long?,
     ): Outcome<Long> {
         val hubNoteId = noteRepo.noteHubId(localNoteId)
         val precheckError = when {
@@ -581,7 +582,12 @@ class ClientSendManager @Inject constructor(
         // cannot prove it from the `when`, so the `toString()` below
         // reads the nullable — it never prints "null").
         val key = clientMessageId ?: UUID.randomUUID().toString()
-        val staged = stageNoteSave(localNoteId, body, key, attachments)
+        // Round 71 item 18 — the quoted target's hub id for the
+        // frame: resolved once, up front, from the local target
+        // id (a target the mirror has not linked yet has no hub
+        // id, so the quote drops — the entry still saves).
+        val replyToHubId = replyToLocalMessageId?.let { noteRepo.messageHubId(it) }
+        val staged = stageNoteSave(localNoteId, body, key, attachments, replyToLocalMessageId)
         if (staged is Outcome.Failure) return staged
         val localId = (staged as Outcome.Success).value
         val deferred = CompletableDeferred<Outcome<Long>>()
@@ -593,6 +599,7 @@ class ClientSendManager @Inject constructor(
                     hubNoteId.toString(),
                     body,
                     wireEntriesForNoteSaves(attachments),
+                    replyToMessageId = replyToHubId?.toString(),
                 ),
             ),
         )
@@ -622,8 +629,15 @@ class ClientSendManager @Inject constructor(
         body: String,
         key: String,
         attachments: List<NoteSaveAttachment>,
+        replyToLocalMessageId: Long? = null,
     ): Outcome<Long> {
-        val localId = insertOptimisticNoteMessage(localNoteId, body, key, attachments)
+        val localId = insertOptimisticNoteMessage(
+            localNoteId,
+            body,
+            key,
+            attachments,
+            replyToLocalMessageId,
+        )
             ?: return Outcome.Failure(AppError.Storage())
         val uploaded = uploadNoteAttachments(key, attachments)
         if (uploaded is Outcome.Failure) {
@@ -645,8 +659,18 @@ class ClientSendManager @Inject constructor(
         body: String,
         key: String,
         attachments: List<NoteSaveAttachment>,
+        replyToLocalMessageId: Long? = null,
     ): Long? {
-        val message = noteRepo.insertMessage(localNoteId, body, clientMessageId = key)
+        // Round 71 item 18 — the optimistic row carries the
+        // LOCAL target id, so the quote shows on this device
+        // before the hub's ack; the echo re-links it from the
+        // hub id when it lands.
+        val message = noteRepo.insertMessage(
+            localNoteId,
+            body,
+            clientMessageId = key,
+            replyToMessageId = replyToLocalMessageId,
+        )
         for (att in attachments) {
             val bytes = runCatching { att.file.readBytes() }.getOrNull()
             val added = bytes?.let {
@@ -813,6 +837,12 @@ class ClientSendManager @Inject constructor(
             failPendingNoteSave(key)
             return
         }
+        // Round 71 item 18 — the retry re-sends the quoted
+        // target too: the optimistic row carries the LOCAL
+        // target id, resolved to the hub id here (a target the
+        // mirror has not linked yet has no hub id, so the quote
+        // drops from the retry — the entry still saves).
+        val replyToHubId = row.replyToMessageId?.let { noteRepo.messageHubId(it) }
         val sent = channel.send(
             ClientFrames.encodeSaveNoteMessage(
                 SyncProtocol.SaveNoteMessage(
@@ -820,6 +850,7 @@ class ClientSendManager @Inject constructor(
                     hubNoteId.toString(),
                     row.body,
                     wireEntriesForNoteRows(attachments),
+                    replyToMessageId = replyToHubId?.toString(),
                 ),
             ),
         )
@@ -849,10 +880,15 @@ class ClientSendManager @Inject constructor(
 
     /** The `schedule_cancelled` ack: all tracking for the key is dropped. */
     suspend fun onScheduleCancelled(value: SyncProtocol.ScheduleCancelled) {
+        // Round 71 — a by-id ack carries no client key (a
+        // phone-created schedule the desktop cancelled): client mode
+        // never sends a by-id cancel, so there is nothing tracked
+        // under it here.
+        val key = value.clientMessageId ?: return
         mutex.withLock {
-            pendingSchedules.remove(value.clientMessageId)
-            confirmedSchedules.remove(value.clientMessageId)
-            pendingCancels.remove(value.clientMessageId)
+            pendingSchedules.remove(key)
+            confirmedSchedules.remove(key)
+            pendingCancels.remove(key)
         }
     }
 

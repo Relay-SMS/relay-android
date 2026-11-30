@@ -273,9 +273,20 @@ interface ConversationDao {
      * thème, sinon ARGB Int issu de la palette WCAG-safe ([BubbleColorPalette]).
      * `avatarUri` = null pour reset au fallback contact natif, sinon URI
      * `content://` persistée via [takePersistableUriPermission].
+     * Round 71 item 14 — `bubbleGradientId` = null pour pas de dégradé,
+     * sinon l'id du preset (`BubbleGradient.Preset.id`) ; un dégradé et
+     * une couleur unie s'excluent : le picker efface l'autre au choix.
      */
-    @Query("UPDATE conversations SET bubble_color_argb = :bubbleColorArgb, avatar_uri = :avatarUri WHERE id = :id")
-    suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?)
+    @Query(
+        "UPDATE conversations SET bubble_color_argb = :bubbleColorArgb, " +
+            "avatar_uri = :avatarUri, bubble_gradient_id = :bubbleGradientId WHERE id = :id",
+    )
+    suspend fun setAppearance(
+        id: Long,
+        bubbleColorArgb: Int?,
+        avatarUri: String?,
+        bubbleGradientId: String?,
+    )
 
     /**
      * Round 62 — color-only appearance write: the sync path must
@@ -285,6 +296,33 @@ interface ConversationDao {
      */
     @Query("UPDATE conversations SET bubble_color_argb = :bubbleColorArgb WHERE id = :id")
     suspend fun setBubbleColor(id: Long, bubbleColorArgb: Int?)
+
+    /**
+     * Round 71 (item 15) — writes the per-chat background (see
+     * [ConversationEntity.backgroundImagePath]): the image path
+     * (relative, or null), the solid colour (or null), and the
+     * brightness 0.0–1.0 (or null = per-theme default). All three
+     * are written together so a clear can never leave a stale
+     * brightness behind, and a new image can never inherit the
+     * previous image's brightness. `null, null, null` = default.
+     */
+    @Query(
+        "UPDATE conversations SET background_image_path = :imagePath, " +
+            "background_color_argb = :colorArgb, background_brightness = :brightness WHERE id = :id",
+    )
+    suspend fun setBackground(id: Long, imagePath: String?, colorArgb: Int?, brightness: Float?)
+
+    /**
+     * Round 71 item 14 — the sync apply path ([setChatColor] in the
+     * repository): one UPDATE for the colour AND the gradient, so a
+     * `set_chat_color` frame carrying both lands atomically instead
+     * of two row writes (and two conversation-list emissions).
+     */
+    @Query(
+        "UPDATE conversations SET bubble_color_argb = :bubbleColorArgb, " +
+            "bubble_gradient_id = :bubbleGradientId WHERE id = :id",
+    )
+    suspend fun setBubbleColorAndGradient(id: Long, bubbleColorArgb: Int?, bubbleGradientId: String?)
 
     /** v1.28.3 — nom choisi d'un groupe ; `null` retire le nom. */
     @Query("UPDATE conversations SET custom_name = :name WHERE id = :id")

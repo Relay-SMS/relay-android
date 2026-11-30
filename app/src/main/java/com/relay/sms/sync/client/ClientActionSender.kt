@@ -19,6 +19,9 @@ import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.sync.SyncProtocol
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -53,6 +56,12 @@ import javax.inject.Singleton
  * on the phone. `end_call_request` follows the same shape (one
  * hangup at a time, awaited up to 10 s) — the tablet asks the hub
  * to end the current call, and is answered by `end_call_result`.
+ *
+ * Round 71 item 3 — `send_read_receipt` is the exception to the awaited shape: the tablet asks
+ * the hub to send the 1:1 read receipt for a thread it just marked read, and the phone answers
+ * NOTHING either way (it re-gates the frame with its own toggle + live session and drops a
+ * gated frame silently), so there is nothing to await and no revert to hold — the frame is
+ * fire-and-forget ([sendReadReceipt]), like the desktop's.
  *
  * Round 36 phase 2 — notes follow the same shapes: `create_note`
  * (one at a time, awaited up to 20 s, answered by `note_created`
@@ -328,6 +337,28 @@ class ClientActionSender @Inject constructor(
         deferred.complete(outcome)
     }
 
+    /**
+     * Round 71 item 3 — sends a `send_read_receipt` for the thread
+     * this device just marked read: the hub conversation id (the
+     * protocol rule — a decimal string) + the `read_up_to`
+     * watermark in epoch millis, the desktop's shape unchanged.
+     * Fire-and-forget, NOT a [ClientAction]: the phone answers
+     * nothing either way, so there is no `action_result` to await
+     * and no revert to hold — a frame that cannot go out (offline,
+     * or a conversation with no hub id) just returns false and the
+     * caller retries on the next mark-read episode. Groups never
+     * reach here: the caller only sends for 1:1 threads (the hub
+     * drops a group on this frame — exactly 1 address).
+     */
+    suspend fun sendReadReceipt(localConversationId: Long, readUpToMs: Long): Boolean {
+        val hubId = hubConversationId(localConversationId) ?: return false
+        return channel.send(
+            ClientFrames.encodeSendReadReceipt(
+                SyncProtocol.SendReadReceipt(hubId.toString(), readUpToMs),
+            ),
+        )
+    }
+
     /** The `action_result` for a write-back (or a refused create): revert on `ok:false`. */
     suspend fun onActionResult(result: SyncProtocol.ActionResult) {
         when (result.action) {
@@ -511,7 +542,7 @@ class ClientActionSender @Inject constructor(
             val hubId = hubConversationId(action.localConversationId) ?: return null
             EncodedAction(
                 ClientFrames.encodeSetChatColor(
-                    SyncProtocol.SetChatColor(hubId.toString(), action.color),
+                    SyncProtocol.SetChatColor(hubId.toString(), action.color, action.gradient),
                 ),
                 ActionKey(ACTION_SET_CHAT_COLOR, hubId.toString(), null),
             )
@@ -647,4 +678,16 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_RENAME_NOTE = "rename_note"
         private const val ACTION_EDIT_NOTE_MESSAGE = "edit_note_message"
     }
+}
+
+/**
+ * Round 71 item 3 — the Hilt entry point for [ClientActionSender], for
+ * the thread's read-receipt path: `ThreadViewModel` is at its constructor
+ * cap, so it reaches the sender this way (same pattern as
+ * [ClientSendManagerEntryPoint]).
+ */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ClientActionSenderEntryPoint {
+    fun clientActionSender(): ClientActionSender
 }

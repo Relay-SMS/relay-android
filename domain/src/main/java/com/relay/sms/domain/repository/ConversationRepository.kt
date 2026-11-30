@@ -131,12 +131,20 @@ interface ConversationRepository {
      */
     suspend fun bulkMoveToVault(ids: List<Long>, inVault: Boolean): Int
     suspend fun setDraft(id: Long, draft: String?)
+
     /**
      * v1.11.0 — apparence personnalisée par conversation (Sujet 5). `null` sur
      * un argument = reset à la valeur par défaut (bleu marque pour la bulle,
      * avatar contact natif). Voir [com.relay.sms.data.local.db.dao.ConversationDao.setAppearance].
+     * Round 71 item 14 — `bubbleGradientId` = null pour pas de dégradé,
+     * sinon l'id du preset ; un dégradé et une couleur unie s'excluent.
      */
-    suspend fun setAppearance(id: Long, bubbleColorArgb: Int?, avatarUri: String?)
+    suspend fun setAppearance(
+        id: Long,
+        bubbleColorArgb: Int?,
+        avatarUri: String?,
+        bubbleGradientId: String? = null,
+    )
 
     /**
      * Round 62 — color-only appearance write (the sync path): sets
@@ -144,9 +152,25 @@ interface ConversationRepository {
      * [setAppearance], where a null `avatarUri` RESETS it. Used by
      * the `set_chat_color` write-back and by the client-mode
      * appearance send; the phone's own picker still goes through
-     * [setAppearance].
+     * [setAppearance]. Round 71 item 14 — `bubbleGradientId` rides
+     * the same write (the `gradient` field of the frame); `null`
+     * clears the gradient.
      */
-    suspend fun setChatColor(id: Long, bubbleColorArgb: Int?)
+    suspend fun setChatColor(id: Long, bubbleColorArgb: Int?, bubbleGradientId: String? = null)
+
+    /**
+     * Round 71 (item 15) — writes the per-chat custom background:
+     * the image path (`filesDir`-relative, or null), the solid
+     * colour (or null) and the brightness 0.0–1.0 (or null =
+     * per-theme default). All three are written together (a clear
+     * writes all null). LOCAL-ONLY, like the avatar: no frame is
+     * sent to the hub and no linked device (tablet, desktop)
+     * receives it — each device picks its own background for a
+     * chat. The sync paths ([ConversationMirror] `copy(...)`,
+     * `insertSyncedConversationRow`) never touch these columns, so
+     * a re-sync can never wipe a background this device chose.
+     */
+    suspend fun setBackground(id: Long, imagePath: String?, colorArgb: Int?, brightness: Float?)
 
     /** v1.28.3 — nom choisi d'un groupe, déjà normalisé par [com.relay.sms.domain.model.GroupName]. */
     suspend fun setCustomName(id: Long, name: String?)

@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import com.relay.sms.core.result.AppError
+import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.SendingSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
@@ -19,9 +21,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Records a single voice clip to an AMR-NB / 3GP file in the app's private cache, suitable for
- * attaching to an outgoing MMS. The encoder is the system AMR-NB encoder (mandated by every
- * Android version since 2.0); no third-party library is used.
+ * Records a single voice clip to a 3GP file in the app's private cache, suitable for
+ * attaching to an outgoing MMS. The container is always 3GP (`audio/3gpp`) — what the
+ * MMS path and the desktop's `extractAmrFrom3gp` expect — while the codec inside it
+ * follows the Sending settings ([VoiceRecordingConfigResolver]): AMR-WB wideband
+ * (16 kHz, 12.65 kbps) by default, AMR-NB narrowband (8 kHz, 12.2 kbps) when the
+ * "Compatible voice format" switch is on. The encoder is the system encoder (mandated
+ * by every Android version since 2.0); no third-party library is used.
  *
  * **v1.3.6** — format basculé AAC/MP4 (audio/mp4) → AMR-NB/3GP (audio/3gpp). Le format AAC,
  * pourtant techniquement supporté par les MMSC, était silencieusement rejeté par certaines
@@ -33,11 +39,22 @@ import javax.inject.Singleton
  * compensée par la compatibilité universelle ; reste totalement intelligible pour la voix
  * (référence : GSM-FR codec téléphonique standard 12.2 kbps).
  *
- * Hard caps:
+ * **Round 71** — default to better sound: the default codec is now AMR-WB (G.722.2,
+ * wideband 16 kHz, mode 2 at 12.65 kbps — the standard HD-voice mode; see
+ * [VoiceRecordingConfigResolver] for why mode 2 wins over the 23.85 kbps top mode
+ * and why AAC stays rejected). The compat switch restores the exact v1.3.6 AMR-NB
+ * values above. The length limit is now a switch too, OFF by default:
+ *
+ * Caps (applied ONLY when the "Limit voice message length" switch is ON):
  *   - duration: [MAX_DURATION_MS] (120 s)
  *   - file size: [MAX_SIZE_BYTES] (280 KB) — empirically the tightest cap shared by all
  *     French MMSCs (Free, Orange, SFR, Bouygues). AMR-NB 12.2 kbps × 120 s ≈ 183 KB,
- *     confortablement sous le cap.
+ *     confortablement sous le cap ; AMR-WB 12.65 kbps × 120 s ≈ 190 KB, idem.
+ *
+ * With the limit OFF a recording runs until the user stops it — and can grow past the
+ * carrier's 280 KB MMS cap. That is caught at SEND time, not here: the send path
+ * refuses an over-cap clip with a visible error (see `ThreadViewModel.doSendVoice`
+ * and `SendVoiceMmsUseCase.refusPrealable`), never a silent drop.
  *
  * Concurrency: only one recording at a time. A second [record] call while one is active emits
  * [Event.Failed] with [AppError.Telephony] "recorder busy" and closes immediately.
@@ -54,6 +71,11 @@ class VoiceRecorder @Inject constructor(
     // Audit M-7 (v1.14.8) — Dispatcher injecté pour le ticker amplitude (cohérence avec
     // pattern projet `@DefaultDispatcher`). Avant : `Dispatchers.Default` statique non testable.
     @com.relay.sms.di.DefaultDispatcher private val defaultDispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    // Round 71 — the codec + caps follow the Sending settings, read once per recording
+    // (see [record]). Same wiring as the other data-layer settings readers
+    // (e.g. `ModeAwareContactRepository`): the interface lives in `:domain`, the
+    // binding in `RepositoryModule.bindAppSettingsSource`.
+    private val settings: AppSettingsSource,
 ) {
 
     sealed interface Event {
@@ -62,7 +84,9 @@ class VoiceRecorder @Inject constructor(
 
         /**
          * Recording finished cleanly. [cappedByLimit] is true when the MediaRecorder hit
-         * [MAX_DURATION_MS] or [MAX_SIZE_BYTES] on its own; false when the caller asked to stop.
+         * [MAX_DURATION_MS] or [MAX_SIZE_BYTES] on its own — which can only happen with the
+         * "Limit voice message length" switch ON, since the caps are not set otherwise;
+         * false when the caller asked to stop.
          */
         data class Completed(val result: Result, val cappedByLimit: Boolean) : Event
 
@@ -95,8 +119,17 @@ class VoiceRecorder @Inject constructor(
     /**
      * Starts a recording. Collect the returned cold [Flow] from a coroutine. The recording stops
      * when the consumer calls [stop] (clean stop → [Event.Completed]), [cancel] (file deleted →
-     * Flow closes silently), the hard duration/size cap is reached (→ [Event.Completed] with
-     * `cappedByLimit = true`), or an underlying [MediaRecorder] error is reported.
+     * Flow closes silently), the duration/size cap is reached — only when the "Limit voice
+     * message length" switch is ON (→ [Event.Completed] with `cappedByLimit = true`) — or an
+     * underlying [MediaRecorder] error is reported.
+     *
+     * The codec + caps are resolved ONCE per recording, from the Sending settings at the
+     * moment [record] starts ([VoiceRecordingConfigResolver]): a toggle flipped mid-recording
+     * does not retune the in-flight session. The read uses [AppSettingsSource.hydratedOrNull]
+     * (not `state.value`): on a cold process the state would silently render the defaults —
+     * which happen to BE the defaults here (better sound, no limit), but the explicit read
+     * keeps the recorder honest if a future default ever changes. An unreadable store
+     * falls back to those same defaults.
      *
      * The Flow auto-closes after the terminal event so a single collection corresponds to a
      * single recording session.
@@ -112,6 +145,13 @@ class VoiceRecorder @Inject constructor(
             }
         }
 
+        // Round 71 — codec + caps from Settings → Sending, resolved once per session.
+        val sending = settings.hydratedOrNull()?.sending ?: SendingSettings()
+        val config = VoiceRecordingConfigResolver.resolve(
+            compatibleVoiceFormat = sending.voiceCompatibleFormat,
+            limitVoiceLength = sending.limitVoiceLength,
+        )
+
         val dir = recordingsDir().also { it.mkdirs() }
         val file = File(dir, "voice-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.3gp")
 
@@ -119,19 +159,28 @@ class VoiceRecorder @Inject constructor(
         try {
             recorder.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
-                // v1.3.6 : 3GP container + AMR-NB codec — format MMS audio universel.
-                // Les setAudio{SamplingRate,EncodingBitRate} sont des hints documentaires :
-                // AMR-NB est fixé par spec à 8 kHz mono 12.2 kbps (mode 7, le plus haut),
-                // l'encoder ignore les autres valeurs. On les passe explicitement pour rendre
-                // l'intention lisible et éviter qu'un futur refactor déduise un format différent
-                // depuis l'absence d'appel.
+                // Round 71 : 3GP container, codec from the settings — AMR-WB wideband by
+                // default, AMR-NB narrowband when the compat switch is on. The container
+                // never changes: it is what the MMS path and the desktop's
+                // `extractAmrFrom3gp` expect. The setAudio{SamplingRate,EncodingBitRate}
+                // calls are hints the encoder maps onto its modes (AMR-NB: 8 kHz mono
+                // 12.2 kbps mode 7; AMR-WB: 16 kHz mono 12.65 kbps mode 2) — passed
+                // explicitly to keep the intent readable, as before.
                 setOutputFormat(MediaRecorder.OutputFormat.THREE_GPP)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AMR_NB)
+                setAudioEncoder(
+                    when (config.codec) {
+                        VoiceCodec.AMR_NB -> MediaRecorder.AudioEncoder.AMR_NB
+                        VoiceCodec.AMR_WB -> MediaRecorder.AudioEncoder.AMR_WB
+                    },
+                )
                 setAudioChannels(1)
-                setAudioSamplingRate(SAMPLE_RATE_HZ)
-                setAudioEncodingBitRate(BITRATE_BPS)
-                setMaxDuration(MAX_DURATION_MS)
-                setMaxFileSize(MAX_SIZE_BYTES)
+                setAudioSamplingRate(config.sampleRateHz)
+                setAudioEncodingBitRate(config.bitrateBps)
+                // Round 71 — the caps are set ONLY when the limit switch is ON; with it
+                // OFF the recording runs until the user stops it (the send path refuses
+                // an over-cap clip with a visible error instead).
+                config.maxDurationMs?.let { setMaxDuration(it) }
+                config.maxFileSizeBytes?.let { setMaxFileSize(it) }
                 setOutputFile(file.absolutePath)
             }
         } catch (t: Throwable) {
@@ -306,41 +355,38 @@ class VoiceRecorder @Inject constructor(
          * historique universel (RFC 3267, OMA-MMS depuis 2002). Précédemment audio/mp4
          * (AAC) de v1.1 à v1.3.5, silencieusement rejeté par certaines combinaisons
          * MMSC × ROM (cf. KDoc en tête de fichier).
+         *
+         * Round 71 — the MIME stays `audio/3gpp` for the AMR-WB default too: it names
+         * the CONTAINER, not the codec, and the 3GP container never changes. Every
+         * consumer (MMS send, E2E media gate, desktop sync) keys on the container
+         * type, so no downstream change is needed for the new codec.
          */
         const val MIME_AUDIO_3GPP: String = "audio/3gpp"
 
         /**
-         * Hard duration cap. v1.3.0 : 60 s → 120 s. AMR-NB à 12.2 kbps mono 8 kHz génère
+         * Duration cap, applied ONLY when the "Limit voice message length" switch is ON
+         * (round 71). v1.3.0 : 60 s → 120 s. AMR-NB à 12.2 kbps mono 8 kHz génère
          * ~183 KB pour 120 s (12_200 b/s × 120 s = 183 000 B + ~3 KB d'overhead 3GP),
-         * confortablement sous [MAX_SIZE_BYTES].
+         * confortablement sous [MAX_SIZE_BYTES] ; AMR-WB à 12.65 kbps ≈ 190 KB, idem.
          */
         const val MAX_DURATION_MS: Int = 120_000
 
         /**
-         * Hard size cap. **v1.3.3** : 280 KB — cap empirique compatible avec **tous** les
+         * Size cap, applied ONLY when the "Limit voice message length" switch is ON
+         * (round 71). **v1.3.3** : 280 KB — cap empirique compatible avec **tous** les
          * MMSCs FR (Free, Orange, SFR, Bouygues). Le cap antérieur (450 KB v1.3.0–v1.3.2)
          * provoquait des `RESULT_ERROR_GENERIC_FAILURE` côté radio SFR (~300 KB limite
          * observée 2026-05-16). 280 KB laisse une marge pour les headers MMS + SMIL
          * sous le ceiling carrier le plus strict. Conservé en v1.3.6 malgré la baisse de
          * payload AMR-NB : marge de sécurité supplémentaire pour futurs MMSC inconnus.
+         *
+         * It is ALSO the send-time refusal threshold now: with the limit OFF a clip can
+         * grow past it, and the send path refuses it with a visible error instead of
+         * letting the carrier drop it silently (see `ThreadViewModel.doSendVoice`).
          */
         // Audit C3 (v1.14.8) — Source unique. Avant : valeur dupliquée ici et dans
         // ThreadViewModel.CARRIER_PAYLOAD_CAP_BYTES (mêmes 280 * 1024, noms différents).
         const val MAX_SIZE_BYTES: Long = com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
-
-        /**
-         * AMR-NB est fixé par spec à 8 kHz. Passé en hint à MediaRecorder pour documenter
-         * l'intention (l'encoder ignore les autres valeurs pour AMR_NB).
-         */
-        const val SAMPLE_RATE_HZ: Int = 8_000
-
-        /**
-         * **v1.3.6** : AMR-NB mode 7 (le plus haut des 8 modes de la spec) — 12.2 kbps.
-         * Fixé par RFC 3267, passé en hint à MediaRecorder pour documenter. Qualité voix
-         * mono identique au codec GSM-FR du téléphone fixe / mobile 2G — totalement
-         * intelligible. Précédemment 16 kbps AAC v1.3.3-v1.3.5.
-         */
-        const val BITRATE_BPS: Int = 12_200
 
         const val TICK_INTERVAL_MS: Long = 100L
 

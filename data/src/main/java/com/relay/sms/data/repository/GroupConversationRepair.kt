@@ -411,6 +411,9 @@ class GroupConversationRepair @Inject constructor(
                 displayName = survivor.displayName ?: plan.survivorTitle,
                 avatarUri = survivor.avatarUri ?: victim.avatarUri,
                 bubbleColorArgb = survivor.bubbleColorArgb ?: victim.bubbleColorArgb,
+                // Round 71 item 14 — the gradient merges like the
+                // colour: the survivor's wins, else the victim's.
+                bubbleGradientId = survivor.bubbleGradientId ?: victim.bubbleGradientId,
                 // Dedupe D2 — concatenate non-blank drafts instead of
                 // dropping the victim's unsent text.
                 draft = listOfNotNull(

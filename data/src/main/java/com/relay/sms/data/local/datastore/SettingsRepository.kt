@@ -383,6 +383,10 @@ class SettingsRepository(
                     VerificationCodeRetention.KEEP,
                     VerificationCodeRetention::valueOf,
                 ),
+                // Round 71 — voice codec + length limit, both
+                // default false: better sound (AMR-WB) + no limit.
+                voiceCompatibleFormat = p[K.voiceCompatibleFormat] ?: false,
+                limitVoiceLength = p[K.limitVoiceLength] ?: false,
                 defaultSubId = p[K.defaultSubId],
                 userMsisdn = p[K.userMsisdn],
                 groupMms = p[K.groupMms] ?: true,
@@ -606,6 +610,9 @@ class SettingsRepository(
         this[K.deliveryReports] = s.sending.deliveryReports
         this[K.sendDelaySeconds] = s.sending.sendDelaySeconds
         this[K.verificationCodeRetention] = s.sending.verificationCodeRetention.name
+        // Round 71 — voice codec + length limit (Settings → Sending).
+        this[K.voiceCompatibleFormat] = s.sending.voiceCompatibleFormat
+        this[K.limitVoiceLength] = s.sending.limitVoiceLength
         s.sending.defaultSubId?.let { this[K.defaultSubId] = it } ?: remove(K.defaultSubId)
         s.sending.userMsisdn?.takeIf { it.isNotBlank() }?.let { this[K.userMsisdn] = it } ?: remove(K.userMsisdn)
         this[K.groupMms] = s.sending.groupMms
@@ -825,6 +832,11 @@ class SettingsRepository(
         // Round 64 — verification-code retention, stored as the enum
         // name; absent (or unknown) reads back as KEEP.
         val verificationCodeRetention = stringPreferencesKey("send.verificationCodeRetention")
+
+        // Round 71 — voice message codec + length limit (Settings →
+        // Sending). Absent reads as false: better sound + no limit.
+        val voiceCompatibleFormat = booleanPreferencesKey("send.voiceCompatibleFormat")
+        val limitVoiceLength = booleanPreferencesKey("send.limitVoiceLength")
         val defaultSubId = intPreferencesKey("send.subId")
         val userMsisdn = stringPreferencesKey("send.userMsisdn")
         val groupMms = booleanPreferencesKey("send.groupMms")

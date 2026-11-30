@@ -7,7 +7,7 @@
 
 package com.relay.sms.e2e
 
-import com.relay.sms.data.local.datastore.GroupReadReceiptStore
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
@@ -131,29 +131,27 @@ class E2eHandshakeHandler @Inject constructor(
     // typing/presence the same way the nullable seams did); Hilt
     // provides the real stores in production.
     private val peerActivity: PeerActivityDeps = PeerActivityDeps(null, null, null, null, null),
-    // Round 69 — the per-member group read state
-    // ([GroupReadReceiptStore]): the group receipt branch records
-    // each member's watermark here (the `read_at` stamp on the
-    // messages is the display half; this is the who-read half).
-    // Nullable with a null default, same precedent as the
-    // notifier above — a hand-constructed handler in a test
-    // without one still stamps `read_at`; Hilt always provides
-    // the real store.
-    private val groupReadStore: GroupReadReceiptStore? = null,
-    // Round 70 — the boot status responder
-    // ([BootStatusResponder]): the status-request branch answers
-    // through it. Nullable with a null default, same precedent
-    // as the notifier above — a hand-constructed handler in a
-    // test without one drops the request the same way typing
-    // drops without a manager; Hilt always provides the real
-    // responder.
-    private val bootStatusResponder: BootStatusResponder? = null,
+    // Round 71 — the optional feature stores
+    // ([E2eHandlerOptionalStores]): the per-member group read
+    // state (round 69), the boot status responder (round 70), and
+    // the group-name last-writer-wins state (round 71). Grouped
+    // so this constructor stays under Detekt's LongParameterList
+    // threshold — the group-name store was the 20th parameter,
+    // and 20 already trips the rule at its threshold of 20
+    // (round 67 grouped the peer-activity deps for the same
+    // reason). Defaults to empty stores (a hand-constructed
+    // handler in a test drops the branches the same way the
+    // nullable seams did); Hilt provides the real stores in
+    // production.
+    private val optionalStores: E2eHandlerOptionalStores =
+        E2eHandlerOptionalStores(null, null, null),
 ) {
 
     /**
      * Handles one received data SMS. Returns `true` when the packet was
      * one of ours (probe, bundle, capability, typing, presence,
-     * read receipt, group read receipt or boot status request)
+     * read receipt, group read receipt, boot status request,
+     * group boot status request, or group name)
      * and was processed; `false` when it was dropped
      * (not our packet, blocked sender, or a failed bundle build).
      * Never throws.
@@ -188,10 +186,24 @@ class E2eHandshakeHandler @Inject constructor(
         // [BootStatusRequestPacket]). Same 7-byte size as the
         // presence frame, but a different type byte, so at most
         // one of the two matches.
+        // Round 71 — group boot status request next, same
+        // reason: the `0x0A` type is unknown to the handshake
+        // codec, and a group status request is data-SMS-only by
+        // design (see [GroupBootStatusRequestPacket]). 23 bytes
+        // — disjoint from every other frame — so at most one
+        // decode matches.
+        // Round 71 — group name next, same reason: the `0x0B`
+        // type is unknown to the handshake codec, and a group
+        // name is data-SMS-only by design (see
+        // [GroupNamePacket]). Variable length (31..140 bytes),
+        // disjoint from every fixed-size frame by its type byte,
+        // so at most one decode matches.
         val presence = PresencePacket.decode(data)
         val receipt = ReadReceiptPacket.decode(data)
         val groupReceipt = GroupReadReceiptPacket.decode(data)
         val statusRequest = BootStatusRequestPacket.decode(data)
+        val groupStatusRequest = GroupBootStatusRequestPacket.decode(data)
+        val groupName = GroupNamePacket.decode(data)
         return when {
             presence != null -> handlePresence(address, presence, now)
             receipt != null -> handleReadReceipt(address, receipt)
@@ -201,6 +213,8 @@ class E2eHandshakeHandler @Inject constructor(
                 groupReceipt.readUpToMs,
             )
             statusRequest != null -> handleStatusRequest(address, statusRequest)
+            groupStatusRequest != null -> handleGroupStatusRequest(address, groupStatusRequest)
+            groupName != null -> handleGroupName(address, groupName)
             else -> when (val result = E2eHandshake.decodeWithReason(data)) {
                 is E2eHandshake.DecodeResult.Packet -> handlePacket(
                     address,
@@ -522,7 +536,7 @@ class E2eHandshakeHandler @Inject constructor(
     /**
      * Round 70 — boot status check (Relay-to-Relay, 1:1): the
      * peer's phone booted and asks "what did I miss while I was
-     * off?" — answer through the responder ([bootStatusResponder]),
+     * off?" — answer through the responder ([E2eHandlerOptionalStores.bootStatusResponder]),
      * which sends back a STOP presence packet and/or a fresh
      * read receipt via the existing senders. No message, no
      * notification, no notice — a transient status signal, like
@@ -547,7 +561,44 @@ class E2eHandshakeHandler @Inject constructor(
             )
             return false
         }
-        bootStatusResponder?.onStatusRequest(address, request)
+        optionalStores.bootStatusResponder?.onStatusRequest(address, request)
+        return true
+    }
+
+    /**
+     * Round 71 — boot status check for groups (Relay-to-Relay):
+     * a member's phone booted and asks "what did I miss in this
+     * group while I was off?" — answer through the responder
+     * ([E2eHandlerOptionalStores.bootStatusResponder]), which sends back a STOP presence
+     * packet to the requester and/or a fresh group read receipt
+     * for the group via the existing senders. No message, no
+     * notification, no notice — a transient status signal, like
+     * the 1:1 request. A sender whose group does not resolve
+     * here, is not encrypted, or does not count the sender as a
+     * member earns silence from the responder, not an error. A
+     * null responder (a hand-constructed handler in a test)
+     * drops the same way — the boot check is best-effort.
+     * Blocked senders are dropped like every other handshake
+     * packet (the blocked check lives here, not in
+     * [handlePacket], because the request is decoded before the
+     * handshake dispatch). Returns `true` — the packet was ours
+     * — even when the responder sent nothing, like the 1:1
+     * branch. No new constructor parameter: the group branch
+     * reuses the round-70 responder, so this handler stays at
+     * 19 parameters (Detekt's limit is 20).
+     */
+    private suspend fun handleGroupStatusRequest(
+        address: String,
+        request: GroupBootStatusRequestPacket.Decoded,
+    ): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return false
+        }
+        optionalStores.bootStatusResponder?.onGroupStatusRequest(address, request)
         return true
     }
 
@@ -562,7 +613,7 @@ class E2eHandshakeHandler @Inject constructor(
      * member has read. The stamp is first-read-only per
      * message, so the first member's read time is the one the
      * bubble keeps. The member's own watermark is recorded in
-     * the per-member store ([groupReadStore]) keyed by the
+     * the per-member store ([E2eHandlerOptionalStores.groupReadStore]) keyed by the
      * sender's address — that is the who-read half, and a later
      * per-member display reads it from there. No message, no
      * notification, no notice — a transient delivery signal,
@@ -596,7 +647,7 @@ class E2eHandshakeHandler @Inject constructor(
             groupSessions.conversationIdForGroup(groupIdHex, members = null)
         }.getOrNull()
         if (conversationId != null) {
-            groupReadStore?.let { store ->
+            optionalStores.groupReadStore?.let { store ->
                 runCatching { store.record(conversationId, address, readUpToMs) }
             }
             runCatching {
@@ -604,6 +655,71 @@ class E2eHandshakeHandler @Inject constructor(
             }
         } else {
             Timber.i("E2E: group read receipt from %s has no group conversation", address)
+        }
+        return true
+    }
+
+    /**
+     * Round 71 — group name sync (Relay-to-Relay): resolve the
+     * group conversation from the packet's group id and apply
+     * the rename to its `customName` — but only when the rename
+     * wins last-writer-wins against the stored record
+     * ([E2eHandlerOptionalStores.groupNameStore]): a delayed or re-delivered older
+     * packet never rewinds a newer name, and two members
+     * renaming at the same millisecond converge on the same
+     * winner (the greater sender address). A null store (a
+     * hand-constructed handler in a test) applies
+     * unconditionally — only the ordering copy is skipped. The
+     * conversation-row write is what linked devices see: the
+     * sync engine pushes the updated conversation (with the new
+     * `custom_name`) to the tablet and the desktop, so no
+     * separate forward is needed here. No message, no
+     * notification, no notice — a rename is a display change,
+     * like a read receipt. A sender whose group has no
+     * conversation here is dropped silently, not an error — a
+     * rename for a never-messaged group cannot be applied yet,
+     * and the next rename retries it. Blocked senders are
+     * dropped like every other handshake packet (the blocked
+     * check lives here, not in [handlePacket], because the
+     * group-name packet is decoded before the handshake
+     * dispatch). Receiving is deliberately NOT gated on any
+     * toggle or on the group being encrypted: the name syncs
+     * for plain SMS/MMS groups too, and anyone can rename.
+     * Returns `true` — the packet was ours — even when dropped
+     * for lack of a conversation, like the group-receipt
+     * branch. The store write and the row write are not one
+     * transaction (the same shape as the receipt branch), so a
+     * concurrent newer packet landing between them could, in
+     * theory, be overwritten by the older row write — the
+     * receive path processes data SMS in arrival order, and a
+     * rename is user-paced, so the window is negligible.
+     */
+    private suspend fun handleGroupName(
+        address: String,
+        packet: GroupNamePacket.Decoded,
+    ): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return false
+        }
+        val conversationId = runCatching {
+            groupSessions.conversationIdForGroup(packet.groupIdHex, members = null)
+        }.getOrNull()
+        if (conversationId != null) {
+            val sender = address.canonicalPhone()
+            val won = optionalStores.groupNameStore?.let { store ->
+                runCatching {
+                    store.applyIfNewer(packet.groupIdHex, packet.name, packet.updatedAtMs, sender)
+                }.getOrNull()
+            } ?: true
+            if (won) {
+                runCatching { conversationDao.setCustomName(conversationId, packet.name) }
+            }
+        } else {
+            Timber.i("E2E: group name packet from %s has no group conversation", address)
         }
         return true
     }

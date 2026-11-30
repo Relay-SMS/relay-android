@@ -160,6 +160,7 @@ class RepositoryNoteSyncSource @Inject constructor(
         noteId: Long,
         body: String,
         attachments: List<SyncProtocol.SendAttachment>?,
+        replyToMessageId: Long?,
     ): SaveNoteMessageResult = saveMutex.withLock {
         // Dedup first: a retried save (lost `note_message_saved`)
         // lands on the same entry instead of duplicating it.
@@ -207,10 +208,23 @@ class RepositoryNoteSyncSource @Inject constructor(
             )
         }
         try {
+            // Round 71 item 18 — the quoted target is the hub's
+            // own Room id (the desktop sends its hub id; a
+            // linked phone sends the hub id it resolved at save
+            // time). It only links when the target exists AND
+            // belongs to this note — a bogus or cross-note id
+            // drops the link instead of storing a dangling
+            // reference (the entry still saves; its quote just
+            // shows the deleted fallback).
+            val replyTarget = replyToMessageId?.let { targetId ->
+                noteRepository.findMessageById(targetId)
+                    ?.takeIf { it.noteId == note.id }?.id
+            }
             val message = noteRepository.insertMessage(
                 noteId = note.id,
                 body = body,
                 clientMessageId = clientMessageId,
+                replyToMessageId = replyTarget,
             )
             for ((attachment, bytes) in staged) {
                 when (
@@ -427,6 +441,14 @@ private fun NoteMessageEntity.toSynced(attachments: List<Attachment>): SyncedNot
         attachments = attachments.map { it.toSyncedNoteAttachment() },
         edited = edited,
         clientMessageId = clientMessageId,
+        // Round 71 item 18 — the quoted target's hub id (this
+        // IS the hub id on the hub side: the stored value is the
+        // hub's own Room id). Null = not a reply, omitted on
+        // the wire. This is what carries a phone-sent note reply
+        // to the desktop in `note_messages_batch` /
+        // `note_message_new`, and a desktop-sent reply back to a
+        // linked phone.
+        replyToMessageId = replyToMessageId?.toString(),
     )
 
 private fun Attachment.toSyncedNoteAttachment(): SyncedAttachment = SyncedAttachment(

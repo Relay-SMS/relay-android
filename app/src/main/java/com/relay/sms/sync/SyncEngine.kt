@@ -55,6 +55,12 @@ import java.util.concurrent.ConcurrentHashMap
  * Phase 2 adds the scheduled-send handler ([onScheduleMessage]) in
  * the same shape; the runner is file-scope like the Slice 4 ones.
  * The scheduled-cancel handler ([onCancelScheduled]) follows it.
+ * Round 71 adds the scheduled listing: the phone sends its pending
+ * schedules as `scheduled_messages` after every snapshot
+ * ([sendScheduledSnapshot], right after the presence snapshot),
+ * and the desktop cancels a phone-created schedule by the phone's
+ * row id ([onCancelScheduledById], same shape as the key cancel,
+ * answered with `schedule_cancelled` matched by `message_id`).
  *
  * Create conversation adds the new-conversation handler
  * ([onCreateConversation]) in the same shape; the runner is
@@ -128,7 +134,19 @@ import java.util.concurrent.ConcurrentHashMap
  * NOTHING (a gated frame is dropped silently). Round 70 adds
  * the `send_typing` handler ([onSendTyping]) the same way: the
  * desktop's typing becomes the phone's 0x04 / 0x05 typing
- * packet, gated by the source, answering nothing.
+ * packet, gated by the source, answering nothing. Round 71
+ * adds the `rename_conversation` handler
+ * ([onRenameConversation]) the same way: a linked device's
+ * rename becomes the phone's own rename (normalized, applied,
+ * and broadcast to the group's Relay members as the 0x0B
+ * group-name packet), answering nothing.
+ * Round 71 adds the presence snapshot ([sendPresenceSnapshot]):
+ * after every snapshot the engine sends the phone's current
+ * per-conversation last-seen values as `presence_snapshot`,
+ * so a linked device that missed the fire-and-forget `presence`
+ * heartbeats while it was away still learns them on connect.
+ * The live presence forwarding is untouched — the snapshot is
+ * additive, on connect only.
  *
  * The engine holds no state beyond the session: cursors live on the
  * desktop. The per-conversation "max sent id" tracking exists only
@@ -346,12 +364,15 @@ class SyncEngine(
      * `action_result`. The applied color rides back to every
      * session on the `conversation_updated` the row change emits —
      * that push, not the ack, is what carries the color to the
-     * other linked devices.
+     * other linked devices. Round 71 item 14 — the frame's
+     * `gradient` rides along (the hub applies colour and gradient
+     * together, and the same `conversation_updated` carries both
+     * back).
      */
     fun onSetChatColor(request: SyncProtocol.SetChatColor) {
         scope.launch {
             runAction("set_chat_color", request.conversationId, null) {
-                source.setChatColor(it, request.color)
+                source.setChatColor(it, request.color, request.gradient)
             }
         }
     }
@@ -518,6 +539,20 @@ class SyncEngine(
             } catch (t: Throwable) {
                 Timber.w(t, "SyncEngine: cancel scheduled failed")
                 runCatching { send(cancelFailedInternal(request)) }
+            }
+        }
+    }
+
+    /** Handles a `cancel_scheduled_by_id`: answered with `schedule_cancelled` or `message_failed`. */
+    fun onCancelScheduledById(request: SyncProtocol.CancelScheduledById) {
+        scope.launch {
+            try {
+                runCancelScheduledById(source, send, request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Timber.w(t, "SyncEngine: cancel scheduled by id failed")
+                runCatching { send(cancelByIdFailedInternal(request)) }
             }
         }
     }
@@ -725,6 +760,30 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Round 71 — handles a `rename_conversation`: answered with
+     * NOTHING, either way. A linked device sends this
+     * fire-and-forget when its user renames a group, and the
+     * phone applies it through the same rename as its own
+     * ([E2eSyncSource.renameGroup] — normalized, stored, and
+     * broadcast to the group's Relay members as the 0x0B
+     * group-name packet); a gated frame is dropped silently,
+     * and an applied rename needs no ack — the renaming device
+     * learns the normalized name back through the usual
+     * `conversation_updated` push. A non-numeric conversation
+     * id is dropped the same way (the frame is unusable, not a
+     * protocol violation — the socket stays up). A session
+     * without an E2E source drops it too. Same shape as
+     * [onSendTyping]: starts a job and returns immediately, so
+     * a slow send never blocks the frame loop.
+     */
+    fun onRenameConversation(request: SyncProtocol.RenameConversation) {
+        scope.launch {
+            val conversationId = request.conversationId.toLongOrNull() ?: return@launch
+            runCatching { e2eSource?.renameGroup(conversationId, request.customName) }
+        }
+    }
+
     /** Cancels the stream and both collectors. Called when the session ends. */
     fun stop() {
         streamJob?.cancel()
@@ -831,6 +890,19 @@ class SyncEngine(
         // the safety numbers, verified flags and in-thread notices
         // without waiting for a change.
         sendE2eSnapshot()
+        // Round 71 — the presence snapshot rides right after the
+        // E2E sets, so a fresh connection learns the phone's
+        // current last-seen values without waiting for the next
+        // heartbeat — the backfill for the fire-and-forget
+        // `presence` frames it missed while it was away.
+        sendPresenceSnapshot()
+        // Round 71 — the scheduled snapshot rides right after the
+        // presence snapshot, so a fresh connection learns the
+        // phone's pending schedules without waiting for a change
+        // — the backfill for the scheduled list, which has no live
+        // frames yet. The snapshot replaces the desktop's
+        // phone-originated entries wholesale.
+        sendScheduledSnapshot()
         // Round 67 item 14 — custom categories: the full state
         // rides right after the snapshot, next to the category
         // mutes, so a fresh connection learns the tabs +
@@ -868,6 +940,48 @@ class SyncEngine(
             throw e
         } catch (t: Throwable) {
             Timber.w(t, "SyncEngine: e2e notices unreadable, skipping")
+        }
+    }
+
+    /**
+     * Round 71 — sends the presence snapshot after the E2E sets.
+     * An empty snapshot is a real state (no conversation has a
+     * last-seen yet: the receiver clears its map), so the frame
+     * always goes out — unlike a failed read, which skips it (an
+     * empty set would wrongly clear the desktop's state) — and
+     * the next sync re-sends it. A failure here must never fail
+     * the message sync. A session without an E2E source sends
+     * nothing.
+     */
+    private suspend fun sendPresenceSnapshot() {
+        val e2e = e2eSource ?: return
+        try {
+            val entries = e2e.presenceSnapshot()
+            send(SyncProtocol.encodePresenceSnapshot(SyncProtocol.PresenceSnapshot(entries)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: presence snapshot unreadable, skipping")
+        }
+    }
+
+    /**
+     * Round 71 — sends the pending-schedule snapshot after the
+     * presence snapshot. An empty snapshot is a real state
+     * (nothing pending: the receiver clears its phone-originated
+     * entries), so the frame always goes out — unlike a failed
+     * read, which skips it (an empty set would wrongly clear the
+     * desktop's list) — and the next sync re-sends it. A failure
+     * here must never fail the message sync.
+     */
+    private suspend fun sendScheduledSnapshot() {
+        try {
+            val entries = source.pendingScheduledMessages()
+            send(SyncProtocol.encodeScheduledMessages(SyncProtocol.ScheduledMessages(entries)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: scheduled snapshot unreadable, skipping")
         }
     }
 
@@ -1559,6 +1673,59 @@ private fun cancelFailedInternal(request: SyncProtocol.CancelScheduled): String 
             conversationId = "",
             code = SyncProtocol.MessageFailed.INTERNAL,
             message = "The scheduled message could not be cancelled.",
+        ),
+    )
+
+/** Runs one `cancel_scheduled_by_id`: answered with `schedule_cancelled` or `message_failed`. */
+private suspend fun runCancelScheduledById(
+    source: SyncMessageSource,
+    send: suspend (String) -> Unit,
+    request: SyncProtocol.CancelScheduledById,
+) {
+    // An id that is not a number names no row: idempotent, like
+    // an unknown id — ack as cancelled, never a protocol violation
+    // (the frame itself is well-formed).
+    val messageId = request.messageId.toLongOrNull()
+    if (messageId == null) {
+        send(
+            SyncProtocol.encodeScheduleCancelled(
+                SyncProtocol.ScheduleCancelled(messageId = request.messageId),
+            ),
+        )
+        return
+    }
+    when (val result = source.cancelScheduledMessageById(messageId)) {
+        CancelResult.Cancelled -> send(
+            SyncProtocol.encodeScheduleCancelled(
+                SyncProtocol.ScheduleCancelled(messageId = request.messageId),
+            ),
+        )
+        is CancelResult.Failed -> send(
+            SyncProtocol.encodeMessageFailed(
+                SyncProtocol.MessageFailed(
+                    // A cancel by row id carries no client key —
+                    // the desktop matches the failure by its
+                    // outstanding request, via `message_id` — and
+                    // no conversation.
+                    clientMessageId = "",
+                    conversationId = "",
+                    code = result.code,
+                    message = result.message,
+                    messageId = request.messageId,
+                ),
+            ),
+        )
+    }
+}
+
+private fun cancelByIdFailedInternal(request: SyncProtocol.CancelScheduledById): String =
+    SyncProtocol.encodeMessageFailed(
+        SyncProtocol.MessageFailed(
+            clientMessageId = "",
+            conversationId = "",
+            code = SyncProtocol.MessageFailed.INTERNAL,
+            message = "The scheduled message could not be cancelled.",
+            messageId = request.messageId,
         ),
     )
 

@@ -72,11 +72,30 @@ interface E2eSyncSource {
     fun observeNotices(): Flow<List<SyncedE2eNotice>>
 
     /**
+     * Round 71 — the phone's current per-conversation last-seen
+     * values, most-recently-seen first — the snapshot source for
+     * `presence_snapshot`. Read from the persisted store
+     * ([com.relay.sms.data.local.datastore.PresenceLastSeenStore]),
+     * which the phone already keeps capped at 200 conversations,
+     * so the list is bounded without a second cap here. The
+     * receiver replaces its presence map with this list
+     * wholesale on every sync, which backfills the heartbeats a
+     * linked device missed while it was away (presence frames
+     * are fire-and-forget — there is no retry and no live
+     * collector for this: the snapshot on connect is the
+     * backfill, and live `presence` frames keep it fresh
+     * afterwards). 1:1 only — the store holds no group ids.
+     */
+    suspend fun presenceSnapshot(): List<SyncedPresenceEntry>
+
+    /**
      * Round 48 — the file ids of newly stored media keys, in
      * arrival order. The engine re-pushes the owning conversation
      * on each arrival: a pending message becomes decryptable, and
-     * the message table itself never changes on a key arrival, so
-     * the conversation watch would not fire on its own.
+     * the message table itself never changes on a key arrival
+     * (except the round-71 caption restore, which writes a
+     * decrypted caption into the body when one exists), so the
+     * conversation watch would not fire on its own.
      */
     fun observeMediaKeyArrivals(): Flow<String>
 
@@ -167,7 +186,39 @@ interface E2eSyncSource {
      * fire-and-forget).
      */
     suspend fun sendTyping(conversationId: Long, typing: Boolean): Boolean
+
+    /**
+     * Round 71 — applies `rename_conversation`: renames the
+     * group [conversationId] to [name] (null = clear it),
+     * through the same rename the phone uses for its own
+     * renames ([com.relay.sms.domain.usecase
+     * .ToggleConversationStateUseCase.rename] — normalized,
+     * stored, and broadcast to the group's Relay members as
+     * the 0x0B group-name packet). Group-only: a 1:1
+     * conversation id is refused (the rename UI is group-only).
+     * Returns `true` when the rename was applied, `false` when
+     * the conversation does not exist, is not a group, or the
+     * write failed — the caller answers NOTHING either way: a
+     * gated frame is dropped silently, and an applied rename
+     * needs no ack (the renaming device learns the normalized
+     * name back through the usual `conversation_updated` push).
+     */
+    suspend fun renameGroup(conversationId: Long, name: String?): Boolean
 }
+
+/**
+ * Round 71 — one entry of the `presence_snapshot` frame.
+ * [conversationId] is the hub conversation id as a decimal
+ * string (the protocol rule: ids as decimal strings);
+ * [lastSeen] is the peer's last activity time in epoch millis,
+ * used verbatim by the receiver — never re-stamped with the
+ * receipt time (clock skew).
+ */
+@Serializable
+data class SyncedPresenceEntry(
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("last_seen") val lastSeen: Long,
+)
 
 /**
  * Round 42 — one peer of the `e2e_safety_numbers` frame. [state]

@@ -52,8 +52,11 @@ import javax.inject.Singleton
  * [keyArrivals] is the live signal for the sync engine: the
  * desktop withholds a pending message until its key lands, and
  * the engine re-pushes the conversation on each arrival (the
- * message table itself never changes on a key arrival, so the
- * conversation watch would not fire on its own). `replay = 1`
+ * message table itself never changes on a key arrival — except
+ * the round-71 caption restore, which writes a decrypted
+ * caption into the message body when one exists — so the
+ * conversation watch would not fire on its own for a
+ * caption-less arrival). `replay = 1`
  * closes the race between the snapshot read and the collector
  * start — a redundant re-push is a no-op at the source (the
  * message is no longer withheld). The thread UI does NOT use

@@ -265,6 +265,10 @@ class NoteSyncEngine(
             noteId,
             request.body,
             request.attachments,
+            // Round 71 item 18 — the quoted target's hub id; an
+            // unparseable id drops the quote (the entry still
+            // saves), never the save.
+            replyToMessageId = request.replyToMessageId?.toLongOrNull(),
         )
         when (result) {
             is SaveNoteMessageResult.Saved -> send(

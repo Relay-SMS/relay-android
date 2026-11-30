@@ -10,6 +10,7 @@ package com.relay.sms.e2e
 import android.content.Context
 import com.relay.sms.R
 import com.relay.sms.core.ext.stripInvisibleChars
+import com.relay.sms.core.result.runCatchingCancellable
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.repository.ConversationMirror
@@ -79,6 +80,12 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * already have arrived, or may arrive later) decrypts against
  * the stored key on view; a malformed key JSON is dropped
  * silently (a malformed key is not a message).
+ *
+ * Round 71 — the "nothing else" above gains one exception:
+ * the key-arrival caption restore ([E2eMediaCaptionRestorer]
+ * via [restoreCaption]) writes a decrypted caption into an
+ * already-arrived MMS's body + preview and re-posts its
+ * notification when it is still unread.
  *
  * Round 49 — group messages (message type GROUP, payload
  * GROUP_TEXT / GROUP_REACTION) branch BEFORE the Olm decryptor:
@@ -171,6 +178,14 @@ class E2eReceiveManager @Inject constructor(
     // [activatedNotifier]; Hilt always provides the real
     // requester. A null requester drops requests silently.
     private val mediaKeyRequester: E2eMediaKeyRequester? = null,
+    // Round 71 — the key-arrival caption restore (the MMS-first
+    // order: the part arrived with an empty body and a
+    // media-label preview, and the key landing now decrypts its
+    // caption — see [E2eMediaCaptionRestorer]). Nullable with a
+    // null default, same reason as [activatedNotifier]; Hilt
+    // always provides the real restorer. A null restorer skips
+    // the restore; the thread still shows the caption live.
+    private val captionRestorer: E2eMediaCaptionRestorer? = null,
 ) {
     private val processedLock = Any()
     private val processedSets = LinkedHashSet<Pair<String, String>>()
@@ -676,6 +691,11 @@ class E2eReceiveManager @Inject constructor(
             return
         }
         mediaKeys.store(key, now)
+        // Round 71 — the key-arrival caption restore: a group
+        // MMS that arrived before its key gets its caption
+        // restored into the body + preview now (see
+        // [restoreCaption]).
+        restoreCaption(key.id)
     }
 
     /**
@@ -889,10 +909,13 @@ class E2eReceiveManager @Inject constructor(
      * have arrived (pending, waiting for this key) or may arrive
      * later (the key waits) — decrypts against it on view.
      * Pending is derived (encrypted + not failed + no key row),
-     * so nothing is written to the message table here: the
-     * thread's key Flow re-emits and the pending row flips to
-     * the decrypted bubble, and the sync engine re-pushes the
-     * conversation on the store's arrival signal.
+     * so nothing is written to the message table here, EXCEPT
+     * the round-71 caption restore ([restoreCaption]): when the
+     * part already arrived, its decrypted caption is written
+     * into the body + preview. The thread's key Flow re-emits
+     * and the pending row flips to the decrypted bubble, and
+     * the sync engine re-pushes the conversation on the store's
+     * arrival signal.
      *
      * A malformed key is dropped SILENTLY: no placeholder, no
      * notification, no re-probe — a malformed key is not a
@@ -912,6 +935,40 @@ class E2eReceiveManager @Inject constructor(
             return
         }
         mediaKeys.store(key, now)
+        // Round 71 — the key-arrival caption restore: an MMS
+        // that arrived before its key gets its caption restored
+        // into the body + preview now (see [restoreCaption]).
+        restoreCaption(key.id)
+    }
+
+    /**
+     * Round 71 — the key-arrival caption restore, shared by the
+     * 1:1 and group media-key branches. The restorer writes the
+     * decrypted caption into the already-arrived message's body
+     * and, when it is still the newest, the conversation
+     * preview. When the message is still unread, the
+     * notification is re-posted with the caption: same
+     * conversation tag and message id, so it updates the
+     * notification the MMS arrival posted with the media label
+     * in place instead of stacking a second one. A message the
+     * user already read gets its body + preview restored but
+     * no notification — reopening the shade for a read message
+     * would be noise. Never throws: a restore or notify
+     * failure leaves the thread's live caption as the fallback.
+     */
+    private suspend fun restoreCaption(fileId: String) {
+        val restorer = captionRestorer ?: return
+        val restored = runCatchingCancellable { restorer.restoreForFileId(fileId) }.getOrNull()
+            ?: return
+        if (!restored.wasUnread) return
+        runCatchingCancellable {
+            notifier.notifyIncoming(
+                address = restored.address,
+                body = restored.caption,
+                messageId = restored.messageId,
+                conversationId = restored.conversationId,
+            )
+        }.onFailure { Timber.w(it, "E2E: caption restore notification failed") }
     }
 
     /**

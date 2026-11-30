@@ -14,6 +14,7 @@ import com.relay.sms.data.local.db.entity.ClientConversationStateEntity
 import com.relay.sms.data.local.db.entity.ClientSyncStateEntity
 import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
+import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
 import com.relay.sms.data.repository.SyncedConversationResult
 import com.relay.sms.di.ApplicationScope
@@ -23,6 +24,7 @@ import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncWakelock
 import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
+import com.relay.sms.sync.SyncedPresenceEntry
 import com.relay.sms.sync.parseChatColorArgb
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -223,16 +225,18 @@ class ClientSyncEngine @Inject constructor(
     /**
      * Round 67 — the linked tablet's optional display-only seams
      * ([ClientDisplaySeams]: the typing store the `typing` frames
-     * feed, and the category tables the `custom_categories` frames
-     * mirror into). Grouped so this constructor stays under
-     * Detekt's LongParameterList threshold (the category DAO pushed
-     * it to 20). The seams default to empty (a hand-constructed
-     * engine in a test drops both frame kinds — a display-only
-     * miss); Hilt provides the real stores in production. Display
-     * only: the client never sends typing and never writes
-     * categories back to the hub.
+     * feed, the category tables the `custom_categories` frames
+     * mirror into, and — round 71 — the presence store the
+     * `presence` and `presence_snapshot` frames feed). Grouped so
+     * this constructor stays under Detekt's LongParameterList
+     * threshold (the category DAO pushed it to 20). The seams
+     * default to empty (a hand-constructed engine in a test drops
+     * all three frame kinds — a display-only miss); Hilt provides
+     * the real stores in production. Display only: the client
+     * never sends typing or presence and never writes categories
+     * back to the hub.
      */
-    private val displaySeams: ClientDisplaySeams = ClientDisplaySeams(null, null),
+    private val displaySeams: ClientDisplaySeams = ClientDisplaySeams(null, null, null),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1231,6 +1235,18 @@ class ClientSyncEngine @Inject constructor(
             // like the phone's own receive path.
             is ServerFrame.Typing -> onTyping(frame.value)
 
+            // Round 71 — presence on linked devices: the hub
+            // forwards PEER presence state (`presence`) and the
+            // backfill snapshot (`presence_snapshot`); the store
+            // renders it (thread header "Active now" / "Last
+            // seen …"), exactly like the phone's own receive
+            // path. One branch for both (keeps this `when` under
+            // the complexity cap); the split lives in
+            // [onPresenceFrame].
+            is ServerFrame.Presence,
+            is ServerFrame.PresenceSnapshot,
+            -> onPresenceFrame(frame)
+
             // Round 67 item 14 — custom categories on linked
             // devices: the hub's full custom-category state; the
             // tablet mirrors it into its local category tables,
@@ -1904,6 +1920,103 @@ class ClientSyncEngine @Inject constructor(
                 manager.onTypingReceived(row.id, value.typing)
             }
         }
+    }
+
+    // -- Round 71: presence frames ---------------------------------
+
+    /**
+     * Round 71 — the presence frames, split out of [onFrame] the
+     * way [onCallFrame] splits the call frames: one live frame
+     * and one backfill snapshot, both feeding the same store.
+     */
+    private suspend fun onPresenceFrame(frame: ServerFrame) {
+        when (frame) {
+            is ServerFrame.Presence -> onPresence(frame.value)
+            is ServerFrame.PresenceSnapshot -> onPresenceSnapshot(frame.value)
+            else -> Unit
+        }
+    }
+
+    /**
+     * Round 71 — one `presence` frame from the hub: a PEER is
+     * viewing (or stopped viewing) one conversation. The hub id
+     * is resolved to the LOCAL row through the mirror's join key
+     * ([ConversationDao.findByHubConversationId]), like
+     * [onTyping]. Best-effort throughout: a non-numeric id, an
+     * unknown conversation, or a missing store drops the frame
+     * silently, and a throwing store is swallowed — a bad frame
+     * must never take the client down. The frame's `t` is
+     * informational only and is NOT passed on: the store stamps
+     * its own receipt clock (its `nowMs` default), so hub/client
+     * clock skew cannot stick or cut an indicator short. Groups
+     * are dropped: presence is 1:1 only (the phone's store never
+     * holds a group id, so a group frame would be a protocol
+     * surprise, not a signal). The store's toggle gate applies
+     * here too — it reads the client's own settings, so a linked
+     * device with presence indicators off shows nothing.
+     */
+    private suspend fun onPresence(value: SyncProtocol.Presence) {
+        val hubId = value.conversationId.toLongOrNull() ?: return
+        val row = resolvePresenceRow(hubId) ?: return
+        val manager = displaySeams.presenceManager ?: return
+        runCatching { manager.onPresenceReceived(row.id, value.viewing) }
+    }
+
+    /**
+     * Round 71 — one `presence_snapshot` frame from the hub: the
+     * phone's full per-conversation last-seen map, sent on every
+     * (re)connect. Each entry resolves hub → local through the
+     * mirror's join key ([ConversationDao
+     * .findByHubConversationId]); the resolved map replaces the
+     * store wholesale ([PresenceManager.applySnapshot]) — the
+     * phone is the source of truth, so conversations the snapshot
+     * does not name drop out, and an empty snapshot clears the
+     * map. Best-effort per entry ([collectSnapshotEntry]): a
+     * non-numeric id, an unknown conversation, or a group drops
+     * that one entry silently, never the whole frame — the next
+     * snapshot re-sends the full state. A frame arriving before
+     * its conversations are mirrored drops those rows only (the
+     * snapshot is sent after `sync_complete`, so the
+     * conversations are mirrored by the time it lands, like
+     * [onCustomCategories]).
+     */
+    private suspend fun onPresenceSnapshot(value: SyncProtocol.PresenceSnapshot) {
+        val manager = displaySeams.presenceManager ?: return
+        val resolved = mutableMapOf<Long, Long>()
+        for (entry in value.entries) {
+            collectSnapshotEntry(entry, resolved)
+        }
+        runCatching { manager.applySnapshot(resolved) }
+    }
+
+    /**
+     * Round 71 — one snapshot entry's local row. A helper (early
+     * `return`s, no loop) so [onPresenceSnapshot] keeps a single
+     * jump-free loop for Detekt's LoopWithTooManyJumpStatements:
+     * a bad hub id, an unresolvable conversation, or a group
+     * drops that one entry silently, never the whole frame.
+     */
+    private suspend fun collectSnapshotEntry(
+        entry: SyncedPresenceEntry,
+        resolved: MutableMap<Long, Long>,
+    ) {
+        val hubId = entry.conversationId.toLongOrNull() ?: return
+        val localId = resolvePresenceRow(hubId)?.id ?: return
+        resolved[localId] = entry.lastSeen
+    }
+
+    /**
+     * Round 71 — the hub id → local 1:1 row for a presence
+     * frame. Null for an unknown conversation or a group (the
+     * phone's presence store is 1:1 only — a group id never
+     * carries a signal). The DAO read is fail-soft: a throwing
+     * DAO drops the frame, never the client.
+     */
+    private suspend fun resolvePresenceRow(hubId: Long): ConversationEntity? {
+        val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
+            ?: return null
+        if (PhoneAddress.list(row.addressesCsv).size > 1) return null
+        return row
     }
 
     // -- Round 67 item 14: custom categories -----------------------

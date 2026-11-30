@@ -102,6 +102,7 @@ class ConversationRepositoryClientBranchTest {
         pinnedMessageId: Long? = null,
         pinnedMessageAt: Long? = null,
         bubbleColorArgb: Int? = null,
+        bubbleGradientId: String? = null,
     ) = ConversationEntity(
         id = id,
         threadId = null,
@@ -117,6 +118,7 @@ class ConversationRepositoryClientBranchTest {
         pinnedMessageAt = pinnedMessageAt,
         hubConversationId = hubId,
         bubbleColorArgb = bubbleColorArgb,
+        bubbleGradientId = bubbleGradientId,
     )
 
     private fun msgRow(
@@ -575,8 +577,21 @@ class ConversationRepositoryClientBranchTest {
 
         h.repo.setChatColor(7L, 0xFFC2185B.toInt())
 
-        coVerify { h.conversationDao.setBubbleColor(7L, 0xFFC2185B.toInt()) }
-        coVerify(exactly = 0) { h.conversationDao.setAppearance(any(), any(), any()) }
+        coVerify { h.conversationDao.setBubbleColorAndGradient(7L, 0xFFC2185B.toInt(), null) }
+        coVerify(exactly = 0) { h.conversationDao.setAppearance(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `hub setChatColor writes the gradient and clears the color`() = runTest {
+        // Round 71 item 14 — the sync apply path writes colour and
+        // gradient in one UPDATE, so a gradient frame lands
+        // atomically (and never touches the avatar).
+        val h = harness(clientMode = false)
+
+        h.repo.setChatColor(7L, null, "olive")
+
+        coVerify { h.conversationDao.setBubbleColorAndGradient(7L, null, "olive") }
+        coVerify(exactly = 0) { h.conversationDao.setAppearance(any(), any(), any(), any()) }
     }
 
     @Test
@@ -589,7 +604,7 @@ class ConversationRepositoryClientBranchTest {
         assertThat(h.gateway.actions).containsExactly(
             ClientAction.SetChatColor(7L, "#C2185B"),
         )
-        coVerify { h.conversationDao.setAppearance(7L, 0xFFC2185B.toInt(), null) }
+        coVerify { h.conversationDao.setAppearance(7L, 0xFFC2185B.toInt(), null, null) }
     }
 
     @Test
@@ -601,6 +616,46 @@ class ConversationRepositoryClientBranchTest {
         h.repo.setAppearance(7L, 0xFFC2185B.toInt(), null)
 
         assertThat(h.gateway.actions).isEmpty()
-        coVerify { h.conversationDao.setAppearance(7L, 0xFFC2185B.toInt(), null) }
+        coVerify { h.conversationDao.setAppearance(7L, 0xFFC2185B.toInt(), null, null) }
+    }
+
+    @Test
+    fun `client setAppearance with a new gradient sends set_chat_color with the gradient`() = runTest {
+        // Round 71 item 14 — a gradient pick sends no colour and
+        // the preset id, through the same optimistic + frame
+        // pattern as a colour pick.
+        val h = harness(clientMode = true)
+        coEvery { h.conversationDao.findById(7L) } returns convRow()
+
+        h.repo.setAppearance(7L, null, null, "olive")
+
+        assertThat(h.gateway.actions).containsExactly(
+            ClientAction.SetChatColor(7L, null, "olive"),
+        )
+        coVerify { h.conversationDao.setAppearance(7L, null, null, "olive") }
+    }
+
+    @Test
+    fun `client setAppearance with an unchanged gradient sends no frame`() = runTest {
+        val h = harness(clientMode = true)
+        coEvery { h.conversationDao.findById(7L) } returns convRow(bubbleGradientId = "olive")
+
+        h.repo.setAppearance(7L, null, null, "olive")
+
+        assertThat(h.gateway.actions).isEmpty()
+        coVerify { h.conversationDao.setAppearance(7L, null, null, "olive") }
+    }
+
+    @Test
+    fun `client setAppearance with a refused gradient reverts to the previous gradient`() = runTest {
+        // Round 71 item 14 — the revert restores BOTH the previous
+        // colour and the previous gradient in one write.
+        val h = harness(clientMode = true)
+        coEvery { h.conversationDao.findById(7L) } returns convRow(bubbleGradientId = "blue")
+
+        h.repo.setAppearance(7L, null, null, "olive")
+        h.gateway.revertLast()
+
+        coVerify { h.conversationDao.setBubbleColorAndGradient(7L, null, "blue") }
     }
 }

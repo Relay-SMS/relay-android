@@ -39,9 +39,16 @@ sealed interface ClientAction {
      * conversation's per-chat accent (`set_chat_color`). [color] is
      * the wire `"#RRGGBB"` (or null), exactly as the hub's
      * `set_chat_color` frame carries it — the sender resolves only
-     * the conversation id to a hub id, never the color.
+     * the conversation id to a hub id, never the color. Round 71
+     * item 14 — [gradient] is the preset id from the same frame
+     * (or null to clear it); colour and gradient are mutually
+     * exclusive, so a gradient pick sends `color == null`.
      */
-    data class SetChatColor(val localConversationId: Long, val color: String?) : ClientAction
+    data class SetChatColor(
+        val localConversationId: Long,
+        val color: String?,
+        val gradient: String? = null,
+    ) : ClientAction
 
     /** Sets (or clears, with `emoji == null`) a message's reaction (`set_reaction`). */
     data class SetReaction(

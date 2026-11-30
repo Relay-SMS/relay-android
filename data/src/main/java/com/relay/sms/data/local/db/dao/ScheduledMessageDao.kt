@@ -67,6 +67,22 @@ interface ScheduledMessageDao {
     suspend fun findById(id: Long): ScheduledMessageEntity?
 
     /**
+     * Round 71 — how many scheduled messages are still actionable, for the bottom menu.
+     *
+     * Counts exactly the rows the Scheduled screen shows: `PENDING` (0) + `SENDING` (4)
+     * from [observePending], `FAILED` (2) + `INTERRUPTED` (5) from [observeFailed]. A failed
+     * row still counts: it needs a retry or a removal, and it is the only entry point to
+     * that screen — if the count dropped it, the tab would vanish while an actionable row
+     * remained. `SENT` (1) and `CANCELLED` (3) do not count: a sent message is gone, and a
+     * cancelled row is only a trace no list shows — so the tab disappears when the last
+     * scheduled message is sent, cancelled or deleted. Deliberately unmasked (no vault
+     * join), like `ConversationDao.observeVaultCount`: the count carries no content, and
+     * the whole menu stays hidden in a panic-decoy session anyway.
+     */
+    @Query("SELECT COUNT(*) FROM scheduled_messages WHERE state IN (0, 2, 4, 5)")
+    fun observeVisibleCount(): Flow<Int>
+
+    /**
      * Phase 2 — retrouve un envoi programmé par sa clé d'idempotence client. L'index UNIQUE
      * sur `client_message_id` rend cette requête au plus une ligne.
      */

@@ -718,6 +718,7 @@ private class FakeNoteRepository(private val store: FakeNotesStore) : NoteReposi
         date: Long,
         hubNoteMessageId: Long?,
         clientMessageId: String?,
+        replyToMessageId: Long?,
     ): NoteMessage {
         val entity = NoteMessageEntity(
             id = store.nextMessageId++,
@@ -727,6 +728,7 @@ private class FakeNoteRepository(private val store: FakeNotesStore) : NoteReposi
             date = date,
             hubNoteMessageId = hubNoteMessageId,
             clientMessageId = clientMessageId,
+            replyToMessageId = replyToMessageId,
         )
         store.messages += entity
         refreshPreview(noteId)
