@@ -297,6 +297,10 @@ abstract class AppDatabase : RoomDatabase() {
         //   entry in the same note this one replies to, NULL = not a
         //   reply). Strictly additive: existing rows keep NULL (no
         //   entry quoted anything before this version).
-        const val SCHEMA_VERSION = 35
+        // v36 (2026-12-01, gap 3): one nullable column —
+        //   `e2e_peers.safety_number` (the peer's FORMATTED safety
+        //   number as sent by the hub, NULL while the peer holds no
+        //   keys yet). Strictly additive: existing rows keep NULL.
+        const val SCHEMA_VERSION = 36
     }
 }

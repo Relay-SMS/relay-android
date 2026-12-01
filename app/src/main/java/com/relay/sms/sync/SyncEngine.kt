@@ -142,7 +142,22 @@ import java.util.concurrent.ConcurrentHashMap
  * group-name packet), answering nothing. Round 72 adds the
  * `send_presence` handler ([onSendPresence]) the same way:
  * the tablet's viewing becomes the phone's 0x06 presence
- * packet, gated by the source, answering nothing.
+ * packet, gated by the source, answering nothing. Round 73
+ * adds the `send_group_read_receipt` handler
+ * ([onSendGroupReadReceipt]) the same way: a linked device's
+ * group read becomes the phone's 0x08 group frame, gated by the
+ * source, answering nothing — and the Encryption-settings sync:
+ * the `set_encryption_setting` handler
+ * ([onSetEncryptionSetting]) — through [runAction], like the
+ * other flag actions, but WITHOUT an echo (one setting, one
+ * in-flight write at most, so there is nothing to attribute) —
+ * plus a live collector ([collectEncryptionSettings]) that
+ * pushes the full toggle set whenever any toggle changes on the
+ * phone, and the same full set after every snapshot in
+ * [runStream] ([sendEncryptionSettingsSnapshot]). The same
+ * round extends [onSendPresence] to groups: the tablet's group
+ * viewing becomes the phone's 0x0C group frame, gated by the
+ * source, answering nothing.
  * Round 71 adds the presence snapshot ([sendPresenceSnapshot]):
  * after every snapshot the engine sends the phone's current
  * per-conversation last-seen values as `presence_snapshot`,
@@ -253,6 +268,7 @@ class SyncEngine(
         scope.launch { collectCustomCategories() }
         scope.launch { collectE2eSafetyNumbers() }
         scope.launch { collectE2eNotices() }
+        scope.launch { collectEncryptionSettings() }
         scope.launch { collectMediaKeyArrivals() }
         noteEngine?.start()
     }
@@ -787,6 +803,28 @@ class SyncEngine(
     }
 
     /**
+     * Round 73 — handles a `send_group_read_receipt`: answered
+     * with NOTHING, either way. A linked device sends this
+     * fire-and-forget when it marks a group encrypted thread
+     * read, and the phone gates it (its own read-receipts
+     * toggle, group only, live E2E session — see [E2eSyncSource
+     * .sendGroupReadReceipt]) and sends the 0x08 group frame; a
+     * gated frame is dropped silently, and a sent receipt needs
+     * no ack. A non-numeric conversation id is dropped the same
+     * way (the frame is unusable, not a protocol violation —
+     * the socket stays up). A session without an E2E source
+     * drops it too. Same shape as [onSendReadReceipt]: starts a
+     * job and returns immediately, so a slow send never blocks
+     * the frame loop.
+     */
+    fun onSendGroupReadReceipt(request: SyncProtocol.SendGroupReadReceipt) {
+        scope.launch {
+            val conversationId = request.conversationId.toLongOrNull() ?: return@launch
+            runCatching { e2eSource?.sendGroupReadReceipt(conversationId, request.readUpToMs) }
+        }
+    }
+
+    /**
      * Round 70 — handles a `send_typing`: answered with NOTHING,
      * either way. The desktop sends this fire-and-forget when
      * its user types (START once, STOP on stop / send / leave /
@@ -815,15 +853,17 @@ class SyncEngine(
      * when its user views a thread (VIEWING once, heartbeat
      * every 20 s, STOP on leave — the tablet debounces, the
      * phone just forwards), and the phone gates it (its own
-     * presence-indicators toggle, 1:1 only, live E2E session —
-     * see [E2eSyncSource.sendPresence]) and sends the 0x06 data
-     * SMS; a gated frame is dropped silently, and a sent
-     * presence packet needs no ack. A non-numeric conversation
-     * id is dropped the same way (the frame is unusable, not a
-     * protocol violation — the socket stays up). A session
-     * without an E2E source drops it too. Same shape as
-     * [onSendTyping]: starts a job and returns immediately, so
-     * a slow send never blocks the frame loop.
+     * presence-indicators toggle, live E2E session — see
+     * [E2eSyncSource.sendPresence]) and sends the 0x06 data SMS
+     * (1:1) or the 0x0C group frame (round 73 — groups ride this
+     * frame too now, the round-72 "1:1 only" gate is gone); a
+     * gated frame is dropped silently, and a sent presence packet
+     * needs no ack. A non-numeric conversation id is dropped the
+     * same way (the frame is unusable, not a protocol violation
+     * — the socket stays up). A session without an E2E source
+     * drops it too. Same shape as [onSendTyping]: starts a job
+     * and returns immediately, so a slow send never blocks the
+     * frame loop.
      */
     fun onSendPresence(request: SyncProtocol.SendPresence) {
         scope.launch {
@@ -853,6 +893,34 @@ class SyncEngine(
         scope.launch {
             val conversationId = request.conversationId.toLongOrNull() ?: return@launch
             runCatching { e2eSource?.renameGroup(conversationId, request.customName) }
+        }
+    }
+
+    /**
+     * Round 73 — handles a `set_encryption_setting`, answered
+     * with `action_result` (no echo: one setting, one in-flight
+     * write at most — like [onSetMapsProvider]). A linked device
+     * sets one Encryption toggle on the phone; the collector's
+     * re-send of the full `encryption_settings` frame is what
+     * carries the new value to the other linked devices. An
+     * unknown setting key answers `ok: false` with code
+     * `unknown_setting` (see [E2eSyncSource.setEncryptionSetting]).
+     * A session without an E2E source answers `ok: false` with
+     * code `internal` instead of crashing. Same shape as the
+     * other handlers otherwise: starts a job and returns
+     * immediately, so a slow settings write never blocks the
+     * frame loop.
+     */
+    fun onSetEncryptionSetting(request: SyncProtocol.SetEncryptionSetting) {
+        scope.launch {
+            runAction("set_encryption_setting", null, null) {
+                e2eSource?.setEncryptionSetting(request.setting, request.value)
+                    ?: ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.INTERNAL,
+                        message = "Encryption sync isn't available on this phone.",
+                    )
+            }
         }
     }
 
@@ -968,8 +1036,12 @@ class SyncEngine(
         // heartbeat — the backfill for the fire-and-forget
         // `presence` frames it missed while it was away.
         sendPresenceSnapshot()
+        // Round 73 — the Encryption settings ride right after
+        // the presence snapshot, so a fresh connection learns
+        // the phone's toggles without waiting for a change.
+        sendEncryptionSettingsSnapshot()
         // Round 71 — the scheduled snapshot rides right after the
-        // presence snapshot, so a fresh connection learns the
+        // encryption settings, so a fresh connection learns the
         // phone's pending schedules without waiting for a change
         // — the backfill for the live `scheduled_message_new` /
         // `scheduled_message_cancelled` frames (round 72) it missed
@@ -1046,8 +1118,29 @@ class SyncEngine(
     }
 
     /**
+     * Round 73 — sends the Encryption settings after the
+     * presence snapshot. A null read (settings unreadable)
+     * skips the frame — the defaults would wrongly overwrite a
+     * linked device's newer state — and the collector sends the
+     * set on the next change. A failure here must never fail the
+     * message sync. A session without an E2E source sends
+     * nothing.
+     */
+    private suspend fun sendEncryptionSettingsSnapshot() {
+        val e2e = e2eSource ?: return
+        try {
+            val settings = e2e.encryptionSettings() ?: return
+            send(SyncProtocol.encodeEncryptionSettings(settings))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: encryption settings unreadable, skipping")
+        }
+    }
+
+    /**
      * Round 71 — sends the pending-schedule snapshot after the
-     * presence snapshot. An empty snapshot is a real state
+     * encryption settings. An empty snapshot is a real state
      * (nothing pending: the receiver clears its phone-originated
      * entries), so the frame always goes out — unlike a failed
      * read, which skips it (an empty set would wrongly clear the
@@ -1531,6 +1624,23 @@ class SyncEngine(
         val e2e = e2eSource ?: return
         e2e.observeNotices().drop(1).distinctUntilChanged().collect { notices ->
             send(SyncProtocol.encodeE2eNotices(SyncProtocol.E2eNotices(notices)))
+        }
+    }
+
+    /**
+     * Round 73 — encryption-settings collector: the first
+     * emission is the baseline — silent (the snapshot sends the
+     * set itself) — and every later change pushes an
+     * `encryption_settings` with the full set, so a linked device
+     * replaces its toggles wholesale. `distinctUntilChanged`
+     * swallows the re-emissions an unrelated settings write
+     * causes upstream (the flow re-emits on every write). A
+     * session without an E2E source collects nothing.
+     */
+    private suspend fun collectEncryptionSettings() {
+        val e2e = e2eSource ?: return
+        e2e.observeEncryptionSettings().drop(1).distinctUntilChanged().collect { settings ->
+            send(SyncProtocol.encodeEncryptionSettings(settings))
         }
     }
 

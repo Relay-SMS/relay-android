@@ -136,6 +136,18 @@ interface E2ePeerDao {
     suspend fun setVerified(address: String, verified: Boolean, updatedAt: Long)
 
     /**
+     * Gap 3 — mirrors one peer's FORMATTED safety number from the
+     * hub (the 12-groups-of-5-digits string, or null while the peer
+     * holds no keys yet). Targeted UPDATE, like the other peer
+     * writes: the tablet stores the string verbatim and never
+     * derives it — it holds no keys. Called only by the
+     * safety-number mirror ([com.relay.sms.e2e.E2ePeerRepository
+     * .mirrorSafetyNumbers]).
+     */
+    @Query("UPDATE e2e_peers SET safety_number = :safetyNumber, updated_at = :updatedAt WHERE address = :address")
+    suspend fun setSafetyNumber(address: String, safetyNumber: String?, updatedAt: Long)
+
+    /**
      * Round 48 — records that this peer declared it handles
      * encrypted media (the 0x03 capability packet). Targeted
      * UPDATE, like the other peer writes: a bundle arriving

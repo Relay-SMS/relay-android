@@ -174,6 +174,20 @@ class E2eNoticeStore @Inject constructor(
      */
     fun observeAllNotices(): Flow<List<E2eNoticeEntity>> = noticeDao.observeAll()
 
+    /**
+     * Gap 3 — replaces the whole notice set with the hub's full
+     * set ([E2eNoticeEntity] rows built by the client sync engine
+     * from the `e2e_notices` frame — hub notice ids verbatim, hub
+     * conversation ids resolved to local rows). The hub is the
+     * source of truth, so an empty list clears every notice; a
+     * notice recorded on the hub while the tablet is linked
+     * re-sends the full set, and this replace lands it. The tablet
+     * never records notices itself (no crypto runs in client mode).
+     */
+    suspend fun replaceAll(notices: List<E2eNoticeEntity>) {
+        noticeDao.replaceAll(notices)
+    }
+
     /** Deletes a conversation's notices (conversation deleted). */
     suspend fun deleteForConversation(conversationId: Long): Int =
         noticeDao.deleteForConversation(conversationId)

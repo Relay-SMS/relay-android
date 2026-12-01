@@ -12,6 +12,7 @@ import com.relay.sms.data.local.db.dao.E2ePeerDao
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.purge.MS_PER_DAY
+import com.relay.sms.sync.SyncedE2ePeer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -124,6 +125,45 @@ class E2ePeerRepository @Inject constructor(
      * set to every linked device.
      */
     fun observeAllPeers(): Flow<List<E2ePeerEntity>> = peerDao.observeAllPeers()
+
+    /**
+     * Gap 3 — E2E parity on linked devices: mirrors the hub's full
+     * safety-number set ([SyncedE2ePeer]) into the local peer rows,
+     * wholesale — the hub is the source of truth, so a peer absent
+     * from the frame loses its row (an empty set clears every peer)
+     * and a peer in the frame gains one (created UNKNOWN first,
+     * like every other writer). Each entry lands its wire state, its
+     * FORMATTED safety number verbatim (null while the peer holds no
+     * keys yet — the tablet never derives a number, it has no keys),
+     * and its verified flag. The tablet never runs crypto: this is a
+     * display mirror only — the verification sheet (wave 2) reads
+     * the stored number directly, and writes back through the hub.
+     * Sequential DAO calls (the engine serializes frames, and the
+     * next snapshot re-sends the full set, so a crash mid-mirror
+     * self-heals). An unknown wire state reads as UNKNOWN (the same
+     * fallback as an unknown stored state name).
+     */
+    suspend fun mirrorSafetyNumbers(
+        peers: List<SyncedE2ePeer>,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        val keys = peers.map { it.address.canonicalPhone() }
+        for (peer in peers) {
+            val key = peer.address.canonicalPhone()
+            getOrCreateUnknown(key, now)
+            val state = when (peer.state) {
+                "encrypted" -> E2ePeerState.ENCRYPTED
+                "probing" -> E2ePeerState.PROBING
+                "not_relay" -> E2ePeerState.NOT_RELAY
+                else -> E2ePeerState.UNKNOWN
+            }
+            peerDao.updateState(key, state, now)
+            peerDao.setSafetyNumber(key, peer.safetyNumber, now)
+            peerDao.setVerified(key, peer.verified, now)
+        }
+        val stale = allPeers().filter { it.address !in keys }
+        for (row in stale) deletePeer(row.address)
+    }
 
     /** Returns the peer's row, creating it in state UNKNOWN when it does not exist yet. */
     suspend fun getOrCreateUnknown(

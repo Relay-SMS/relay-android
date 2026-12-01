@@ -10,6 +10,7 @@ package com.relay.sms.data.local.db.dao
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import com.relay.sms.data.local.db.entity.E2eNoticeEntity
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,30 @@ interface E2eNoticeDao {
 
     @Insert
     suspend fun insert(notice: E2eNoticeEntity): Long
+
+    /**
+     * Gap 3 — the linked tablet's mirror-replace for the hub's
+     * full in-thread notice set. One transaction: a notice gone
+     * from the hub never leaves a stale system row, and the
+     * replace is wholesale (the hub is the source of truth — an
+     * empty set clears every notice). The hub's notice ids land
+     * verbatim as the local ids (they are just keys — the same
+     * rule as [CustomCategorySyncDao.replaceSynced]); the caller
+     * resolves hub conversation ids to local rows first. Only the
+     * client sync engine ([com.relay.sms.sync.client
+     * .ClientSyncEngine]) uses this method.
+     */
+    @Transaction
+    suspend fun replaceAll(notices: List<E2eNoticeEntity>) {
+        deleteAll()
+        insertAll(notices)
+    }
+
+    @Query("DELETE FROM e2e_notices")
+    suspend fun deleteAll()
+
+    @Insert
+    suspend fun insertAll(notices: List<E2eNoticeEntity>)
 
     /** Every notice in a conversation, oldest first (the thread merge order). */
     @Query("SELECT * FROM e2e_notices WHERE conversation_id = :conversationId ORDER BY date ASC")

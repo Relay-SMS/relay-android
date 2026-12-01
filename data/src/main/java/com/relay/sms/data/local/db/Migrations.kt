@@ -1187,6 +1187,21 @@ object Migrations {
         }
     }
 
+    /**
+     * Gap 3 — one nullable column: `e2e_peers.safety_number` (TEXT,
+     * the peer's FORMATTED safety number as sent by the hub — 12
+     * groups of 5 digits — or NULL while the peer holds no keys
+     * yet). Strictly additive: existing rows keep NULL (no number
+     * was ever stored on the tablet before this version), and the
+     * hub phone never writes this column — it derives the number
+     * from its keys and only sends the formatted string.
+     */
+    val MIGRATION_35_36: Migration = object : Migration(35, 36) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `e2e_peers` ADD COLUMN `safety_number` TEXT")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1223,5 +1238,6 @@ object Migrations {
         MIGRATION_32_33,
         MIGRATION_33_34,
         MIGRATION_34_35,
+        MIGRATION_35_36,
     )
 }

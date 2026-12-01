@@ -62,6 +62,12 @@ import java.util.Base64
  * [SyncEngine.onSendTyping]). Round 72 adds the presence frame
  * (`send_presence`) to the E2E group, dispatched the same way
  * — answered with nothing too (see [SyncEngine.onSendPresence]).
+ * Round 73 adds the group read-receipt frame
+ * (`send_group_read_receipt`) to the E2E group, dispatched the
+ * same way — answered with nothing too (see
+ * [SyncEngine.onSendGroupReadReceipt]) — and the
+ * encryption-setting frame (`set_encryption_setting`), answered
+ * with `action_result` (see [SyncEngine.onSetEncryptionSetting]).
  *
  * @param send carries one outbound text frame to the client.
  * @param close closes the socket; [reason] is a short human-readable
@@ -146,9 +152,11 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetE2eVerified -> onSetE2eVerified(parsed.value)
             is SyncProtocol.Parsed.RetryE2eProbe -> onRetryE2eProbe(parsed.value)
             is SyncProtocol.Parsed.SendReadReceipt -> onSendReadReceipt(parsed.value)
+            is SyncProtocol.Parsed.SendGroupReadReceipt -> onSendGroupReadReceipt(parsed.value)
             is SyncProtocol.Parsed.SendTyping -> onSendTyping(parsed.value)
             is SyncProtocol.Parsed.SendPresence -> onSendPresence(parsed.value)
             is SyncProtocol.Parsed.RenameConversation -> onRenameConversation(parsed.value)
+            is SyncProtocol.Parsed.SetEncryptionSetting -> onSetEncryptionSetting(parsed.value)
         }
     }
 
@@ -542,6 +550,18 @@ class SyncSessionHandler(
     }
 
     /**
+     * Round 73 — the group read-receipt frame needs auth too: an
+     * unauthenticated group receipt frame is a protocol violation,
+     * like an unauthenticated send. The engine runs it in its own
+     * job, never on the frame loop — and answers nothing, either
+     * way (a gated frame is dropped silently; a sent receipt needs
+     * no ack — see [SyncEngine.onSendGroupReadReceipt]).
+     */
+    private suspend fun onSendGroupReadReceipt(request: SyncProtocol.SendGroupReadReceipt) {
+        withEngine { it.onSendGroupReadReceipt(request) }
+    }
+
+    /**
      * Round 70 — the typing frame needs auth too: an
      * unauthenticated typing frame is a protocol violation, like
      * an unauthenticated send. The engine runs it in its own job,
@@ -575,6 +595,17 @@ class SyncSessionHandler(
      */
     private suspend fun onRenameConversation(request: SyncProtocol.RenameConversation) {
         withEngine { it.onRenameConversation(request) }
+    }
+
+    /**
+     * Round 73 — the encryption-setting frame needs auth too: an
+     * unauthenticated setting frame is a protocol violation, like
+     * an unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop — and answers with `action_result`
+     * (see [SyncEngine.onSetEncryptionSetting]).
+     */
+    private suspend fun onSetEncryptionSetting(request: SyncProtocol.SetEncryptionSetting) {
+        withEngine { it.onSetEncryptionSetting(request) }
     }
 
     /**

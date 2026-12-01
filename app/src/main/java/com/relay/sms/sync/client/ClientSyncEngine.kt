@@ -17,6 +17,8 @@ import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
+import com.relay.sms.data.local.db.entity.E2eNoticeEntity
+import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.repository.SyncedConversationResult
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.categories.MessageCategory
@@ -24,6 +26,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncWakelock
 import com.relay.sms.sync.SyncedConversation
+import com.relay.sms.sync.SyncedE2eNotice
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.SyncedPresenceEntry
 import com.relay.sms.sync.parseChatColorArgb
@@ -235,10 +238,12 @@ class ClientSyncEngine @Inject constructor(
      * all three frame kinds — a display-only miss); Hilt provides
      * the real stores in production. Display only: the client
      * never sends typing or presence and never writes categories
-     * back to the hub.
+     * back to the hub. Gap 3 — the E2E stores the
+     * `e2e_safety_numbers` / `e2e_notices` frames mirror into
+     * (peer safety numbers + notice rows).
      */
     private val displaySeams: ClientDisplaySeams =
-        ClientDisplaySeams(null, null, null, null, null),
+        ClientDisplaySeams(null, null, null, null, null, null, null),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1279,6 +1284,17 @@ class ClientSyncEngine @Inject constructor(
             // the hub's background exactly like the phone does.
             is ServerFrame.SetChatBackground -> onChatBackground(frame.value)
 
+            // Gap 3 — E2E parity on linked devices: the hub's full
+            // safety-number set and notice set; the tablet mirrors
+            // them into its local peer + notice stores, so its
+            // threads show the same system rows and its Details
+            // panel reads the same safety number as the phone's.
+            // One branch for both (keeps this `when` under the
+            // complexity cap); the split lives in [onE2eFrame].
+            is ServerFrame.E2eSafetyNumbers,
+            is ServerFrame.E2eNotices,
+            -> onE2eFrame(frame)
+
             // Client mode — tablet calls: one branch for all three
             // call frames (keeps this `when` under the complexity
             // cap); the split lives in [onCallFrame].
@@ -2149,6 +2165,97 @@ class ClientSyncEngine @Inject constructor(
         val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
             ?: return
         runCatching { applier.apply(row.id, value) }
+    }
+
+    // -- Gap 3: E2E frames ---------------------------------------
+
+    /**
+     * Gap 3 — the E2E frames, split out of [onFrame] the way
+     * [onPresenceFrame] splits the presence frames: the hub's full
+     * safety-number set and the full notice set, both mirrored
+     * wholesale (the hub is the source of truth — an empty set
+     * clears the local one). Best-effort throughout: a missing seam
+     * drops the frame (a hand-constructed engine in a test has
+     * none), and a throwing store is swallowed — a bad frame must
+     * never take the client down; the next snapshot re-sends the
+     * full state. The snapshot sends these frames after
+     * `sync_complete`, so the conversations are mirrored by the
+     * time the notices land; a notice for an unknown conversation
+     * drops that one row only. The tablet never runs crypto: the
+     * safety number lands as the hub's FORMATTED string, verbatim
+     * (the verification sheet reads it directly), and no keys ever
+     * cross the link.
+     */
+    private suspend fun onE2eFrame(frame: ServerFrame) {
+        when (frame) {
+            is ServerFrame.E2eSafetyNumbers -> {
+                val peers = displaySeams.e2ePeerRepository ?: return
+                runCatching { peers.mirrorSafetyNumbers(frame.value.peers) }
+            }
+            is ServerFrame.E2eNotices -> onE2eNotices(frame.value)
+            else -> Unit
+        }
+    }
+
+    /**
+     * Gap 3 — one `e2e_notices` frame: the hub's full notice set,
+     * mapped to local rows and replaced wholesale in the notice
+     * store, so the tablet's threads render the same centered
+     * system rows as the phone's. The mapping lives in
+     * [mapE2eNotice]: a bad hub id, an unresolvable conversation,
+     * or an unknown kind drops that one notice silently, never the
+     * whole frame.
+     */
+    private suspend fun onE2eNotices(value: SyncProtocol.E2eNotices) {
+        val store = displaySeams.e2eNoticeStore ?: return
+        val entities = value.notices.mapNotNull { notice -> mapE2eNotice(notice) }
+        runCatching { store.replaceAll(entities) }
+    }
+
+    /**
+     * Gap 3 — one `e2e_notices` entry's local row: the hub notice
+     * id lands verbatim as the local id; the hub conversation id
+     * resolves to the LOCAL row through [ConversationDao
+     * .findByHubConversationId], like [onPresenceSnapshot]. A
+     * helper (early `return`s, no loop) so [onE2eNotices] keeps a
+     * single jump-free loop for Detekt's
+     * LoopWithTooManyJumpStatements: a bad hub id, an unresolvable
+     * conversation, or an unknown kind drops that one notice
+     * silently, never the whole frame.
+     */
+    private suspend fun mapE2eNotice(notice: SyncedE2eNotice): E2eNoticeEntity? {
+        val id = notice.id.toLongOrNull()
+        val hubId = notice.conversationId.toLongOrNull()
+        if (id == null || hubId == null) return null
+        val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
+            ?: return null
+        val kind = noticeKindFromWire(notice.kind) ?: return null
+        return E2eNoticeEntity(
+            id = id,
+            conversationId = row.id,
+            kind = kind,
+            date = notice.date,
+            subject = notice.subject?.canonicalPhone(),
+        )
+    }
+
+    /**
+     * Gap 3 — the wire kind of one `e2e_notices` entry, or null
+     * when the hub sent a kind this build does not know (a future
+     * kind renders as nothing, never as the wrong notice — the
+     * entity's read fallback to ACTIVATED is for stored rows, not
+     * for the wire). The wire strings are the lowercase enum names.
+     */
+    private fun noticeKindFromWire(wire: String): E2eNoticeKind? = when (wire) {
+        "activated" -> E2eNoticeKind.ACTIVATED
+        "key_changed" -> E2eNoticeKind.KEY_CHANGED
+        "key_changed_verified" -> E2eNoticeKind.KEY_CHANGED_VERIFIED
+        "deactivated" -> E2eNoticeKind.DEACTIVATED
+        "group_activated" -> E2eNoticeKind.GROUP_ACTIVATED
+        "group_deactivated" -> E2eNoticeKind.GROUP_DEACTIVATED
+        "group_key_changed" -> E2eNoticeKind.GROUP_KEY_CHANGED
+        "group_key_changed_verified" -> E2eNoticeKind.GROUP_KEY_CHANGED_VERIFIED
+        else -> null
     }
 
     // -- Round 67 item 14: custom categories -----------------------

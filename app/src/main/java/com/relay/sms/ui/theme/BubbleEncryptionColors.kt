@@ -132,9 +132,9 @@ internal data class ComposerButtonColors(
  * message goes out encrypted, green means it goes out plain.
  *
  * The state is the composer's own `isEncrypted` (the flag behind
- * the "Relay message" placeholder): groups are never encrypted,
- * so they read green. Notes have their own composer and stay
- * blue — they never pass through this function. A
+ * the "Relay message" placeholder): an encrypted group reads blue
+ * like an encrypted 1:1, a plain group green. Notes have their own
+ * composer and stay blue — they never pass through this function. A
  * per-conversation custom chat colour does not touch the
  * composer buttons today (it colours bubbles only), so there is
  * no custom override here — green/blue is the whole rule.

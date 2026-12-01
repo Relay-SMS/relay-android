@@ -90,11 +90,12 @@ interface ClientMirror {
  * flags land on the Room mirror via [ConversationMirror]; the
  * conversation flag is DERIVED into the local peer state instead
  * (there is no `encrypted` column on the conversation row): an
- * `encrypted` 1:1 frame records its peer as ENCRYPTED, with no keys
- * attached, so the thread UI reads the same peer state on the
- * client as on the hub. A derived row is state only — it can never
- * encrypt (there is no session behind it) and the client never
- * probes from it.
+ * `encrypted` frame records its peer as ENCRYPTED — every member
+ * of a group, each with groupCapable set — with no keys attached,
+ * so the thread UI reads the same peer state on the client as on
+ * the hub. A derived row is state only — it can never encrypt
+ * (there is no session behind it) and the client never probes
+ * from it.
  */
 @Singleton
 class ConversationMirrorAdapter @Inject constructor(
@@ -118,23 +119,48 @@ class ConversationMirrorAdapter @Inject constructor(
         // stream batches never arrived.
         syncStateStore.ensureConversationState(data.hubConversationId)
         // E2E (§9.4): derive the peer state from the synced flag, in
-        // BOTH directions — 1:1 only (groups are never encrypted). An
-        // encrypted frame records ENCRYPTED; a plain frame drops a
-        // derived ENCRYPTED row back to UNKNOWN, so the list badge
-        // clears when the hub's session lapses. Either way the row is
-        // only written when it disagrees — a re-sync must not rewrite
-        // it on every snapshot. The peer key is the normalized number,
-        // like the hub's own peer rows. The row carries state only, no
-        // keys: the client never encrypts, it only renders the badge.
-        if (data.addresses.size == 1) {
-            val peerRepository = e2ePeerRepository
-            if (peerRepository != null) {
+        // BOTH directions — 1:1 and groups. An encrypted frame
+        // records ENCRYPTED; a plain frame drops a derived ENCRYPTED
+        // row back to UNKNOWN, so the list badge clears when the
+        // hub's session lapses. A group frame marks EVERY member:
+        // the group state (E2eGroupState.derive) reads Encrypted
+        // only when every member is ENCRYPTED and group-capable, so
+        // the tablet mirrors the hub's group flag onto each member's
+        // row — and clears both flags on a plain group frame, so a
+        // group that lapses stops deriving Encrypted. Either way the
+        // row is only written when it disagrees — a re-sync must not
+        // rewrite it on every snapshot. The peer key is the
+        // normalized number, like the hub's own peer rows. The row
+        // carries state only, no keys: the client never encrypts, it
+        // only renders the badge.
+        val peerRepository = e2ePeerRepository
+        if (peerRepository != null && data.addresses.isNotEmpty()) {
+            if (data.addresses.size == 1) {
                 val address = PhoneAddress.of(data.addresses.first()).normalized
                 val current = peerRepository.state(address)
                 if (data.encrypted && current != E2ePeerState.ENCRYPTED) {
                     peerRepository.setState(address, E2ePeerState.ENCRYPTED)
                 } else if (!data.encrypted && current == E2ePeerState.ENCRYPTED) {
                     peerRepository.setState(address, E2ePeerState.UNKNOWN)
+                }
+            } else {
+                for (address in data.addresses.map { PhoneAddress.of(it).normalized }.distinct()) {
+                    val current = peerRepository.state(address)
+                    if (data.encrypted) {
+                        if (current != E2ePeerState.ENCRYPTED) {
+                            peerRepository.setState(address, E2ePeerState.ENCRYPTED)
+                        }
+                        if (!peerRepository.isGroupCapable(address)) {
+                            peerRepository.setGroupCapable(address, true)
+                        }
+                    } else {
+                        if (current == E2ePeerState.ENCRYPTED) {
+                            peerRepository.setState(address, E2ePeerState.UNKNOWN)
+                        }
+                        if (peerRepository.isGroupCapable(address)) {
+                            peerRepository.setGroupCapable(address, false)
+                        }
+                    }
                 }
             }
         }

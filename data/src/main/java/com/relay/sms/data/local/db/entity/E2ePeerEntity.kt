@@ -77,6 +77,15 @@ import androidx.room.PrimaryKey
  * RETAINED, unwritten and unread, so no Room schema bump is
  * needed: `recordProbe` still resets them and the timing reset
  * still clears them, but nothing reads them anymore.
+ *
+ * Gap 3 (schema v36) — the mirrored safety number: [safetyNumber]
+ * is the peer's FORMATTED safety number (12 groups of 5 digits)
+ * as sent by the hub phone over the device link, or null while the
+ * peer holds no keys yet. The hub phone does NOT store this column
+ * (it derives the number from its keys on demand); only a linked
+ * device stores it — the tablet never derives a number, it holds
+ * no keys, and the verification sheet displays this string
+ * verbatim.
  */
 @Entity(tableName = "e2e_peers")
 data class E2ePeerEntity(
@@ -195,4 +204,12 @@ data class E2ePeerEntity(
     @ColumnInfo(name = "group_media_announced", defaultValue = "0") val groupMediaAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    /**
+     * Gap 3 (schema v36) — the peer's FORMATTED safety number (12
+     * groups of 5 digits), mirrored verbatim from the hub phone.
+     * Null while the peer holds no keys yet. The tablet never
+     * derives this value (it holds no keys); the verification sheet
+     * displays it directly.
+     */
+    @ColumnInfo(name = "safety_number") val safetyNumber: String? = null,
 )

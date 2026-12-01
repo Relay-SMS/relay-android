@@ -134,9 +134,9 @@ import kotlinx.serialization.serializer
  *
  * Round 69 adds the presence type (`presence`) in the same
  * envelope: the hub forwards peer presence state to linked
- * devices (display only — a linked device never sends presence),
- * the mirror of the round-66 `typing` forward. The protocol
- * version stays 1.
+ * devices (display only — the send side is the round-72
+ * `send_presence` request below), the mirror of the round-66
+ * `typing` forward. The protocol version stays 1.
  *
  * Round 69 also adds the read-receipt request type
  * (`send_read_receipt`) in the same envelope: a linked device
@@ -173,7 +173,14 @@ import kotlinx.serialization.serializer
  * phone's own viewing to linked devices. The phone gates it
  * (its own presence-indicators toggle, 1:1 only, live E2E
  * session) and answers nothing — a gated frame is dropped
- * silently. The protocol version stays 1.
+ * silently. The protocol version stays 1. Round 73 extends
+ * it to groups (the 0x0C group frame) — the "1:1 only" gate is
+ * gone — and adds the group read-receipt request type
+ * (`send_group_read_receipt`, the 0x08 group frame, the mirror
+ * of `send_read_receipt` for groups) plus the Encryption-settings
+ * snapshot (`encryption_settings`, hub → client) and its
+ * write-back (`set_encryption_setting`, answered with
+ * `action_result`). The protocol version stays 1.
  *
  * Round 72 adds the chat-background type
  * (`set_chat_background`) in the same envelope: a linked
@@ -867,6 +874,14 @@ object SyncProtocol {
              * newer value anyway), never with a dialog.
              */
             const val STALE = "stale"
+
+            /**
+             * Round 73 — `set_encryption_setting`: the `setting`
+             * key is not one of the four Encryption toggles, so
+             * the phone applied nothing. The sender reverts its
+             * optimistic toggle to the last phone-confirmed value.
+             */
+            const val UNKNOWN_SETTING = "unknown_setting"
         }
     }
 
@@ -1986,6 +2001,37 @@ object SyncProtocol {
     )
 
     /**
+     * Round 73 — server → client: the phone's Encryption
+     * settings ([com.relay.sms.domain.settings
+     * .EncryptionSettings]), as the four toggles of the mobile
+     * Encryption settings screen. Sent after every snapshot
+     * (right after `presence_snapshot`) and whenever any toggle
+     * changes on the phone — the phone is the source of truth,
+     * so a linked device replaces its copy wholesale. All four
+     * fields are REQUIRED (a missing flag is malformed, never a
+     * silent default — the defaults live in the KDoc so a
+     * receiver that must fill a gap knows them): [autoDiscover]
+     * is automatic Relay discovery (outbound probing only),
+     * default OFF; [typingIndicators], [presenceIndicators] and
+     * [readReceipts] are the send-only toggles, default ON each.
+     * Send-only means what it says: turning one OFF stops the
+     * phone (and, through the hub, the linked device) SENDING
+     * that signal — incoming signals still show, like read
+     * receipts: turning [readReceipts] off does not stop the
+     * phone seeing the peer's receipts (Kristin's open question,
+     * inherited, not resolved here). A linked device writes one
+     * toggle back with [SetEncryptionSetting]; the collector's
+     * re-send of this frame is the confirmation.
+     */
+    @Serializable
+    data class EncryptionSettings(
+        @SerialName("auto_discover_relay_contacts") val autoDiscover: Boolean,
+        @SerialName("typing_indicators") val typingIndicators: Boolean,
+        @SerialName("presence_indicators") val presenceIndicators: Boolean,
+        @SerialName("read_receipts") val readReceipts: Boolean,
+    )
+
+    /**
      * Client → server: mark (or unmark) one peer verified.
      * [address] is the normalized number; [verified] is REQUIRED
      * (like `set_muted`'s `value` — a missing flag is malformed,
@@ -2044,6 +2090,44 @@ object SyncProtocol {
     }
 
     /**
+     * Round 73 — client → server: a linked device sets ONE
+     * Encryption toggle on the phone ([setting] is one of the
+     * [SETTING_AUTO_DISCOVER] / [SETTING_TYPING_INDICATORS] /
+     * [SETTING_PRESENCE_INDICATORS] / [SETTING_READ_RECEIPTS]
+     * keys — the same snake_case names as the
+     * [EncryptionSettings] snapshot fields — [value] is the new
+     * state). The phone applies it to its own settings (the same
+     * DataStore the mobile Encryption screen writes) and answers
+     * `action_result`: `ok: true` when applied, `ok: false`
+     * with code `unknown_setting` for a key it does not know —
+     * the sender reverts its optimistic toggle on refusal. The
+     * collector's re-send of the full `encryption_settings`
+     * frame is the confirmation the other linked devices apply.
+     * Same shape as `set_e2e_verified` / `retry_e2e_probe`:
+     * one setting, one in-flight write at most, answered with
+     * `action_result`.
+     */
+    @Serializable
+    data class SetEncryptionSetting(
+        @SerialName("setting") val setting: String,
+        @SerialName("value") val value: Boolean,
+    ) {
+        companion object {
+            /** Automatic Relay discovery (outbound probing only). */
+            const val SETTING_AUTO_DISCOVER = "auto_discover_relay_contacts"
+
+            /** Typing-indicators send toggle. */
+            const val SETTING_TYPING_INDICATORS = "typing_indicators"
+
+            /** Presence-indicators send toggle. */
+            const val SETTING_PRESENCE_INDICATORS = "presence_indicators"
+
+            /** Read-receipts send toggle. */
+            const val SETTING_READ_RECEIPTS = "read_receipts"
+        }
+    }
+
+    /**
      * Round 69 — client → server: a linked device asks the hub
      * to send a 1:1 read receipt for [conversationId] (the hub
      * conversation id as a decimal string, the protocol rule)
@@ -2056,9 +2140,33 @@ object SyncProtocol {
      * either way, so a linked device sends this fire-and-forget and
      * never waits for an answer. Round 71 item 3 — the tablet
      * sends it too, from the thread ViewModel's mark-read path.
+     * Round 73 — a group id on this frame is still dropped: group
+     * reads ride [SendGroupReadReceipt] instead.
      */
     @Serializable
     data class SendReadReceipt(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("read_up_to") val readUpToMs: Long,
+    )
+
+    /**
+     * Round 73 — client → server: a linked device asks the hub
+     * to send a GROUP read receipt for [conversationId] (the hub
+     * conversation id as a decimal string, the protocol rule)
+     * covering everything dated at or before [readUpToMs]
+     * (epoch millis) — the same "read up to" watermark the
+     * phone's own receipts carry. The phone gates it (its own
+     * read-receipts toggle, group only, live E2E session — the
+     * group [com.relay.sms.e2e.GroupEncryptionState.Encrypted])
+     * and sends the 0x08 group frame through its own [com.relay
+     * .sms.e2e.ReadReceiptSender] path; a gated frame is dropped
+     * silently — NO reply frame either way, so a linked device
+     * sends this fire-and-forget and never waits for an answer.
+     * The mirror of [SendReadReceipt], which stays 1:1-only (a
+     * group id on that frame is dropped, as before).
+     */
+    @Serializable
+    data class SendGroupReadReceipt(
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("read_up_to") val readUpToMs: Long,
     )
@@ -2103,7 +2211,10 @@ object SyncProtocol {
      * as the phone) and never uses `t` for expiry (clock skew).
      * No phone-side debouncing: the tablet debounces (VIEWING
      * once, heartbeat every 20 s, STOP on leave) and the phone
-     * forwards every frame it receives.
+     * forwards every frame it receives. Round 73 — groups ride
+     * this frame too (the 0x0C group frame, [com.relay.sms.e2e
+     * .PresenceSender.sendGroupPresence]); the "1:1 only" gate
+     * is gone.
      */
     @Serializable
     data class SendPresence(
@@ -2223,9 +2334,11 @@ object SyncProtocol {
         data class SetE2eVerified(val value: SyncProtocol.SetE2eVerified) : E2eCommand
         data class RetryE2eProbe(val value: SyncProtocol.RetryE2eProbe) : E2eCommand
         data class SendReadReceipt(val value: SyncProtocol.SendReadReceipt) : E2eCommand
+        data class SendGroupReadReceipt(val value: SyncProtocol.SendGroupReadReceipt) : E2eCommand
         data class SendTyping(val value: SyncProtocol.SendTyping) : E2eCommand
         data class SendPresence(val value: SyncProtocol.SendPresence) : E2eCommand
         data class RenameConversation(val value: SyncProtocol.RenameConversation) : E2eCommand
+        data class SetEncryptionSetting(val value: SyncProtocol.SetEncryptionSetting) : E2eCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -2324,15 +2437,20 @@ object SyncProtocol {
         else -> parseE2eFrames(type, obj)
     }
 
-    /** The fourth part of [parse]: the E2E frames (round 42), plus the round-69 receipt, round-70 typing and round-72 presence frames. */
+    /** The fourth part of [parse]: the E2E frames (round 42), plus the round-69 receipt,
+     * round-70 typing, round-72 presence and round-73 group-receipt + encryption-settings frames. */
     private fun parseE2eFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "set_e2e_verified" -> decode<SetE2eVerified>(obj)?.let(Parsed::SetE2eVerified) ?: Parsed.Malformed
         "retry_e2e_probe" -> decode<RetryE2eProbe>(obj)?.let(Parsed::RetryE2eProbe) ?: Parsed.Malformed
         "send_read_receipt" -> decode<SendReadReceipt>(obj)?.let(Parsed::SendReadReceipt) ?: Parsed.Malformed
+        "send_group_read_receipt" -> decode<SendGroupReadReceipt>(obj)?.let(Parsed::SendGroupReadReceipt)
+            ?: Parsed.Malformed
         "send_typing" -> decode<SendTyping>(obj)?.let(Parsed::SendTyping) ?: Parsed.Malformed
         "send_presence" -> decode<SendPresence>(obj)?.let(Parsed::SendPresence)
             ?: Parsed.Malformed
         "rename_conversation" -> decode<RenameConversation>(obj)?.let(Parsed::RenameConversation)
+            ?: Parsed.Malformed
+        "set_encryption_setting" -> decode<SetEncryptionSetting>(obj)?.let(Parsed::SetEncryptionSetting)
             ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
@@ -2503,6 +2621,10 @@ object SyncProtocol {
 
     fun encodeE2eNotices(value: E2eNotices): String =
         withType(value, "e2e_notices").toString()
+
+    /** Round 73 — encodes an `encryption_settings` frame (hub → client). */
+    fun encodeEncryptionSettings(value: EncryptionSettings): String =
+        withType(value, "encryption_settings").toString()
 
     /**
      * The `type` field is not part of the data classes (it is routing,

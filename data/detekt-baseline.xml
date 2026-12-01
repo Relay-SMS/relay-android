@@ -125,7 +125,11 @@
          media_announced / handshake_channel) take E2ePeerDao to
          exactly 20 methods, the interface threshold. The DAO is
          the peer row's single access path; splitting it would
-         scatter the peer queries across two DAOs for no benefit. -->
+         scatter the peer queries across two DAOs for no benefit.
+         Later rounds grew it past the threshold (group + group-media
+         capability, the handshake channel, the timing reset); gap 3
+         adds the safety-number setter (28 methods). The entry above
+         still covers the DAO as one unit. -->
     <ID>TooManyFunctions:E2ePeerDao.kt$E2ePeerDao</ID>
     <ID>TooManyFunctions:MessageDao.kt$MessageDao</ID>
     <ID>UnusedImports:SettingsRepository.kt$import kotlinx.coroutines.flow.first</ID>

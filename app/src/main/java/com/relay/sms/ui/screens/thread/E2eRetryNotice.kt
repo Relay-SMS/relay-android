@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.thread
 
 import com.relay.sms.R
+import com.relay.sms.core.result.Outcome
 import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
 
@@ -40,6 +41,22 @@ internal fun e2eRetryNotice(result: ProbeResult): E2eRetryNotice? = when (result
         }
     is ProbeResult.Gated -> E2eRetryNotice(result.reason.noticeRes(), isError = true)
     ProbeResult.SendFailed -> E2eRetryNotice(R.string.e2e_retry_send_failed, isError = true)
+}
+
+/**
+ * Gap 8 — the client-mode half of [e2eRetryNotice]: the tablet's
+ * retry comes back as an [Outcome] from the hub (see
+ * `ClientActionSender.retryE2eProbe`), not a local [ProbeResult].
+ * A success maps exactly like the hub path (a plain send shows
+ * nothing — the panel flips to "Checking if…" once the mirrored
+ * peer state follows); a failure — offline, timed out, or a
+ * frame that never went out — shows the send-failed notice,
+ * never silence: the tap did nothing, and the user can tap
+ * again once the link is back.
+ */
+internal fun e2eRetryNotice(outcome: Outcome<ProbeResult>): E2eRetryNotice? = when (outcome) {
+    is Outcome.Success -> e2eRetryNotice(outcome.value)
+    is Outcome.Failure -> E2eRetryNotice(R.string.e2e_retry_send_failed, isError = true)
 }
 
 /** The snackbar string for one refusal reason. */

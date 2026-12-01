@@ -82,6 +82,12 @@ sealed interface ServerFrame {
 
     /** Round 72 — one phone-created schedule is gone, live (cancelled or deleted). */
     data class ScheduledMessageCancelled(val value: SyncProtocol.ScheduledMessageCancelled) : ServerFrame
+
+    /** Gap 3 — the hub's full E2E safety-number set (after every snapshot). */
+    data class E2eSafetyNumbers(val value: SyncProtocol.E2eSafetyNumbers) : ServerFrame
+
+    /** Gap 3 — the hub's full in-thread E2E notice set (after every snapshot). */
+    data class E2eNotices(val value: SyncProtocol.E2eNotices) : ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
     data class NoteMessagesBatch(val value: SyncProtocol.NoteMessagesBatch) : ServerFrame
     data class NoteCreated(val value: SyncProtocol.NoteCreated) : ServerFrame
@@ -165,6 +171,10 @@ object ServerFrameParser {
         "message_failed" -> decode<SyncProtocol.MessageFailed>(obj)?.let(ServerFrame::MessageFailed)
             ?: ServerFrame.Malformed
         "action_result" -> decode<SyncProtocol.ActionResult>(obj)?.let(ServerFrame::ActionResult)
+            ?: ServerFrame.Malformed
+        "e2e_safety_numbers" -> decode<SyncProtocol.E2eSafetyNumbers>(obj)
+            ?.let(ServerFrame::E2eSafetyNumbers) ?: ServerFrame.Malformed
+        "e2e_notices" -> decode<SyncProtocol.E2eNotices>(obj)?.let(ServerFrame::E2eNotices)
             ?: ServerFrame.Malformed
         else -> parseLiveFrames(type, obj)
     }
@@ -456,6 +466,45 @@ object ClientFrames {
      */
     fun encodeSendReadReceipt(value: SyncProtocol.SendReadReceipt): String =
         withType(value, "send_read_receipt").toString()
+
+    /**
+     * Gap 4c — encodes a `send_group_read_receipt` (a linked
+     * device asks the hub to send the GROUP read receipt for
+     * the thread it just marked read). The mirror of
+     * [encodeSendReadReceipt]: hub conversation id as a decimal
+     * string + `read_up_to` watermark in epoch millis. The hub
+     * gates it (its own toggle, group only, live E2E session)
+     * and sends the 0x08 group frame; a gated frame is dropped
+     * silently, so the sender is fire-and-forget.
+     */
+    fun encodeSendGroupReadReceipt(value: SyncProtocol.SendGroupReadReceipt): String =
+        withType(value, "send_group_read_receipt").toString()
+
+    /**
+     * Gap 8 — encodes a `set_e2e_verified` (a linked device marks
+     * — or unmarks — one peer verified on the hub). The shape is
+     * the phone's own: the peer's normalized address + the flag
+     * (REQUIRED — a missing flag is malformed, never a silent
+     * unverify). The hub answers `action_result` (the address
+     * echoed); the collector's re-send of the full safety-number
+     * set is the confirmation.
+     */
+    fun encodeSetE2eVerified(value: SyncProtocol.SetE2eVerified): String =
+        withType(value, "set_e2e_verified").toString()
+
+    /**
+     * Gap 8 — encodes a `retry_e2e_probe` (a linked device asks
+     * the hub to retry the key exchange with one peer). The
+     * shape is the phone's own: the peer's normalized address +
+     * the method (`"standard"` = data SMS, `"alternate"` = one
+     * `RLYH:` text; absent means `"standard"` — the encoder
+     * drops a null, `encodeDefaults = false`). The hub answers
+     * `action_result` (the address echoed): `ok: true` when the
+     * probe went out (possibly with `budget_exhausted: true`),
+     * `ok: false` with a code per refusal.
+     */
+    fun encodeRetryE2eProbe(value: SyncProtocol.RetryE2eProbe): String =
+        withType(value, "retry_e2e_probe").toString()
 
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =

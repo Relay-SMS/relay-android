@@ -8,6 +8,8 @@
 package com.relay.sms.sync.client
 
 import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
+import com.relay.sms.e2e.E2eNoticeStore
+import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.TypingIndicatorManager
 import javax.inject.Inject
@@ -48,6 +50,16 @@ import javax.inject.Inject
  * hand-constructed engine drops the scheduled frames — a
  * display-only miss, the same precedent as the other seams.
  *
+ * Gap 3 — the E2E stores the `e2e_safety_numbers` and
+ * `e2e_notices` frames mirror into ([E2ePeerRepository] for the
+ * per-peer safety number + verified flag, [E2eNoticeStore] for
+ * the in-thread notice rows): the same stores the thread UI
+ * already reads on the hub, so a linked device shows the same
+ * system rows and the same safety number as the phone. The client
+ * never runs crypto: the safety number lands as the hub's
+ * FORMATTED string, verbatim — the verification sheet (wave 2)
+ * reads it directly.
+ *
  * NOTE: the parameters have NO defaults on purpose. An @Inject
  * constructor whose parameters ALL have defaults makes Kotlin
  * generate a second, parameterless @Inject constructor, and
@@ -61,4 +73,6 @@ class ClientDisplaySeams @Inject constructor(
     val presenceManager: PresenceManager?,
     val chatBackgroundApplier: ChatBackgroundApplier?,
     val scheduledMirror: ClientScheduledMirror?,
+    val e2ePeerRepository: E2ePeerRepository?,
+    val e2eNoticeStore: E2eNoticeStore?,
 )

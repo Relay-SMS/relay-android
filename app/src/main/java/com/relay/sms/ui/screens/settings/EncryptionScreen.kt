@@ -62,7 +62,8 @@ import com.relay.sms.ui.security.copyToClipboardSensitive
  * (grouped hex, tap to copy), the verified contacts (count +
  * expandable list; tapping one opens its safety-number sheet,
  * where unverify lives), the discovery toggle (round 40 —
- * automatic Relay discovery, outbound probing only, default ON),
+ * automatic Relay discovery, outbound probing only, default ON;
+ * GAP 11 — hidden on a linked device, the hub owns probing),
  * and the vodozemac attribution.
  *
  * When the identity fails to load, the fingerprint row is
@@ -218,15 +219,22 @@ fun EncryptionScreen(
             // only): OFF stops this phone sending probes; inbound
             // handshakes stay active, so encryption still starts when
             // the other side initiates.
+            // GAP 11 — a linked device never probes: the hub owns
+            // discovery, so the toggle hides in client mode instead
+            // of writing a setting nothing acts on. Typing, presence
+            // and read receipts stay — they gate what this device
+            // sends through the hub.
             RelaySettingsGroup {
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.Search,
-                        title = stringResource(R.string.e2e_settings_auto_discover_title),
-                        subtitle = stringResource(R.string.e2e_settings_auto_discover_subtitle),
-                        checked = state.autoDiscoverRelayContacts,
-                        onCheckedChange = { viewModel.setAutoDiscoverRelayContacts(it) },
-                    )
+                if (!state.isClientMode) {
+                    item {
+                        RelaySwitchRow(
+                            icon = Icons.Outlined.Search,
+                            title = stringResource(R.string.e2e_settings_auto_discover_title),
+                            subtitle = stringResource(R.string.e2e_settings_auto_discover_subtitle),
+                            checked = state.autoDiscoverRelayContacts,
+                            onCheckedChange = { viewModel.setAutoDiscoverRelayContacts(it) },
+                        )
+                    }
                 }
                 // Round 62 — typing indicators (Relay-to-Relay,
                 // data SMS): a sending-only toggle (round 72) —

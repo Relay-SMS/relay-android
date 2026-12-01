@@ -74,17 +74,21 @@ interface E2eSyncSource {
     /**
      * Round 71 — the phone's current per-conversation last-seen
      * values, most-recently-seen first — the snapshot source for
-     * `presence_snapshot`. Read from the persisted store
-     * ([com.relay.sms.data.local.datastore.PresenceLastSeenStore]),
+     * `presence_snapshot`. The 1:1 half is read from the persisted
+     * store ([com.relay.sms.data.local.datastore.PresenceLastSeenStore]),
      * which the phone already keeps capped at 200 conversations,
-     * so the list is bounded without a second cap here. The
-     * receiver replaces its presence map with this list
-     * wholesale on every sync, which backfills the heartbeats a
-     * linked device missed while it was away (presence frames
-     * are fire-and-forget — there is no retry and no live
-     * collector for this: the snapshot on connect is the
+     * so the list is bounded without a second cap here. Round 72 —
+     * group entries ride along too, merged in from the in-memory
+     * group map ([com.relay.sms.e2e.PresenceManager.groupLastSeenMs]):
+     * one entry per (group, member), each carrying its member as
+     * `sender`, so a receiver can backfill per-member group
+     * last-seen the same way. The receiver replaces its presence
+     * maps with this list wholesale on every sync, which backfills
+     * the heartbeats a linked device missed while it was away
+     * (presence frames are fire-and-forget — there is no retry and
+     * no live collector for this: the snapshot on connect is the
      * backfill, and live `presence` frames keep it fresh
-     * afterwards). 1:1 only — the store holds no group ids.
+     * afterwards).
      */
     suspend fun presenceSnapshot(): List<SyncedPresenceEntry>
 
@@ -161,6 +165,29 @@ interface E2eSyncSource {
     suspend fun sendReadReceipt(conversationId: Long, readUpToMs: Long): Boolean
 
     /**
+     * Round 73 — applies `send_group_read_receipt`: sends the
+     * group read receipt (the 0x08 group frame) for
+     * [conversationId], covering everything dated at or before
+     * [readUpToMs] — the same receipt the phone sends for its
+     * own group reads, through the same sender ([com.relay.sms
+     * .e2e.ReadReceiptSender]).
+     *
+     * Gated, in this order (the settings read last, like the
+     * probe gates — a settings read must not precede a cheap
+     * refusal): the conversation must exist, be a group (a 1:1
+     * receipt rides [sendReadReceipt], never this one), and the
+     * group must be [com.relay.sms.e2e.GroupEncryptionState
+     * .Encrypted]; the phone's own read-receipts toggle must be
+     * on. Returns `true` when the receipt went out to at least
+     * one member, `false` when it was gated off (or the radio
+     * refused) — the caller answers NOTHING either way: a gated
+     * frame is dropped silently, and a sent receipt needs no ack
+     * (the desktop sends `send_group_read_receipt`
+     * fire-and-forget).
+     */
+    suspend fun sendGroupReadReceipt(conversationId: Long, readUpToMs: Long): Boolean
+
+    /**
      * Round 70 — applies `send_typing`: forwards the linked
      * device's typing state to the peer as the typing packet
      * (the 0x04 data SMS for 1:1, the 0x05 group frame for a
@@ -199,10 +226,14 @@ interface E2eSyncSource {
      *
      * Gated, in this order (the settings read last, like the
      * probe gates and [sendTyping] — a settings read must not
-     * precede a cheap refusal): the conversation must exist and
-     * be 1:1 (presence is 1:1 only — a group has no single peer
-     * to address, and no group presence packet exists yet), its
-     * peer must hold a live ENCRYPTED session; the phone's own
+     * precede a cheap refusal): the conversation must exist; a
+     * 1:1 peer must hold a live ENCRYPTED session, a group must
+     * be [com.relay.sms.e2e.GroupEncryptionState.Encrypted]
+     * (every member ENCRYPTED + group-capable — the same bar the
+     * thread ViewModel's `canSendPresence` applies) — round 73:
+     * groups ride the 0x0C group frame ([com.relay.sms.e2e
+     * .PresenceSender.sendGroupPresence]), the round-72 "no group
+     * presence packet exists yet" claim is stale. The phone's own
      * presence-indicators toggle must be on. Returns `true`
      * when the packet went out, `false` when it was gated off
      * (or the radio refused) — the caller answers NOTHING either
@@ -211,6 +242,36 @@ interface E2eSyncSource {
      * fire-and-forget).
      */
     suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean
+
+    /**
+     * Round 73 — the phone's current Encryption settings — the
+     * snapshot source for `encryption_settings`. Null when the
+     * settings are unreadable: the caller skips the frame
+     * instead of sending the defaults, which would wrongly
+     * overwrite a linked device's newer state.
+     */
+    suspend fun encryptionSettings(): SyncProtocol.EncryptionSettings?
+
+    /**
+     * Round 73 — the live version of [encryptionSettings]:
+     * re-emits whenever any Encryption toggle changes, so a
+     * phone-side toggle flip re-sends the full set.
+     */
+    fun observeEncryptionSettings(): Flow<SyncProtocol.EncryptionSettings>
+
+    /**
+     * Round 73 — applies `set_encryption_setting`: sets ONE
+     * Encryption toggle on the phone ([setting] is one of the
+     * [SyncProtocol.SetEncryptionSetting] keys,
+     * `auto_discover_relay_contacts` / `typing_indicators` /
+     * `presence_indicators` / `read_receipts`), through the
+     * same DataStore write the mobile Encryption screen uses.
+     * Answers `ok: true` when applied, `ok: false` with code
+     * `unknown_setting` for a key it does not know. The
+     * collector's re-send of the full set is the confirmation —
+     * the desktop applies the broadcast, not just the ack.
+     */
+    suspend fun setEncryptionSetting(setting: String, value: Boolean): ActionResult
 
     /**
      * Round 71 — applies `rename_conversation`: renames the

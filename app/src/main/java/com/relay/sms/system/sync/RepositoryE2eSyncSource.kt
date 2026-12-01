@@ -20,6 +20,7 @@ import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.EncryptionSettings
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eGroupStateProvider
@@ -253,6 +254,42 @@ class RepositoryE2eSyncSource @Inject constructor(
         }
 
     /**
+     * Round 73 — `send_group_read_receipt`: the linked device's
+     * group read becomes our 0x08 group frame, through the same
+     * sender the thread ViewModel uses for the phone's own group
+     * receipts. Gated, in this order (the settings read last,
+     * like the probe gates and [sendReadReceipt]): the
+     * conversation must exist, be a group (a 1:1 receipt rides
+     * [sendReadReceipt], never this one), and the group must be
+     * [GroupEncryptionState.Encrypted] (every member ENCRYPTED +
+     * group-capable — the same bar the thread ViewModel's
+     * `canSendReadReceipt` applies); the phone's own
+     * read-receipts toggle must be on. The receipt leaves on
+     * the same subscription the thread's sends use (design
+     * §11.1): the default SMS subscription from settings, `null`
+     * (system default) when unreadable. `false` on any gate — or
+     * when the radio refuses — the caller answers nothing either
+     * way (a gated frame is dropped silently).
+     */
+    override suspend fun sendGroupReadReceipt(conversationId: Long, readUpToMs: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            val conversation = conversationDao.findById(conversationId)
+                ?: return@withContext false
+            val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
+            if (addresses.size < 2) return@withContext false
+            if (groupStateProvider.groupState(addresses) != GroupEncryptionState.Encrypted) {
+                return@withContext false
+            }
+            val current = settings.hydratedOrNull() ?: AppSettings()
+            if (!current.encryption.readReceipts) return@withContext false
+            readReceiptSender.sendGroupReadReceipt(
+                addresses,
+                current.sending.defaultSubId,
+                readUpToMs,
+            )
+        }
+
+    /**
      * Round 70 — `send_typing`: the desktop's typing becomes
      * our 0x04 data SMS (1:1) or 0x05 group frame, through the
      * same sender the thread ViewModel uses for the phone's own
@@ -304,39 +341,116 @@ class RepositoryE2eSyncSource @Inject constructor(
      * our 0x06 data SMS, through the same sender the thread
      * ViewModel uses for the phone's own viewing. Gated, in
      * this order (the settings read last, like the probe gates
-     * and [sendTyping]): the conversation must exist, be 1:1
-     * (presence is 1:1 only — a group has no single peer to
-     * address, and no group presence packet exists yet), and
-     * its peer must hold a live ENCRYPTED session; the phone's
-     * own presence-indicators toggle must be on. No debouncing
-     * here: the tablet debounces (VIEWING once, heartbeat every
-     * 20 s, STOP on leave) and every received frame is forwarded
-     * as its own packet — the receiver's 45 s expiry is the
-     * safety net for a lost STOP, as for the phone's own
-     * presence. The packet leaves on the same subscription the
-     * thread's sends use (design §11.1): the default SMS
-     * subscription from settings, `null` (system default) when
-     * unreadable. `false` on any gate — or when the radio
-     * refuses — the caller answers nothing either way (a gated
-     * frame is dropped silently).
+     * and [sendTyping]): the conversation must exist; a 1:1 peer
+     * must hold a live ENCRYPTED session, a group must be
+     * [GroupEncryptionState.Encrypted] (every member ENCRYPTED +
+     * group-capable — the same bar the thread ViewModel's
+     * `canSendPresence` applies). Round 73 — groups ride the
+     * 0x0C group frame ([PresenceSender.sendGroupPresence]); the
+     * round-72 "1:1 only, no group presence packet exists yet"
+     * claim is stale (the packet exists since round 72). The
+     * phone's own presence-indicators toggle must be on. No
+     * debouncing here: the tablet debounces (VIEWING once,
+     * heartbeat every 20 s, STOP on leave) and every received
+     * frame is forwarded as its own packet — the receiver's 45 s
+     * expiry is the safety net for a lost STOP, as for the
+     * phone's own presence. The packet leaves on the same
+     * subscription the thread's sends use (design §11.1): the
+     * default SMS subscription from settings, `null` (system
+     * default) when unreadable. `false` on any gate — or when
+     * the radio refuses — the caller answers nothing either way
+     * (a gated frame is dropped silently).
      */
     override suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean =
         withContext(Dispatchers.IO) {
             val conversation = conversationDao.findById(conversationId)
                 ?: return@withContext false
             val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
-            if (addresses.size != 1) return@withContext false
-            if (peerRepository.state(addresses.first()) != E2ePeerState.ENCRYPTED) {
-                return@withContext false
+            if (addresses.isEmpty()) return@withContext false
+            if (addresses.size == 1) {
+                if (peerRepository.state(addresses.first()) != E2ePeerState.ENCRYPTED) {
+                    return@withContext false
+                }
+            } else {
+                if (groupStateProvider.groupState(addresses) != GroupEncryptionState.Encrypted) {
+                    return@withContext false
+                }
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
             if (!current.encryption.presenceIndicators) return@withContext false
-            presenceSender.sendPresence(
-                addresses.first(),
-                current.sending.defaultSubId,
-                viewing,
-            )
+            val subId = current.sending.defaultSubId
+            if (addresses.size == 1) {
+                presenceSender.sendPresence(addresses.first(), subId, viewing)
+            } else {
+                presenceSender.sendGroupPresence(addresses, subId, viewing)
+            }
         }
+
+    /**
+     * Round 73 — `encryption_settings`: the phone's Encryption
+     * toggles, read from the same settings the mobile Encryption
+     * screen writes. Null when unreadable ([settings
+     * .hydratedOrNull]): the engine skips the frame instead of
+     * sending the defaults, which would wrongly overwrite a
+     * linked device's newer state.
+     */
+    override suspend fun encryptionSettings(): SyncProtocol.EncryptionSettings? =
+        settings.hydratedOrNull()?.encryption?.toSynced()
+
+    /**
+     * Round 73 — the live version of [encryptionSettings]: the
+     * settings flow mapped to the wire DTO. `distinctUntilChanged`
+     * is the collector's job (the flow re-emits on every settings
+     * write, encryption-related or not).
+     */
+    override fun observeEncryptionSettings(): Flow<SyncProtocol.EncryptionSettings> =
+        settings.flow.map { it.encryption.toSynced() }
+
+    /**
+     * Round 73 — `set_encryption_setting`: one Encryption toggle
+     * becomes the phone's own setting, through the same DataStore
+     * write the mobile Encryption screen uses ([AppSettingsSource
+     * .update]). An unknown key answers `ok: false` with code
+     * `unknown_setting` and applies nothing — the sender reverts
+     * its optimistic toggle. A write failure throws (the
+     * engine's `runAction` answers `internal` for it).
+     */
+    override suspend fun setEncryptionSetting(setting: String, value: Boolean): ActionResult {
+        val update: ((AppSettings) -> AppSettings)? = when (setting) {
+            SyncProtocol.SetEncryptionSetting.SETTING_AUTO_DISCOVER ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(autoDiscoverRelayContacts = value),
+                    )
+                }
+            SyncProtocol.SetEncryptionSetting.SETTING_TYPING_INDICATORS ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(typingIndicators = value),
+                    )
+                }
+            SyncProtocol.SetEncryptionSetting.SETTING_PRESENCE_INDICATORS ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(presenceIndicators = value),
+                    )
+                }
+            SyncProtocol.SetEncryptionSetting.SETTING_READ_RECEIPTS ->
+                { current ->
+                    current.copy(
+                        encryption = current.encryption.copy(readReceipts = value),
+                    )
+                }
+            else -> null
+        }
+        val fn = update ?: return ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.UNKNOWN_SETTING,
+            message = "Unknown encryption setting.",
+        )
+        settings.update(fn)
+        return ActionResult(ok = true)
+    }
 
     /**
      * Round 71 — `rename_conversation`: a linked device's
@@ -464,6 +578,15 @@ private fun E2eNoticeEntity.toSynced(): SyncedE2eNotice = SyncedE2eNotice(
     date = date,
     subject = subject,
 )
+
+/** Round 73 — the phone's Encryption toggles → their wire DTO. */
+private fun EncryptionSettings.toSynced(): SyncProtocol.EncryptionSettings =
+    SyncProtocol.EncryptionSettings(
+        autoDiscover = autoDiscoverRelayContacts,
+        typingIndicators = typingIndicators,
+        presenceIndicators = presenceIndicators,
+        readReceipts = readReceipts,
+    )
 
 /**
  * Desktop encryption-box update — one manual probe outcome → its

@@ -141,7 +141,7 @@ data class SyncedConversationData(
     val pinnedMessageHubId: Long? = null,
     val pinnedMessageAt: Long? = null,
     /**
-     * E2E (§9.1) — the 1:1 peer's state is ENCRYPTED on the hub.
+     * E2E (§9.1) — the peer state is ENCRYPTED on the hub (the 1:1 peer, or every member of a group).
      * There is no `encrypted` column on `ConversationEntity` (the
      * design stores only the message flags on the mirror): the
      * client derives its own peer state from this flag instead (see

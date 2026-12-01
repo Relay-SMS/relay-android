@@ -14,6 +14,7 @@ import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eDisplayFormat
 import com.relay.sms.e2e.E2eFailureRecorder
@@ -49,6 +50,12 @@ import javax.inject.Inject
  * ([UiState.autoDiscoverRelayContacts]): automatic Relay discovery
  * (outbound probing), default OFF since round 63 (opt-in). OFF
  * stops this phone sending probes; inbound handshakes stay active.
+ *
+ * GAP 11 — on a linked device the discovery toggle hides
+ * ([UiState.isClientMode]): the hub owns probing, and the tablet
+ * never acts on the local setting, so the switch would be a dead
+ * control. Typing, presence and read receipts stay — they gate
+ * what the tablet itself sends through the hub.
  */
 @HiltViewModel
 class EncryptionSettingsViewModel @Inject constructor(
@@ -92,6 +99,14 @@ class EncryptionSettingsViewModel @Inject constructor(
          * encryption still starts when the other side initiates.
          */
         val autoDiscoverRelayContacts: Boolean = false,
+        /**
+         * GAP 11 — true on a linked device (tablet / SIM-less
+         * phone): the hub owns probing, so the auto-discover
+         * toggle hides there (see [EncryptionScreen]). Typing,
+         * presence and read receipts stay — they gate what this
+         * device sends through the hub.
+         */
+        val isClientMode: Boolean = false,
         /**
          * Round 62 — typing indicators (Relay-to-Relay, data SMS),
          * ON by default. A sending-only toggle (round 72 — see
@@ -162,12 +177,14 @@ class EncryptionSettingsViewModel @Inject constructor(
                 val typing = appSettings.encryption.typingIndicators
                 val presence = appSettings.encryption.presenceIndicators
                 val receipts = appSettings.encryption.readReceipts
+                val clientMode = appSettings.mode == DeviceMode.CLIENT
                 _state.update {
                     it.copy(
                         autoDiscoverRelayContacts = autoDiscover,
                         typingIndicators = typing,
                         presenceIndicators = presence,
                         readReceipts = receipts,
+                        isClientMode = clientMode,
                     )
                 }
             }

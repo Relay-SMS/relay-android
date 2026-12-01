@@ -110,9 +110,12 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000}` |
 | Server → client | `presence_snapshot` | `{"type":"presence_snapshot","entries":[{"conversation_id":"123","last_seen":1732800000000},{"conversation_id":"124","sender":"+33612345678","last_seen":1732800000000}]}` |
 | Client → server | `send_read_receipt` | `{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
+| Client → server | `send_group_read_receipt` | `{"type":"send_group_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 | Client → server | `send_typing` | `{"type":"send_typing","conversation_id":"123","typing":true}` |
 | Client → server | `send_presence` | `{"type":"send_presence","conversation_id":"123","viewing":true,"t":1732800000000}` |
 | Client → server | `rename_conversation` | `{"type":"rename_conversation","conversation_id":"123","custom_name":"Family"}` |
+| Server → client | `encryption_settings` | `{"type":"encryption_settings","auto_discover_relay_contacts":false,"typing_indicators":true,"presence_indicators":true,"read_receipts":true}` |
+| Client → server | `set_encryption_setting` | `{"type":"set_encryption_setting","setting":"read_receipts","value":false}` |
 | Client → server | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 | Server → client | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 
@@ -289,7 +292,51 @@ has been read. The phone gates it (its own read-receipts toggle,
 sender as its own receipts; a gated frame is dropped silently, and
 the phone answers NOTHING either way — the desktop sends this
 fire-and-forget and never waits for a reply. Group reads never
-ride this frame (the group receipt has its own frame).
+ride this frame (the group receipt has its own frame,
+`send_group_read_receipt`, round 73 — see below).
+
+`send_group_read_receipt` (round 73) is the group read-receipt
+request frame, client → server only — the exact mirror of
+`send_read_receipt` for groups: a linked device that just marked
+a group encrypted thread read asks the hub to send the group read
+receipt (the 0x08 group frame, one data SMS per member) for it.
+Same fields (`conversation_id` as a decimal string, `read_up_to`
+watermark in epoch millis), same gates (the phone's own
+read-receipts toggle, group only, group fully encrypted), same
+fire-and-forget shape: a gated frame is dropped silently and the
+phone answers NOTHING either way. A 1:1 id on this frame is
+dropped, like a group id on `send_read_receipt`.
+
+`encryption_settings` (round 73) is the Encryption-settings
+snapshot, hub → client only: the phone's four Encryption toggles
+after every `sync_request` (right after `presence_snapshot`) and
+whenever any toggle changes on the phone. The phone is the source
+of truth: the receiver replaces its copy wholesale. Fields, all
+booleans, all required: `auto_discover_relay_contacts` (automatic
+Relay discovery, outbound probing only — default `false`),
+`typing_indicators` (default `true`), `presence_indicators`
+(default `true`), `read_receipts` (default `true`). All four are
+SEND-ONLY toggles: turning one OFF stops the phone (and, through
+the hub, the linked device) SENDING that signal — incoming
+signals still show. In particular turning `read_receipts` off
+does not stop the phone seeing the peer's receipts (Kristin's
+open question, inherited, not resolved here). A linked device
+writes one toggle back with `set_encryption_setting` (below); the
+re-send of this frame is the confirmation the other linked
+devices apply. A null read on the phone skips the frame (the
+defaults would wrongly overwrite a linked device's newer state).
+
+`set_encryption_setting` (round 73) is the Encryption-settings
+write-back, client → server only: `setting` is one of the four
+snapshot field names (`auto_discover_relay_contacts`,
+`typing_indicators`, `presence_indicators`, `read_receipts`),
+`value` is the new state (REQUIRED — a missing flag is
+malformed). The phone applies it to its own settings (the same
+DataStore the mobile Encryption screen writes) and answers
+`action_result`: `ok: true` when applied, `ok: false` with code
+`unknown_setting` for a key it does not know — the sender reverts
+its optimistic toggle on refusal. One setting, one in-flight
+write at most.
 
 `send_typing` (round 70) is the typing request frame, client →
 server only: a linked device whose user is typing in a thread
@@ -317,13 +364,12 @@ conversation id as a decimal string; `viewing` `true` is VIEWING,
 INFORMATIONAL ONLY: receivers expire on their OWN 45 s clock and
 must never use `t` for expiry (clock skew); it defaults to 0 on
 decode, so a sender that carries no clock still parses. The phone
-gates it (conversation exists, 1:1 only, peer ENCRYPTED, phone's own
-presence toggle on) and sends the 0x06 data SMS through the same
-sender as its own presence; a gated frame is dropped silently, and
+gates it (conversation exists, peer ENCRYPTED for 1:1, group fully
+encrypted for a group, phone's own presence toggle on) and sends
+the 0x06 data SMS (1:1) or the 0x0C group frame (round 73 — groups
+ride this frame too now); a gated frame is dropped silently, and
 the phone answers NOTHING either way — the linked device sends this
-fire-and-forget and never waits for a reply. 1:1 only for now (a
-linked device sending group presence is a follow-on; the hub's own
-group presence is the 0x0C packet above). Triggers mirror the
+fire-and-forget and never waits for a reply. Triggers mirror the
 phone's own presence send (thread-visible, 20 s heartbeat, stop on
 leave).
 
@@ -1687,7 +1733,7 @@ verified toggle from any linked device). A linked device applies
 the frame whenever it arrives: it replaces its local set, never
 merges. The safety number is derived in exactly one place on the
 phone (the same derivation the verification sheet uses) and
-crosses the link as the formatted string — the desktop stores
+crosses the link as the formatted string — a linked device stores
 and displays it verbatim, never re-deriving, so the number it
 shows is byte-identical to the phone's. (If the phone cannot
 read its E2E store for one sync, the frame is skipped for that
@@ -1711,7 +1757,7 @@ key-change notices name their member; the activation notices
 carry no subject). A frame from an older phone build omits it,
 and the client renders the notice without a name. The phone
 sends it after every snapshot and whenever any notice row changes;
-the desktop replaces its local set wholesale and renders each
+a linked device replaces its local set wholesale and renders each
 notice as a centered system row in its thread. The notice kinds
 carry no wording — the wording lives in each device's own
 strings, so a notice renders in the user's current language.
@@ -1760,10 +1806,14 @@ desktop shows it verbatim in its dialog. A
 `set_e2e_verified` / `retry_e2e_probe` before auth is a protocol
 violation, like any other post-auth frame.
 
-Android clients ignore `e2e_safety_numbers` and `e2e_notices`
-for now (an unknown server frame is dropped, never an error) —
-applying the hub's E2E state on a linked tablet is a later
-round.
+Android clients apply `e2e_safety_numbers` and `e2e_notices` too
+(gap 3): a linked tablet mirrors both frames wholesale into its
+local peer + notice stores — the safety number lands as the hub's
+formatted string, verbatim — so its threads show the same system
+rows and its Details panel reads the same safety number as the
+phone's. The tablet never runs crypto and never holds keys; the
+verification sheet and probe retry on top of the mirrored store
+are a later wave.
 
 ## Notes sync (round 36 phase 2, protocol version 1)
 
