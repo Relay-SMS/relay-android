@@ -66,7 +66,7 @@ class EscapeFtsQueryTest {
     }
 
     @Test fun `BOM is stripped`() {
-        assertThat(escapeFtsQuery("﻿hello")).isEqualTo("hello*")
+        assertThat(escapeFtsQuery("\uFEFFhello")).isEqualTo("hello*")
     }
 
     @Test fun `only reserved chars input returns empty`() {
