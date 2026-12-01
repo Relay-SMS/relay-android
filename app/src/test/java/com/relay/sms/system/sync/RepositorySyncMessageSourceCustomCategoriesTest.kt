@@ -196,6 +196,9 @@ private class FakeCustomCategoryRepository(
     override fun observeCategoryIdsForConversation(conversationId: Long): Flow<List<Long>> =
         flowOf(assignmentsFlow.value.entries.filter { conversationId in it.value }.map { it.key })
 
+    override suspend fun conversationIdsForCategory(categoryId: Long): List<Long> =
+        assignmentsFlow.value[categoryId].orEmpty()
+
     override fun observeAllBuiltinAssignments(): Flow<Map<Long, Set<MessageCategory>>> =
         builtinAssignmentsFlow
 

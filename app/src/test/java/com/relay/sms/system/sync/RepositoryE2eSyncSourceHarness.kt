@@ -28,6 +28,7 @@ import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.IdentityKeys
+import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptSender
 import com.relay.sms.e2e.TypingIndicatorSender
 import io.mockk.coEvery
@@ -46,7 +47,12 @@ internal const val BOB = "+33687654321"
 internal const val NOW = 1_800_000_000_000L
 internal const val CONVERSATION_ID = 11L
 
-internal class RepositoryE2eSyncSourceHarness {
+internal class RepositoryE2eSyncSourceHarness(
+    // Round 72 — the group half of `presence_snapshot`: the
+    // presence manager's in-memory per-member map. Null by
+    // default (the existing tests send 1:1-only snapshots).
+    private val presenceManager: com.relay.sms.e2e.PresenceManager? = null,
+) {
     val peers = mockk<E2ePeerRepository>()
     val accounts = mockk<E2eAccountManager>()
     val notices = mockk<E2eNoticeStore>()
@@ -69,6 +75,9 @@ internal class RepositoryE2eSyncSourceHarness {
     val typing = mockk<TypingIndicatorSender>()
     val groupStates = mockk<E2eGroupStateProvider>()
 
+    // Round 72 — the presence gate + send for `send_presence`.
+    val presence = mockk<PresenceSender>()
+
     // Round 71 — the persisted last-seen timestamps for
     // `presence_snapshot`.
     val lastSeen = mockk<PresenceLastSeenStore>()
@@ -90,7 +99,9 @@ internal class RepositoryE2eSyncSourceHarness {
         readReceiptSender = receipts,
         typingSender = typing,
         groupStateProvider = groupStates,
+        presenceSender = presence,
         lastSeenStore = lastSeen,
+        presenceManager = presenceManager,
         toggleConvState = toggleConvState,
     )
 }
@@ -142,6 +153,15 @@ internal fun settingsWithTyping(
 ): AppSettings =
     AppSettings(
         encryption = EncryptionSettings(typingIndicators = typingIndicators),
+        sending = SendingSettings(defaultSubId = defaultSubId),
+    )
+
+internal fun settingsWithPresence(
+    presenceIndicators: Boolean,
+    defaultSubId: Int? = null,
+): AppSettings =
+    AppSettings(
+        encryption = EncryptionSettings(presenceIndicators = presenceIndicators),
         sending = SendingSettings(defaultSubId = defaultSubId),
     )
 

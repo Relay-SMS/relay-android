@@ -7,6 +7,8 @@
 
 package com.relay.sms.ui.components
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
@@ -130,5 +132,61 @@ class GroupSenderAvatarTest {
                 memberPhotos = emptyMap(),
             ),
         ).isEmpty()
+    }
+
+    /**
+     * Round 72 — the backing circle behind a group sender avatar:
+     * 2dp wider than the avatar on every side (the same 2dp the
+     * old border stroke occupied), so a 32dp message avatar gets a
+     * 36dp backing and a 28dp typing avatar a 32dp one.
+     */
+    @Test fun `backing circle is 2dp wider than the avatar on every side`() {
+        assertThat(groupAvatarBackingSize(32.dp)).isEqualTo(36.dp)
+        assertThat(groupAvatarBackingSize(28.dp)).isEqualTo(32.dp)
+    }
+
+    /**
+     * Round 72 — the backing circle's colour, the three ring
+     * cases preserved from the old border stroke: no ring colour
+     * resolved = the theme background, a colour = that colour
+     * (a solid background colour), transparent = NO backing
+     * circle at all over a background image.
+     */
+    @Test fun `backing colour is the theme background when no ring colour resolved`() {
+        assertThat(groupAvatarBackingColor(null, Color(0xFF1B1B1B))).isEqualTo(Color(0xFF1B1B1B))
+    }
+
+    @Test fun `backing colour is the solid background colour when one is set`() {
+        assertThat(
+            groupAvatarBackingColor(Color(0xFF6F6A59), Color(0xFF1B1B1B)),
+        ).isEqualTo(Color(0xFF6F6A59))
+    }
+
+    @Test fun `backing circle is absent over a background image`() {
+        assertThat(
+            groupAvatarBackingColor(Color.Transparent, Color(0xFF1B1B1B)),
+        ).isNull()
+    }
+
+    /**
+     * Round 72 — the message row's start padding, measured on
+     * Kristin's design: an incoming group message starts 21dp
+     * in (her bubble ~21px, her avatar ~12px from the screen
+     * edge), every other message keeps 12dp.
+     */
+    @Test fun `group message row starts 21dp in, other rows keep 12dp`() {
+        assertThat(groupMessageRowStartPadding(true)).isEqualTo(21.dp)
+        assertThat(groupMessageRowStartPadding(false)).isEqualTo(12.dp)
+    }
+
+    /**
+     * Round 72 — the timestamp line's extra start padding with a
+     * group avatar: 16dp, so the time on a narrow bubble starts
+     * 8dp clear of the avatar photo instead of jammed against
+     * it; 0dp without an avatar.
+     */
+    @Test fun `timestamp start padding is 16dp with a group avatar, 0dp without`() {
+        assertThat(groupAvatarTimestampStartPadding(true)).isEqualTo(16.dp)
+        assertThat(groupAvatarTimestampStartPadding(false)).isEqualTo(0.dp)
     }
 }

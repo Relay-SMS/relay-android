@@ -65,4 +65,41 @@ class RepositoryE2eSyncSourcePresenceTest {
         assertThat(thrown).isNotNull()
         assertThat(thrown?.message).isEqualTo("store unreadable")
     }
+
+    // Round 72 — the group half: the manager's in-memory
+    // per-member map joins the entries, each with its sender,
+    // merged most-recently-seen first with the 1:1 half.
+    @Test fun `presenceSnapshot carries group members with their sender`() = runTest {
+        val manager = com.relay.sms.e2e.PresenceManager(this)
+        val harness = RepositoryE2eSyncSourceHarness(presenceManager = manager)
+        coEvery { harness.lastSeen.snapshot() } returns mapOf(
+            12L to 1_793_000_000_000L,
+        )
+        manager.onGroupPresenceReceived(34L, "+33611111111", viewing = true, nowMs = 1_793_000_000_100L)
+        manager.onGroupPresenceReceived(34L, "+33622222222", viewing = true, nowMs = 1_793_000_000_050L)
+
+        val entries = harness.source.presenceSnapshot()
+
+        assertThat(entries.map { it.conversationId to it.sender })
+            .containsExactly(
+                "34" to "+33611111111",
+                "34" to "+33622222222",
+                "12" to null,
+            ).inOrder()
+        assertThat(entries.map { it.lastSeen })
+            .containsExactly(1_793_000_000_100L, 1_793_000_000_050L, 1_793_000_000_000L)
+            .inOrder()
+    }
+
+    // Round 72 — without a manager the snapshot stays 1:1-only
+    // (the hand-constructed source in the other tests).
+    @Test fun `presenceSnapshot without a manager sends 1-1 entries only`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        coEvery { harness.lastSeen.snapshot() } returns mapOf(12L to 1_793_000_000_000L)
+
+        val entries = harness.source.presenceSnapshot()
+
+        assertThat(entries).hasSize(1)
+        assertThat(entries.single().sender).isNull()
+    }
 }

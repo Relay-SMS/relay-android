@@ -24,9 +24,6 @@ import com.relay.sms.data.repository.SyncedMessageResult
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.SyncedNoteMessageResult
 import com.relay.sms.domain.repository.SyncedNoteResult
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
-import com.relay.sms.domain.settings.EncryptionSettings
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.sync.SyncProtocol
@@ -44,12 +41,10 @@ import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -278,6 +273,15 @@ class ClientSyncEngineTest {
         // `presence_snapshot` frames feed (null by default: the
         // engine drops presence frames without it).
         presenceManager: PresenceManager? = null,
+        // Round 72 — the schedule mirror the `scheduled_messages`,
+        // `scheduled_message_new` and `scheduled_message_cancelled`
+        // frames feed (null by default: the engine drops the
+        // scheduled frames without it).
+        scheduledMirror: ClientScheduledMirror? = null,
+        // Round 72 — the applier the `set_chat_background` frames
+        // feed (null by default: the engine drops the background
+        // frames without it).
+        chatBackgroundApplier: ChatBackgroundApplier? = null,
     ): Harness {
         val channel = FakeChannel()
         val mirror = FakeMirror()
@@ -367,6 +371,8 @@ class ClientSyncEngineTest {
                 typingManager = typingManager,
                 customCategorySyncDao = customCategorySyncDao,
                 presenceManager = presenceManager,
+                chatBackgroundApplier = chatBackgroundApplier,
+                scheduledMirror = scheduledMirror,
             ),
         )
         engine.stallWatchdogTimeoutMs = 0L
@@ -854,17 +860,6 @@ class ClientSyncEngineTest {
 
     // -- Round 66: typing frames ------------------------------------
 
-    /** The typing store's settings seam (same fake as TypingIndicatorManagerTest). */
-    private class FakeTypingSettings(typingIndicators: Boolean) : AppSettingsSource {
-        private val value = AppSettings(
-            encryption = EncryptionSettings(typingIndicators = typingIndicators),
-        )
-        override val flow: Flow<AppSettings> = flowOf(value)
-        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
-        override suspend fun hydratedOrNull(): AppSettings? = value
-        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
-    }
-
     private fun typingRow(localId: Long, hubId: Long, addressesCsv: String): ConversationEntity =
         ConversationEntity(
             id = localId,
@@ -887,7 +882,7 @@ class ClientSyncEngineTest {
         )
 
     @Test fun `a typing START marks the 1-1 conversation typing and STOP clears it`() = runTest {
-        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val h = harness(typingManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -907,7 +902,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a typing START in a group names the sender`() = runTest {
-        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val h = harness(typingManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
@@ -924,7 +919,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a typing frame for an unknown conversation is dropped`() = runTest {
-        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val h = harness(typingManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
         runCurrent()
@@ -938,7 +933,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a typing frame with a non-numeric conversation id is dropped`() = runTest {
-        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val h = harness(typingManager = manager)
         runCurrent()
         h.channel.connect()
@@ -950,8 +945,11 @@ class ClientSyncEngineTest {
         assertThat(manager.typingConversationIds.value).isEmpty()
     }
 
-    @Test fun `a typing frame is dropped when the client toggle is off`() = runTest {
-        val manager = TypingIndicatorManager(FakeTypingSettings(typingIndicators = false), this)
+    // Round 72 — sending-only gating: a typing frame lands
+    // whether or not this device's own toggle is on. The send
+    // side is what the toggle closes.
+    @Test fun `a typing frame lands regardless of the client toggle`() = runTest {
+        val manager = TypingIndicatorManager(this)
         val h = harness(typingManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -962,8 +960,8 @@ class ClientSyncEngineTest {
         h.channel.emit(typingFrame("123", "+14845551234", typing = true))
         runCurrent()
 
-        assertThat(manager.isTyping(11L)).isFalse()
-        assertThat(manager.typingConversationIds.value).isEmpty()
+        assertThat(manager.isTyping(11L)).isTrue()
+        assertThat(manager.typingConversationIds.value).containsExactly(11L)
     }
 
     @Test fun `a typing frame without a store is dropped`() = runTest {
@@ -983,17 +981,6 @@ class ClientSyncEngineTest {
 
     // -- Round 71: presence frames ----------------------------------
 
-    /** The presence store's settings seam (same fake as PresenceManagerTest). */
-    private class FakePresenceSettings(presenceIndicators: Boolean) : AppSettingsSource {
-        private val value = AppSettings(
-            encryption = EncryptionSettings(presenceIndicators = presenceIndicators),
-        )
-        override val flow: Flow<AppSettings> = flowOf(value)
-        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
-        override suspend fun hydratedOrNull(): AppSettings? = value
-        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
-    }
-
     private fun presenceFrame(hubId: String, sender: String, viewing: Boolean): ServerFrame.Presence =
         ServerFrame.Presence(
             SyncProtocol.Presence(
@@ -1010,7 +997,7 @@ class ClientSyncEngineTest {
         ServerFrame.PresenceSnapshot(SyncProtocol.PresenceSnapshot(entries))
 
     @Test fun `a presence VIEWING marks the 1-1 conversation active and STOP clears it`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1033,7 +1020,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence frame for an unknown conversation is dropped`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
         runCurrent()
@@ -1047,7 +1034,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence frame with a non-numeric conversation id is dropped`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         runCurrent()
         h.channel.connect()
@@ -1059,8 +1046,11 @@ class ClientSyncEngineTest {
         assertThat(manager.lastSeenMs.value).isEmpty()
     }
 
-    @Test fun `a presence frame in a group is dropped`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+    // Round 72 — a presence frame for a group routes per-member:
+    // the sender is recorded on the group, and the 1:1 maps
+    // never see it.
+    @Test fun `a presence frame in a group records that member`() = runTest {
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
@@ -1071,11 +1061,17 @@ class ClientSyncEngineTest {
         h.channel.emit(presenceFrame("123", "+15557654321", viewing = true))
         runCurrent()
 
+        assertThat(manager.isGroupMemberActive(11L, "+15557654321")).isTrue()
+        assertThat(manager.groupLastSeenMsFor(11L, "+15557654321")).isNotNull()
         assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.activeConversationIds.value).isEmpty()
     }
 
-    @Test fun `a presence frame is dropped when the client toggle is off`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = false), this)
+    // Round 72 — sending-only gating: a presence frame lands
+    // whether or not this device's own toggle is on. The send
+    // side is what the toggle closes.
+    @Test fun `a presence frame lands regardless of the client toggle`() = runTest {
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1086,8 +1082,8 @@ class ClientSyncEngineTest {
         h.channel.emit(presenceFrame("123", "+14845551234", viewing = true))
         runCurrent()
 
-        assertThat(manager.isActive(11L)).isFalse()
-        assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.isActive(11L)).isTrue()
+        assertThat(manager.lastSeenMs.value).hasSize(1)
     }
 
     @Test fun `a presence frame without a store is dropped`() = runTest {
@@ -1106,7 +1102,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence snapshot replaces the map wholesale`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1141,7 +1137,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence snapshot marks stale entries last-seen only`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1169,7 +1165,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `an empty presence snapshot clears the map`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1187,8 +1183,11 @@ class ClientSyncEngineTest {
         assertThat(manager.activeConversationIds.value).isEmpty()
     }
 
-    @Test fun `a presence snapshot drops group entries`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = true), this)
+    // Round 72 — a sender-less entry for a group still drops
+    // (it takes the 1:1 path, which drops groups), while a
+    // sender-bearing entry lands per-member.
+    @Test fun `a presence snapshot drops sender-less group entries`() = runTest {
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
@@ -1202,10 +1201,44 @@ class ClientSyncEngineTest {
         )
         runCurrent()
         assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.groupLastSeenMs.value).isEmpty()
     }
 
-    @Test fun `a presence snapshot is dropped when the client toggle is off`() = runTest {
-        val manager = PresenceManager(FakePresenceSettings(presenceIndicators = false), this)
+    // Round 72 — a sender-bearing snapshot entry lands
+    // per-member on its group row, most-recent-first: the
+    // reconnect backfill for group presence.
+    @Test fun `a presence snapshot with a sender backfills group presence`() = runTest {
+        val manager = PresenceManager(this)
+        val h = harness(presenceManager = manager)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        val now = System.currentTimeMillis()
+        h.channel.emit(
+            presenceSnapshotFrame(
+                listOf(
+                    SyncedPresenceEntry("123", now - 1_000L, sender = "+15557654321"),
+                    SyncedPresenceEntry("123", now - 60_000L, sender = "+14845551234"),
+                ),
+            ),
+        )
+        runCurrent()
+        assertThat(manager.isGroupMemberActive(11L, "+15557654321")).isTrue()
+        assertThat(manager.isGroupMemberActive(11L, "+14845551234")).isFalse()
+        assertThat(manager.groupLastSeenMsFor(11L, "+14845551234")).isEqualTo(now - 60_000L)
+        // The 1:1 maps never see a sender-bearing entry.
+        assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.activeConversationIds.value).isEmpty()
+    }
+
+    // Round 72 — sending-only gating: a snapshot lands whether
+    // or not this device's own toggle is on. The send side is
+    // what the toggle closes.
+    @Test fun `a presence snapshot lands regardless of the client toggle`() = runTest {
+        val manager = PresenceManager(this)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1218,7 +1251,181 @@ class ClientSyncEngineTest {
             presenceSnapshotFrame(listOf(SyncedPresenceEntry("123", now - 1_000L))),
         )
         runCurrent()
-        assertThat(manager.lastSeenMs.value).isEmpty()
+        assertThat(manager.lastSeenMs.value).containsExactly(11L, now - 1_000L)
+        assertThat(manager.isActive(11L)).isTrue()
+    }
+
+    // -- Round 72: scheduled frames ---------------------------------
+
+    private fun scheduledMessagesFrame(): ServerFrame.ScheduledMessages =
+        ServerFrame.ScheduledMessages(
+            SyncProtocol.ScheduledMessages(
+                listOf(
+                    SyncProtocol.ScheduledMessageEntry(
+                        messageId = "4242",
+                        conversationId = "123",
+                        body = "Happy birthday!",
+                        sendAt = 1_800_000_000_000L,
+                        state = "pending",
+                    ),
+                ),
+            ),
+        )
+
+    private fun scheduledMessageNewFrame(): ServerFrame.ScheduledMessageNew =
+        ServerFrame.ScheduledMessageNew(
+            SyncProtocol.ScheduledMessageNew(
+                messageId = "4242",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = 1_800_000_000_000L,
+                state = "pending",
+            ),
+        )
+
+    private fun scheduledMessageCancelledFrame(): ServerFrame.ScheduledMessageCancelled =
+        ServerFrame.ScheduledMessageCancelled(
+            SyncProtocol.ScheduledMessageCancelled(messageId = "4242"),
+        )
+
+    @Test fun `a scheduled_messages frame routes to the mirror`() = runTest {
+        val mirror = mockk<ClientScheduledMirror>(relaxed = true)
+        val h = harness(scheduledMirror = mirror)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(scheduledMessagesFrame())
+        runCurrent()
+
+        val entries = slot<List<SyncProtocol.ScheduledMessageEntry>>()
+        coVerify { mirror.applySnapshot(capture(entries)) }
+        assertThat(entries.captured).hasSize(1)
+        assertThat(entries.captured.single().messageId).isEqualTo("4242")
+        coVerify(exactly = 0) { mirror.applyNew(any()) }
+        coVerify(exactly = 0) { mirror.applyCancelled(any()) }
+    }
+
+    @Test fun `a scheduled_message_new frame routes to the mirror`() = runTest {
+        val mirror = mockk<ClientScheduledMirror>(relaxed = true)
+        val h = harness(scheduledMirror = mirror)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(scheduledMessageNewFrame())
+        runCurrent()
+
+        val value = slot<SyncProtocol.ScheduledMessageNew>()
+        coVerify { mirror.applyNew(capture(value)) }
+        assertThat(value.captured.messageId).isEqualTo("4242")
+        assertThat(value.captured.body).isEqualTo("Happy birthday!")
+        coVerify(exactly = 0) { mirror.applySnapshot(any()) }
+        coVerify(exactly = 0) { mirror.applyCancelled(any()) }
+    }
+
+    @Test fun `a scheduled_message_cancelled frame routes to the mirror`() = runTest {
+        val mirror = mockk<ClientScheduledMirror>(relaxed = true)
+        val h = harness(scheduledMirror = mirror)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(scheduledMessageCancelledFrame())
+        runCurrent()
+
+        coVerify { mirror.applyCancelled("4242") }
+        coVerify(exactly = 0) { mirror.applySnapshot(any()) }
+        coVerify(exactly = 0) { mirror.applyNew(any()) }
+    }
+
+    @Test fun `scheduled frames are dropped without a mirror`() = runTest {
+        // The harness default: no schedule mirror (the existing
+        // engine tests construct it this way).
+        val h = harness()
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        // No assertion on state: the test fails if any of these throws.
+        h.channel.emit(scheduledMessagesFrame())
+        h.channel.emit(scheduledMessageNewFrame())
+        h.channel.emit(scheduledMessageCancelledFrame())
+        runCurrent()
+    }
+
+    // -- Round 72: chat background frames --------------------------
+
+    private fun chatBackgroundFrame(
+        hubId: String = "123",
+        kind: String = "image",
+    ): ServerFrame.SetChatBackground =
+        ServerFrame.SetChatBackground(
+            SyncProtocol.SetChatBackground(
+                conversationId = hubId,
+                kind = kind,
+                imageB64 = "/9j/AA==",
+                brightness = 75,
+            ),
+        )
+
+    @Test fun `a set_chat_background frame routes to the applier with the local id`() = runTest {
+        val applier = mockk<ChatBackgroundApplier>(relaxed = true)
+        val h = harness(chatBackgroundApplier = applier)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(chatBackgroundFrame())
+        runCurrent()
+
+        val value = slot<SyncProtocol.SetChatBackground>()
+        coVerify { applier.apply(11L, capture(value)) }
+        assertThat(value.captured.kind).isEqualTo("image")
+        assertThat(value.captured.imageB64).isEqualTo("/9j/AA==")
+        assertThat(value.captured.brightness).isEqualTo(75)
+    }
+
+    @Test fun `a set_chat_background frame for an unknown conversation is dropped`() = runTest {
+        val applier = mockk<ChatBackgroundApplier>(relaxed = true)
+        val h = harness(chatBackgroundApplier = applier)
+        coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(chatBackgroundFrame(hubId = "999"))
+        runCurrent()
+
+        coVerify(exactly = 0) { applier.apply(any(), any()) }
+    }
+
+    @Test fun `a set_chat_background frame with a non-numeric conversation id is dropped`() = runTest {
+        val applier = mockk<ChatBackgroundApplier>(relaxed = true)
+        val h = harness(chatBackgroundApplier = applier)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(chatBackgroundFrame(hubId = "abc"))
+        runCurrent()
+
+        coVerify(exactly = 0) { applier.apply(any(), any()) }
+    }
+
+    @Test fun `a set_chat_background frame is dropped without an applier`() = runTest {
+        // The harness default: no background applier (the existing
+        // engine tests construct it this way).
+        val h = harness()
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        // No assertion on state: the test fails if this throws.
+        h.channel.emit(chatBackgroundFrame())
+        runCurrent()
     }
 
     // -- Round 67 item 14: custom categories ------------------------

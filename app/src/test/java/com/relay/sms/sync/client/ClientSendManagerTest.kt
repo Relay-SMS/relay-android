@@ -798,6 +798,54 @@ class ClientSendManagerTest {
         coVerify(exactly = 0) { h.scheduledRepo.markFailed(any()) }
     }
 
+    // -- Round 72: cancel by row id ---------------------------------
+
+    @Test fun `cancelScheduledById emits a cancel_scheduled_by_id frame`() = runTest {
+        val h = harness()
+        coEvery { h.scheduledRepo.findByClientMessageId("hub:4242") } returns
+            schedule(key = "hub:4242")
+
+        val sent = h.manager.cancelScheduledById("4242")
+
+        assertThat(sent).isTrue()
+        val frame = h.channel.sent.single().asObject()
+        assertThat(frame.frameType()).isEqualTo("cancel_scheduled_by_id")
+        assertThat(frame["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+    }
+
+    @Test fun `cancelScheduledById tracks the cancel and a failed cancel restores the row`() = runTest {
+        val h = harness()
+        coEvery { h.scheduledRepo.findByClientMessageId("hub:4242") } returns
+            schedule(key = "hub:4242")
+
+        val sent = h.manager.cancelScheduledById("4242")
+
+        assertThat(sent).isTrue()
+        assertThat(h.channel.sent.single().asObject().frameType())
+            .isEqualTo("cancel_scheduled_by_id")
+        h.manager.onMessageFailed(
+            SyncProtocol.MessageFailed("", "", "internal", "boom", messageId = "4242"),
+        )
+
+        coVerify { h.scheduledRepo.rearmPending(9L, 1700000000000) }
+        coVerify(exactly = 0) { h.scheduledRepo.markFailed(any()) }
+    }
+
+    @Test fun `a by-id ack drops the by-id tracking, so a later failure restores nothing`() = runTest {
+        val h = harness()
+        coEvery { h.scheduledRepo.findByClientMessageId("hub:4242") } returns
+            schedule(key = "hub:4242")
+
+        h.manager.cancelScheduledById("4242")
+        h.manager.onScheduleCancelled(SyncProtocol.ScheduleCancelled(messageId = "4242"))
+        h.manager.onMessageFailed(
+            SyncProtocol.MessageFailed("", "", "internal", "boom", messageId = "4242"),
+        )
+
+        coVerify(exactly = 0) { h.scheduledRepo.rearmPending(any(), any()) }
+        coVerify(exactly = 0) { h.scheduledRepo.markFailed(any()) }
+    }
+
     @Test fun `onLiveMessage marks a fired schedule SENT`() = runTest {
         val h = harness()
         coEvery { h.scheduledRepo.findByClientMessageId("sched-key") } returns schedule()

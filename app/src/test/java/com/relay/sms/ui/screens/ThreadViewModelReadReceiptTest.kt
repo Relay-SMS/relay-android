@@ -294,6 +294,12 @@ class ThreadViewModelReadReceiptTest {
             every { lastSeenMs } returns lastSeenFlow
             every { isActive(any()) } answers { activeIdsFlow.value.contains(firstArg<Long>()) }
             every { lastSeenMsFor(any()) } answers { lastSeenFlow.value[firstArg<Long>()] }
+            // Round 72 — group presence: the ViewModel also
+            // collects the per-member flows; these are 1:1 tests,
+            // so both stay empty.
+            every { groupActiveSenders } returns MutableStateFlow(emptyMap<Long, Set<String>>())
+            every { groupLastSeenMs } returns MutableStateFlow(emptyMap<Pair<Long, String>, Long>())
+            every { groupActiveSendersFor(any()) } returns emptySet()
         }
         val presenceSender: PresenceSender = mockk {
             every { sendPresence(any(), any(), any()) } returns true

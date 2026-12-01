@@ -111,6 +111,42 @@ class ClientActionSenderTest {
         assertThat(frame["gradient"]?.jsonPrimitive?.content).isEqualTo("olive")
     }
 
+    @Test fun `set_chat_background sends the hub id, the kind, and the image with brightness`() = runTest {
+        val h = harness()
+
+        assertThat(
+            h.sender.sendAction(
+                ClientAction.SetChatBackground(7L, "image", null, "/9j/AA==", 75),
+            ),
+        ).isTrue()
+        assertThat(
+            h.sender.sendAction(ClientAction.SetChatBackground(7L, "color", "#C2185B", null, null)),
+        ).isTrue()
+        assertThat(
+            h.sender.sendAction(ClientAction.SetChatBackground(7L, "clear", null, null, null)),
+        ).isTrue()
+
+        assertThat(h.channel.sent).hasSize(3)
+        val image = h.channel.sent[0].asActionObject()
+        assertThat(image.actionType()).isEqualTo("set_chat_background")
+        assertThat(image["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
+        assertThat(image["kind"]?.jsonPrimitive?.content).isEqualTo("image")
+        assertThat(image["image_b64"]?.jsonPrimitive?.content).isEqualTo("/9j/AA==")
+        assertThat(image["brightness"]?.jsonPrimitive?.content).isEqualTo("75")
+        assertThat(image.containsKey("color")).isFalse()
+        val color = h.channel.sent[1].asActionObject()
+        assertThat(color.actionType()).isEqualTo("set_chat_background")
+        assertThat(color["kind"]?.jsonPrimitive?.content).isEqualTo("color")
+        assertThat(color["color"]?.jsonPrimitive?.content).isEqualTo("#C2185B")
+        assertThat(color.containsKey("image_b64")).isFalse()
+        val clear = h.channel.sent[2].asActionObject()
+        assertThat(clear.actionType()).isEqualTo("set_chat_background")
+        assertThat(clear["kind"]?.jsonPrimitive?.content).isEqualTo("clear")
+        assertThat(clear.containsKey("color")).isFalse()
+        assertThat(clear.containsKey("image_b64")).isFalse()
+        assertThat(clear.containsKey("brightness")).isFalse()
+    }
+
     @Test fun `set_reaction sends hub ids and the emoji`() = runTest {
         val h = harness()
 

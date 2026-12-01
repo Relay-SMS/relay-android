@@ -8,14 +8,7 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
-import com.relay.sms.domain.settings.EncryptionSettings
 import io.mockk.coEvery
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -28,21 +21,11 @@ import org.junit.jupiter.api.Test
  * best-effort: an unknown group is dropped silently, and a
  * null typing manager (a hand-constructed handler without one)
  * drops the packet the same way — no message, no notification,
- * no notice. The toggle gate lives in the store, not here.
+ * no notice. Round 72 — receiving is never gated on the toggle:
+ * the toggle controls whether this phone SENDS typing, not
+ * whether it shows the peer's.
  */
 class E2eHandshakeHandlerGroupTypingTest {
-
-    private class FakeSettings(typingIndicators: Boolean) : AppSettingsSource {
-        private val value = AppSettings(
-            encryption = EncryptionSettings(
-                typingIndicators = typingIndicators,
-            ),
-        )
-        override val flow: Flow<AppSettings> = flowOf(value)
-        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
-        override suspend fun hydratedOrNull(): AppSettings? = value
-        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
-    }
 
     private val groupIdHex = "0123456789abcdef0123456789abcdef"
 
@@ -51,7 +34,7 @@ class E2eHandshakeHandlerGroupTypingTest {
 
     @Test
     fun `a group typing START marks the group conversation typing with that sender`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val harness = E2eHandshakeHandlerHarness(typingManager = manager)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns HANDLER_CONV_ID
 
@@ -71,7 +54,7 @@ class E2eHandshakeHandlerGroupTypingTest {
 
     @Test
     fun `a group typing STOP clears that sender`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val harness = E2eHandshakeHandlerHarness(typingManager = manager)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns HANDLER_CONV_ID
 
@@ -92,7 +75,7 @@ class E2eHandshakeHandlerGroupTypingTest {
 
     @Test
     fun `two senders typing in the same group are both recorded`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val harness = E2eHandshakeHandlerHarness(typingManager = manager)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns HANDLER_CONV_ID
         val carol = "+33698765432"
@@ -106,7 +89,7 @@ class E2eHandshakeHandlerGroupTypingTest {
 
     @Test
     fun `a group typing packet for an unknown group is dropped silently`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val harness = E2eHandshakeHandlerHarness(typingManager = manager)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns null
 
@@ -124,9 +107,11 @@ class E2eHandshakeHandlerGroupTypingTest {
         assertThat(manager.typingConversationIds.value).isEmpty()
     }
 
+    // Round 72 — sending-only gating: a group typing packet
+    // lands whether or not this phone's own toggle is on.
     @Test
-    fun `a group typing packet with the toggle off is dropped`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = false), this)
+    fun `a group typing packet lands regardless of the toggle`() = runTest {
+        val manager = TypingIndicatorManager(this)
         val harness = E2eHandshakeHandlerHarness(typingManager = manager)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns HANDLER_CONV_ID
 
@@ -138,7 +123,7 @@ class E2eHandshakeHandlerGroupTypingTest {
         )
 
         assertThat(handled).isTrue()
-        assertThat(manager.isTyping(HANDLER_CONV_ID)).isFalse()
+        assertThat(manager.isTyping(HANDLER_CONV_ID)).isTrue()
     }
 
     @Test

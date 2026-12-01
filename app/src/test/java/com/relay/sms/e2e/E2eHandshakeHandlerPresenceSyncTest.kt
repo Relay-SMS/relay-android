@@ -9,15 +9,8 @@ package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.repository.ConversationRepository
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
-import com.relay.sms.domain.settings.EncryptionSettings
 import io.mockk.coEvery
 import io.mockk.mockk
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -33,18 +26,6 @@ import org.junit.jupiter.api.Test
  * of [E2eHandshakeHandlerTypingSyncTest].
  */
 class E2eHandshakeHandlerPresenceSyncTest {
-
-    private class FakeSettings(presenceIndicators: Boolean) : AppSettingsSource {
-        private val value = AppSettings(
-            encryption = EncryptionSettings(
-                presenceIndicators = presenceIndicators,
-            ),
-        )
-        override val flow: Flow<AppSettings> = flowOf(value)
-        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
-        override suspend fun hydratedOrNull(): AppSettings? = value
-        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
-    }
 
     private data class Forwarded(
         val conversationId: Long,
@@ -84,7 +65,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a VIEWING packet forwards the peer state to the sink`() = runTest {
-        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -104,7 +85,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a STOP packet forwards the stop to the sink`() = runTest {
-        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -131,7 +112,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a heartbeat VIEWING forwards again`() = runTest {
-        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -158,7 +139,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a presence packet with no conversation forwards nothing`() = runTest {
-        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, conversationId = null)
 
@@ -176,7 +157,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a throwing sink never throws into the receive path`() = runTest {
-        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val sink = RecordingSink().apply { throwOnForward = true }
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -195,7 +176,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a presence packet without a sink still displays on the hub`() = runTest {
-        val manager = PresenceManager(FakeSettings(presenceIndicators = true), this)
+        val manager = PresenceManager(this)
         val noSinkHarness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
             conversationRepo = mockk<ConversationRepository>().also {

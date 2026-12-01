@@ -219,4 +219,93 @@ class RepositoryE2eSyncSourceSendTest {
         assertThat(sent).isFalse()
         verify(exactly = 1) { harness.typing.sendTyping(ALICE, 3, true) }
     }
+
+    // -- Round 72: send_presence --------------------------------------
+
+    @Test fun `sendPresence sends the 0x06 packet for a 1-1 encrypted peer`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns
+            settingsWithPresence(true, defaultSubId = 3)
+        every { harness.presence.sendPresence(ALICE, 3, true) } returns true
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, true)
+
+        assertThat(sent).isTrue()
+        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, true) }
+    }
+
+    @Test fun `sendPresence sends the STOP packet for a 1-1 encrypted peer`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns
+            settingsWithPresence(true, defaultSubId = 3)
+        every { harness.presence.sendPresence(ALICE, 3, false) } returns true
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, false)
+
+        assertThat(sent).isTrue()
+        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, false) }
+    }
+
+    @Test fun `sendPresence drops when the presence toggle is off`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWithPresence(false)
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, true)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+    }
+
+    @Test fun `sendPresence drops when the peer has no live session`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness, state = E2ePeerState.PROBING)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWithPresence(true)
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, true)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        // The cheap refusal runs before any settings read.
+        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
+    }
+
+    @Test fun `sendPresence drops when the conversation is unknown`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns null
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, true)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
+    }
+
+    @Test fun `sendPresence drops for a group conversation`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns
+            conversation(CONVERSATION_ID, "$ALICE,$BOB")
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, true)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+        // The cheap refusal runs before any settings read.
+        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
+    }
+
+    @Test fun `sendPresence answers false when the radio refuses`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns
+            settingsWithPresence(true, defaultSubId = 3)
+        every { harness.presence.sendPresence(ALICE, 3, false) } returns false
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, false)
+
+        assertThat(sent).isFalse()
+        verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, false) }
+    }
 }

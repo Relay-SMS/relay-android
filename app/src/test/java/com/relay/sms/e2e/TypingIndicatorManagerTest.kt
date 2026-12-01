@@ -8,13 +8,6 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
-import com.relay.sms.domain.settings.EncryptionSettings
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -22,30 +15,19 @@ import org.junit.jupiter.api.Test
 
 /**
  * Round 62 — typing indicators (receive side): START adds the
- * conversation, STOP removes it, a lost STOP expires after 10 s,
- * and the toggle drops incoming packets. Virtual time
- * ([runTest]): the expiry job runs on the test scope, so
- * [advanceTimeBy] drives it exactly.
+ * conversation, STOP removes it, and a lost STOP expires after
+ * 10 s. Round 72 — receiving is never gated on the toggle: the
+ * toggle controls whether this phone SENDS typing, not whether
+ * it shows the peer's. Virtual time ([runTest]): the expiry job
+ * runs on the test scope, so [advanceTimeBy] drives it exactly.
  */
 class TypingIndicatorManagerTest {
-
-    private class FakeSettings(typingIndicators: Boolean) : AppSettingsSource {
-        private val value = AppSettings(
-            encryption = EncryptionSettings(
-                typingIndicators = typingIndicators,
-            ),
-        )
-        override val flow: Flow<AppSettings> = flowOf(value)
-        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
-        override suspend fun hydratedOrNull(): AppSettings? = value
-        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
-    }
 
     private val conversationId = 7L
 
     @Test
     fun `START adds the conversation and STOP removes it`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         assertThat(manager.isTyping(conversationId)).isFalse()
 
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
@@ -59,14 +41,14 @@ class TypingIndicatorManagerTest {
 
     @Test
     fun `a repeated STOP is a no-op and never errors`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         manager.onTypingReceived(conversationId, typing = false, nowMs = 1_000L)
         assertThat(manager.isTyping(conversationId)).isFalse()
     }
 
     @Test
     fun `a lost STOP expires the indicator after 10 seconds`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
         assertThat(manager.isTyping(conversationId)).isTrue()
 
@@ -83,7 +65,7 @@ class TypingIndicatorManagerTest {
 
     @Test
     fun `a heartbeat re-arms the expiry`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
         advanceTimeBy(5_000L)
         // The 5 s heartbeat lands: the indicator must survive
@@ -97,17 +79,21 @@ class TypingIndicatorManagerTest {
         assertThat(manager.isTyping(conversationId)).isFalse()
     }
 
+    // Round 72 — sending-only gating: incoming typing lands
+    // whether or not this phone's own toggle is on (the manager
+    // no longer reads settings at all). The send side is what
+    // the toggle closes — see the thread ViewModel's gate.
     @Test
-    fun `the toggle off drops incoming typing`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = false), this)
+    fun `incoming typing is recorded regardless of the toggle`() = runTest {
+        val manager = TypingIndicatorManager(this)
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
-        assertThat(manager.isTyping(conversationId)).isFalse()
-        assertThat(manager.typingConversationIds.value).isEmpty()
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        assertThat(manager.typingConversationIds.value).containsExactly(conversationId)
     }
 
     @Test
     fun `two conversations are tracked independently`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val otherId = 8L
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
         manager.onTypingReceived(otherId, typing = true, nowMs = 1_000L)
@@ -120,7 +106,7 @@ class TypingIndicatorManagerTest {
 
     @Test
     fun `a group START names the sender and a STOP removes only that sender`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val alice = "+15551234567"
         assertThat(manager.typingSendersFor(conversationId)).isEmpty()
 
@@ -137,7 +123,7 @@ class TypingIndicatorManagerTest {
 
     @Test
     fun `two senders in one group are tracked independently`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val alice = "+15551234567"
         val bob = "+15557654321"
         manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 1_000L)
@@ -157,7 +143,7 @@ class TypingIndicatorManagerTest {
 
     @Test
     fun `each group sender expires on their own clock`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val alice = "+15551234567"
         val bob = "+15557654321"
         manager.onGroupTypingReceived(conversationId, alice, typing = true, nowMs = 1_000L)
@@ -179,7 +165,7 @@ class TypingIndicatorManagerTest {
 
     @Test
     fun `the 1-1 slot and the group senders never mix`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val alice = "+15551234567"
         manager.onTypingReceived(conversationId, typing = true, nowMs = 1_000L)
         // The 1:1 sender is not a group sender: the conversation
@@ -203,17 +189,20 @@ class TypingIndicatorManagerTest {
         assertThat(manager.typingSendersFor(conversationId)).containsExactly("5551234567")
     }
 
+    // Round 72 — sending-only gating, groups too: an incoming
+    // group START names its sender whether or not this phone's
+    // own toggle is on.
     @Test
-    fun `the toggle off drops incoming group typing`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = false), this)
+    fun `incoming group typing is recorded regardless of the toggle`() = runTest {
+        val manager = TypingIndicatorManager(this)
         manager.onGroupTypingReceived(conversationId, "+15551234567", typing = true, nowMs = 1_000L)
-        assertThat(manager.isTyping(conversationId)).isFalse()
-        assertThat(manager.typingSendersFor(conversationId)).isEmpty()
+        assertThat(manager.isTyping(conversationId)).isTrue()
+        assertThat(manager.typingSendersFor(conversationId)).containsExactly("5551234567")
     }
 
     @Test
     fun `the same number in plus-1 and no-plus-1 form is one group sender`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         manager.onGroupTypingReceived(conversationId, "+15551234567", typing = true, nowMs = 1_000L)
         // A START from the no-+1 form is the same sender, not a second one.
         manager.onGroupTypingReceived(conversationId, "5551234567", typing = true, nowMs = 2_000L)

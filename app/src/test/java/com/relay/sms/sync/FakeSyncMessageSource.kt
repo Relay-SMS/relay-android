@@ -159,6 +159,45 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return actionResult
     }
 
+    // -- Round 72: chat backgrounds -----------------------------------
+    // Same shape as the contact-photo surface: each apply records
+    // its call (bytes copied, so a later mutation cannot rewrite
+    // the record) and answers from a configurable result, and the
+    // snapshot entries are independently configurable.
+
+    /** What [setChatBackground] recorded, in call order. */
+    val backgroundSets = mutableListOf<BackgroundSetCall>()
+
+    /** What [setChatBackground] answers; `ok: true` by default. */
+    var backgroundSetResult: ActionResult = ActionResult(ok = true)
+
+    /** What [chatBackgrounds] answers. */
+    var chatBackgroundEntries: List<ChatBackgroundEntry> = emptyList()
+
+    /** When set, [chatBackgrounds] throws this instead of answering. */
+    var chatBackgroundsError: Throwable? = null
+
+    override suspend fun setChatBackground(
+        conversationId: Long,
+        imageBytes: ByteArray?,
+        colorArgb: Int?,
+        brightness: Float?,
+    ): ActionResult {
+        actionError?.let { throw it }
+        backgroundSets += BackgroundSetCall(
+            conversationId,
+            imageBytes?.copyOf(),
+            colorArgb,
+            brightness,
+        )
+        return backgroundSetResult
+    }
+
+    override suspend fun chatBackgrounds(): List<ChatBackgroundEntry> {
+        chatBackgroundsError?.let { throw it }
+        return chatBackgroundEntries
+    }
+
     override suspend fun setReaction(conversationId: Long, messageId: Long, emoji: String?): ActionResult {
         actionError?.let { throw it }
         actions += ActionCall("set_reaction", conversationId, messageId = messageId, emoji = emoji)
@@ -485,6 +524,18 @@ internal data class CreateCall(
 internal data class PhotoSetCall(
     val address: String,
     val photoBytes: ByteArray,
+)
+
+/**
+ * One recorded `setChatBackground` call on the fake. The bytes are
+ * a copy (the caller keeps its own array); compare them with
+ * Truth's byte-array subject, which compares by content.
+ */
+internal data class BackgroundSetCall(
+    val conversationId: Long,
+    val imageBytes: ByteArray?,
+    val colorArgb: Int?,
+    val brightness: Float?,
 )
 
 /** One recorded `beginUpload` call on the fake. */

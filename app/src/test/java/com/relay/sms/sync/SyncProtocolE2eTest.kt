@@ -141,6 +141,78 @@ class SyncProtocolE2eTest {
             .isEqualTo(SyncProtocol.Parsed.Malformed)
     }
 
+    @Test fun `retry_e2e_probe parses the alternate method`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"retry_e2e_probe","address":"+33612345678","method":"alternate"}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.RetryE2eProbe(
+                SyncProtocol.RetryE2eProbe(address = "+33612345678", method = "alternate"),
+            ),
+        )
+    }
+
+    @Test fun `retry_e2e_probe without a method defaults to null`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"retry_e2e_probe","address":"+33612345678"}""",
+        ) as SyncProtocol.Parsed.RetryE2eProbe
+        assertThat(parsed.value.method).isNull()
+    }
+
+    @Test fun `send_presence parses with viewing and timestamp`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"send_presence","conversation_id":"123","viewing":true,"t":1732800000000}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SendPresence(
+                SyncProtocol.SendPresence(
+                    conversationId = "123",
+                    viewing = true,
+                    t = 1732800000000L,
+                ),
+            ),
+        )
+    }
+
+    @Test fun `send_presence without a timestamp defaults to zero`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_presence","conversation_id":"123","viewing":false}""",
+        ) as SyncProtocol.Parsed.SendPresence
+        assertThat(parsed.value.t).isEqualTo(0L)
+    }
+
+    @Test fun `send_presence without viewing is malformed`() {
+        assertThat(SyncProtocol.parse("""{"type":"send_presence","conversation_id":"123"}"""))
+            .isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `action_result carries budget_exhausted only when set`() {
+        val withFlag = Json.parseToJsonElement(
+            SyncProtocol.encodeActionResult(
+                SyncProtocol.ActionResult(
+                    action = "retry_e2e_probe",
+                    address = "+33612345678",
+                    ok = true,
+                    budgetExhausted = true,
+                ),
+            ),
+        ).jsonObject
+        assertThat(withFlag["budget_exhausted"]?.jsonPrimitive?.content).isEqualTo("true")
+
+        val withoutFlag = Json.parseToJsonElement(
+            SyncProtocol.encodeActionResult(
+                SyncProtocol.ActionResult(
+                    action = "retry_e2e_probe",
+                    address = "+33612345678",
+                    ok = true,
+                ),
+            ),
+        ).jsonObject
+        assertThat(withoutFlag.containsKey("budget_exhausted")).isFalse()
+    }
+
     @Test fun `action_result echoes the address for the E2E commands`() {
         val encoded = SyncProtocol.encodeActionResult(
             SyncProtocol.ActionResult(

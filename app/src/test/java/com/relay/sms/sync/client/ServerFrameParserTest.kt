@@ -10,6 +10,7 @@ package com.relay.sms.sync.client
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncedPresenceEntry
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
@@ -173,6 +174,139 @@ class ServerFrameParserTest {
             """{"type":"presence_snapshot","entries":[{"conversation_id":"123"}]}""",
         )
         assertThat(badEntry).isEqualTo(ServerFrame.Malformed)
+    }
+
+    // -- Round 72: scheduled frames ---------------------------------
+
+    @Test fun `scheduled_messages parses with entries`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"scheduled_messages","entries":""" +
+                """[{"message_id":"4242","conversation_id":"123","body":"Happy birthday!",""" +
+                """"send_at":1800000000000,"state":"pending","has_attachments":false},""" +
+                """{"message_id":"4243","conversation_id":"124","body":"","send_at":1800000001000,""" +
+                """"state":"pending","has_attachments":true}]}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.ScheduledMessages::class.java)
+        val value = (frame as ServerFrame.ScheduledMessages).value
+        assertThat(value.entries).hasSize(2)
+        assertThat(value.entries[0].messageId).isEqualTo("4242")
+        assertThat(value.entries[0].conversationId).isEqualTo("123")
+        assertThat(value.entries[0].body).isEqualTo("Happy birthday!")
+        assertThat(value.entries[0].sendAt).isEqualTo(1_800_000_000_000L)
+        assertThat(value.entries[0].state).isEqualTo("pending")
+        assertThat(value.entries[0].hasAttachments).isFalse()
+        assertThat(value.entries[1].messageId).isEqualTo("4243")
+        assertThat(value.entries[1].body).isEmpty()
+        assertThat(value.entries[1].hasAttachments).isTrue()
+    }
+
+    @Test fun `an empty scheduled_messages parses as an empty snapshot`() {
+        val frame = ServerFrameParser.parse("""{"type":"scheduled_messages","entries":[]}""")
+        assertThat(frame).isInstanceOf(ServerFrame.ScheduledMessages::class.java)
+        assertThat((frame as ServerFrame.ScheduledMessages).value.entries).isEmpty()
+    }
+
+    @Test fun `wrongly shaped scheduled_messages frame is Malformed`() {
+        val frame = ServerFrameParser.parse("""{"type":"scheduled_messages"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+        val badEntry = ServerFrameParser.parse(
+            """{"type":"scheduled_messages","entries":[{"message_id":"4242"}]}""",
+        )
+        assertThat(badEntry).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `scheduled_message_new parses with all fields`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"scheduled_message_new","message_id":"4242","conversation_id":"123",""" +
+                """"body":"Happy birthday!","send_at":1800000000000,"state":"pending"}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.ScheduledMessageNew::class.java)
+        val value = (frame as ServerFrame.ScheduledMessageNew).value
+        assertThat(value.messageId).isEqualTo("4242")
+        assertThat(value.conversationId).isEqualTo("123")
+        assertThat(value.body).isEqualTo("Happy birthday!")
+        assertThat(value.sendAt).isEqualTo(1_800_000_000_000L)
+        assertThat(value.state).isEqualTo("pending")
+    }
+
+    @Test fun `wrongly shaped scheduled_message_new frame is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"scheduled_message_new","message_id":"4242","conversation_id":"123"}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `scheduled_message_cancelled parses with the row id`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"scheduled_message_cancelled","message_id":"4242"}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.ScheduledMessageCancelled::class.java)
+        assertThat((frame as ServerFrame.ScheduledMessageCancelled).value.messageId)
+            .isEqualTo("4242")
+    }
+
+    @Test fun `wrongly shaped scheduled_message_cancelled frame is Malformed`() {
+        val frame = ServerFrameParser.parse("""{"type":"scheduled_message_cancelled"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `set_chat_background parses an image with brightness`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"set_chat_background","conversation_id":"123","kind":"image",""" +
+                """"image_b64":"/9j/AA==","brightness":75}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.SetChatBackground::class.java)
+        val value = (frame as ServerFrame.SetChatBackground).value
+        assertThat(value.conversationId).isEqualTo("123")
+        assertThat(value.kind).isEqualTo("image")
+        assertThat(value.imageB64).isEqualTo("/9j/AA==")
+        assertThat(value.brightness).isEqualTo(75)
+    }
+
+    @Test fun `set_chat_background parses a colour and a clear`() {
+        val color = ServerFrameParser.parse(
+            """{"type":"set_chat_background","conversation_id":"123","kind":"color","color":"#C2185B"}""",
+        )
+        assertThat(color).isInstanceOf(ServerFrame.SetChatBackground::class.java)
+        assertThat((color as ServerFrame.SetChatBackground).value.color).isEqualTo("#C2185B")
+        val clear = ServerFrameParser.parse(
+            """{"type":"set_chat_background","conversation_id":"123","kind":"clear"}""",
+        )
+        assertThat(clear).isInstanceOf(ServerFrame.SetChatBackground::class.java)
+        assertThat((clear as ServerFrame.SetChatBackground).value.kind).isEqualTo("clear")
+    }
+
+    @Test fun `wrongly shaped set_chat_background frame is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"set_chat_background","conversation_id":"123"}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `set_chat_background encodes with the kind and payload`() {
+        val json = ClientFrames.encodeSetChatBackground(
+            SyncProtocol.SetChatBackground(
+                conversationId = "123",
+                kind = "image",
+                imageB64 = "/9j/AA==",
+                brightness = 75,
+            ),
+        )
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("set_chat_background")
+        assertThat(obj["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+        assertThat(obj["kind"]?.jsonPrimitive?.content).isEqualTo("image")
+        assertThat(obj["image_b64"]?.jsonPrimitive?.content).isEqualTo("/9j/AA==")
+        assertThat(obj["brightness"]?.jsonPrimitive?.content).isEqualTo("75")
+    }
+
+    @Test fun `cancel_scheduled_by_id encodes with the row id`() {
+        val json = ClientFrames.encodeCancelScheduledById(
+            SyncProtocol.CancelScheduledById("4242"),
+        )
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("cancel_scheduled_by_id")
+        assertThat(obj["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
     }
 
     @Test fun `custom_categories parses with categories and assignments`() {

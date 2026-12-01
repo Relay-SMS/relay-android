@@ -14,107 +14,73 @@ import com.relay.sms.ui.components.bottomMenuVisible
 import org.junit.jupiter.api.Test
 
 /**
- * Round 71 — "Scheduled" moved from the overflow menu to the bottom
- * menu: when the bar shows at all, and what a tap does.
+ * Round 72 — the bottom menu is a tab bar now: it shows on every
+ * top-level screen (no content gate anymore — an empty Vault or no
+ * scheduled message still shows all three tabs), and a tap
+ * navigates to its tab, Messages included.
  */
 class ConversationsBottomBarTest {
 
     @Test
-    fun `menu shows when only scheduled has content and vault is empty`() {
-        assertThat(
-            bottomMenuVisible(
-                archived = false,
-                vaultHasContent = false,
-                hasScheduledMessages = true,
-                isPanicDecoy = false,
-            ),
-        ).isTrue()
+    fun `menu shows on the main list`() {
+        assertThat(bottomMenuVisible(archived = false, isPanicDecoy = false)).isTrue()
     }
 
     @Test
-    fun `menu shows when only vault has content`() {
-        assertThat(
-            bottomMenuVisible(
-                archived = false,
-                vaultHasContent = true,
-                hasScheduledMessages = false,
-                isPanicDecoy = false,
-            ),
-        ).isTrue()
+    fun `menu stays hidden in a panic-decoy session`() {
+        assertThat(bottomMenuVisible(archived = false, isPanicDecoy = true)).isFalse()
     }
 
     @Test
-    fun `menu hides when neither vault nor scheduled has content`() {
-        assertThat(
-            bottomMenuVisible(
-                archived = false,
-                vaultHasContent = false,
-                hasScheduledMessages = false,
-                isPanicDecoy = false,
-            ),
-        ).isFalse()
+    fun `menu stays hidden in the archived list`() {
+        assertThat(bottomMenuVisible(archived = true, isPanicDecoy = false)).isFalse()
     }
 
     @Test
-    fun `menu stays hidden in a panic-decoy session even with content`() {
-        assertThat(
-            bottomMenuVisible(
-                archived = false,
-                vaultHasContent = true,
-                hasScheduledMessages = true,
-                isPanicDecoy = true,
-            ),
-        ).isFalse()
-    }
-
-    @Test
-    fun `menu stays hidden in the archived list even with content`() {
-        assertThat(
-            bottomMenuVisible(
-                archived = true,
-                vaultHasContent = true,
-                hasScheduledMessages = true,
-                isPanicDecoy = false,
-            ),
-        ).isFalse()
+    fun `tapping messages opens the messages list and nothing else`() {
+        var messagesOpened = false
+        var vaultOpened = false
+        var scheduledOpened = false
+        bottomMenuSelectAction(
+            BottomMenuDestination.MESSAGES,
+            onOpenMessages = { messagesOpened = true },
+            onOpenVault = { vaultOpened = true },
+            onOpenScheduledMessages = { scheduledOpened = true },
+        )
+        assertThat(messagesOpened).isTrue()
+        assertThat(vaultOpened).isFalse()
+        assertThat(scheduledOpened).isFalse()
     }
 
     @Test
     fun `tapping scheduled opens the scheduled-messages screen`() {
+        var messagesOpened = false
         var vaultOpened = false
         var scheduledOpened = false
         bottomMenuSelectAction(
             BottomMenuDestination.SCHEDULED,
+            onOpenMessages = { messagesOpened = true },
             onOpenVault = { vaultOpened = true },
             onOpenScheduledMessages = { scheduledOpened = true },
         )
         assertThat(scheduledOpened).isTrue()
+        assertThat(messagesOpened).isFalse()
         assertThat(vaultOpened).isFalse()
     }
 
     @Test
     fun `tapping vault opens the vault and not scheduled`() {
+        var messagesOpened = false
         var vaultOpened = false
         var scheduledOpened = false
         bottomMenuSelectAction(
             BottomMenuDestination.VAULT,
+            onOpenMessages = { messagesOpened = true },
             onOpenVault = { vaultOpened = true },
             onOpenScheduledMessages = { scheduledOpened = true },
         )
         assertThat(vaultOpened).isTrue()
-        assertThat(scheduledOpened).isFalse()
-    }
-
-    @Test
-    fun `tapping messages opens nothing`() {
-        var vaultOpened = false
-        var scheduledOpened = false
-        bottomMenuSelectAction(
-            BottomMenuDestination.MESSAGES,
-            onOpenVault = { vaultOpened = true },
-            onOpenScheduledMessages = { scheduledOpened = true },
-        )
-        assertThat(vaultOpened).isFalse()
+        assertThat(messagesOpened).isFalse()
         assertThat(scheduledOpened).isFalse()
     }
 }

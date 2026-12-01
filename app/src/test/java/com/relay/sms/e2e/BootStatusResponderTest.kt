@@ -95,7 +95,7 @@ class BootStatusResponderTest {
         val peers = E2ePeerRepository(peerDao)
 
         val responder = BootStatusResponder(
-            presenceSender = PresenceSender(sender),
+            presenceSender = PresenceSender(sender, groupSessions),
             readReceiptSender = ReadReceiptSender(sender, groupSessions),
             conversationRepo = repo,
             peers = peers,
@@ -234,6 +234,10 @@ class BootStatusResponderTest {
         assertThat(harness.sender.sent).hasSize(2)
     }
 
+    // Round 72 — a group request earns BOTH stops: the 1:1
+    // STOP to the requester (their 1:1 last-seen) and the group
+    // STOP to every member (their group thread's last-seen),
+    // plus the group receipt to every member.
     @Test
     fun `a group request earns a STOP presence and a group receipt to every member`() = runTest {
         val harness = Harness()
@@ -242,10 +246,19 @@ class BootStatusResponderTest {
         val answered = harness.responder.onGroupStatusRequest(BOB, GROUP_BOTH)
 
         assertThat(answered).isTrue()
-        assertThat(harness.sender.sent).hasSize(3)
-        val presence = harness.sender.sent.first { it.kind == DataSmsKind.PRESENCE }
-        assertThat(presence.address).isEqualTo(BOB)
-        assertThat(PresencePacket.decode(presence.data)).isFalse()
+        assertThat(harness.sender.sent).hasSize(5)
+        val presence = harness.sender.sent.filter { it.kind == DataSmsKind.PRESENCE }
+        assertThat(presence).hasSize(3)
+        // The 1:1 STOP to the requester, first.
+        assertThat(presence[0].address).isEqualTo(BOB)
+        assertThat(PresencePacket.decode(presence[0].data)).isFalse()
+        // The group STOPs, one per member.
+        assertThat(presence.subList(1, 3).map { it.address }).containsExactly(BOB, CAROL)
+        for (groupStop in presence.subList(1, 3)) {
+            val decoded = GroupPresencePacket.decode(groupStop.data)
+            assertThat(decoded?.groupIdHex).isEqualTo(GROUP_ID)
+            assertThat(decoded?.viewing).isFalse()
+        }
         val receipts = harness.sender.sent.filter { it.kind == DataSmsKind.READ_RECEIPT }
         assertThat(receipts.map { it.address }).containsExactly(BOB, CAROL)
         for (receipt in receipts) {
@@ -277,8 +290,13 @@ class BootStatusResponderTest {
         val answered = harness.responder.onGroupStatusRequest(BOB, GROUP_BOTH)
 
         assertThat(answered).isTrue()
+        // The 1:1 STOP plus the group STOP to both members.
         assertThat(harness.sender.sent.map { it.kind })
-            .containsExactly(DataSmsKind.PRESENCE)
+            .containsExactly(
+                DataSmsKind.PRESENCE,
+                DataSmsKind.PRESENCE,
+                DataSmsKind.PRESENCE,
+            )
     }
 
     @Test
@@ -371,8 +389,13 @@ class BootStatusResponderTest {
         val answered = harness.responder.onGroupStatusRequest(BOB, GROUP_BOTH)
 
         assertThat(answered).isTrue()
+        // The 1:1 STOP plus the group STOP to both members.
         assertThat(harness.sender.sent.map { it.kind })
-            .containsExactly(DataSmsKind.PRESENCE)
+            .containsExactly(
+                DataSmsKind.PRESENCE,
+                DataSmsKind.PRESENCE,
+                DataSmsKind.PRESENCE,
+            )
     }
 
     @Test
@@ -382,6 +405,8 @@ class BootStatusResponderTest {
         harness.sender.result = false
 
         assertThat(harness.responder.onGroupStatusRequest(BOB, GROUP_BOTH)).isFalse()
-        assertThat(harness.sender.sent).hasSize(3)
+        // Round 72 — the group STOP (0x0C) to both members rides
+        // along: 1:1 STOP + 2 group STOPs + 2 receipts.
+        assertThat(harness.sender.sent).hasSize(5)
     }
 }

@@ -172,6 +172,52 @@ class E2eMediaResolverTest {
     }
 
     @Test
+    fun `decryptToPlaybackFile on the effective copy fails - the onOpen fallback can never open`() = runTest {
+        val h = harness()
+        val plaintext = "a photo, encrypted on the wire".toByteArray(Charsets.UTF_8)
+        val stored = h.cipherAttachment(plaintext)
+        val effective = stored.withMediaKey(keyFor(plaintext))
+
+        val outcome = h.resolver.decryptToPlaybackFile(effective)
+
+        // The effective copy carries the original filename, not
+        // the relay-media name — no file id parses, so no key is
+        // found. `EncryptedMediaBubble.onOpen` resolves the
+        // STORED row by id for exactly this reason; its
+        // `?: attachment` fallback can never open the viewer.
+        assertThat(outcome).isInstanceOf(Outcome.Failure::class.java)
+        assertThat((outcome as Outcome.Failure).error).isInstanceOf(AppError.Crypto::class.java)
+        // The no-key failure marks nothing (pending, not failed),
+        // so without the tap toast this is a silent dead tap.
+        coVerify(exactly = 0) { h.messageDao.markMediaDecryptFailed(any()) }
+    }
+
+    @Test
+    fun `decryptToPlaybackFile lands the plaintext in the playback dir the FileProvider must declare`() = runTest {
+        val h = harness()
+        val plaintext = "a photo, encrypted on the wire".toByteArray(Charsets.UTF_8)
+        val attachment = h.cipherAttachment(plaintext)
+
+        val outcome = h.resolver.decryptToPlaybackFile(attachment)
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        val file = (outcome as Outcome.Success).value
+        // Round 72 — the tap-to-open contract: the viewer opener
+        // resolves this file through FileProvider, so
+        // file_provider_paths.xml must declare a cache-path for
+        // PLAYBACK_DIR. It did not, and tap-to-open died silently
+        // (no viewer, no picker, no error) while the preview —
+        // which never touches FileProvider — rendered fine. The
+        // declaration itself is XML, not unit-testable on plain
+        // JVM; a device tap is the check.
+        assertThat(file.parentFile?.name).isEqualTo(E2eMediaResolver.PLAYBACK_DIR)
+        assertThat(file.parentFile?.parentFile).isEqualTo(tempDir)
+
+        h.resolver.releasePlaybackFile(file)
+        assertThat(file.exists()).isFalse()
+    }
+
+    @Test
     fun `releasePlaybackFile refuses a file outside the playback dir`() = runTest {
         val h = harness()
         val outside = File(tempDir, "not-a-playback-file.txt").apply { writeText("keep me") }

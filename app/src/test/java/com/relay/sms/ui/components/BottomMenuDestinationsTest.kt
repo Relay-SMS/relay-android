@@ -11,49 +11,26 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
 /**
- * Round 71 — "Scheduled" moved from the overflow menu to the bottom
- * menu: which destinations the menu renders, and in which order.
- * Messages always; Vault only while the Vault has content;
- * Scheduled only while a scheduled message exists.
+ * Round 72 — the bottom menu is a tab bar now: Messages, Vault and
+ * Scheduled render at all times on every top-level screen. The
+ * round-64/71 content gates are gone (they were the two bugs: the
+ * Vault tab dropped Scheduled, the Scheduled tab hid the menu).
  */
 class BottomMenuDestinationsTest {
 
     @Test
-    fun `messages always renders`() {
-        assertThat(bottomMenuDestinations(vaultHasContent = false, hasScheduledMessages = false))
-            .containsExactly(BottomMenuDestination.MESSAGES)
+    fun `all three destinations always render`() {
+        assertThat(bottomMenuDestinations()).containsExactly(
+            BottomMenuDestination.MESSAGES,
+            BottomMenuDestination.VAULT,
+            BottomMenuDestination.SCHEDULED,
+        ).inOrder()
     }
 
     @Test
-    fun `vault renders only when the vault has content`() {
-        assertThat(bottomMenuDestinations(vaultHasContent = true, hasScheduledMessages = false))
-            .containsExactly(BottomMenuDestination.MESSAGES, BottomMenuDestination.VAULT)
-        assertThat(bottomMenuDestinations(vaultHasContent = false, hasScheduledMessages = false))
-            .doesNotContain(BottomMenuDestination.VAULT)
-    }
-
-    @Test
-    fun `scheduled renders only when a scheduled message exists`() {
-        assertThat(bottomMenuDestinations(vaultHasContent = false, hasScheduledMessages = true))
-            .containsExactly(BottomMenuDestination.MESSAGES, BottomMenuDestination.SCHEDULED)
-        assertThat(bottomMenuDestinations(vaultHasContent = false, hasScheduledMessages = false))
-            .doesNotContain(BottomMenuDestination.SCHEDULED)
-    }
-
-    @Test
-    fun `order is messages vault scheduled`() {
-        assertThat(bottomMenuDestinations(vaultHasContent = true, hasScheduledMessages = true))
-            .containsExactly(
-                BottomMenuDestination.MESSAGES,
-                BottomMenuDestination.VAULT,
-                BottomMenuDestination.SCHEDULED,
-            )
-            .inOrder()
-    }
-
-    @Test
-    fun `scheduled alone still shows without vault content`() {
-        assertThat(bottomMenuDestinations(vaultHasContent = false, hasScheduledMessages = true))
-            .containsExactly(BottomMenuDestination.MESSAGES, BottomMenuDestination.SCHEDULED)
+    fun `destinations do not depend on content`() {
+        // No parameters anymore: an empty Vault and no scheduled
+        // message still yield all three tabs.
+        assertThat(bottomMenuDestinations()).hasSize(3)
     }
 }

@@ -10,6 +10,7 @@ package com.relay.sms.ui.screens.conversations
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.sync.TelephonySyncManager
+import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.MessageSearchHit
@@ -17,6 +18,7 @@ import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.security.AppLockManager
@@ -47,6 +49,11 @@ import org.junit.jupiter.api.Test
  * read, Delete all messages, Auto delete after 24 hours). Mute reuses
  * the existing [ConversationsViewModel.toggleCategoryMute] path and
  * is covered by the mute tests.
+ *
+ * Round 72 — the management screen's delete-all ([CustomCategoriesViewModel.deleteAllMessages]):
+ * the custom path had zero coverage and silently no-op'd on a never-collected
+ * `stateIn` map; the tests below pin the authoritative resolution for
+ * both the custom and the built-in boxes, plus the pill's custom path.
  */
 class CategoryMenuTest {
 
@@ -190,6 +197,66 @@ class CategoryMenuTest {
         coVerify(exactly = 0) { harness.repo.deleteAllMessagesInConversations(any()) }
     }
 
+    @Test
+    fun `deleteAllMessagesInCustomCategory deletes the custom category's conversations`() =
+        runTest(dispatcher) {
+            val customRepo: CustomCategoryRepository = mockk(relaxed = true) {
+                every { observeAll() } returns flowOf(listOf(customCategory()))
+                every { observeAllAssignments() } returns
+                    flowOf(mapOf(CUSTOM_ID to listOf(OTP_ID)))
+                every { observeAllBuiltinAssignments() } returns
+                    flowOf<Map<Long, Set<MessageCategory>>>(emptyMap())
+            }
+            val harness = harness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+                backgroundScope,
+                customCategoryRepo = customRepo,
+            )
+            harness.vm.state.first { !it.isLoading }
+            harness.vm.customCategoryActions.deleteAllMessagesInCustomCategory(CUSTOM_ID)
+            advanceUntilIdle()
+            coVerify { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) }
+        }
+
+    // — Management screen: Delete all messages (round 72) —
+
+    @Test
+    fun `manageDeleteAllMessagesInCustomCategory deletes the category's conversations`() =
+        runTest(dispatcher) {
+            val harness = manageHarness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            )
+            coEvery { harness.customRepo.conversationIdsForCategory(CUSTOM_ID) } returns
+                listOf(OTP_ID)
+            harness.vm.deleteAllMessages(customManageItem())
+            advanceUntilIdle()
+            coVerify { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) }
+        }
+
+    @Test
+    fun `manageDeleteAllMessagesInCustomCategory is a no-op for an empty custom category`() =
+        runTest(dispatcher) {
+            val harness = manageHarness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            )
+            coEvery { harness.customRepo.conversationIdsForCategory(CUSTOM_ID) } returns
+                emptyList()
+            harness.vm.deleteAllMessages(customManageItem())
+            advanceUntilIdle()
+            coVerify(exactly = 0) { harness.repo.deleteAllMessagesInConversations(any()) }
+        }
+
+    @Test
+    fun `manageDeleteAllMessagesInCategory deletes the built-in category's conversations`() =
+        runTest(dispatcher) {
+            val harness = manageHarness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            )
+            harness.vm.deleteAllMessages(builtinManageItem())
+            advanceUntilIdle()
+            coVerify { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) }
+        }
+
     // — ViewModel: Auto delete after 24 hours —
 
     @Test
@@ -214,9 +281,49 @@ class CategoryMenuTest {
         val settingsFlow: MutableStateFlow<AppSettings>,
     )
 
+    private class ManageHarness(
+        val vm: CustomCategoriesViewModel,
+        val repo: ConversationRepository,
+        val customRepo: CustomCategoryRepository,
+    )
+
+    private fun manageHarness(
+        conversations: MutableStateFlow<List<Conversation>>,
+    ): ManageHarness {
+        val settingsFlow = MutableStateFlow(AppSettings())
+        val repo: ConversationRepository = mockk(relaxed = true) {
+            every { observeAll(any()) } returns conversations
+        }
+        val customRepo: CustomCategoryRepository = mockk(relaxed = true) {
+            every { observeAll() } returns flowOf<List<CustomCategory>>(emptyList())
+            every { observeAllAssignments() } returns
+                flowOf<Map<Long, List<Long>>>(emptyMap())
+            every { observeAllBuiltinAssignments() } returns
+                flowOf<Map<Long, Set<MessageCategory>>>(emptyMap())
+        }
+        val settings: SettingsRepository = mockk(relaxed = true) {
+            every { flow } returns settingsFlow
+            every { state } returns settingsFlow
+            // Apply the transform to the flow, like the real DataStore
+            // repository, so a toggle is observable in the state.
+            coEvery { update(any()) } answers {
+                settingsFlow.value =
+                    firstArg<(AppSettings) -> AppSettings>().invoke(settingsFlow.value)
+            }
+        }
+        val vm = CustomCategoriesViewModel(
+            repo = customRepo,
+            conversationRepo = repo,
+            settings = settings,
+            context = mockk(relaxed = true),
+        )
+        return ManageHarness(vm, repo, customRepo)
+    }
+
     private fun harness(
         conversations: MutableStateFlow<List<Conversation>>,
         appScope: CoroutineScope,
+        customCategoryRepo: CustomCategoryRepository? = null,
     ): Harness {
         val settingsFlow = MutableStateFlow(AppSettings())
         val repo: ConversationRepository = mockk(relaxed = true) {
@@ -266,9 +373,40 @@ class CategoryMenuTest {
             // E2E — the relaxed mock never emits an encrypted set, so no
             // row shows a lock badge in these tests.
             e2ePeers = mockk(relaxed = true),
+            customCategoryRepo = customCategoryRepo,
         )
         return Harness(vm, repo, settingsFlow)
     }
+
+    private fun customCategory() = CustomCategory(
+        id = CUSTOM_ID,
+        name = "Test",
+        sortOrder = 0,
+    )
+
+    private fun customManageItem() = CategoryManageItem(
+        key = CategoryManageKey.Custom(CUSTOM_ID),
+        builtin = null,
+        name = "Test",
+        descriptionRes = null,
+        colorArgb = null,
+        muted = false,
+        autoDeleteEnabled = false,
+        isOtp = false,
+        canDelete = true,
+    )
+
+    private fun builtinManageItem() = CategoryManageItem(
+        key = CategoryManageKey.Builtin(MessageCategory.OTP),
+        builtin = MessageCategory.OTP,
+        name = null,
+        descriptionRes = null,
+        colorArgb = null,
+        muted = false,
+        autoDeleteEnabled = false,
+        isOtp = true,
+        canDelete = false,
+    )
 
     private fun personalConversation() = Conversation(
         id = PERSONAL_ID,
@@ -303,5 +441,6 @@ class CategoryMenuTest {
     companion object {
         private const val PERSONAL_ID: Long = 1L
         private const val OTP_ID: Long = 2L
+        private const val CUSTOM_ID: Long = 3L
     }
 }

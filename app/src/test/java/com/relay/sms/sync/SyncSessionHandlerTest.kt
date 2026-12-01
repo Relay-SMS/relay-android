@@ -708,6 +708,68 @@ class SyncSessionHandlerTest {
         }
     }
 
+    // -- Round 72: send_presence --------------------------------------
+
+    @Test fun `an authenticated send_presence reaches the engine and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = mockk<E2eSyncSource>(relaxed = true)
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(
+            source,
+            this,
+            send = { engineSent += it },
+            wakelock = NoOpSyncWakelock,
+            e2eSource = e2e,
+        )
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            harness.handler.onText(
+                """{"type":"send_presence","conversation_id":"11","viewing":true,"t":1800000000000}""",
+            )
+            advanceUntilIdle()
+            coVerify { e2e.sendPresence(11L, true) }
+            // Fire-and-forget: the engine answers nothing, either way.
+            assertThat(engineSent).isEmpty()
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `an unauthenticated send_presence fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"send_presence","conversation_id":"11","viewing":true}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
+    @Test fun `a malformed send_presence is a protocol violation and closes`() = runTest {
+        val source = FakeSyncMessageSource()
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(source, this, send = { engineSent += it }, wakelock = NoOpSyncWakelock)
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            // Missing `viewing`: the frame cannot be decoded.
+            harness.handler.onText("""{"type":"send_presence","conversation_id":"11"}""")
+            assertThat(harness.closes).hasSize(1)
+            val error = Json.parseToJsonElement(harness.sent.last()).jsonObject
+            assertThat(error["type"]?.jsonPrimitive?.content).isEqualTo("error")
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
     // -- Round 71: rename_conversation ------------------------------------
 
     @Test fun `an authenticated rename_conversation reaches the engine and answers nothing`() = runTest {

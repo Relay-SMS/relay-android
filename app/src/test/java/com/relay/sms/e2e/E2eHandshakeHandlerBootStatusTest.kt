@@ -76,8 +76,12 @@ class E2eHandshakeHandlerBootStatusTest {
         coEvery { repo.findOneToOneConversationId(HANDLER_BOB) } returns HANDLER_CONV_ID
         val messageDao = mockk<MessageDao>()
         coEvery { messageDao.newestReadIncomingDate(HANDLER_CONV_ID) } returns READ_UP_TO
+        // Round 72 — the group sessions are shared by the
+        // presence sender (its group STOP) and the responder
+        // (its group target lookup).
+        val groupSessions = mockk<E2eGroupSessionManager>()
         return BootStatusResponder(
-            presenceSender = PresenceSender(sender),
+            presenceSender = PresenceSender(sender, groupSessions),
             readReceiptSender = ReadReceiptSender(sender, mockk(relaxed = true)),
             conversationRepo = repo,
             peers = E2ePeerRepository(peerDao),
@@ -85,7 +89,7 @@ class E2eHandshakeHandlerBootStatusTest {
             settings = FakeSettings(presenceIndicators = true, readReceipts = true),
             // Round 71 — the group deps (never called on the
             // 1:1 path this helper serves).
-            groupSessions = mockk(),
+            groupSessions = groupSessions,
             groupStateProvider = mockk(),
         )
     }
@@ -119,7 +123,7 @@ class E2eHandshakeHandlerBootStatusTest {
         val harness = E2eHandshakeHandlerHarness(bootStatusResponder = responderFor(sender))
         harness.handler.handleDataSms(HANDLER_BOB, REQUEST_BOTH, 3, HANDLER_NOW)
 
-        val manager = PresenceManager(FakeSettings(true, true), this)
+        val manager = PresenceManager(this)
         val requesterHarness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
             conversationRepo = oneToOneRepo(),

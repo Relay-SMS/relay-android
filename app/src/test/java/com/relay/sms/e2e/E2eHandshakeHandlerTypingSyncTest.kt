@@ -9,15 +9,8 @@ package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.repository.ConversationRepository
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
-import com.relay.sms.domain.settings.EncryptionSettings
 import io.mockk.coEvery
 import io.mockk.mockk
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -33,18 +26,6 @@ import org.junit.jupiter.api.Test
  * still lands.
  */
 class E2eHandshakeHandlerTypingSyncTest {
-
-    private class FakeSettings(typingIndicators: Boolean) : AppSettingsSource {
-        private val value = AppSettings(
-            encryption = EncryptionSettings(
-                typingIndicators = typingIndicators,
-            ),
-        )
-        override val flow: Flow<AppSettings> = flowOf(value)
-        override val state: StateFlow<AppSettings> = MutableStateFlow(value)
-        override suspend fun hydratedOrNull(): AppSettings? = value
-        override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
-    }
 
     private data class Forwarded(
         val conversationId: Long,
@@ -86,7 +67,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a 1-1 typing START forwards the peer state to the sink`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -106,7 +87,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a 1-1 typing STOP forwards the stop to the sink`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -133,7 +114,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a 1-1 typing packet with no conversation forwards nothing`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, conversationId = null)
 
@@ -151,7 +132,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a group typing START forwards the peer state with the sender`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(typingManager = manager, typingSyncSink = sink)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns HANDLER_CONV_ID
@@ -172,7 +153,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a group typing STOP forwards the stop to the sink`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(typingManager = manager, typingSyncSink = sink)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns HANDLER_CONV_ID
@@ -200,7 +181,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a group typing packet for an unknown group forwards nothing`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(typingManager = manager, typingSyncSink = sink)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns null
@@ -219,7 +200,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a throwing sink never throws into the receive path`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val sink = RecordingSink().apply { throwOnForward = true }
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -238,7 +219,7 @@ class E2eHandshakeHandlerTypingSyncTest {
 
     @Test
     fun `a typing packet without a sink still displays on the hub`() = runTest {
-        val manager = TypingIndicatorManager(FakeSettings(typingIndicators = true), this)
+        val manager = TypingIndicatorManager(this)
         val noSinkHarness = E2eHandshakeHandlerHarness(
             typingManager = manager,
             conversationRepo = mockk<ConversationRepository>().also {

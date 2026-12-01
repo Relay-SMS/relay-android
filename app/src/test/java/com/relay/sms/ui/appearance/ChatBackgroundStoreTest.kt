@@ -89,4 +89,32 @@ class ChatBackgroundStoreTest {
         assertThat(store.sampleSizeFor(4320, 2000, 1080)).isEqualTo(4)
         assertThat(store.sampleSizeFor(800, 4000, 1080)).isEqualTo(4)
     }
+
+    @Test
+    fun `saveBytes stores JPEG bytes and readBytes returns them unchanged`() {
+        val store = store()
+        val bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0x00.toByte(), 0x42)
+
+        val path = store.saveBytes(7L, bytes)
+
+        assertThat(path).isEqualTo("chat-backgrounds/bg_7.jpg")
+        assertThat(store.readBytes(path)).isEqualTo(bytes)
+    }
+
+    @Test
+    fun `saveBytes refuses empty, non-JPEG, and oversized bytes`() {
+        val store = store()
+        assertThat(store.saveBytes(7L, ByteArray(0))).isNull()
+        assertThat(store.saveBytes(7L, "not an image".toByteArray())).isNull()
+        assertThat(store.saveBytes(7L, ByteArray(ChatBackgroundStore.MAX_INPUT_BYTES + 1))).isNull()
+        assertThat(File(tempDir, "chat-backgrounds/bg_7.jpg").exists()).isFalse()
+    }
+
+    @Test
+    fun `readBytes refuses paths the store could not have written`() {
+        val store = store()
+        assertThat(store.readBytes(null)).isNull()
+        assertThat(store.readBytes("/etc/passwd")).isNull()
+        assertThat(store.readBytes("chat-backgrounds/bg_7.jpg")).isNull() // no file yet
+    }
 }

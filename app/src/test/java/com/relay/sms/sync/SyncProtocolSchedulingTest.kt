@@ -201,6 +201,39 @@ class SyncProtocolSchedulingTest {
         assertThat(obj["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
     }
 
+    // -- Round 72: live scheduled updates ---------------------------
+
+    @Test fun `scheduled_message_new encodes type and all fields, no attachment flag`() {
+        val json = SyncProtocol.encodeScheduledMessageNew(
+            SyncProtocol.ScheduledMessageNew(
+                messageId = "4242",
+                conversationId = "123",
+                body = "Happy birthday!",
+                sendAt = 1_800_000_000_000L,
+                state = "pending",
+            ),
+        )
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("scheduled_message_new")
+        assertThat(obj["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+        assertThat(obj["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+        assertThat(obj["body"]?.jsonPrimitive?.content).isEqualTo("Happy birthday!")
+        assertThat(obj["send_at"]?.jsonPrimitive?.content).isEqualTo("1800000000000")
+        assertThat(obj["state"]?.jsonPrimitive?.content).isEqualTo("pending")
+        // The live frame carries no attachment flag (the snapshot corrects it).
+        assertThat(obj["has_attachments"]).isNull()
+    }
+
+    @Test fun `scheduled_message_cancelled encodes type and the row id only`() {
+        val json = SyncProtocol.encodeScheduledMessageCancelled(
+            SyncProtocol.ScheduledMessageCancelled(messageId = "4242"),
+        )
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("scheduled_message_cancelled")
+        assertThat(obj["message_id"]?.jsonPrimitive?.content).isEqualTo("4242")
+        assertThat(obj.size).isEqualTo(2)
+    }
+
     private companion object {
         private const val CLIENT_KEY = "3f2a1b00-0000-4000-8000-00000000c41d"
     }

@@ -8,12 +8,18 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
 /**
  * Round 67 — last active / presence (send side): one 7-byte
  * presence packet per send, on the handshake port, under its
  * own kind — and the radio's verdict comes back unchanged.
+ *
+ * Round 72 — groups: one 23-byte group packet per member, with
+ * the group id derived from the full member list.
  */
 class PresenceSenderTest {
 
@@ -22,7 +28,7 @@ class PresenceSenderTest {
     @Test
     fun `VIEWING sends a presence packet on the handshake port`() {
         val sender = RecordingDataSmsSender()
-        val presence = PresenceSender(sender)
+        val presence = PresenceSender(sender, mockk())
 
         assertThat(presence.sendPresence(address, subId = 3, viewing = true)).isTrue()
         assertThat(sender.sent).hasSize(1)
@@ -37,7 +43,7 @@ class PresenceSenderTest {
     @Test
     fun `STOP sends a presence packet with the stopped state`() {
         val sender = RecordingDataSmsSender()
-        val presence = PresenceSender(sender)
+        val presence = PresenceSender(sender, mockk())
 
         assertThat(presence.sendPresence(address, subId = null, viewing = false)).isTrue()
         assertThat(sender.sent).hasSize(1)
@@ -47,12 +53,92 @@ class PresenceSenderTest {
     @Test
     fun `a refused send returns false`() {
         val sender = RecordingDataSmsSender(result = false)
-        val presence = PresenceSender(sender)
+        val presence = PresenceSender(sender, mockk())
 
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isFalse()
         // The attempt was still recorded by the fake: the caller
         // decides what a refused send means (the ViewModel leaves
         // its signal inactive, so the next trigger retries).
         assertThat(sender.sent).hasSize(1)
+    }
+
+    // ──────── groups (round 72) ────────
+
+    private val bob = "+33611111111"
+    private val carol = "+33622222222"
+    private val own = "+33633333333"
+
+    private fun groupSender(result: Boolean = true): Pair<RecordingDataSmsSender, PresenceSender> {
+        val sender = RecordingDataSmsSender(result = result)
+        val sessions = mockk<E2eGroupSessionManager>()
+        coEvery { sessions.resolveMemberList(listOf(bob, carol)) } returns
+            listOf(bob, carol, own)
+        return sender to PresenceSender(sender, sessions)
+    }
+
+    @Test
+    fun `VIEWING sends a group packet to every member`() = runTest {
+        val (sender, presence) = groupSender()
+
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = 3, viewing = true))
+            .isTrue()
+        assertThat(sender.sent).hasSize(2)
+        val first = sender.sent[0]
+        assertThat(first.address).isEqualTo(bob)
+        assertThat(first.subId).isEqualTo(3)
+        assertThat(first.port).isEqualTo(E2eHandshake.E2E_DATA_SMS_PORT)
+        assertThat(first.kind).isEqualTo(DataSmsKind.PRESENCE)
+        val decoded = GroupPresencePacket.decode(first.data)
+        assertThat(decoded?.viewing).isTrue()
+        assertThat(decoded?.groupIdHex).isEqualTo(
+            E2eGroupWireFormat.deriveGroupIdHex(listOf(bob, carol, own)),
+        )
+        assertThat(sender.sent[1].address).isEqualTo(carol)
+        assertThat(GroupPresencePacket.decode(sender.sent[1].data)?.viewing).isTrue()
+    }
+
+    @Test
+    fun `STOP sends a group packet with the stopped state`() = runTest {
+        val (sender, presence) = groupSender()
+
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = false))
+            .isTrue()
+        assertThat(sender.sent).hasSize(2)
+        assertThat(GroupPresencePacket.decode(sender.sent[0].data)?.viewing).isFalse()
+        assertThat(GroupPresencePacket.decode(sender.sent[1].data)?.viewing).isFalse()
+    }
+
+    @Test
+    fun `an empty member list sends nothing`() = runTest {
+        val (sender, presence) = groupSender()
+
+        assertThat(presence.sendGroupPresence(emptyList(), subId = null, viewing = true))
+            .isFalse()
+        assertThat(sender.sent).isEmpty()
+    }
+
+    @Test
+    fun `an unresolvable member list sends nothing`() = runTest {
+        val sender = RecordingDataSmsSender()
+        val sessions = mockk<E2eGroupSessionManager>()
+        coEvery { sessions.resolveMemberList(listOf(bob, carol)) } returns null
+        val presence = PresenceSender(sender, sessions)
+
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = true))
+            .isFalse()
+        assertThat(sender.sent).isEmpty()
+    }
+
+    @Test
+    fun `a refused group send returns false`() = runTest {
+        val (sender, presence) = groupSender(result = false)
+
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = true))
+            .isFalse()
+        // The attempts were still recorded by the fake: the
+        // caller decides what a refused send means (the
+        // ViewModel leaves its signal inactive, so the next
+        // trigger retries).
+        assertThat(sender.sent).hasSize(2)
     }
 }

@@ -138,6 +138,16 @@ class SyncEngineE2eTest {
             return renameResult
         }
 
+        // Round 72 — the tablet's viewing state: the engine
+        // forwards `send_presence` here, and answers nothing.
+        val presences = mutableListOf<Pair<Long, Boolean>>()
+        var presenceResult: Boolean = true
+
+        override suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean {
+            presences += conversationId to viewing
+            return presenceResult
+        }
+
         // Round 48 — media-key arrivals: the engine re-pushes
         // the owning conversation when a key lands.
         val mediaKeyArrivals = MutableSharedFlow<String>(replay = 1)
@@ -717,6 +727,67 @@ class SyncEngineE2eTest {
         runEngineWithE2e(source, null) { engine, sent ->
             engine.onSendTyping(
                 SyncProtocol.SendTyping(conversationId = "11", typing = true),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    // -- Round 72: send_presence --------------------------------------
+
+    @Test fun `send_presence forwards to the source and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendPresence(
+                SyncProtocol.SendPresence(
+                    conversationId = "11",
+                    viewing = true,
+                    t = 1_800_000_000_000L,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.presences).containsExactly(11L to true)
+            // Fire-and-forget: no reply frame of any kind.
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_presence forwards the STOP as well`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendPresence(
+                SyncProtocol.SendPresence(conversationId = "11", viewing = false),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.presences).containsExactly(11L to false)
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_presence with a non-numeric conversation id calls nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendPresence(
+                SyncProtocol.SendPresence(conversationId = "not-an-id", viewing = true),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.presences).isEmpty()
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_presence without an E2E source is dropped silently`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSendPresence(
+                SyncProtocol.SendPresence(conversationId = "11", viewing = true),
             )
             advanceUntilIdle()
 

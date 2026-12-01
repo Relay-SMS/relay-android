@@ -17,6 +17,7 @@ import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.SimSelfNumber
 import com.relay.sms.domain.e2e.E2eGroupSendGate
@@ -28,8 +29,10 @@ import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.SendingSettings
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -68,6 +71,8 @@ private class Side(
     val accountDao = FakeE2eAccountDao()
     val groupKeyDao = FakeE2eGroupKeyDao()
     val groupDistDao = FakeE2eGroupDistributionDao()
+    val mediaKeyDao = FakeE2eMediaKeyDao()
+    val mediaKeys = E2eMediaKeyStore(mediaKeyDao)
     val noticeDao = FakeE2eNoticeDao()
     val conversationDao = mockk<ConversationDao>()
     val mirror = mockk<ConversationMirror>()
@@ -111,6 +116,7 @@ private class Side(
         stateProvider = stateProvider,
         mirror = mirror,
         preparer = E2eMediaFilePreparer(AeadCipher(), context),
+        mediaKeys = mediaKeys,
     )
 
     init {
@@ -970,5 +976,162 @@ class E2eGroupSessionManagerMediaTest {
         assertThat(result).isInstanceOf(E2eGroupSendGate.GroupMediaPrepareResult.Refuse::class.java)
         assertThat(harness.sentTextsTo(harness.alice, BOB, DataSmsKind.GROUP_MEDIA_KEY)).isEmpty()
         assertThat(harness.sentTextsTo(harness.alice, CAROL, DataSmsKind.GROUP_MEDIA_KEY)).isEmpty()
+    }
+
+    // ──────────────────── Group media-key recovery (round 72) ────────────────────
+
+    /**
+     * Alice's successful group photo send to bob + carol: the
+     * file id of the sent part, from the returned attachment's
+     * relay-media filename.
+     */
+    private suspend fun sendGroupPhoto(harness: Harness): String {
+        harness.alice.seedPeer(BOB)
+        harness.alice.seedPeer(CAROL)
+        harness.alice.establishSessionTo(harness.bobCrypto, BOB)
+        harness.alice.establishSessionTo(harness.carolCrypto, CAROL)
+        val result = harness.alice.manager.prepareGroupMediaSend(
+            listOf(BOB, CAROL),
+            listOf(MediaFileInput(mediaFile(), "image/jpeg")),
+            300L * 1024L,
+            NOW,
+            SUB_ID,
+        ) as E2eGroupSendGate.GroupMediaPrepareResult.Encrypted
+        return checkNotNull(RelayMediaFilename.parse(result.attachments[0].file.name))
+    }
+
+    /** The responder over alice's retained store, as the receive manager wires it. */
+    private fun aliceResponder(harness: Harness): Pair<E2eSendManager, E2eMediaKeyRequester> {
+        val sender = mockk<E2eSendManager>()
+        coEvery {
+            sender.sendMediaKey(any(), any(), any(), any())
+        } returns Outcome.Success(Unit)
+        return sender to E2eMediaKeyRequester(sender, harness.alice.mediaKeys)
+    }
+
+    @Test
+    fun `prepareGroupMediaSend retains the sent media key for recovery`() = runTest {
+        val harness = Harness()
+        val fileId = sendGroupPhoto(harness)
+
+        // The key for the sent file is retained, under the same
+        // id the part carries — so a member's later key request
+        // can be answered with it.
+        assertThat(harness.alice.mediaKeys.get(fileId)).isNotNull()
+    }
+
+    @Test
+    fun `a group member's media key request is answered with the retained group key`() = runTest {
+        val harness = Harness()
+        val fileId = sendGroupPhoto(harness)
+        val retained = harness.alice.mediaKeys.get(fileId)
+        val (sender, requester) = aliceResponder(harness)
+        val jsonSlot = slot<String>()
+
+        // Bob asks alice for the file whose GROUP_MEDIA_KEY
+        // never reached him (the ingest/render trigger).
+        requester.onMediaKeyRequestReceived(
+            BOB,
+            E2eMediaKeyRequestMessage.encode(fileId),
+            SUB_ID,
+            NOW,
+        )
+
+        coVerify(exactly = 1) {
+            sender.sendMediaKey(BOB, capture(jsonSlot), NOW, SUB_ID)
+        }
+        // The SAME key (same id, same bytes): re-encrypting
+        // would mint a new id that does not match bob's part.
+        assertThat(E2eMediaKeyMessage.decode(jsonSlot.captured)).isEqualTo(retained)
+    }
+
+    @Test
+    fun `the group key re-send is rate-limited - one re-send per hour per member and file`() = runTest {
+        val harness = Harness()
+        val fileId = sendGroupPhoto(harness)
+        val (sender, requester) = aliceResponder(harness)
+        val request = E2eMediaKeyRequestMessage.encode(fileId)
+
+        // Bob asks twice within the hour: one re-send only.
+        requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW)
+        requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW + 30 * 60 * 1000L)
+        coVerify(exactly = 1) {
+            sender.sendMediaKey(any(), any(), any(), any())
+        }
+
+        // An hour later the window elapsed: the re-send goes out
+        // again — and it is a key, not a request, so it cannot
+        // trigger a further one. No infinite loop.
+        requester.onMediaKeyRequestReceived(BOB, request, SUB_ID, NOW + 61 * 60 * 1000L)
+        coVerify(exactly = 2) {
+            sender.sendMediaKey(any(), any(), any(), any())
+        }
+        assertThat(harness.alice.mediaKeys.get(fileId)).isNotNull()
+    }
+
+    @Test
+    fun `the recovery loop ends once the key lands - no further requests`() = runTest {
+        val harness = Harness()
+        val fileId = sendGroupPhoto(harness)
+        val retained = harness.alice.mediaKeys.get(fileId)
+        // Bob's side: his own store (empty — his key never
+        // arrived) and requester over a mocked send manager, as
+        // the ingest/render trigger drives it.
+        val bobSender = mockk<E2eSendManager>()
+        coEvery {
+            bobSender.sendMediaKeyRequest(any(), any(), any(), any())
+        } returns Outcome.Success(Unit)
+        val bobRequester = E2eMediaKeyRequester(bobSender, harness.bob.mediaKeys)
+        bobRequester.requestMediaKey(ALICE, fileId, SUB_ID, NOW)
+        coVerify(exactly = 1) {
+            bobSender.sendMediaKeyRequest(ALICE, any(), NOW, SUB_ID)
+        }
+        // Alice answers with the retained group key; bob stores
+        // it, as the receive path does on a MEDIA_KEY arrival.
+        val (aliceSender, aliceRequester) = aliceResponder(harness)
+        val jsonSlot = slot<String>()
+        aliceRequester.onMediaKeyRequestReceived(
+            BOB,
+            E2eMediaKeyRequestMessage.encode(fileId),
+            SUB_ID,
+            NOW,
+        )
+        coVerify(exactly = 1) {
+            aliceSender.sendMediaKey(BOB, capture(jsonSlot), NOW, SUB_ID)
+        }
+        harness.bob.mediaKeys.store(
+            checkNotNull(E2eMediaKeyMessage.decode(jsonSlot.captured)),
+            NOW,
+        )
+        // The next render asks again — but the key has landed,
+        // so the request is skipped even past the hourly window:
+        // the loop ends, it never spins.
+        bobRequester.requestMediaKey(ALICE, fileId, SUB_ID, NOW + 61 * 60 * 1000L)
+        coVerify(exactly = 1) {
+            bobSender.sendMediaKeyRequest(any(), any(), any(), any())
+        }
+        assertThat(harness.bob.mediaKeys.get(fileId)).isEqualTo(retained)
+    }
+
+    @Test
+    fun `prepareGroupMediaSend retains nothing when the send is refused`() = runTest {
+        val harness = Harness()
+        harness.alice.seedPeer(BOB)
+        harness.alice.seedPeer(CAROL)
+        harness.alice.establishSessionTo(harness.bobCrypto, BOB)
+        harness.alice.establishSessionTo(harness.carolCrypto, CAROL)
+
+        val result = harness.alice.manager.prepareGroupMediaSend(
+            listOf(BOB, CAROL),
+            listOf(MediaFileInput(mediaFile(), "image/jpeg")),
+            10L,
+            NOW,
+            SUB_ID,
+        )
+
+        assertThat(result).isInstanceOf(E2eGroupSendGate.GroupMediaPrepareResult.Refuse::class.java)
+        // No key message went out, so no key is retained: a
+        // later request for any id finds nothing to answer with.
+        assertThat(harness.alice.mediaKeyDao.keys).isEmpty()
     }
 }
