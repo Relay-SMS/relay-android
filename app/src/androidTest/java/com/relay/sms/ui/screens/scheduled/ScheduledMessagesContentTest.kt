@@ -8,12 +8,12 @@
 package com.relay.sms.ui.screens.scheduled
 
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.R
 import com.relay.sms.domain.model.PhoneAddress
@@ -46,6 +46,8 @@ import java.util.Locale
 class ScheduledMessagesContentTest {
 
     @get:Rule val compose = createComposeRule()
+
+    private val targetContext get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun schedule(
         id: Long,
@@ -91,8 +93,8 @@ class ScheduledMessagesContentTest {
                 failed = failed,
                 recipients = recipients,
                 formatters = ChatFormatters(Locale.US),
-                todayLabel = compose.activity.getString(R.string.date_today),
-                tomorrowLabel = compose.activity.getString(R.string.date_tomorrow),
+                todayLabel = targetContext.getString(R.string.date_today),
+                tomorrowLabel = targetContext.getString(R.string.date_tomorrow),
                 onCancelRequest = { cancelled += it.id },
                 onRetry = { retried += it.id },
                 onDeleteRequest = { deleted += it.id },
@@ -116,7 +118,7 @@ class ScheduledMessagesContentTest {
         compose.onNodeWithTag("scheduled-avatar-1", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("scheduled-bubble-1", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("Hello tonight").assertExists()
-        val whenPrefix = compose.activity.getString(R.string.scheduled_when, "")
+        val whenPrefix = targetContext.getString(R.string.scheduled_when, "")
         compose.onAllNodesWithText(whenPrefix, substring = true).assertCountEquals(1)
         compose.onNodeWithTag("scheduled-cancel-1", useUnmergedTree = true).assertExists()
 
@@ -148,8 +150,8 @@ class ScheduledMessagesContentTest {
             deleted = mutableListOf(),
         )
 
-        compose.onNodeWithText(compose.activity.getString(R.string.date_today)).assertExists()
-        compose.onNodeWithText(compose.activity.getString(R.string.date_tomorrow)).assertExists()
+        compose.onNodeWithText(targetContext.getString(R.string.date_today)).assertExists()
+        compose.onNodeWithText(targetContext.getString(R.string.date_tomorrow)).assertExists()
         compose.onNodeWithText("from phone").assertExists()
         compose.onNodeWithText("from desktop").assertExists()
         compose.onNodeWithText("tomorrow").assertExists()
