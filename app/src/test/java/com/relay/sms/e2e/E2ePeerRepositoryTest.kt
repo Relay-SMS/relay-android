@@ -12,6 +12,7 @@ import com.relay.sms.data.local.db.dao.E2ePeerDao
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.purge.MS_PER_DAY
+import com.relay.sms.sync.SyncedE2ePeer
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -37,6 +38,8 @@ class E2ePeerRepositoryTest {
 
     private val address = "+33612345678"
     private val now = 1_800_000_000_000L
+    private val safetyNumber =
+        "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890"
 
     private fun peer(
         state: E2ePeerState = E2ePeerState.UNKNOWN,
@@ -445,5 +448,71 @@ class E2ePeerRepositoryTest {
         assertThat(row?.retryAttempts).isEqualTo(0)
         assertThat(row?.retryWindowStartedAt).isNull()
         assertThat(row?.state).isEqualTo(E2ePeerState.UNKNOWN)
+    }
+
+    // -- Gap 3: safety-number mirror ------------------------------
+
+    @Test
+    fun `mirrorSafetyNumbers stores the formatted number, state and verified flag`() = runTest {
+        val dao = FakeE2ePeerDao()
+        val repository = E2ePeerRepository(dao)
+
+        repository.mirrorSafetyNumbers(
+            listOf(
+                SyncedE2ePeer(address, "encrypted", safetyNumber, true),
+                SyncedE2ePeer("+33698765432", "probing", null, false),
+            ),
+            now,
+        )
+
+        val encrypted = dao.peers[address]
+        assertThat(encrypted).isNotNull()
+        assertThat(encrypted!!.state).isEqualTo(E2ePeerState.ENCRYPTED)
+        assertThat(encrypted.safetyNumber).isEqualTo(safetyNumber)
+        assertThat(encrypted.verified).isTrue()
+        val probing = dao.peers["+33698765432"]
+        assertThat(probing).isNotNull()
+        assertThat(probing!!.state).isEqualTo(E2ePeerState.PROBING)
+        assertThat(probing.safetyNumber).isNull()
+        assertThat(probing.verified).isFalse()
+    }
+
+    @Test
+    fun `mirrorSafetyNumbers prunes peers absent from the frame`() = runTest {
+        val dao = FakeE2ePeerDao()
+        val repository = E2ePeerRepository(dao)
+        repository.setState("+33611111111", E2ePeerState.ENCRYPTED, now)
+
+        repository.mirrorSafetyNumbers(
+            listOf(SyncedE2ePeer(address, "encrypted", null, false)),
+            now,
+        )
+
+        assertThat(dao.peers.keys).containsExactly(address)
+        assertThat(dao.peers).hasSize(1)
+    }
+
+    @Test
+    fun `mirrorSafetyNumbers with an empty set clears every peer`() = runTest {
+        val dao = FakeE2ePeerDao()
+        val repository = E2ePeerRepository(dao)
+        repository.setState(address, E2ePeerState.ENCRYPTED, now)
+
+        repository.mirrorSafetyNumbers(emptyList(), now)
+
+        assertThat(dao.peers).isEmpty()
+    }
+
+    @Test
+    fun `mirrorSafetyNumbers maps an unknown wire state to UNKNOWN`() = runTest {
+        val dao = FakeE2ePeerDao()
+        val repository = E2ePeerRepository(dao)
+
+        repository.mirrorSafetyNumbers(
+            listOf(SyncedE2ePeer(address, "bogus", null, false)),
+            now,
+        )
+
+        assertThat(dao.peers[address]?.state).isEqualTo(E2ePeerState.UNKNOWN)
     }
 }

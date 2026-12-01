@@ -9,6 +9,8 @@ package com.relay.sms.ui.screens.thread
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.R
+import com.relay.sms.core.result.AppError
+import com.relay.sms.core.result.Outcome
 import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
 import org.junit.jupiter.api.Test
@@ -59,5 +61,29 @@ class E2eRetryNoticeTest {
             assertThat(notice!!.messageRes).isEqualTo(res)
             assertThat(notice.isError).isTrue()
         }
+    }
+
+    // -- Gap 8: the client-mode outcome overload ----------------------
+
+    @Test fun `a successful client retry maps like the hub path`() {
+        assertThat(e2eRetryNotice(Outcome.Success(ProbeResult.Sent()))).isNull()
+
+        val budget = e2eRetryNotice(Outcome.Success(ProbeResult.Sent(budgetExhausted = true)))
+        assertThat(budget).isNotNull()
+        assertThat(budget!!.messageRes).isEqualTo(R.string.e2e_retry_budget_exhausted)
+        assertThat(budget.isError).isFalse()
+
+        val gated = e2eRetryNotice(Outcome.Success(ProbeResult.Gated(ProbeGate.Blocked)))
+        assertThat(gated).isNotNull()
+        assertThat(gated!!.messageRes).isEqualTo(R.string.e2e_retry_blocked)
+        assertThat(gated.isError).isTrue()
+    }
+
+    @Test fun `a failed client retry shows the send-failed notice`() {
+        val notice = e2eRetryNotice(Outcome.Failure(AppError.ClientOffline))
+
+        assertThat(notice).isNotNull()
+        assertThat(notice!!.messageRes).isEqualTo(R.string.e2e_retry_send_failed)
+        assertThat(notice.isError).isTrue()
     }
 }

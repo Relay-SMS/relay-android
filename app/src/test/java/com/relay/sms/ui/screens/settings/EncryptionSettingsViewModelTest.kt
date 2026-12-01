@@ -13,6 +13,7 @@ import com.relay.sms.crashlog.CrashReportStore
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.EncryptionSettings
 import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eCryptoException
@@ -261,5 +262,23 @@ class EncryptionSettingsViewModelTest {
         vm.setReadReceipts(false)
 
         assertThat(appSettings.current.encryption.readReceipts).isFalse()
+    }
+
+    @Test
+    fun `client mode reports isClientMode so the discovery toggle hides`() {
+        appSettings = FakeAppSettingsSource(AppSettings(mode = DeviceMode.CLIENT))
+
+        val state = viewModel().state.value
+
+        assertThat(state.isClientMode).isTrue()
+    }
+
+    @Test
+    fun `hub mode reports not client mode so the discovery toggle shows`() {
+        appSettings = FakeAppSettingsSource(AppSettings(mode = DeviceMode.HUB))
+
+        val state = viewModel().state.value
+
+        assertThat(state.isClientMode).isFalse()
     }
 }

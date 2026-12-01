@@ -52,6 +52,7 @@ import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptPolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.e2e.TypingIndicatorSender
+import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.client.ClientActionSenderEntryPoint
 import com.relay.sms.sync.client.ClientPresenceSender
 import com.relay.sms.sync.client.ClientPresenceSenderEntryPoint
@@ -2097,7 +2098,8 @@ class ThreadViewModel @Inject constructor(
      * ([maybeSendLeaveReadReceipt]). Round 71 item 3 — in client
      * mode the 1:1 receipt rides a `send_read_receipt` frame to
      * the hub ([sendClientReadReceiptNow]) instead of a data SMS;
-     * groups stay hub-only (the hub drops a group on this frame).
+     * Gap 4c — groups ride a `send_group_read_receipt` frame
+     * the same way (the hub drops a group on the 1:1 frame).
      */
     private fun maybeSendReadReceipt() {
         if (!canSendReadReceipt()) return
@@ -2229,29 +2231,39 @@ class ThreadViewModel @Inject constructor(
      * so the duplicate is harmless. A launch cancelled before
      * it runs (e.g. from `onCleared`) leaves the watermark
      * unrecorded too, so the next mark-read episode retries
-     * with a newer one.
+     * with a newer one. Gap 4c — in client mode the receipt
+     * rides a `send_group_read_receipt` frame to the hub
+     * instead of a data SMS (the same shape as
+     * [sendClientReadReceiptNow]: fire-and-forget, watermark
+     * recorded only when the frame goes out); in hub mode the
+     * local [com.relay.sms.e2e.ReadReceiptSender] path below
+     * is unchanged.
      */
     private fun sendGroupReadReceiptNow(readUpToMs: Long) {
-        // Round 71 item 3 — group receipts never ride the
-        // `send_read_receipt` frame (the hub drops a group on it:
-        // exactly 1 address), and this device has no radio for
-        // the group frame either — nothing to send from a linked
-        // device.
-        if (_state.value.isClientMode) return
         val conv = _state.value.conversation ?: return
         val members = conv.takeIf { it.isGroup }?.addresses?.map { it.raw }.orEmpty()
         if (members.isEmpty()) return
-        val sender = runCatching { e2eEntryPoint() }.getOrNull()?.readReceiptSender()
-            ?: return
-        viewModelScope.launch {
-            val sent = runCatching {
-                sender.sendGroupReadReceipt(
-                    members,
-                    cachedSettings.value.sending.defaultSubId,
-                    readUpToMs,
-                )
-            }.getOrDefault(false)
-            if (sent) readReceiptLastSentUpToMs = readUpToMs
+        if (_state.value.isClientMode) {
+            viewModelScope.launch {
+                val sender = clientActionSenderOrNull() ?: return@launch
+                val sent = runCatching {
+                    sender.sendGroupReadReceipt(conversationId, readUpToMs)
+                }.getOrDefault(false)
+                if (sent) readReceiptLastSentUpToMs = readUpToMs
+            }
+        } else {
+            val sender = runCatching { e2eEntryPoint() }.getOrNull()?.readReceiptSender()
+                ?: return
+            viewModelScope.launch {
+                val sent = runCatching {
+                    sender.sendGroupReadReceipt(
+                        members,
+                        cachedSettings.value.sending.defaultSubId,
+                        readUpToMs,
+                    )
+                }.getOrDefault(false)
+                if (sent) readReceiptLastSentUpToMs = readUpToMs
+            }
         }
     }
 
@@ -3528,9 +3540,12 @@ class ThreadViewModel @Inject constructor(
      * E2E — manual probe retry from the Details panel (round 41): the
      * user asked to retry the key exchange, so one probe goes out now
      * (bypassing the budget and the discovery toggle — the tap is
-     * explicit consent for this one probe). Hub mode only, like the
-     * probe-on-open: the panel shows no encryption row in client
-     * mode, so this never fires there.
+     * explicit consent for this one probe). In hub mode the probe
+     * goes out locally; in client mode (gap 8) the tablet has no
+     * radio, so the retry rides the `retry_e2e_probe` frame to the
+     * hub ([retryE2eProbeOn]) and the hub's answer drives the same
+     * snackbar. The panel renders its encryption row in client
+     * mode since gap 7, so this fires there now.
      *
      * Desktop encryption-box update — result-aware: a retry that
      * did not send (gated, or the radio refused) used to leave the
@@ -3547,9 +3562,9 @@ class ThreadViewModel @Inject constructor(
      * E2E — manual probe retry over regular SMS (round 45): the
      * Details panel "Send via SMS" button. Same shape as
      * [retryE2eProbe], but the probe travels as one `RLYH:` text —
-     * for peers whose data SMS never arrive. Hub mode only, like
-     * [retryE2eProbe]: the panel shows no encryption row in client
-     * mode, so this never fires there. Result-aware like
+     * for peers whose data SMS never arrive. In client mode (gap
+     * 8) it rides the `retry_e2e_probe` frame with method
+     * `"alternate"` ([retryE2eProbeOn]). Result-aware like
      * [retryE2eProbe] (desktop encryption-box update).
      */
     fun retryE2eProbeViaSms() {
@@ -3565,6 +3580,10 @@ class ThreadViewModel @Inject constructor(
      */
     private fun retryE2eProbeOn(channel: HandshakeChannel) {
         viewModelScope.launch {
+            if (_state.value.isClientMode) {
+                retryE2eProbeClient(channel)
+                return@launch
+            }
             val result = runCatching {
                 withContext(io) {
                     e2eEntryPoint().probeManager().retryProbeDetailed(conversationId, channel)
@@ -3583,6 +3602,37 @@ class ThreadViewModel @Inject constructor(
                     ),
                 )
             }
+        }
+    }
+
+    /**
+     * Gap 8 — the client-mode half of [retryE2eProbeOn]: the
+     * tablet has no radio, so the retry goes to the hub as one
+     * `retry_e2e_probe` frame ([SyncProtocol.RetryE2eProbe]) —
+     * `DATA_SMS` rides method `"standard"`, `TEXT_SMS` rides
+     * `"alternate"` — and the hub's `action_result` (mapped to
+     * the hub path's own `ProbeResult` by the sender) drives the
+     * same snackbar ([e2eRetryNotice]): a plain send shows
+     * nothing (the panel flips to "Checking if…" once the
+     * mirrored peer state follows), a refusal shows its reason,
+     * and an offline / timed-out send shows the send-failed
+     * notice. An entry-point failure (JVM unit tests, where
+     * Hilt cannot serve it) stays silent, like the hub path.
+     */
+    private suspend fun retryE2eProbeClient(channel: HandshakeChannel) {
+        val sender = clientActionSenderOrNull() ?: return
+        val method = when (channel) {
+            HandshakeChannel.DATA_SMS -> SyncProtocol.RetryE2eProbe.METHOD_STANDARD
+            HandshakeChannel.TEXT_SMS -> SyncProtocol.RetryE2eProbe.METHOD_ALTERNATE
+        }
+        val outcome = sender.retryE2eProbe(conversationId, method)
+        e2eRetryNotice(outcome)?.let { notice ->
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    message = context.getString(notice.messageRes),
+                    isError = notice.isError,
+                ),
+            )
         }
     }
 

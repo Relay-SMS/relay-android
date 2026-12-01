@@ -15,6 +15,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Patterns
 import androidx.core.app.NotificationCompat
@@ -22,6 +24,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.relay.sms.MainActivity
 import com.relay.sms.R
 import com.relay.sms.data.local.datastore.SettingsRepository
@@ -189,7 +192,9 @@ class IncomingMessageNotifier @Inject constructor(
             if (ContextCompat.checkSelfPermission(
                     context, Manifest.permission.POST_NOTIFICATIONS,
                 ) != PackageManager.PERMISSION_GRANTED
-            ) return@withContext
+            ) {
+                return@withContext
+            }
         }
 
         // v1.8.0 (bug 3 fix) — route vers le canal silent quand l'utilisateur a
@@ -223,7 +228,11 @@ class IncomingMessageNotifier @Inject constructor(
         val redactedPreview = context.getString(R.string.notif_preview_hidden_content)
         val visiblePreview = if (hidePreview) redactedPreview else body
 
-        val person = Person.Builder().setName(senderName).setKey(address).build()
+        // Round 73 — the sender's photo rides on the Person (it
+        // renders inside the notification's circle, replacing the
+        // grey silhouette); no photo, no icon — the Person posts
+        // exactly as before.
+        val person = buildSenderPerson(address, senderName)
         val notificationId = stableNotificationId(messageId)
 
         val openIntent = PendingIntent.getActivity(
@@ -353,6 +362,27 @@ class IncomingMessageNotifier @Inject constructor(
             notificationId,
             notif,
         )
+    }
+
+    /**
+     * Round 73 — the sender's [Person] for the notification's
+     * [NotificationCompat.MessagingStyle]: the contact's photo,
+     * when one is assigned, rides as the Person's icon and renders
+     * INSIDE the notification's circle, replacing the grey
+     * silhouette (same placement as the round-62 avatar on
+     * [E2eActivatedNotifier] — `setLargeIcon` would put the photo
+     * on the right of the popup instead). No photo, no icon: the
+     * Person posts exactly as before, silhouette included.
+     */
+    private suspend fun buildSenderPerson(address: String, senderName: String): Person {
+        val avatar = loadNotificationAvatarBitmap(contacts, address)
+        return Person.Builder()
+            .setName(senderName)
+            .setKey(address)
+            .also { builder ->
+                avatar?.let { builder.setIcon(IconCompat.createWithBitmap(it)) }
+            }
+            .build()
     }
 
     /**
@@ -772,4 +802,42 @@ internal fun pickNotificationSmartAction(
     phone == null -> smartAction.action
     phone.first < smartAction.range.first -> SmartAction.Call(phone.second)
     else -> smartAction.action
+}
+
+/** Long side of the sampled notification avatar, in pixels. */
+internal const val NOTIFICATION_AVATAR_MAX_PX = 192
+
+/**
+ * Round 73 — the contact's photo for the [androidx.core.app.Person] icon
+ * in the incoming-message notification, sampled down to
+ * [NOTIFICATION_AVATAR_MAX_PX] on the long side (the circle shows it
+ * at ~64dp; the full-size photo would waste memory). Null when there
+ * is no contact, no photo, or the bytes cannot be read — the
+ * notification posts with the grey silhouette then.
+ *
+ * Same guarded decode as the round-62 helper in [E2eActivatedNotifier],
+ * kept as its own copy: that file is E2E-owned, and this notifier must
+ * not reach into it. Guarded end to end: `BitmapFactory.Options()`
+ * itself throws `Stub!` on plain JVM (cf. AGENTS.md), so a test
+ * classpath must never reach an unguarded decode here.
+ *
+ * Internal, not private, so the fail-soft paths are pinned by a
+ * plain-JVM test without posting a notification.
+ */
+internal suspend fun loadNotificationAvatarBitmap(
+    contacts: ContactRepository,
+    address: String,
+): Bitmap? {
+    val bytes = runCatching {
+        contacts.openPhotoStream(address)?.use { it.readBytes() }
+    }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        var sampleSize = 1
+        while (maxSide / sampleSize > NOTIFICATION_AVATAR_MAX_PX) sampleSize *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }.getOrNull()
 }

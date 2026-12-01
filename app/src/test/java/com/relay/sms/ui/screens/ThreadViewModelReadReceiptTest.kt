@@ -18,6 +18,7 @@ import com.relay.sms.domain.model.MessageWindow
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.EncryptionSettings
 import com.relay.sms.domain.usecase.MarkConversationReadUseCase
 import com.relay.sms.e2e.E2eGroupStateProvider
@@ -32,8 +33,11 @@ import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptSender
 import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.security.AppLockManager
+import com.relay.sms.sync.client.ClientActionSender
+import com.relay.sms.sync.client.ClientActionSenderEntryPoint
 import com.relay.sms.ui.screens.thread.ThreadViewModel
 import dagger.hilt.android.EntryPointAccessors
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -188,6 +192,175 @@ class ThreadViewModelReadReceiptTest {
             coVerify(exactly = 1) { h.markRead.invoke(CONV_ID) }
         }
 
+    // (c) — Gap 4c: group receipts in client mode.
+
+    @Test fun `client mode group sends the group receipt through the client sender, not the hub radio`() =
+        runTest(dispatcher) {
+            val clientSender = clientSenderReturning(true)
+            val h = harness(
+                conversation = groupConversation(),
+                settings = AppSettings(mode = DeviceMode.CLIENT),
+                groupState = GroupEncryptionState.Encrypted,
+                clientSender = clientSender,
+            )
+            runCurrent()
+            h.vm.onVisibilityChanged(true)
+            advanceTimeBy(601L)
+            runCurrent()
+            coVerify(exactly = 1) { clientSender.sendGroupReadReceipt(CONV_ID, any()) }
+            coVerify(exactly = 0) { h.receiptSender.sendGroupReadReceipt(any(), any(), any()) }
+            verify(exactly = 0) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+            // Leaving stops the presence heartbeat: without it
+            // runTest's terminal advanceUntilIdle would spin the
+            // 1 s ticker forever (the window is empty, so leaving
+            // sends no second receipt).
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+        }
+
+    @Test fun `client mode group leaving with nothing new sends no second receipt`() =
+        runTest(dispatcher) {
+            val clientSender = clientSenderReturning(true)
+            val h = harness(
+                conversation = groupConversation(),
+                settings = AppSettings(mode = DeviceMode.CLIENT),
+                groupState = GroupEncryptionState.Encrypted,
+                clientSender = clientSender,
+            )
+            h.windowFlow.value = MessageWindow(
+                messages = listOf(incomingMessage(date = System.currentTimeMillis())),
+                totalCount = 1,
+            )
+            runCurrent()
+            h.vm.onVisibilityChanged(true)
+            advanceTimeBy(601L)
+            runCurrent()
+            coVerify(exactly = 1) { clientSender.sendGroupReadReceipt(CONV_ID, any()) }
+            // The open receipt recorded the watermark, so the
+            // leave gate sees nothing new and sends nothing.
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+            coVerify(exactly = 1) { clientSender.sendGroupReadReceipt(CONV_ID, any()) }
+        }
+
+    @Test fun `client mode group send failure leaves the watermark unrecorded, so leaving retries`() =
+        runTest(dispatcher) {
+            val clientSender = clientSenderReturning(false)
+            val h = harness(
+                conversation = groupConversation(),
+                settings = AppSettings(mode = DeviceMode.CLIENT),
+                groupState = GroupEncryptionState.Encrypted,
+                clientSender = clientSender,
+            )
+            h.windowFlow.value = MessageWindow(
+                messages = listOf(incomingMessage(date = System.currentTimeMillis())),
+                totalCount = 1,
+            )
+            runCurrent()
+            h.vm.onVisibilityChanged(true)
+            advanceTimeBy(601L)
+            runCurrent()
+            coVerify(exactly = 1) { clientSender.sendGroupReadReceipt(CONV_ID, any()) }
+            // The failed send recorded no watermark, so the
+            // leave gate still sees the incoming as new and the
+            // receipt goes out again.
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+            coVerify(exactly = 2) { clientSender.sendGroupReadReceipt(CONV_ID, any()) }
+        }
+
+    @Test fun `client mode group without a client sender sends nothing`() =
+        runTest(dispatcher) {
+            val h = harness(
+                conversation = groupConversation(),
+                settings = AppSettings(mode = DeviceMode.CLIENT),
+                groupState = GroupEncryptionState.Encrypted,
+            )
+            runCurrent()
+            h.vm.onVisibilityChanged(true)
+            advanceTimeBy(601L)
+            runCurrent()
+            coVerify(exactly = 0) { h.receiptSender.sendGroupReadReceipt(any(), any(), any()) }
+            verify(exactly = 0) { h.receiptSender.sendReadReceipt(any(), any(), any()) }
+            // Leaving stops the presence heartbeat: without it
+            // runTest's terminal advanceUntilIdle would spin the
+            // 1 s ticker forever (the window is empty, so leaving
+            // sends no second receipt).
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+        }
+
+    @Test fun `hub mode group still sends through the local receipt sender`() =
+        runTest(dispatcher) {
+            val h = harness(
+                conversation = groupConversation(),
+                groupState = GroupEncryptionState.Encrypted,
+            )
+            runCurrent()
+            h.vm.onVisibilityChanged(true)
+            advanceTimeBy(601L)
+            runCurrent()
+            coVerify(exactly = 1) { h.receiptSender.sendGroupReadReceipt(any(), any(), any()) }
+            // Leaving stops the presence heartbeat: without it
+            // runTest's terminal advanceUntilIdle would spin the
+            // 1 s ticker forever (the window is empty, so leaving
+            // sends no second receipt).
+            h.vm.onVisibilityChanged(false)
+            runCurrent()
+        }
+
+    // (d) — Gap 7: tablet encryption details panel. The screen
+    // used to null both E2E states out in client mode, so the
+    // details panel showed no encryption row on a linked device.
+    // The states themselves were already there: the peer state is
+    // derived from the mirrored peer store and the group state
+    // from the mirrored group state (gap 1), so the screen now
+    // passes them through in client mode too. These tests pin
+    // the premise — the ViewModel exposes the mirrored states
+    // while in client mode — so the panel has a row to render.
+
+    @Test fun `client mode 1to1 thread exposes the mirrored peer state`() =
+        runTest(dispatcher) {
+            val h = harness(settings = AppSettings(mode = DeviceMode.CLIENT))
+            runCurrent()
+            assertThat(h.vm.state.value.isClientMode).isTrue()
+            assertThat(h.vm.state.value.e2ePeerState).isEqualTo(E2ePeerState.ENCRYPTED)
+        }
+
+    @Test fun `client mode group thread exposes the mirrored group state and no peer state`() =
+        runTest(dispatcher) {
+            val h = harness(
+                conversation = groupConversation(),
+                settings = AppSettings(mode = DeviceMode.CLIENT),
+                groupState = GroupEncryptionState.Encrypted,
+            )
+            runCurrent()
+            assertThat(h.vm.state.value.isClientMode).isTrue()
+            assertThat(h.vm.state.value.e2eGroupState).isEqualTo(GroupEncryptionState.Encrypted)
+            // Groups have no single peer: the peer row stays
+            // UNKNOWN, so the panel shows the group row only.
+            assertThat(h.vm.state.value.e2ePeerState).isEqualTo(E2ePeerState.UNKNOWN)
+        }
+
+    private fun clientSenderReturning(result: Boolean): ClientActionSender = mockk {
+        coEvery { sendGroupReadReceipt(any(), any()) } returns result
+    }
+
+    private fun groupConversation(): Conversation = Conversation(
+        id = CONV_ID,
+        threadId = null,
+        addresses = listOf(PhoneAddress.of("+33612345678"), PhoneAddress.of("+33687654321")),
+        displayName = null,
+        lastMessageAt = 0L,
+        lastMessagePreview = null,
+        unreadCount = 0,
+        pinned = false,
+        archived = false,
+        muted = false,
+        inVault = false,
+        draft = null,
+    )
+
     private fun incomingMessage(date: Long): Message = Message(
         id = 11L,
         conversationId = CONV_ID,
@@ -215,10 +388,12 @@ class ThreadViewModelReadReceiptTest {
         val settingsFlow: MutableStateFlow<AppSettings>,
         val windowFlow: MutableStateFlow<MessageWindow>,
         val activeIdsFlow: MutableStateFlow<Set<Long>>,
+        val clientSender: ClientActionSender?,
     )
 
-    private fun harness(initialActiveIds: Set<Long> = emptySet()): Harness {
-        val conversation = Conversation(
+    private fun harness(
+        initialActiveIds: Set<Long> = emptySet(),
+        conversation: Conversation = Conversation(
             id = CONV_ID,
             threadId = null,
             addresses = listOf(PhoneAddress.of("+33612345678")),
@@ -231,8 +406,13 @@ class ThreadViewModelReadReceiptTest {
             muted = false,
             inVault = false,
             draft = null,
-        )
-        val settingsFlow = MutableStateFlow(AppSettings())
+        ),
+        settings: AppSettings = AppSettings(),
+        groupState: GroupEncryptionState =
+            GroupEncryptionState.Plain(PlainReason.NOT_A_GROUP, emptyList()),
+        clientSender: ClientActionSender? = null,
+    ): Harness {
+        val settingsFlow = MutableStateFlow(settings)
         val settings: SettingsRepository = mockk(relaxed = true) {
             every { state } returns settingsFlow
         }
@@ -254,6 +434,7 @@ class ThreadViewModelReadReceiptTest {
         val receiptSender: ReadReceiptSender = mockk {
             every { sendReadReceipt(any(), any(), capture(sentReadUpTos)) } returns true
         }
+        coEvery { receiptSender.sendGroupReadReceipt(any(), any(), any()) } returns true
         val peerRepository: E2ePeerRepository = mockk {
             every { observePeer(any()) } returns flowOf(
                 E2ePeerEntity(address = "+33612345678", state = E2ePeerState.ENCRYPTED, updatedAt = 0L),
@@ -264,9 +445,7 @@ class ThreadViewModelReadReceiptTest {
             every { typingSenders } returns MutableStateFlow<Map<Long, Set<String>>>(emptyMap())
         }
         val groupStateProvider: E2eGroupStateProvider = mockk {
-            every { observeGroupState(any()) } returns flowOf(
-                GroupEncryptionState.Plain(PlainReason.NOT_A_GROUP, emptyList()),
-            )
+            every { observeGroupState(any()) } returns flowOf(groupState)
         }
         val noticeStore: E2eNoticeStore = mockk {
             every { observeNotices(any()) } returns flowOf(emptyList())
@@ -312,6 +491,22 @@ class ThreadViewModelReadReceiptTest {
             EntryPointAccessors.fromApplication(any(), PresenceEntryPoint::class.java)
         } returns presence
 
+        // Gap 4c — the client write-back sender, only when the
+        // test supplies one: without it the entry-point lookup
+        // throws, which is the production "sender unavailable"
+        // path (the receipt is simply not sent).
+        if (clientSender != null) {
+            val clientEntryPoint: ClientActionSenderEntryPoint = mockk {
+                every { clientActionSender() } returns clientSender
+            }
+            every {
+                EntryPointAccessors.fromApplication(
+                    any(),
+                    ClientActionSenderEntryPoint::class.java,
+                )
+            } returns clientEntryPoint
+        }
+
         val vm = ThreadViewModel(
             savedStateHandle = SavedStateHandle(mapOf("conversationId" to CONV_ID)),
             repo = repo,
@@ -344,6 +539,7 @@ class ThreadViewModelReadReceiptTest {
             settingsFlow = settingsFlow,
             windowFlow = windowFlow,
             activeIdsFlow = activeIdsFlow,
+            clientSender = clientSender,
         )
     }
 

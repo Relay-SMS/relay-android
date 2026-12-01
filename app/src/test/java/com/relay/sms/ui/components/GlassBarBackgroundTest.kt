@@ -70,45 +70,63 @@ class GlassBarBackgroundTest {
     }
 
     @Test
-    fun `top scrim is strongest at the very top and transparent at the inner edge`() {
-        val stops = glassScrimStops(GlassBarEdge.TOP)
+    fun `top scrim holds full strength then feathers to transparent at the inner edge`() {
+        // Round 73 — the feather: full strength through the bar,
+        // then a soft falloff over the last 15% (12dp of a ~80dp
+        // bar) instead of a fade across the whole bar.
+        val feather = 0.15f
+        val stops = glassScrimStops(GlassBarEdge.TOP, feather)
         assertThat(stops.first().first).isEqualTo(0f)
         assertThat(stops.first().second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
         assertThat(stops.last().first).isEqualTo(1f)
         assertThat(stops.last().second).isEqualTo(0f)
+        // The hold: full strength until the feather starts.
+        assertThat(stops[1].first).isEqualTo(1f - feather)
+        assertThat(stops[1].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
+        // The feather: a smooth ramp to transparent.
+        assertThat(stops[2].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA * 0.5f)
         // Monotonically fading toward the middle, fractions in order.
         val fractions = stops.map { it.first }
         assertThat(fractions).isInOrder()
         val alphas = stops.map { it.second }
         assertThat(alphas).isInOrder(Comparator.reverseOrder<Float>())
-        assertThat(alphas).containsNoDuplicates()
     }
 
     @Test
-    fun `bottom scrim is transparent at the inner edge and strongest at the very bottom`() {
-        val stops = glassScrimStops(GlassBarEdge.BOTTOM)
+    fun `bottom scrim feathers in from the inner edge then holds full strength to the very bottom`() {
+        val feather = 0.15f
+        val stops = glassScrimStops(GlassBarEdge.BOTTOM, feather)
         assertThat(stops.first().first).isEqualTo(0f)
         assertThat(stops.first().second).isEqualTo(0f)
         assertThat(stops.last().first).isEqualTo(1f)
         assertThat(stops.last().second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
+        // The feather: a smooth ramp from transparent over the first 15%.
+        assertThat(stops[1].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA * 0.5f)
+        assertThat(stops[2].first).isEqualTo(feather)
+        assertThat(stops[2].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
         // Monotonically strengthening toward the bottom, fractions in order.
         val fractions = stops.map { it.first }
         assertThat(fractions).isInOrder()
         val alphas = stops.map { it.second }
         assertThat(alphas).isInOrder()
-        assertThat(alphas).containsNoDuplicates()
     }
 
     @Test
-    fun `both scrims share the same peak and midpoint strength`() {
-        val top = glassScrimStops(GlassBarEdge.TOP)
-        val bottom = glassScrimStops(GlassBarEdge.BOTTOM)
+    fun `both scrims share the same peak and mirror each other's feather`() {
+        val feather = 0.15f
+        val top = glassScrimStops(GlassBarEdge.TOP, feather)
+        val bottom = glassScrimStops(GlassBarEdge.BOTTOM, feather)
         assertThat(top.map { it.second }).contains(GLASS_SCRIM_PEAK_ALPHA)
         assertThat(bottom.map { it.second }).contains(GLASS_SCRIM_PEAK_ALPHA)
         // No stop is ever stronger than the peak.
         assertThat(top.map { it.second }.all { it <= GLASS_SCRIM_PEAK_ALPHA }).isTrue()
         assertThat(bottom.map { it.second }.all { it <= GLASS_SCRIM_PEAK_ALPHA }).isTrue()
-        // The midpoints mirror each other: the fade is symmetric.
-        assertThat(top[1].second).isEqualTo(bottom[1].second)
+        // The ramp midpoints mirror each other: the top feather's
+        // half-strength point sits at 1 - feather/2, the bottom's
+        // at feather/2 — the falloff is the same width on both bars.
+        val topMid = top.first { it.second == GLASS_SCRIM_PEAK_ALPHA * 0.5f }.first
+        val bottomMid = bottom.first { it.second == GLASS_SCRIM_PEAK_ALPHA * 0.5f }.first
+        assertThat(topMid).isEqualTo(1f - feather / 2f)
+        assertThat(bottomMid).isEqualTo(feather / 2f)
     }
 }

@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -175,6 +176,11 @@ fun AppearanceDialog(
                 // (320dp Galaxy A03s, Redmi 9A) où 8 × 36dp chips dépassaient
                 // la largeur disponible dans un AlertDialog (margins 48dp).
                 val pickedArgb = pickedColor.toArgb()
+                // The solids and the gradients are ONE radio group in ONE
+                // row now (no separate "Gradient" section): the gradient
+                // chips sit after the solids, and their stronger chip
+                // shading (see GradientChip) makes them read as gradients
+                // at a glance. Hidden for notes ([showGradients] = false).
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -204,25 +210,12 @@ fun AppearanceDialog(
                             },
                         )
                     }
-                }
-                // Round 71 item 14 — the gradient section: the same
-                // closed picker, one row of gradient swatches (each a
-                // circle shading top → bottom, like the thread does).
-                // Picking a gradient clears the solid pick; the
-                // confirm below saves the preset id with a null
-                // colour. No free picker here either. Hidden for
-                // notes ([showGradients] = false).
-                if (showGradients) {
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        text = stringResource(R.string.appearance_section_bubble_gradient),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    // The gradient chips: the same closed picker, one
+                    // circle shading top → bottom, like the thread
+                    // does. Picking a gradient clears the solid pick;
+                    // the confirm below saves the preset id with a
+                    // null colour. No free picker here either.
+                    if (showGradients) {
                         BubbleGradient.GRADIENTS.forEach { preset ->
                             val name = stringResource(preset.nameRes)
                             GradientChip(
@@ -273,11 +266,9 @@ fun AppearanceDialog(
                             valueRange = 0f..1f,
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.appearance_background_choose_color),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Spacer(Modifier.height(8.dp))
+                    // The background colour swatches: the same preset
+                    // palette, no label — the section title above
+                    // already says what they are.
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -460,6 +451,16 @@ private fun GradientChip(
     } else {
         ""
     }
+    // The chip gradient is deliberately STRONGER than the thread
+    // gradient: the preset's two ends are close (same family, a small
+    // lightness step — the thread gradient is subtle by design, and
+    // both ends must stay WCAG AA vs white text), so at 36dp the
+    // chip read as a flat solid. Pushing the top toward black and
+    // the bottom toward white by 30% makes the chip clearly read as
+    // a gradient at a glance, in the same hue family. The BUBBLE
+    // gradient is unchanged — only the picker's preview is stronger.
+    val chipTop = lerp(preset.top, Color.Black, 0.3f)
+    val chipBottom = lerp(preset.bottom, Color.White, 0.3f)
     Box(
         modifier = Modifier
             .size(36.dp)
@@ -469,7 +470,7 @@ private fun GradientChip(
                 role = Role.RadioButton
             }
             .background(
-                Brush.linearGradient(colors = listOf(preset.top, preset.bottom)),
+                Brush.linearGradient(colors = listOf(chipTop, chipBottom)),
                 CircleShape,
             )
             .then(

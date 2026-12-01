@@ -34,7 +34,6 @@ class AppearanceStringsTest {
             "appearance_dialog_title" to "Chat colors and background",
             "appearance_section_background" to "Background",
             "appearance_background_choose_image" to "Choose image",
-            "appearance_background_choose_color" to "Choose a color",
             "appearance_background_clear" to "Remove background",
             "appearance_background_brightness" to "Background brightness",
             "appearance_background_save_failed" to "Couldn\\'t save that image",

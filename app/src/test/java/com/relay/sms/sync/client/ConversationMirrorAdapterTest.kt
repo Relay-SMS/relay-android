@@ -98,12 +98,16 @@ class ConversationMirrorAdapterTest {
         val peerRepository = mockk<E2ePeerRepository>()
 
         init {
-            // E2E — the adapter reads the peer state for every 1:1
-            // upsert now (both directions of the derivation), so the
-            // strict mock needs a default: unknown, and a no-op
-            // write. Tests that care re-stub (the last stub wins).
+            // E2E — the adapter reads the peer state for every
+            // upsert now (both directions of the derivation), and
+            // the group-capable flag for group upserts, so the
+            // strict mock needs defaults: unknown / not capable,
+            // and no-op writes. Tests that care re-stub (the last
+            // stub wins).
             coEvery { peerRepository.state(any()) } returns E2ePeerState.UNKNOWN
             coEvery { peerRepository.setState(any(), any(), any()) } returns Unit
+            coEvery { peerRepository.isGroupCapable(any()) } returns false
+            coEvery { peerRepository.setGroupCapable(any(), any(), any()) } returns Unit
         }
 
         val adapter = ConversationMirrorAdapter(
@@ -212,16 +216,117 @@ class ConversationMirrorAdapterTest {
         coVerify(exactly = 0) { f.peerRepository.setState(any(), any(), any()) }
     }
 
-    @Test fun `upsertSyncedConversation does not derive peer state for a group`() = runTest {
-        val f = Fixture()
-        f.adapter.upsertSyncedConversation(
-            sampleConversation().copy(
-                addresses = listOf("+33612345678", "+33698765432"),
-                encrypted = true,
-            ),
-        )
-        coVerify(exactly = 0) { f.peerRepository.setState(any(), any(), any()) }
-    }
+    // Groups (§9.4, gap 1) — the hub sends encrypted=true for
+    // groups too, and the tablet mirrors it onto EVERY member's row
+    // (ENCRYPTED + group-capable), so E2eGroupState derives
+    // Encrypted for the thread. A plain group frame clears both
+    // flags again.
+
+    @Test fun `upsertSyncedConversation derives group members as encrypted and group-capable`() =
+        runTest {
+            val f = Fixture()
+            f.adapter.upsertSyncedConversation(
+                sampleConversation().copy(
+                    addresses = listOf("+33612345678", "+33698765432"),
+                    encrypted = true,
+                ),
+            )
+            coVerify(exactly = 1) {
+                f.peerRepository.setState(
+                    PhoneAddress.of("+33612345678").normalized,
+                    E2ePeerState.ENCRYPTED,
+                    any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                f.peerRepository.setState(
+                    PhoneAddress.of("+33698765432").normalized,
+                    E2ePeerState.ENCRYPTED,
+                    any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                f.peerRepository.setGroupCapable(
+                    PhoneAddress.of("+33612345678").normalized,
+                    true,
+                    any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                f.peerRepository.setGroupCapable(
+                    PhoneAddress.of("+33698765432").normalized,
+                    true,
+                    any(),
+                )
+            }
+        }
+
+    @Test fun `upsertSyncedConversation does not rewrite already encrypted group members`() =
+        runTest {
+            val f = Fixture()
+            coEvery { f.peerRepository.state(any()) } returns E2ePeerState.ENCRYPTED
+            coEvery { f.peerRepository.isGroupCapable(any()) } returns true
+            f.adapter.upsertSyncedConversation(
+                sampleConversation().copy(
+                    addresses = listOf("+33612345678", "+33698765432"),
+                    encrypted = true,
+                ),
+            )
+            coVerify(exactly = 0) { f.peerRepository.setState(any(), any(), any()) }
+            coVerify(exactly = 0) { f.peerRepository.setGroupCapable(any(), any(), any()) }
+        }
+
+    @Test fun `upsertSyncedConversation clears group members for a plain group flag`() =
+        runTest {
+            val f = Fixture()
+            coEvery { f.peerRepository.state(any()) } returns E2ePeerState.ENCRYPTED
+            coEvery { f.peerRepository.isGroupCapable(any()) } returns true
+            f.adapter.upsertSyncedConversation(
+                sampleConversation().copy(
+                    addresses = listOf("+33612345678", "+33698765432"),
+                ),
+            )
+            coVerify(exactly = 1) {
+                f.peerRepository.setState(
+                    PhoneAddress.of("+33612345678").normalized,
+                    E2ePeerState.UNKNOWN,
+                    any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                f.peerRepository.setState(
+                    PhoneAddress.of("+33698765432").normalized,
+                    E2ePeerState.UNKNOWN,
+                    any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                f.peerRepository.setGroupCapable(
+                    PhoneAddress.of("+33612345678").normalized,
+                    false,
+                    any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                f.peerRepository.setGroupCapable(
+                    PhoneAddress.of("+33698765432").normalized,
+                    false,
+                    any(),
+                )
+            }
+        }
+
+    @Test fun `upsertSyncedConversation does not write for a plain group with no derived rows`() =
+        runTest {
+            val f = Fixture()
+            f.adapter.upsertSyncedConversation(
+                sampleConversation().copy(
+                    addresses = listOf("+33612345678", "+33698765432"),
+                ),
+            )
+            coVerify(exactly = 0) { f.peerRepository.setState(any(), any(), any()) }
+            coVerify(exactly = 0) { f.peerRepository.setGroupCapable(any(), any(), any()) }
+        }
 
     @Test fun `upsertSyncedConversation does not rewrite an already encrypted peer row`() =
         runTest {

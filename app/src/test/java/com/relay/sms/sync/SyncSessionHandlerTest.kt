@@ -646,6 +646,94 @@ class SyncSessionHandlerTest {
         }
     }
 
+    // -- Round 73: send_group_read_receipt ------------------------------
+
+    @Test fun `an authenticated send_group_read_receipt reaches the engine and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = mockk<E2eSyncSource>(relaxed = true)
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(
+            source,
+            this,
+            send = { engineSent += it },
+            wakelock = NoOpSyncWakelock,
+            e2eSource = e2e,
+        )
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            harness.handler.onText(
+                """{"type":"send_group_read_receipt","conversation_id":"11","read_up_to":1800000000000}""",
+            )
+            advanceUntilIdle()
+            coVerify { e2e.sendGroupReadReceipt(11L, 1_800_000_000_000L) }
+            // Fire-and-forget: the engine answers nothing, either way.
+            assertThat(engineSent).isEmpty()
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `an unauthenticated send_group_read_receipt fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"send_group_read_receipt","conversation_id":"11","read_up_to":1800000000000}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
+    // -- Round 73: set_encryption_setting -------------------------------
+
+    @Test fun `an authenticated set_encryption_setting reaches the engine and answers action_result`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = mockk<E2eSyncSource>(relaxed = true)
+        coEvery { e2e.setEncryptionSetting(any(), any()) } returns ActionResult(ok = true)
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(
+            source,
+            this,
+            send = { engineSent += it },
+            wakelock = NoOpSyncWakelock,
+            e2eSource = e2e,
+        )
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            harness.handler.onText(
+                """{"type":"set_encryption_setting","setting":"read_receipts","value":false}""",
+            )
+            advanceUntilIdle()
+            coVerify { e2e.setEncryptionSetting("read_receipts", false) }
+            assertThat(engineSent).hasSize(1)
+            val result = Json.parseToJsonElement(engineSent.single()).jsonObject
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["action"]?.jsonPrimitive?.content).isEqualTo("set_encryption_setting")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `an unauthenticated set_encryption_setting fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"set_encryption_setting","setting":"read_receipts","value":false}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
     // -- Round 70: send_typing ------------------------------------------
 
     @Test fun `an authenticated send_typing reaches the engine and answers nothing`() = runTest {

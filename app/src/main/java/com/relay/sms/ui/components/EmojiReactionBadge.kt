@@ -131,8 +131,11 @@ fun EmojiReactionBadge(
  * 28dp — her design's avatar is slightly bigger) and hangs
  * [GROUP_AVATAR_OFFSET_Y] (10dp, was 6dp) below the bubble, so it
  * sits lower with breathing room between it and the bubble, as in
- * her design. Its backing circle ([GroupSenderAvatarCircle]) is
- * 2dp wider than the avatar on every side.
+ * her design. Round 73 — the avatar is 30dp (32dp was too big on
+ * device, 28dp too small) and its backing circle
+ * ([GroupSenderAvatarCircle]) is 3dp wider than the avatar on
+ * every side (was 2dp), so the backing stays 36dp and the
+ * position is unchanged.
  */
 @Composable
 fun BubbleReactionOverlay(
@@ -215,6 +218,12 @@ fun BubbleReactionOverlay(
             // still starts 10dp left of the bubble's left edge —
             // the row's start padding (see [MessageBubble]) is
             // what moves it in from the screen edge.
+            // Round 73 — 30dp circle (32dp was too big on device,
+            // 28dp too small); the backing stays 36dp (the ring
+            // grew 2dp to 3dp), so the offsets above are unchanged.
+            // The avatar also shows only on the LAST bubble of a
+            // sender run now (see [MessageBubble]): [senderAvatar]
+            // arrives null on the earlier bubbles.
             GroupSenderAvatarCircle(
                 avatar = avatar,
                 size = GROUP_SENDER_AVATAR_SIZE,

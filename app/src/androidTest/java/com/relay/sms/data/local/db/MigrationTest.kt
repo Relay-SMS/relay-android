@@ -1772,4 +1772,46 @@ class MigrationTest {
             assertThat(c.getLong(0)).isEqualTo(1L)
         }
     }
+
+    @Test
+    fun migrate35To36_addsSafetyNumberColumn_nullForExistingRows() {
+        // Gap 3 — the full chain to v36 (the `migrateAll` test
+        // above proves the chain runs; this one proves the new
+        // column): a peer row projects NULL = no number was ever
+        // stored on the tablet before this version, and the column
+        // accepts a formatted number and reads it back. Seeded
+        // after the migration (the peer tables do not exist at v1,
+        // so there is no v1 row to carry forward).
+        helper.createDatabase(TEST_DB, 1).use { db -> seedV1Row(db) }
+        val migrated = helper.runMigrationsAndValidate(
+            TEST_DB,
+            AppDatabase.SCHEMA_VERSION,
+            true,
+            *Migrations.ALL,
+        )
+
+        migrated.execSQL(
+            "INSERT INTO e2e_peers (address, state, updated_at) " +
+                "VALUES ('+33612345678', 'UNKNOWN', 1700000000000)",
+        )
+        // A fresh row projects NULL: no number was ever stored.
+        migrated.query(
+            "SELECT safety_number FROM e2e_peers WHERE address = '+33612345678'",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.isNull(0)).isTrue()
+        }
+        // The column accepts a formatted number and reads it back.
+        migrated.execSQL(
+            "UPDATE e2e_peers SET safety_number = " +
+                "'12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890' " +
+                "WHERE address = '+33612345678'",
+        )
+        migrated.query(
+            "SELECT safety_number FROM e2e_peers WHERE address = '+33612345678'",
+        ).use { c ->
+            assertThat(c.moveToFirst()).isTrue()
+            assertThat(c.getString(0)).startsWith("12345 67890")
+        }
+    }
 }

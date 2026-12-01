@@ -343,4 +343,42 @@ class E2eNoticeStoreTest {
         }
         assertThat(emitted).isEqualTo(1)
     }
+
+    // -- Gap 3: the wholesale mirror ----------------------------------
+
+    @Test
+    fun `replaceAll replaces the whole set`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        store.record(conversationId, E2eNoticeKind.ACTIVATED, now)
+
+        store.replaceAll(
+            listOf(
+                E2eNoticeEntity(
+                    id = 42L,
+                    conversationId = conversationId,
+                    kind = E2eNoticeKind.KEY_CHANGED,
+                    date = now + 1000,
+                    subject = "+33612345678",
+                ),
+            ),
+        )
+
+        assertThat(dao.notices).hasSize(1)
+        val kept = dao.notices.single()
+        assertThat(kept.id).isEqualTo(42L)
+        assertThat(kept.kind).isEqualTo(E2eNoticeKind.KEY_CHANGED)
+        assertThat(kept.subject).isEqualTo("+33612345678")
+    }
+
+    @Test
+    fun `replaceAll with an empty set clears every notice`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        store.record(conversationId, E2eNoticeKind.ACTIVATED, now)
+
+        store.replaceAll(emptyList())
+
+        assertThat(dao.notices).isEmpty()
+    }
 }

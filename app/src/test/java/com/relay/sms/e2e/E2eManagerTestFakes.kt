@@ -124,6 +124,13 @@ internal class FakeE2ePeerDao : E2ePeerDao {
         peers[address]?.let { peers[address] = it.copy(verified = verified, updatedAt = updatedAt) }
     }
 
+    // Gap 3 — mirrored safety-number column.
+    override suspend fun setSafetyNumber(address: String, safetyNumber: String?, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(safetyNumber = safetyNumber, updatedAt = updatedAt)
+        }
+    }
+
     override suspend fun recordProbe(
         address: String,
         attempts: Int,
@@ -346,6 +353,17 @@ internal class FakeE2eNoticeDao : E2eNoticeDao {
         val id = nextId++
         notices += notice.copy(id = id)
         return id
+    }
+
+    // Gap 3 — the wholesale mirror: the rows land verbatim (the
+    // hub's notice ids are the local ids), like Room's @Insert
+    // with explicit ids after the delete.
+    override suspend fun deleteAll() {
+        notices.clear()
+    }
+
+    override suspend fun insertAll(notices: List<E2eNoticeEntity>) {
+        this.notices += notices
     }
 
     override suspend fun noticesForConversation(conversationId: Long): List<E2eNoticeEntity> =

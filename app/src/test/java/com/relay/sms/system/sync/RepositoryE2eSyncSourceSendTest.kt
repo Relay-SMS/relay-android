@@ -96,6 +96,86 @@ class RepositoryE2eSyncSourceSendTest {
         verify(exactly = 1) { harness.receipts.sendReadReceipt(ALICE, 3, NOW) }
     }
 
+    @Test fun `sendGroupReadReceipt sends the 0x08 group frame for an encrypted group`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        groupEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true, defaultSubId = 3)
+        coEvery { harness.receipts.sendGroupReadReceipt(listOf(ALICE, BOB), 3, NOW) } returns true
+
+        val sent = harness.source.sendGroupReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isTrue()
+        coVerify(exactly = 1) {
+            harness.receipts.sendGroupReadReceipt(listOf(ALICE, BOB), 3, NOW)
+        }
+        verify(exactly = 0) { harness.receipts.sendReadReceipt(any(), any(), any()) }
+    }
+
+    @Test fun `sendGroupReadReceipt drops when the read-receipts toggle is off`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        groupEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(false)
+
+        val sent = harness.source.sendGroupReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        coVerify(exactly = 0) { harness.receipts.sendGroupReadReceipt(any(), any(), any()) }
+    }
+
+    @Test fun `sendGroupReadReceipt drops for a 1-1 conversation`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness)
+
+        val sent = harness.source.sendGroupReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        coVerify(exactly = 0) { harness.receipts.sendGroupReadReceipt(any(), any(), any()) }
+        // The cheap refusal runs before any settings read.
+        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
+    }
+
+    @Test fun `sendGroupReadReceipt drops for a group that is not encrypted`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns
+            conversation(CONVERSATION_ID, "$ALICE,$BOB")
+        coEvery { harness.groupStates.groupState(listOf(ALICE, BOB)) } returns
+            GroupEncryptionState.Plain(
+                PlainReason.MEMBER_NOT_RELAY,
+                listOf(BOB),
+            )
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true)
+
+        val sent = harness.source.sendGroupReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        coVerify(exactly = 0) { harness.receipts.sendGroupReadReceipt(any(), any(), any()) }
+    }
+
+    @Test fun `sendGroupReadReceipt drops when the conversation is unknown`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        coEvery { harness.conversations.findById(CONVERSATION_ID) } returns null
+
+        val sent = harness.source.sendGroupReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        coVerify(exactly = 0) { harness.receipts.sendGroupReadReceipt(any(), any(), any()) }
+        coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
+    }
+
+    @Test fun `sendGroupReadReceipt answers false when the radio refuses`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        groupEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWith(true, defaultSubId = 3)
+        coEvery { harness.receipts.sendGroupReadReceipt(listOf(ALICE, BOB), 3, NOW) } returns false
+
+        val sent = harness.source.sendGroupReadReceipt(CONVERSATION_ID, NOW)
+
+        assertThat(sent).isFalse()
+        coVerify(exactly = 1) {
+            harness.receipts.sendGroupReadReceipt(listOf(ALICE, BOB), 3, NOW)
+        }
+    }
+
     @Test fun `sendTyping sends the 0x04 packet for a 1-1 encrypted peer`() = runTest {
         val harness = RepositoryE2eSyncSourceHarness()
         oneToOneEncrypted(harness)
@@ -283,14 +363,52 @@ class RepositoryE2eSyncSourceSendTest {
         coVerify(exactly = 0) { harness.settings.hydratedOrNull() }
     }
 
-    @Test fun `sendPresence drops for a group conversation`() = runTest {
+    @Test fun `sendPresence sends the 0x0C group packet for an encrypted group`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        groupEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns
+            settingsWithPresence(true, defaultSubId = 3)
+        coEvery { harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, true) } returns true
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, true)
+
+        assertThat(sent).isTrue()
+        coVerify(exactly = 1) {
+            harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, true)
+        }
+        verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
+    }
+
+    @Test fun `sendPresence sends the group STOP packet too`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        groupEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns
+            settingsWithPresence(true, defaultSubId = 3)
+        coEvery { harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, false) } returns true
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, false)
+
+        assertThat(sent).isTrue()
+        coVerify(exactly = 1) {
+            harness.presence.sendGroupPresence(listOf(ALICE, BOB), 3, false)
+        }
+    }
+
+    @Test fun `sendPresence drops for a group that is not encrypted`() = runTest {
         val harness = RepositoryE2eSyncSourceHarness()
         coEvery { harness.conversations.findById(CONVERSATION_ID) } returns
             conversation(CONVERSATION_ID, "$ALICE,$BOB")
+        coEvery { harness.groupStates.groupState(listOf(ALICE, BOB)) } returns
+            GroupEncryptionState.Plain(
+                PlainReason.MEMBER_NOT_RELAY,
+                listOf(BOB),
+            )
+        coEvery { harness.settings.hydratedOrNull() } returns settingsWithPresence(true)
 
         val sent = harness.source.sendPresence(CONVERSATION_ID, true)
 
         assertThat(sent).isFalse()
+        coVerify(exactly = 0) { harness.presence.sendGroupPresence(any(), any(), any()) }
         verify(exactly = 0) { harness.presence.sendPresence(any(), any(), any()) }
         // The cheap refusal runs before any settings read.
         coVerify(exactly = 0) { harness.settings.hydratedOrNull() }

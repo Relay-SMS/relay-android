@@ -188,6 +188,50 @@ class SyncProtocolE2eTest {
             .isEqualTo(SyncProtocol.Parsed.Malformed)
     }
 
+    // -- Round 73: encryption_settings + set_encryption_setting --------
+
+    @Test fun `encryption_settings encodes the four toggles`() {
+        val encoded = SyncProtocol.encodeEncryptionSettings(
+            SyncProtocol.EncryptionSettings(
+                autoDiscover = false,
+                typingIndicators = true,
+                presenceIndicators = true,
+                readReceipts = false,
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("encryption_settings")
+        assertThat(obj["auto_discover_relay_contacts"]?.jsonPrimitive?.content).isEqualTo("false")
+        assertThat(obj["typing_indicators"]?.jsonPrimitive?.content).isEqualTo("true")
+        assertThat(obj["presence_indicators"]?.jsonPrimitive?.content).isEqualTo("true")
+        assertThat(obj["read_receipts"]?.jsonPrimitive?.content).isEqualTo("false")
+    }
+
+    @Test fun `set_encryption_setting parses`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_encryption_setting","setting":"read_receipts","value":false}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetEncryptionSetting(
+                SyncProtocol.SetEncryptionSetting(setting = "read_receipts", value = false),
+            ),
+        )
+    }
+
+    @Test fun `set_encryption_setting without value is malformed`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_encryption_setting","setting":"read_receipts"}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `set_encryption_setting without setting is malformed`() {
+        assertThat(SyncProtocol.parse("""{"type":"set_encryption_setting","value":true}"""))
+            .isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
     @Test fun `action_result carries budget_exhausted only when set`() {
         val withFlag = Json.parseToJsonElement(
             SyncProtocol.encodeActionResult(

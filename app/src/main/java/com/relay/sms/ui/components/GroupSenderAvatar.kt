@@ -27,8 +27,12 @@ import com.relay.sms.ui.theme.ConversationBackground
  * ~28px across against ~25px for the built 28dp one, so the built
  * avatar grows to 32dp. The typing avatars keep 28dp — in her
  * design they are the same size as the built ones.
+ *
+ * Round 73 — 32dp was still too big on device (Kristin, testing
+ * the round-72 APK: the avatar overlapped the bubble text) — but
+ * NOT back to 28dp, which was too small: 30dp, in between.
  */
-val GROUP_SENDER_AVATAR_SIZE: Dp = 32.dp
+val GROUP_SENDER_AVATAR_SIZE: Dp = 30.dp
 
 /**
  * Round 72 — the backing circle behind a group sender avatar is
@@ -36,8 +40,17 @@ val GROUP_SENDER_AVATAR_SIZE: Dp = 32.dp
  * 32dp message avatar, 32dp for a 28dp typing avatar): the same
  * 2dp the old border stroke occupied, now as a solid disc, so the
  * ring reads slightly bigger too, as in her design.
+ *
+ * Round 73 — the ring grows 1dp on every side (Kristin: "increase
+ * the border by 1px more... so that circle behind it just make 1px
+ * more all around"): 3dp, so a 30dp message avatar gets a 36dp
+ * backing and a 28dp typing avatar a 34dp one. The message
+ * backing stays 36dp — the same size as round 72, so the avatar's
+ * position and offsets ([GROUP_AVATAR_OFFSET_X],
+ * [GROUP_AVATAR_OFFSET_Y]) are unchanged: the 30dp avatar sits
+ * centred in the same 36dp disc, 1dp smaller on every side.
  */
-val GROUP_AVATAR_BACKING_RING_WIDTH: Dp = 2.dp
+val GROUP_AVATAR_BACKING_RING_WIDTH: Dp = 3.dp
 
 /** Round 72 — the avatar's offset from the bubble's bottom-start corner (see [BubbleReactionOverlay]). */
 val GROUP_AVATAR_OFFSET_X: Dp = (-10).dp
@@ -83,8 +96,8 @@ val GROUP_AVATAR_TIMESTAMP_START_PADDING: Dp = 16.dp
 
 /**
  * Round 72 — the backing circle's diameter for an avatar of
- * [avatarSize]: the avatar plus the 2dp ring on each side.
- * Pure (no Compose), so plain-JVM testable.
+ * [avatarSize]: the avatar plus the 3dp ring on each side
+ * (round 73: was 2dp). Pure (no Compose), so plain-JVM testable.
  */
 fun groupAvatarBackingSize(avatarSize: Dp): Dp =
     avatarSize + GROUP_AVATAR_BACKING_RING_WIDTH + GROUP_AVATAR_BACKING_RING_WIDTH
@@ -108,9 +121,16 @@ fun groupAvatarBackingColor(ringColor: Color?, themeBackground: Color): Color? =
 
 /**
  * Round 72 — the message row's start padding: the design's
- * 21dp for an incoming group message (one carrying a group
- * avatar), 12dp for everything else. Pure, so plain-JVM
- * testable.
+ * 21dp for an incoming group message, 12dp for everything else.
+ * Pure, so plain-JVM testable.
+ *
+ * Round 73 — the 21dp holds for EVERY incoming group bubble,
+ * avatar or not: the avatar now shows only on the last bubble
+ * of a sender run, and if the earlier bubbles dropped to 12dp
+ * the run would read ragged (the last bubble indented). The
+ * caller ([ThreadMessageItem]) passes `true` for an incoming
+ * group message, so the run stays aligned and only the avatar
+ * appears/disappears.
  */
 fun groupMessageRowStartPadding(hasGroupAvatar: Boolean): Dp =
     if (hasGroupAvatar) GROUP_MESSAGE_ROW_START_PADDING else MESSAGE_ROW_START_PADDING
@@ -206,10 +226,10 @@ fun resolveGroupTypingAvatars(
  * light, pixelated border on black backgrounds, and it is what
  * Kristin screenshotted. The ring is now a solid disc BEHIND the
  * avatar ([groupAvatarBackingColor], [groupAvatarBackingSize]):
- * slightly larger than the avatar (2dp of ring on every side), so
- * the avatar has a clean edge with no stroke to pixelate, and in
- * the overlapping typing stack the front avatar's backing cuts it
- * out from the one behind. The three ring-colour cases are
+ * slightly larger than the avatar (round 73: 3dp of ring on every
+ * side, was 2dp), so the avatar has a clean edge with no stroke to
+ * pixelate, and in the overlapping typing stack the front avatar's
+ * backing cuts it out from the one behind. The three ring-colour cases are
  * unchanged — theme background by default, the solid background
  * colour when set, and NO backing circle at all over a background
  * image. The outer box is the backing size in every case (the

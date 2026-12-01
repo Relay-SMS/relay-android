@@ -162,11 +162,27 @@ fun MessageBubble(
      * Round 71 — the sender's avatar for an INCOMING group message
      * (see [GroupMessageAvatar]): drawn at the bubble's bottom-start
      * corner by [BubbleReactionOverlay]. `null` in 1:1 threads and on
-     * outgoing bubbles. The 21st parameter — the bubble sits at the
-     * Detekt 20-parameter threshold ([LongParameterList] is suppressed
-     * above); the next addition needs a bundle like [BubbleMenuToggles].
+     * outgoing bubbles. Round 73 — `null` also on every bubble of a
+     * sender run except the LAST: the avatar marks the run's end,
+     * it is not repeated on every bubble. The 21st parameter — the
+     * bubble sits at the Detekt 20-parameter threshold
+     * ([LongParameterList] is suppressed above); the round-73 flag
+     * below is the 22nd, and a bundle like [BubbleMenuToggles]
+     * remains the route for any further addition.
      */
     senderAvatar: GroupMessageAvatar? = null,
+    /**
+     * Round 73 — `true` for an INCOMING group message, whether or
+     * not this bubble carries the sender's avatar: the avatar
+     * shows only on the last bubble of a sender run, but the row
+     * keeps the 21dp group start ([groupMessageRowStartPadding])
+     * on every bubble of the run, so the run stays aligned and
+     * only the avatar appears/disappears. `false` in 1:1 threads
+     * and on outgoing bubbles. Resolved by the caller from the
+     * conversation + direction — the bubble never derives it from
+     * [senderAvatar], which is `null` on non-last bubbles.
+     */
+    isIncomingGroup: Boolean = false,
     /**
      * v1.11.0 — Sujet 5 apparence : couleur ARGB personnalisée pour la bulle
      * SORTANTE de cette conversation. `null` = la couleur par défaut — le bleu
@@ -290,15 +306,20 @@ fun MessageBubble(
 
     Row(
         modifier = Modifier.fillMaxWidth()
-            // Round 72 — an incoming GROUP message (one carrying a
-            // group avatar) starts 21dp in ([groupMessageRowStartPadding]):
-            // her design's bubble starts ~21px from the screen edge
-            // and her avatar ~12px, against ~10px / ~3px built, so
-            // the whole group row moves in and the avatar is no
-            // longer jammed against the left edge. 1:1 and outgoing
-            // bubbles keep the 12dp start.
+            // Round 72 — an incoming GROUP message starts 21dp in
+            // ([groupMessageRowStartPadding]): her design's bubble
+            // starts ~21px from the screen edge and her avatar
+            // ~12px, against ~10px / ~3px built, so the whole group
+            // row moves in and the avatar is no longer jammed
+            // against the left edge. 1:1 and outgoing bubbles keep
+            // the 12dp start.
+            // Round 73 — the 21dp holds on EVERY incoming group
+            // bubble, avatar or not ([isIncomingGroup]): the avatar
+            // now shows only on the last bubble of a sender run, and
+            // keying the padding on the avatar would drop the
+            // earlier bubbles to 12dp and make the run ragged.
             .padding(
-                start = groupMessageRowStartPadding(senderAvatar != null && !isOut),
+                start = groupMessageRowStartPadding(isIncomingGroup),
                 end = 12.dp,
             )
             .padding(bubbleVerticalPadding(burstPosition)),

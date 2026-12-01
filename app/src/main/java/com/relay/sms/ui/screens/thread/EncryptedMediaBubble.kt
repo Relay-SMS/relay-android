@@ -122,7 +122,13 @@ import java.io.File
  * ([com.relay.sms.ui.components.shouldShowLock]), so an
  * incoming encrypted photo, video or voice clip shows it with no
  * lock code in this wrapper.
+ *
+ * 20 parameters, at the Detekt 20-parameter threshold: the round-73
+ * incoming-group flag ([isIncomingGroup] below) is the 20th —
+ * [LongParameterList] is suppressed, like the other bubbles; the
+ * next addition needs a bundle like [BubbleMenuToggles].
  */
+@Suppress("LongParameterList")
 @Composable
 fun EncryptedMediaBubble(
     message: Message,
@@ -133,9 +139,20 @@ fun EncryptedMediaBubble(
      * Round 71 — the sender's avatar for an INCOMING group message
      * (see [GroupMessageAvatar]): forwarded to the delegated bubble,
      * which draws it at the bottom-start corner. `null` in 1:1
-     * threads and on outgoing bubbles.
+     * threads and on outgoing bubbles. Round 73 — `null` also on
+     * every bubble of a sender run except the LAST (see
+     * [MessageBubble]).
      */
     senderAvatar: GroupMessageAvatar? = null,
+    /**
+     * Round 73 — `true` for an INCOMING group message, whether or
+     * not this bubble carries the sender's avatar: forwarded to
+     * the delegated bubble, which keeps the 21dp group start on
+     * every bubble of a sender run (see [MessageBubble]). The
+     * 20th parameter — the Detekt limit; any further addition
+     * needs a bundle like [BubbleMenuToggles].
+     */
+    isIncomingGroup: Boolean = false,
     playbackProvider: () -> VoicePlaybackController.PlaybackState,
     repliedToPreview: ReplyQuotePreview?,
     /**
@@ -428,6 +445,7 @@ fun EncryptedMediaBubble(
                 showStatus = showStatus,
                 senderLabel = senderLabel,
                 senderAvatar = senderAvatar,
+                isIncomingGroup = isIncomingGroup,
                 // Client mode never sees ciphertext parts (the
                 // hub serves decrypted bytes), so no download.
                 onRequestDownload = null,
@@ -453,6 +471,7 @@ fun EncryptedMediaBubble(
                 onQuoteClick = onQuoteClick,
                 senderLabel = senderLabel,
                 senderAvatar = senderAvatar,
+                isIncomingGroup = isIncomingGroup,
                 searchHighlight = searchHighlight,
                 previewOverrides = overrides,
             )

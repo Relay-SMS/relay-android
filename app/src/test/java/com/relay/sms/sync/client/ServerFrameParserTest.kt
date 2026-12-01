@@ -333,6 +333,56 @@ class ServerFrameParserTest {
         assertThat(frame).isEqualTo(ServerFrame.Malformed)
     }
 
+    // -- Gap 3: E2E frames ----------------------------------------
+
+    @Test fun `e2e_safety_numbers parses with peers`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"e2e_safety_numbers","peers":""" +
+                """[{"address":"+33612345678","state":"encrypted",""" +
+                """"safety_number":"12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890",""" +
+                """"verified":true},{"address":"+33698765432","state":"probing","verified":false}]}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.E2eSafetyNumbers::class.java)
+        val value = (frame as ServerFrame.E2eSafetyNumbers).value
+        assertThat(value.peers).hasSize(2)
+        assertThat(value.peers[0].address).isEqualTo("+33612345678")
+        assertThat(value.peers[0].state).isEqualTo("encrypted")
+        assertThat(value.peers[0].safetyNumber).startsWith("12345 67890")
+        assertThat(value.peers[0].verified).isTrue()
+        // A peer without keys yet carries no number.
+        assertThat(value.peers[1].safetyNumber).isNull()
+        assertThat(value.peers[1].verified).isFalse()
+    }
+
+    @Test fun `wrongly shaped e2e_safety_numbers frame is Malformed`() {
+        val frame = ServerFrameParser.parse("""{"type":"e2e_safety_numbers"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `e2e_notices parses with notices`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"e2e_notices","notices":""" +
+                """[{"id":"42","conversation_id":"123","kind":"activated","date":1800000000000},""" +
+                """{"id":"43","conversation_id":"123","kind":"group_key_changed","date":1800000001000,""" +
+                """"subject":"+33612345678"}]}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.E2eNotices::class.java)
+        val value = (frame as ServerFrame.E2eNotices).value
+        assertThat(value.notices).hasSize(2)
+        assertThat(value.notices[0].id).isEqualTo("42")
+        assertThat(value.notices[0].conversationId).isEqualTo("123")
+        assertThat(value.notices[0].kind).isEqualTo("activated")
+        assertThat(value.notices[0].date).isEqualTo(1_800_000_000_000L)
+        assertThat(value.notices[0].subject).isNull()
+        assertThat(value.notices[1].kind).isEqualTo("group_key_changed")
+        assertThat(value.notices[1].subject).isEqualTo("+33612345678")
+    }
+
+    @Test fun `wrongly shaped e2e_notices frame is Malformed`() {
+        val frame = ServerFrameParser.parse("""{"type":"e2e_notices","notices":"nope"}""")
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
     @Test fun `unknown type is Unknown not Malformed`() {
         val frame = ServerFrameParser.parse("""{"type":"future_frame","x":1}""")
         assertThat(frame).isEqualTo(ServerFrame.Unknown("future_frame"))

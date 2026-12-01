@@ -168,10 +168,19 @@ fun MediaAttachmentBubble(
      * Round 71 — the sender's avatar for an INCOMING group message
      * (see [GroupMessageAvatar]): drawn at the bubble's bottom-start
      * corner by [BubbleReactionOverlay]. `null` in 1:1 threads and on
-     * outgoing bubbles. The 21st parameter — the Detekt
-     * 20-parameter threshold is suppressed above.
+     * outgoing bubbles. Round 73 — `null` also on every bubble of a
+     * sender run except the LAST (see [MessageBubble]). The 21st
+     * parameter — the Detekt 20-parameter threshold is suppressed
+     * above; the round-73 flag below is the 22nd.
      */
     senderAvatar: GroupMessageAvatar? = null,
+    /**
+     * Round 73 — `true` for an INCOMING group message, whether or
+     * not this bubble carries the sender's avatar: the row keeps
+     * the 21dp group start on every bubble of a sender run (see
+     * [MessageBubble]).
+     */
+    isIncomingGroup: Boolean = false,
     /**
      * Feedback round 5 — thread search highlight for the caption, same
      * semantics as [MessageBubble.searchHighlight]: every occurrence of the
@@ -269,10 +278,13 @@ fun MediaAttachmentBubble(
         // Round 72 — an incoming GROUP message starts 21dp in (see
         // [groupMessageRowStartPadding], [MessageBubble]): her
         // design's avatar sits ~12px from the screen edge, not ~3px.
+        // Round 73 — the 21dp holds on EVERY incoming group bubble,
+        // avatar or not ([isIncomingGroup]): the avatar now shows
+        // only on the last bubble of a sender run.
         modifier = Modifier
             .fillMaxWidth()
             .padding(
-                start = groupMessageRowStartPadding(senderAvatar != null && !isOut),
+                start = groupMessageRowStartPadding(isIncomingGroup),
                 end = 12.dp,
                 top = 3.dp,
                 bottom = 3.dp,

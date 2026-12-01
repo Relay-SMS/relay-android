@@ -20,6 +20,9 @@ import org.junit.jupiter.api.Test
  * Covers: 3-message same-sender burst → time only on the last; sender change →
  * time on the reply; alternating senders → time on each; waits between messages
  * do not split a run; status only on the last outgoing message of a run.
+ * Round 73: in a group, a sender change among consecutive incoming messages
+ * ends the run (each sender's last bubble gets its time); the same number in
+ * +1 / no-+1 form is one sender.
  */
 class ThreadTimestampRuleTest {
 
@@ -108,13 +111,47 @@ class ThreadTimestampRuleTest {
     }
 
     @Test
-    fun `incoming messages from two people share one run like the shape grouping`() {
-        // Sender is the direction here, the same notion computeBurstPosition
-        // uses: in a group thread, consecutive incoming messages from two
-        // different people form one run (and one burst shape).
+    fun `incoming messages from two people in a group end each others run`() {
+        // Round 73 — Kristin: incoming group messages showed no timestamp at
+        // all. The old direction-only rule merged consecutive incoming
+        // messages from different people into one run, so only the very last
+        // bubble got a time. Now the sender change ends the run, like the
+        // group avatar rule ([isLastOfGroupSenderRun]).
         val marie = msg(1, date = 1_000L, outgoing = false, address = "+33611111111")
         val paul = msg(2, date = 2_000L, outgoing = false, address = "+33622222222")
-        assertThat(isLastOfSenderRun(marie, paul)).isFalse()
+        assertThat(isLastOfSenderRun(marie, paul)).isTrue()
         assertThat(isLastOfSenderRun(paul, null)).isTrue()
+    }
+
+    @Test
+    fun `three back-to-back messages from one person in a group show time only on the last`() {
+        // The run rule still holds within one sender: three in a row from the
+        // same person → no timestamp or avatar except on the last one.
+        val m1 = msg(1, date = 1_000L, outgoing = false, address = "+33611111111")
+        val m2 = msg(2, date = 2_000L, outgoing = false, address = "+33611111111")
+        val m3 = msg(3, date = 3_000L, outgoing = false, address = "+33611111111")
+        val other = msg(4, date = 4_000L, outgoing = false, address = "+33622222222")
+        assertThat(isLastOfSenderRun(m1, m2)).isFalse()
+        assertThat(isLastOfSenderRun(m2, m3)).isFalse()
+        assertThat(isLastOfSenderRun(m3, other)).isTrue()
+        assertThat(isLastOfSenderRun(other, null)).isTrue()
+    }
+
+    @Test
+    fun `same sender in plus-one and no-plus-one form is one run`() {
+        val m1 = msg(1, date = 1_000L, outgoing = false, address = "+15551234567")
+        val m2 = msg(2, date = 2_000L, outgoing = false, address = "5551234567")
+        assertThat(isLastOfSenderRun(m1, m2)).isFalse()
+        assertThat(isLastOfSenderRun(m2, null)).isTrue()
+    }
+
+    @Test
+    fun `group run ends on own reply and on end of thread`() {
+        val theirs = msg(1, date = 1_000L, outgoing = false, address = "+33611111111")
+        val mine = msg(2, date = 2_000L, outgoing = true)
+        assertThat(isLastOfSenderRun(theirs, mine)).isTrue()
+        assertThat(isLastOfSenderRun(mine, null)).isTrue()
+        val only = msg(3, date = 3_000L, outgoing = false, address = "+33611111111")
+        assertThat(isLastOfSenderRun(only, null)).isTrue()
     }
 }

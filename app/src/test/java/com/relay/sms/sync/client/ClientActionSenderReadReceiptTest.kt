@@ -77,4 +77,59 @@ class ClientActionSenderReadReceiptTest {
         assertThat(frames.map { it.actionType() }).containsExactly("send_read_receipt", "send_read_receipt")
         assertThat(frames[1]["read_up_to"]?.jsonPrimitive?.long).isEqualTo(1732800001000L)
     }
+
+    // -- Gap 4c: send group read receipt -------------------------------
+
+    @Test fun `sendGroupReadReceipt sends a send_group_read_receipt frame with the hub id and watermark`() =
+        runTest {
+            val h = harness()
+
+            val result = h.sender.sendGroupReadReceipt(7L, 1732800000000L)
+
+            assertThat(result).isTrue()
+            val frame = sentFrame(h)
+            assertThat(frame.actionType()).isEqualTo("send_group_read_receipt")
+            assertThat(frame["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
+            assertThat(frame["read_up_to"]?.jsonPrimitive?.long).isEqualTo(1732800000000L)
+        }
+
+    @Test fun `sendGroupReadReceipt returns false without a frame when the conversation has no hub id`() =
+        runTest {
+            val h = harness()
+            coEvery { h.conversationDao.findById(8L) } returns ConversationEntity(
+                id = 8L,
+                threadId = null,
+                addressesCsv = "+33612345678",
+                displayName = null,
+                hubConversationId = null,
+                lastMessageAt = 1000L,
+                lastMessagePreview = null,
+            )
+
+            val result = h.sender.sendGroupReadReceipt(8L, 1732800000000L)
+
+            assertThat(result).isFalse()
+            assertThat(h.channel.sent).isEmpty()
+        }
+
+    @Test fun `an offline sendGroupReadReceipt returns false`() = runTest {
+        val h = harness(channelOnline = false)
+
+        val result = h.sender.sendGroupReadReceipt(7L, 1732800000000L)
+
+        assertThat(result).isFalse()
+    }
+
+    @Test fun `sendGroupReadReceipt is fire-and-forget, a second send goes out too`() = runTest {
+        val h = harness()
+
+        assertThat(h.sender.sendGroupReadReceipt(7L, 1732800000000L)).isTrue()
+        assertThat(h.sender.sendGroupReadReceipt(7L, 1732800001000L)).isTrue()
+
+        assertThat(h.channel.sent).hasSize(2)
+        val frames = h.channel.sent.map { it.asActionObject() }
+        assertThat(frames.map { it.actionType() })
+            .containsExactly("send_group_read_receipt", "send_group_read_receipt")
+        assertThat(frames[1]["read_up_to"]?.jsonPrimitive?.long).isEqualTo(1732800001000L)
+    }
 }

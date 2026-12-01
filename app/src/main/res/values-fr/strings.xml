@@ -426,7 +426,6 @@
          the English label in every locale (no established translation). -->
     <string name="appearance_section_background">Background</string>
     <string name="appearance_background_choose_image">Choose image</string>
-    <string name="appearance_background_choose_color">Choose a color</string>
     <string name="appearance_background_clear">Remove background</string>
     <string name="appearance_background_brightness">Background brightness</string>
     <string name="appearance_background_save_failed">Couldn\'t save that image</string>
@@ -469,7 +468,6 @@
     <string name="appearance_gradient_blue">Blue gradient</string>
     <string name="appearance_gradient_violet">Violet gradient</string>
     <string name="appearance_gradient_teal">Teal gradient</string>
-    <string name="appearance_section_bubble_gradient">Gradient</string>
     <string name="appearance_color_selected">sélectionnée</string>
     <!-- v1.12.0 — déplacement coffre avec session verrouillée -->
     <string name="error_session_locked">Déverrouillez l\'application pour déplacer cette conversation</string>

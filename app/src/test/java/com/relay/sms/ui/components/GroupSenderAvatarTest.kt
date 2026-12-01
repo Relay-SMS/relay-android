@@ -139,10 +139,23 @@ class GroupSenderAvatarTest {
      * 2dp wider than the avatar on every side (the same 2dp the
      * old border stroke occupied), so a 32dp message avatar gets a
      * 36dp backing and a 28dp typing avatar a 32dp one.
+     * Round 73 — the ring grows to 3dp on every side (Kristin:
+     * "increase the border by 1px more"), so a 30dp message
+     * avatar keeps its 36dp backing and a 28dp typing avatar gets
+     * a 34dp one.
      */
-    @Test fun `backing circle is 2dp wider than the avatar on every side`() {
-        assertThat(groupAvatarBackingSize(32.dp)).isEqualTo(36.dp)
-        assertThat(groupAvatarBackingSize(28.dp)).isEqualTo(32.dp)
+    @Test fun `backing circle is 3dp wider than the avatar on every side`() {
+        assertThat(groupAvatarBackingSize(30.dp)).isEqualTo(36.dp)
+        assertThat(groupAvatarBackingSize(28.dp)).isEqualTo(34.dp)
+    }
+
+    /**
+     * Round 73 — the message avatar is 30dp, not 32dp (too big on
+     * device) and not 28dp (too small), with the 3dp backing ring.
+     */
+    @Test fun `message avatar is 30dp with a 3dp backing ring`() {
+        assertThat(GROUP_SENDER_AVATAR_SIZE).isEqualTo(30.dp)
+        assertThat(GROUP_AVATAR_BACKING_RING_WIDTH).isEqualTo(3.dp)
     }
 
     /**

@@ -118,6 +118,17 @@ class SyncEngineE2eTest {
             return readReceiptResult
         }
 
+        // Round 73 — a linked device's group read receipt: the
+        // engine forwards `send_group_read_receipt` here, and
+        // answers nothing.
+        val groupReadReceipts = mutableListOf<Pair<Long, Long>>()
+        var groupReadReceiptResult: Boolean = true
+
+        override suspend fun sendGroupReadReceipt(conversationId: Long, readUpToMs: Long): Boolean {
+            groupReadReceipts += conversationId to readUpToMs
+            return groupReadReceiptResult
+        }
+
         // Round 70 — the desktop's typing state: the engine
         // forwards `send_typing` here, and answers nothing.
         val typings = mutableListOf<Pair<Long, Boolean>>()
@@ -146,6 +157,64 @@ class SyncEngineE2eTest {
         override suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean {
             presences += conversationId to viewing
             return presenceResult
+        }
+
+        // Round 73 — the Encryption settings: the engine sends
+        // them after every sync, pushes them live on change, and
+        // applies `set_encryption_setting` through here.
+        val encryptionSettingsFlow =
+            MutableSharedFlow<SyncProtocol.EncryptionSettings>(replay = 1)
+
+        /** What [encryptionSettings] answers (null = unreadable, the frame is skipped). */
+        var encryptionSettingsSnapshot: SyncProtocol.EncryptionSettings? =
+            SyncProtocol.EncryptionSettings(
+                autoDiscover = false,
+                typingIndicators = true,
+                presenceIndicators = true,
+                readReceipts = true,
+            )
+
+        init {
+            encryptionSettingsFlow.tryEmit(
+                SyncProtocol.EncryptionSettings(
+                    autoDiscover = false,
+                    typingIndicators = true,
+                    presenceIndicators = true,
+                    readReceipts = true,
+                ),
+            )
+        }
+
+        override suspend fun encryptionSettings(): SyncProtocol.EncryptionSettings? =
+            encryptionSettingsSnapshot
+
+        override fun observeEncryptionSettings(): Flow<SyncProtocol.EncryptionSettings> =
+            encryptionSettingsFlow
+
+        val encryptionSettingSets = mutableListOf<Pair<String, Boolean>>()
+        var encryptionSettingResult: ActionResult = ActionResult(ok = true)
+
+        override suspend fun setEncryptionSetting(setting: String, value: Boolean): ActionResult {
+            encryptionSettingSets += setting to value
+            if (encryptionSettingResult.ok) {
+                encryptionSettingsFlow.tryEmit(
+                    (encryptionSettingsSnapshot ?: SyncProtocol.EncryptionSettings(
+                        autoDiscover = false,
+                        typingIndicators = true,
+                        presenceIndicators = true,
+                        readReceipts = true,
+                    )).let { current ->
+                        when (setting) {
+                            "auto_discover_relay_contacts" -> current.copy(autoDiscover = value)
+                            "typing_indicators" -> current.copy(typingIndicators = value)
+                            "presence_indicators" -> current.copy(presenceIndicators = value)
+                            "read_receipts" -> current.copy(readReceipts = value)
+                            else -> current
+                        }
+                    },
+                )
+            }
+            return encryptionSettingResult
         }
 
         // Round 48 — media-key arrivals: the engine re-pushes
@@ -308,16 +377,19 @@ class SyncEngineE2eTest {
             val types = sent.map { it.frameType() }
             assertThat(types).contains("presence_snapshot")
             // The snapshot rides after the E2E sets, and the
-            // scheduled snapshot rides after it — the custom
-            // categories stay the last post-snapshot frame.
+            // Encryption settings ride after it, then the
+            // scheduled snapshot — the custom categories stay the
+            // last post-snapshot frame.
             val numbers = types.indexOf("e2e_safety_numbers")
             val notices = types.indexOf("e2e_notices")
             val snapshot = types.indexOf("presence_snapshot")
+            val settings = types.indexOf("encryption_settings")
             val scheduled = types.indexOf("scheduled_messages")
             val categories = types.indexOf("custom_categories")
             assertThat(notices).isEqualTo(numbers + 1)
             assertThat(snapshot).isEqualTo(notices + 1)
-            assertThat(scheduled).isEqualTo(snapshot + 1)
+            assertThat(settings).isEqualTo(snapshot + 1)
+            assertThat(scheduled).isEqualTo(settings + 1)
             assertThat(categories).isEqualTo(scheduled + 1)
 
             val frame = sent.first { it.frameType() == "presence_snapshot" }.asObject()
@@ -792,6 +864,190 @@ class SyncEngineE2eTest {
             advanceUntilIdle()
 
             assertThat(sent).isEmpty()
+        }
+    }
+
+    // -- Round 73: send_group_read_receipt ------------------------------
+
+    @Test fun `send_group_read_receipt forwards to the source and answers nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendGroupReadReceipt(
+                SyncProtocol.SendGroupReadReceipt(
+                    conversationId = "11",
+                    readUpToMs = 1_800_000_000_000L,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.groupReadReceipts).containsExactly(11L to 1_800_000_000_000L)
+            // Fire-and-forget: no reply frame of any kind.
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_group_read_receipt with a non-numeric conversation id calls nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSendGroupReadReceipt(
+                SyncProtocol.SendGroupReadReceipt(
+                    conversationId = "not-an-id",
+                    readUpToMs = 1_800_000_000_000L,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.groupReadReceipts).isEmpty()
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    @Test fun `send_group_read_receipt without an E2E source is dropped silently`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSendGroupReadReceipt(
+                SyncProtocol.SendGroupReadReceipt(
+                    conversationId = "11",
+                    readUpToMs = 1_800_000_000_000L,
+                ),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).isEmpty()
+        }
+    }
+
+    // -- Round 73: encryption_settings + set_encryption_setting --------
+
+    @Test fun `a sync sends the encryption settings after the presence snapshot`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        val e2e = FakeE2eSyncSource()
+        e2e.encryptionSettingsSnapshot = SyncProtocol.EncryptionSettings(
+            autoDiscover = true,
+            typingIndicators = false,
+            presenceIndicators = true,
+            readReceipts = false,
+        )
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+
+            val frame = sent.first { it.frameType() == "encryption_settings" }.asObject()
+            assertThat(frame["auto_discover_relay_contacts"]?.jsonPrimitive?.content)
+                .isEqualTo("true")
+            assertThat(frame["typing_indicators"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(frame["presence_indicators"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(frame["read_receipts"]?.jsonPrimitive?.content).isEqualTo("false")
+        }
+    }
+
+    @Test fun `an unreadable encryption settings read skips that frame but the sync still completes`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        val e2e = FakeE2eSyncSource()
+        e2e.encryptionSettingsSnapshot = null
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val types = sent.map { it.frameType() }
+            assertThat(types).contains("sync_complete")
+            assertThat(types).doesNotContain("encryption_settings")
+            assertThat(types).doesNotContain("sync_error")
+        }
+    }
+
+    @Test fun `a session without an E2E source sends no encryption settings`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).doesNotContain("encryption_settings")
+        }
+    }
+
+    @Test fun `an encryption toggle change on the phone pushes the full set`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            assertThat(sent).isEmpty()
+
+            assertThat(
+                e2e.encryptionSettingsFlow.tryEmit(
+                    SyncProtocol.EncryptionSettings(
+                        autoDiscover = false,
+                        typingIndicators = true,
+                        presenceIndicators = true,
+                        readReceipts = false,
+                    ),
+                ),
+            ).isTrue()
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).containsExactly("encryption_settings")
+            val frame = sent.first().asObject()
+            assertThat(frame["read_receipts"]?.jsonPrimitive?.content).isEqualTo("false")
+        }
+    }
+
+    @Test fun `set_encryption_setting applies and answers action_result`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSetEncryptionSetting(
+                SyncProtocol.SetEncryptionSetting(setting = "read_receipts", value = false),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.encryptionSettingSets).containsExactly("read_receipts" to false)
+            assertThat(sent).hasSize(1)
+            val result = sent.first().asObject()
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_encryption_setting")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+        }
+    }
+
+    @Test fun `a refused set_encryption_setting answers ok false`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        e2e.encryptionSettingResult = ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.UNKNOWN_SETTING,
+            message = "Unknown encryption setting.",
+        )
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSetEncryptionSetting(
+                SyncProtocol.SetEncryptionSetting(setting = "carrier_pigeon", value = true),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(1)
+            val result = sent.first().asObject()
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("unknown_setting")
+        }
+    }
+
+    @Test fun `set_encryption_setting without an E2E source answers internal`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSetEncryptionSetting(
+                SyncProtocol.SetEncryptionSetting(setting = "read_receipts", value = false),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(1)
+            val result = sent.first().asObject()
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("internal")
         }
     }
 }

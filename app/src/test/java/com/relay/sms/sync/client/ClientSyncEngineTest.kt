@@ -18,18 +18,24 @@ import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
+import com.relay.sms.data.local.db.entity.E2eNoticeEntity
+import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.repository.FichiersDePiecesJointes
 import com.relay.sms.data.repository.SyncedConversationResult
 import com.relay.sms.data.repository.SyncedMessageResult
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.SyncedNoteMessageResult
 import com.relay.sms.domain.repository.SyncedNoteResult
+import com.relay.sms.e2e.E2eNoticeStore
+import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncWakelock
 import com.relay.sms.sync.SyncedContact
 import com.relay.sms.sync.SyncedConversation
+import com.relay.sms.sync.SyncedE2eNotice
+import com.relay.sms.sync.SyncedE2ePeer
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.SyncedNote
 import com.relay.sms.sync.SyncedNoteMessage
@@ -282,6 +288,11 @@ class ClientSyncEngineTest {
         // feed (null by default: the engine drops the background
         // frames without it).
         chatBackgroundApplier: ChatBackgroundApplier? = null,
+        // Gap 3 — the E2E stores the `e2e_safety_numbers` and
+        // `e2e_notices` frames mirror into (null by default: the
+        // engine drops the E2E frames without them).
+        e2ePeerRepository: E2ePeerRepository? = null,
+        e2eNoticeStore: E2eNoticeStore? = null,
     ): Harness {
         val channel = FakeChannel()
         val mirror = FakeMirror()
@@ -373,6 +384,8 @@ class ClientSyncEngineTest {
                 presenceManager = presenceManager,
                 chatBackgroundApplier = chatBackgroundApplier,
                 scheduledMirror = scheduledMirror,
+                e2ePeerRepository = e2ePeerRepository,
+                e2eNoticeStore = e2eNoticeStore,
             ),
         )
         engine.stallWatchdogTimeoutMs = 0L
@@ -1562,6 +1575,172 @@ class ClientSyncEngineTest {
         advanceUntilIdle()
 
         h.channel.emit(customCategoriesFrame())
+        runCurrent()
+    }
+
+    // -- Gap 3: E2E frames ----------------------------------------
+
+    private fun e2eSafetyNumbersFrame(): ServerFrame.E2eSafetyNumbers =
+        ServerFrame.E2eSafetyNumbers(
+            SyncProtocol.E2eSafetyNumbers(
+                peers = listOf(
+                    SyncedE2ePeer(
+                        address = "+14845551234",
+                        state = "encrypted",
+                        safetyNumber = "12345 67890 12345 67890 12345 67890 " +
+                            "12345 67890 12345 67890 12345 67890",
+                        verified = true,
+                    ),
+                    SyncedE2ePeer(
+                        address = "+15557654321",
+                        state = "probing",
+                        safetyNumber = null,
+                        verified = false,
+                    ),
+                ),
+            ),
+        )
+
+    private fun e2eNoticesFrame(): ServerFrame.E2eNotices =
+        ServerFrame.E2eNotices(
+            SyncProtocol.E2eNotices(
+                notices = listOf(
+                    SyncedE2eNotice(
+                        id = "42",
+                        conversationId = "123",
+                        kind = "activated",
+                        date = 1_800_000_000_000L,
+                    ),
+                    SyncedE2eNotice(
+                        id = "43",
+                        conversationId = "456",
+                        kind = "group_key_changed",
+                        date = 1_800_000_001_000L,
+                        subject = "+14845551234",
+                    ),
+                ),
+            ),
+        )
+
+    @Test fun `an e2e_safety_numbers frame routes to the peer store`() = runTest {
+        val peers = mockk<E2ePeerRepository>(relaxed = true)
+        val h = harness(e2ePeerRepository = peers)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(e2eSafetyNumbersFrame())
+        runCurrent()
+
+        val captured = slot<List<SyncedE2ePeer>>()
+        coVerify { peers.mirrorSafetyNumbers(capture(captured), any()) }
+        assertThat(captured.captured).hasSize(2)
+        assertThat(captured.captured[0].address).isEqualTo("+14845551234")
+        assertThat(captured.captured[0].safetyNumber).startsWith("12345 67890")
+        assertThat(captured.captured[0].verified).isTrue()
+        assertThat(captured.captured[1].safetyNumber).isNull()
+    }
+
+    @Test fun `an e2e_notices frame routes to the notice store with local ids`() = runTest {
+        val store = mockk<E2eNoticeStore>(relaxed = true)
+        val h = harness(e2eNoticeStore = store)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        coEvery { h.conversationDao.findByHubConversationId(456L) } returns
+            typingRow(localId = 22L, hubId = 456L, addressesCsv = "+15557654321")
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(e2eNoticesFrame())
+        runCurrent()
+
+        coVerify {
+            store.replaceAll(
+                listOf(
+                    E2eNoticeEntity(
+                        id = 42L,
+                        conversationId = 11L,
+                        kind = E2eNoticeKind.ACTIVATED,
+                        date = 1_800_000_000_000L,
+                    ),
+                    E2eNoticeEntity(
+                        id = 43L,
+                        conversationId = 22L,
+                        kind = E2eNoticeKind.GROUP_KEY_CHANGED,
+                        date = 1_800_000_001_000L,
+                        subject = "4845551234",
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test fun `an e2e_notices frame drops unknown conversations and unknown kinds`() = runTest {
+        val store = mockk<E2eNoticeStore>(relaxed = true)
+        val h = harness(e2eNoticeStore = store)
+        coEvery { h.conversationDao.findByHubConversationId(123L) } returns
+            typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
+        coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.E2eNotices(
+                SyncProtocol.E2eNotices(
+                    notices = listOf(
+                        SyncedE2eNotice(
+                            id = "42",
+                            conversationId = "123",
+                            kind = "activated",
+                            date = 1_800_000_000_000L,
+                        ),
+                        SyncedE2eNotice(
+                            id = "43",
+                            conversationId = "123",
+                            kind = "future_kind",
+                            date = 1_800_000_001_000L,
+                        ),
+                        SyncedE2eNotice(
+                            id = "44",
+                            conversationId = "999",
+                            kind = "activated",
+                            date = 1_800_000_002_000L,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        runCurrent()
+
+        // The unknown kind and the unknown conversation drop; the
+        // known notice still lands.
+        coVerify {
+            store.replaceAll(
+                listOf(
+                    E2eNoticeEntity(
+                        id = 42L,
+                        conversationId = 11L,
+                        kind = E2eNoticeKind.ACTIVATED,
+                        date = 1_800_000_000_000L,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test fun `e2e frames are dropped without the seams`() = runTest {
+        // The harness default: no E2E stores (the existing engine
+        // tests construct it this way).
+        val h = harness()
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        // No assertion on state: the test fails if either frame throws.
+        h.channel.emit(e2eSafetyNumbersFrame())
+        h.channel.emit(e2eNoticesFrame())
         runCurrent()
     }
 

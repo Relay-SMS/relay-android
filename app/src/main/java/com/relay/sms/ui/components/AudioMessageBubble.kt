@@ -85,7 +85,13 @@ import com.relay.sms.ui.theme.resolveBubbleColors
  *
  * Round 49 — the lock on an encrypted voice clip rides
  * [BubbleTimestamp] ([shouldShowLock]): no lock code lives here.
+ *
+ * 20 parameters, at the Detekt 20-parameter threshold: the round-73
+ * incoming-group flag ([isIncomingGroup] below) is the 20th —
+ * [LongParameterList] is suppressed, like the text and media
+ * bubbles; the next addition needs a bundle like [BubbleMenuToggles].
  */
+@Suppress("LongParameterList")
 @Composable
 fun AudioMessageBubble(
     message: Message,
@@ -146,9 +152,18 @@ fun AudioMessageBubble(
      * Round 71 — the sender's avatar for an INCOMING group message
      * (see [GroupMessageAvatar]): drawn at the bubble's bottom-start
      * corner by [BubbleReactionOverlay]. `null` in 1:1 threads and on
-     * outgoing bubbles.
+     * outgoing bubbles. Round 73 — `null` also on every bubble of a
+     * sender run except the LAST (see [MessageBubble]).
      */
     senderAvatar: GroupMessageAvatar? = null,
+    /**
+     * Round 73 — `true` for an INCOMING group message, whether or
+     * not this bubble carries the sender's avatar: the row keeps
+     * the 21dp group start on every bubble of a sender run (see
+     * [MessageBubble]). The 20th parameter — the Detekt limit; any
+     * further addition needs a bundle like [BubbleMenuToggles].
+     */
+    isIncomingGroup: Boolean = false,
     /**
      * Client mode C5 — asks the downloader for this clip's bytes.
      * Null in hub mode. The bubble auto-requests when its bytes are
@@ -286,8 +301,11 @@ fun AudioMessageBubble(
         // Round 72 — an incoming GROUP message starts 21dp in (see
         // [groupMessageRowStartPadding], [MessageBubble]): her
         // design's avatar sits ~12px from the screen edge, not ~3px.
+        // Round 73 — the 21dp holds on EVERY incoming group bubble,
+        // avatar or not ([isIncomingGroup]): the avatar now shows
+        // only on the last bubble of a sender run.
         modifier = Modifier.fillMaxWidth().padding(
-            start = groupMessageRowStartPadding(senderAvatar != null && !isOut),
+            start = groupMessageRowStartPadding(isIncomingGroup),
             end = 12.dp,
             top = 2.dp,
             bottom = 2.dp,

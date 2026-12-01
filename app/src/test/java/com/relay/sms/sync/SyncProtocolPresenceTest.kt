@@ -85,6 +85,29 @@ class SyncProtocolPresenceTest {
         assertThat(parsed).isEqualTo(SyncProtocol.Parsed.Malformed)
     }
 
+    // -- Round 73: send_group_read_receipt ------------------------------
+
+    @Test fun `send_group_read_receipt parses to the E2E command`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_group_read_receipt","conversation_id":"123","read_up_to":1732800000000}""",
+        )
+        assertThat(parsed).isEqualTo(
+            SyncProtocol.Parsed.SendGroupReadReceipt(
+                SyncProtocol.SendGroupReadReceipt(
+                    conversationId = "123",
+                    readUpToMs = 1_732_800_000_000L,
+                ),
+            ),
+        )
+    }
+
+    @Test fun `send_group_read_receipt without read_up_to is malformed`() {
+        val parsed = SyncProtocol.parse(
+            """{"type":"send_group_read_receipt","conversation_id":"123"}""",
+        )
+        assertThat(parsed).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
     // -- Round 70: send_typing ------------------------------------------
 
     @Test fun `send_typing parses to the E2E command`() {
