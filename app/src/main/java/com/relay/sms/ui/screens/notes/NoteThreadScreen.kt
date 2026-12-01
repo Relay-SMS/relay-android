@@ -13,7 +13,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +93,8 @@ import com.relay.sms.ui.components.EmojiPickerPanel
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.EmojiPickerTabStore
 import com.relay.sms.ui.components.ForwardMessageSheet
+import com.relay.sms.ui.components.GlassBarBackground
+import com.relay.sms.ui.components.GlassBarEdge
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
 import com.relay.sms.ui.components.PendingAttachmentChipData
@@ -115,6 +116,7 @@ import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberChatFormatters
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -242,6 +244,11 @@ fun NoteThreadScreen(
     val messageById = remember(messages) { messages.associateBy { it.id } }
     fun previewFor(msg: NoteMessage): ReplyQuotePreview? =
         noteReplyPreviewFor(msg, messageById, youLabel, deletedLabel)
+
+    // Round 72 — tap-to-jump for reply quotes (see
+    // [rememberNoteQuoteJump]): the quote tap scrolls to the
+    // quoted entry when it is in the loaded list and flashes it.
+    val noteQuoteJump = rememberNoteQuoteJump(messages, listState)
 
     // — Scroll bookkeeping (the thread's shape, simplified: no search
     // anchor, no sticky date pill) —
@@ -514,6 +521,13 @@ fun NoteThreadScreen(
                             // the hub, like any other entry.
                             onReply = { viewModel.reply.startReply(msg) },
                             repliedToPreview = previewFor(msg),
+                            // Round 72 — tap-to-jump: the quote is its
+                            // own tappable region; tapping it jumps to
+                            // the quoted entry. The flash marks the
+                            // landing row while [NoteQuoteJump.highlightId]
+                            // names it.
+                            onQuoteClick = noteQuoteJump.onQuoteClick,
+                            isJumpHighlighted = msg.id == noteQuoteJump.highlightId,
                             downloadStates = state.noteDownloads,
                             onRequestDownload = if (state.isClientMode) {
                                 { id -> viewModel.requestNoteDownload(id) }
@@ -994,68 +1008,80 @@ private fun NoteThreadBottomBar(
         picker.onClose()
     }
     Column(modifier = Modifier.imePadding()) {
-        Column(
-            modifier = Modifier
-                .onSizeChanged { abovePanelHeightPx = it.height }
-                .then(if (picker.isOpen) Modifier else Modifier.navigationBarsPadding()),
-        ) {
-            // Round 71 item 18 — the reply chip above the composer
-            // while a reply is armed (the thread's shape):
-            // cancelling drops the target without sending; saving
-            // clears it through `NoteThreadViewModel.save`. The
-            // preview resolves against the loaded entries, like
-            // the list's quotes; the sender is always "You". The
-            // `remember` stays unconditional (above the `if`) so
-            // the composition slots stay stable when the chip
-            // appears and disappears.
-            val youLabel = stringResource(R.string.chat_you)
-            val deletedLabel = stringResource(R.string.thread_reply_deleted)
-            val messageById = remember(state.messages) {
-                state.messages.associateBy { it.id }
-            }
-            val replyingTo by viewModel.reply.replyingTo.collectAsStateWithLifecycle()
-            val replyPreview = replyingTo?.let { target ->
-                noteReplyPreviewFor(target, messageById, youLabel, deletedLabel)
-            }
-            replyPreview?.let { preview ->
-                ComposerReplyChip(
-                    preview = preview,
-                    onCancel = viewModel.reply::cancelReply,
+        // Round 72 — floating composer, like the thread's: no
+        // solid panel behind the reply chip / attachments /
+        // composer — the glass (fading scrim; no background
+        // image in notes) sits behind them, over the theme
+        // background. The pill and the send/mic circle keep
+        // their own solid backgrounds.
+        Box {
+            GlassBarBackground(
+                edge = GlassBarEdge.BOTTOM,
+                modifier = Modifier.matchParentSize(),
+            )
+            Column(
+                modifier = Modifier
+                    .onSizeChanged { abovePanelHeightPx = it.height }
+                    .then(if (picker.isOpen) Modifier else Modifier.navigationBarsPadding()),
+            ) {
+                // Round 71 item 18 — the reply chip above the composer
+                // while a reply is armed (the thread's shape):
+                // cancelling drops the target without sending; saving
+                // clears it through `NoteThreadViewModel.save`. The
+                // preview resolves against the loaded entries, like
+                // the list's quotes; the sender is always "You". The
+                // `remember` stays unconditional (above the `if`) so
+                // the composition slots stay stable when the chip
+                // appears and disappears.
+                val youLabel = stringResource(R.string.chat_you)
+                val deletedLabel = stringResource(R.string.thread_reply_deleted)
+                val messageById = remember(state.messages) {
+                    state.messages.associateBy { it.id }
+                }
+                val replyingTo by viewModel.reply.replyingTo.collectAsStateWithLifecycle()
+                val replyPreview = replyingTo?.let { target ->
+                    noteReplyPreviewFor(target, messageById, youLabel, deletedLabel)
+                }
+                replyPreview?.let { preview ->
+                    ComposerReplyChip(
+                        preview = preview,
+                        onCancel = viewModel.reply::cancelReply,
+                    )
+                }
+                PendingAttachmentsBar(
+                    pending = state.pendingAttachments.map { staged ->
+                        PendingAttachmentChipData(
+                            id = staged.path,
+                            file = File(staged.path),
+                            mimeType = staged.mimeType,
+                            displayName = staged.fileName ?: "",
+                        )
+                    },
+                    onRemove = viewModel::removePendingAttachment,
+                )
+                val recording = state.voiceState as? NoteThreadViewModel.VoiceState.Recording
+                NoteComposerBar(
+                    draft = state.draft,
+                    onDraftChanged = viewModel::updateDraft,
+                    hasPendingAttachments = state.pendingAttachments.isNotEmpty(),
+                    isSaving = state.isSaving,
+                    isRecording = recording != null,
+                    recordingElapsedMs = recording?.elapsedMs ?: 0L,
+                    permissionGranted = permissionGranted,
+                    onRequestPermission = onRequestPermission,
+                    onSave = viewModel::save,
+                    onMicClick = viewModel::startRecording,
+                    onStopRecording = viewModel::stopRecording,
+                    onCancelRecording = viewModel::cancelRecording,
+                    onAttachClick = onAttachClick,
+                    onCameraClick = onCameraClick,
+                    emojiPickerButton = EmojiPickerButton(
+                        iconRes = picker.lastTab.iconRes,
+                        onClick = picker.onToggle,
+                    ),
+                    onTextFieldFocused = picker.onClose,
                 )
             }
-            PendingAttachmentsBar(
-                pending = state.pendingAttachments.map { staged ->
-                    PendingAttachmentChipData(
-                        id = staged.path,
-                        file = File(staged.path),
-                        mimeType = staged.mimeType,
-                        displayName = staged.fileName ?: "",
-                    )
-                },
-                onRemove = viewModel::removePendingAttachment,
-            )
-            val recording = state.voiceState as? NoteThreadViewModel.VoiceState.Recording
-            NoteComposerBar(
-                draft = state.draft,
-                onDraftChanged = viewModel::updateDraft,
-                hasPendingAttachments = state.pendingAttachments.isNotEmpty(),
-                isSaving = state.isSaving,
-                isRecording = recording != null,
-                recordingElapsedMs = recording?.elapsedMs ?: 0L,
-                permissionGranted = permissionGranted,
-                onRequestPermission = onRequestPermission,
-                onSave = viewModel::save,
-                onMicClick = viewModel::startRecording,
-                onStopRecording = viewModel::stopRecording,
-                onCancelRecording = viewModel::cancelRecording,
-                onAttachClick = onAttachClick,
-                onCameraClick = onCameraClick,
-                emojiPickerButton = EmojiPickerButton(
-                    iconRes = picker.lastTab.iconRes,
-                    onClick = picker.onToggle,
-                ),
-                onTextFieldFocused = picker.onClose,
-            )
         }
         if (picker.isOpen) {
             EmojiPickerPanel(
@@ -1147,73 +1173,79 @@ private fun NoteThreadHeader(
     onDetails: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .statusBarsPadding()
-            .background(cs.surface),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(start = 4.dp, end = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onBack)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+    // Round 72 — floating header, like the thread's: no solid
+    // surface — the glass (fading scrim; notes have no custom
+    // background image, so there is nothing to blur) sits behind
+    // the row, over the theme background.
+    Box(modifier = Modifier.statusBarsPadding()) {
+        GlassBarBackground(
+            edge = GlassBarEdge.TOP,
+            modifier = Modifier.matchParentSize(),
+        )
+        Column {
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onDetails)
-                    .semantics { role = Role.Button },
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(start = 4.dp, end = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RelayAvatar(
-                    label = title,
-                    size = 37.dp,
-                    isNote = true,
-                )
-                Spacer(Modifier.width(16.dp))
-                Text(
-                    text = title,
-                    style = RelayText.ThreadTitle,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onDetails)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    // The thread's ⋮ (`ic_more_vert_tall`, 19.4dp tall —
-                    // Material MoreVert drew at 16dp).
-                    painter = painterResource(R.drawable.ic_more_vert_tall),
-                    contentDescription = stringResource(R.string.action_more),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack)
+                        .semantics { role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDetails)
+                        .semantics { role = Role.Button },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RelayAvatar(
+                        label = title,
+                        size = 37.dp,
+                        isNote = true,
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        text = title,
+                        style = RelayText.ThreadTitle,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDetails)
+                        .semantics { role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        // The thread's ⋮ (`ic_more_vert_tall`, 19.4dp tall —
+                        // Material MoreVert drew at 16dp).
+                        painter = painterResource(R.drawable.ic_more_vert_tall),
+                        contentDescription = stringResource(R.string.action_more),
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
     }
@@ -1257,4 +1289,52 @@ private fun noteEntryToggles(
     onTogglePin = { viewModel.togglePinnedMessage(msg.id) },
     onReactionBadgeTap = {},
     onSmartAction = onSmartAction,
+)
+
+/**
+ * Round 72 — tap-to-jump for reply quotes in a note thread. The
+ * quote tap sets the target to the quoted entry id; the effect
+ * scrolls to it when it is in the loaded list and flashes it
+ * ([NoteQuoteJump.highlightId], cleared ~1.8s later). A target
+ * outside the loaded list is a graceful no-op — notes load older
+ * entries sequentially ([NoteThreadViewModel.loadOlder]), there is
+ * no jump-to-id loader, so the tap simply does nothing. Either
+ * way the target is consumed, so a later tap on the same quote
+ * re-arms it. Plain scroll, not animated: the list is reversed
+ * (index 0 = newest), so the LazyColumn index is
+ * `lastIndex - chronoIndex`. Extracted from [NoteThreadScreen]
+ * for the same reason as [noteEntryToggles] — the screen is at
+ * Detekt's LongMethod ceiling.
+ */
+@Composable
+private fun rememberNoteQuoteJump(
+    messages: List<NoteMessage>,
+    listState: LazyListState,
+): NoteQuoteJump {
+    var target by remember { mutableStateOf<Long?>(null) }
+    var highlightId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(target, messages) {
+        val t = target ?: return@LaunchedEffect
+        val chronoIndex = messages.indexOfFirst { it.id == t }
+        if (chronoIndex >= 0) {
+            listState.scrollToItem(messages.lastIndex - chronoIndex)
+            highlightId = t
+        }
+        target = null
+    }
+    LaunchedEffect(highlightId) {
+        if (highlightId == null) return@LaunchedEffect
+        delay(1800)
+        highlightId = null
+    }
+    return NoteQuoteJump(
+        highlightId = highlightId,
+        onQuoteClick = { target = it },
+    )
+}
+
+/** The tap-to-jump state [rememberNoteQuoteJump] owns. */
+private data class NoteQuoteJump(
+    val highlightId: Long?,
+    val onQuoteClick: (Long) -> Unit,
 )

@@ -15,6 +15,7 @@ import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -179,6 +180,8 @@ import com.relay.sms.ui.components.EmojiPickerButton
 import com.relay.sms.ui.components.EmojiPickerPanel
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.EmojiPickerTabStore
+import com.relay.sms.ui.components.GlassBarBackground
+import com.relay.sms.ui.components.GlassBarEdge
 import com.relay.sms.ui.components.GroupMessageAvatar
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
@@ -218,6 +221,7 @@ import com.relay.sms.ui.theme.resolveComposerButtonColors
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberChatFormatters
 import com.relay.sms.ui.util.rememberSimLabeler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.io.File
@@ -761,6 +765,40 @@ fun ThreadScreen(
             viewModel.clearPinJumpTarget()
         }
     }
+    // Round 72 — tap-to-jump for reply quotes. Same shape as the
+    // pin jump above: when the quoted message is already in the
+    // loaded window, scroll to it right away and flash it; when
+    // the jump loaded a window around it, this re-runs once the
+    // window lands (state.messages is a key) and scrolls then.
+    // Plain scroll, not animated — a jump can span hundreds of
+    // messages. The flash is a transient row tint ([jumpHighlightId]),
+    // cleared ~1.8s after it lands by the effect below; the target
+    // itself is cleared here once scrolled to. A target that never
+    // lands (deleted after the tap) simply never scrolls — the
+    // ViewModel only sets targets it resolved, so there is nothing
+    // to time out here.
+    val quoteJumpTarget by viewModel.quoteJumpTarget.collectAsStateWithLifecycle()
+    var jumpHighlightId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(quoteJumpTarget, state.messages) {
+        val target = quoteJumpTarget ?: return@LaunchedEffect
+        val index = state.messages.indexOfFirst { it.id == target }
+        if (index >= 0) {
+            listState.scrollToItem(
+                ThreadListIndexing.lazyIndexForMessage(
+                    index,
+                    messageCount,
+                    leadingItemCount,
+                ),
+            )
+            jumpHighlightId = target
+            viewModel.clearQuoteJumpTarget()
+        }
+    }
+    LaunchedEffect(jumpHighlightId) {
+        if (jumpHighlightId == null) return@LaunchedEffect
+        delay(1800)
+        jumpHighlightId = null
+    }
     // Feedback round 5 — after closing a search that jumped away from the
     // tail, come back to the bottom once the tail window is back (not before:
     // scrolling while still anchored would land on the anchor).
@@ -1130,7 +1168,15 @@ fun ThreadScreen(
     // Relay-to-Relay (1:1 ENCRYPTED) conversation — "Active now"
     // or "Last seen …" — which replaces the number below the name.
     // Null everywhere else, and the number shows as today.
-    val presenceStatus = rememberPresenceStatus(state.peerPresence)
+    // Round 72 — group presence: the per-member status ("Alice
+    // is active" / "Alice · Last seen 5 mins ago") replaces the
+    // members line on an encrypted group thread. Both resolvers
+    // run unconditionally (a conditional composable call would
+    // shift the slot table); the 1:1 status wins when set, and
+    // the group one is null outside groups.
+    val peerPresenceStatus = rememberPresenceStatus(state.peerPresence)
+    val groupPresenceStatus = rememberGroupPresenceStatus(state.groupPresence)
+    val presenceStatus = peerPresenceStatus ?: groupPresenceStatus
     val canCall = state.conversation?.addresses?.size == 1
 
     // Client mode — tablet calls: the outgoing call for THIS
@@ -1196,941 +1242,988 @@ fun ThreadScreen(
         return previewOf(tgt)
     }
 
-    Scaffold(
-        topBar = {
-            // Feedback round 5 — the top bar swaps between the thread header
-            // and the search pill, like the conversations list search (round 4):
-            // the pill slides in from the right over the header and slides back
-            // out when it closes; the header just fades.
-            // Round 17 — measured so the picker panel can stop at its bottom.
-            Box(modifier = Modifier.onSizeChanged { topBarHeightPx = it.height }) {
-                AnimatedVisibility(
-                    visible = !threadSearchOpen,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
-            ThreadHeader(
-                title = title,
-                subtitleNumber = headerSubtitleNumber,
-                // Round 71 — the members line under a named group's
-                // title (null everywhere else — see [groupMembersLine]).
-                groupMembersLine = groupMembersLine,
-                // Round 67 — presence replaces the number under the
-                // name on a Relay-to-Relay conversation (null
-                // elsewhere). The whole name/number/status area
-                // stays tappable for the Details panel (item 7).
-                presenceStatus = presenceStatus,
-                isGroup = state.conversation?.isGroup == true,
-                // Feedback round 7 — contact photo fallback: the custom
-                // avatar still wins; the contact photo is resolved in
-                // [ThreadViewModel] like the main list does.
-                avatarUri = state.conversation?.avatarUri ?: state.contactPhotoUri,
-                // Feedback round 10 — grey person avatar for a non-contact.
-                isUnknownContact = state.conversation?.let {
-                    !it.isGroup && it.displayName == null
-                } == true,
-                canCall = canCall,
-                onBack = onBack,
-                // Client mode — tablet calls: the header call button
-                // dials through the hub (the phone places the call,
-                // the audio stays there) instead of opening this
-                // device's dialer, which has no SIM to call with.
-                // Hub mode keeps the system dialer.
-                onCall = {
-                    if (state.isClientMode) {
-                        state.conversation?.addresses?.firstOrNull()?.raw?.let {
-                            clientCallViewModel.dial(it)
-                        }
-                    } else {
-                        viewModel.requestCall()
-                    }
-                },
-                // The ⋮ opens the details side panel directly (no
-                // overflow menu any more) — same as tapping the name.
-                onDetails = { detailsPanelOpen = true },
-                // Round 71 — item 12: in a group thread, tapping
-                // the NAME renames the group (the avatar still
-                // opens Details, like the ⋮). Hidden in client
-                // mode, like the Details panel's Rename row.
-                onTitleClick = if (state.conversation?.isGroup == true && !state.isClientMode) {
-                    { renameOpen = true }
-                } else {
-                    null
-                },
-                onSearchClick = { threadSearchOpen = true },
-                onMoreClick = { detailsPanelOpen = true },
-            )
-                }
-                AnimatedVisibility(
-                    visible = threadSearchOpen,
-                    enter = slideInHorizontally { it } + fadeIn(),
-                    exit = slideOutHorizontally { it } + fadeOut(),
-                ) {
-                    ThreadSearchHeader(
-                        query = threadSearchQuery,
-                        onQueryChange = {
-                            threadSearchQuery = it
-                            threadSearchIndex = 0
-                            viewModel.setThreadSearchQuery(it)
-                        },
-                        matchLabel = when {
-                            threadSearchQuery.isBlank() -> null
-                            threadSearchMatches.isEmpty() ->
-                                stringResource(R.string.thread_search_no_results)
-                            else -> stringResource(
-                                R.string.thread_search_match_count,
-                                threadSearchCurrentIndex + 1,
-                                threadSearchMatches.size,
-                            )
-                        },
-                        canNavigate = threadSearchMatches.isNotEmpty(),
-                        onPrevious = {
-                            threadSearchIndex = previousThreadSearchIndex(
-                                threadSearchCurrentIndex,
-                                threadSearchMatches.size,
-                            )
-                        },
-                        onNext = {
-                            threadSearchIndex = nextThreadSearchIndex(
-                                threadSearchCurrentIndex,
-                                threadSearchMatches.size,
-                            )
-                        },
-                        onClose = closeThreadSearch,
-                        focusRequester = threadSearchFocusRequester,
-                    )
-                }
-            }
-        },
-        snackbarHost = {
-            // v1.3.7 — branchement bi-couleur cohérent avec le système de marque :
-            //   - confirmations positives (`isError = false`, défaut) → fond slate-blue
-            //     `inverseSurface` (override de marque, cf. `Color.kt:SnackbarBg = BrandBlue`).
-            //   - notifications d'échec (`isError = true`, posé par les call sites
-            //     d'erreur via `showError` ou `Event.ShowSnackbar(isError = true)`) →
-            //     fond [BrandDanger] (`#C62828`), le rouge fort utilisé partout dans
-            //     l'app pour les destructives. Volontairement PAS `errorContainer`
-            //     Material 3 qui est pâle en light mode. v1.9.0 — extrait dans
-            //     `ui.components.RelaySnackbarHost` pour partage cross-écrans.
-            RelaySnackbarHost(snackbarHost)
-        },
-        bottomBar = {
-            // Client mode C3 — the composer is live on a linked
-            // device: sends go via the hub phone (the router's wire
-            // branch). Media sends fail cleanly there until C5.
-            // Round 20 — the keyboard padding lives on the WHOLE bottom bar
-            // (composer + picker), not on the composer alone: with it on the
-            // composer, tapping the picker search field shoved the composer
-            // to the top of the screen, left a keyboard-sized dead gap, and
-            // pushed the panel down behind the keyboard. As one unit, the
-            // composer stays glued above the picker and the picker above the
-            // keyboard. The window does not resize for the IME (edge-to-edge),
-            // so this padding is what lifts the bar at all — load-bearing.
-            Column(modifier = Modifier.imePadding()) {
-                // Round 14 — the composer stays visible ABOVE the picker
-                // (Kristin's screenshot): picked emojis land in the draft box
-                // the user can see, instead of a hidden draft. The reply chip,
-                // attachments bar and composer are measured together — the
-                // panel takes its resting heights from the space below them.
-                Column(
-                    modifier = Modifier.onSizeChanged { abovePanelHeightPx = it.height },
-                ) {
-                    // #8 contextual reply chip — renders above the composer when a reply is armed.
-                    // Cancelling drops the target without sending; sending the message clears it
-                    // automatically through `ThreadViewModel.doSend`.
-                    state.replyingTo?.let { target ->
-                        ComposerReplyChip(
-                            preview = previewOf(target),
-                            onCancel = viewModel::cancelReply,
-                        )
-                    }
-                    // v1.3.4 — bande staging des pièces jointes empilées (image / vidéo /
-                    // fichier). Affichée si non vide. Chaque chip a un X pour retirer la
-                    // PJ + supprimer son fichier cache. Tap sur Envoyer dans le composer
-                    // ci-dessous = 1 MMS multipart (texte + toutes les PJ).
-                    if (state.pendingAttachments.isNotEmpty()) {
-                        com.relay.sms.ui.components.PendingAttachmentsBar(
-                            pending = state.pendingAttachments.map { p ->
-                                com.relay.sms.ui.components.PendingAttachmentChipData(
-                                    id = p.file.absolutePath, // String stable (M4)
-                                    file = p.file,
-                                    mimeType = p.mimeType,
-                                    displayName = p.displayName,
-                                )
-                            },
-                            onRemove = { id -> viewModel.removePendingAttachment(id) },
-                        )
-                    }
-                    // Round 62 — delayed sending: while a send waits out
-                    // its delay window, the banner above the composer
-                    // counts it down and offers Cancel (which restores
-                    // the text to the composer).
-                    state.delayedSend?.let { delayed ->
-                        DelayedSendBanner(
-                            delayed = delayed,
-                            onCancel = { viewModel.cancelDelayedSend() },
-                        )
-                    }
-                    // Round 67 — the typing row moved INTO the list
-                    // (the first LazyColumn item, below the newest
-                    // message — see [ThreadTypingRow]): it scrolls
-                    // away with the thread instead of staying
-                    // pinned above the composer. Nothing renders
-                    // here any more.
-                    ComposerBar(
-                        voice = state.voice,
-                        playback = playbackState,
-                        draft = state.draft,
-                        isSendingVoice = state.isSendingVoice,
-                        isSending = state.isSending,
-                        hasPendingAttachments = state.pendingAttachments.isNotEmpty(),
-                        // E2E — an encrypted 1:1 thread: "Relay message"
-                        // placeholder + the encrypted-send glyph.
-                        isEncrypted = isThreadEncrypted,
-                        onDraftChanged = viewModel::updateDraft,
-                        onSendText = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.send()
-                            // v1.3.11 (F1) — drop focus + hide IME so the freshly-sent
-                            // message becomes visible at the bottom of the thread.
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
-                        // Round 13 — long-press the send button to schedule: the
-                        // preset time goes through the existing `scheduleSend` path,
-                        // "Pick date and time" opens the DatePicker → TimePicker flow.
-                        scheduleMenuActions = ScheduleMenuActions(
-                            onPresetSelected = { epoch -> viewModel.scheduleSend(epoch) },
-                            onPickDateTime = { scheduleStep = "date" },
-                        ),
-                        onStartRecording = viewModel::startVoiceRecording,
-                        onStopRecording = viewModel::stopVoiceRecording,
-                        onCancelRecording = viewModel::discardVoiceDraft,
-                        onTogglePreview = viewModel::togglePreviewPlayback,
-                        onSeekPreview = viewModel::seekPreviewTo,
-                        onDiscardDraft = viewModel::discardVoiceDraft,
-                        onSendVoice = {
-                            viewModel.sendVoiceMms()
-                            // v1.3.11 (F1) — symmetrical retract for voice MMS dispatch.
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
-                        attachmentActions = ComposerAttachmentActions(
-                            onAttachClick = { attachmentSheetOpen = true },
-                            onCameraClick = onCameraClick,
-                        ),
-                        // Round 13 — the composer icon shows the last-used picker tab
-                        // and opens the panel to it. Round 14 — it toggles now that
-                        // the composer stays visible above the panel.
-                        emojiPickerButton = EmojiPickerButton(
-                            iconRes = when (lastPickerTab) {
-                                EmojiPickerTab.EMOJI -> R.drawable.ic_emoji_happy_outline
-                                EmojiPickerTab.GIF -> R.drawable.ic_gif
-                                EmojiPickerTab.STICKER -> R.drawable.ic_sticker
-                            },
-                            onClick = toggleEmojiPicker,
-                        ),
-                        // Round 14 — the panel is below the composer now: tapping
-                        // the text field (keyboard coming up) closes it, and the
-                        // composer drops its own navigation-bar padding while the
-                        // panel is open — the panel carries it.
-                        pickerOpen = emojiPickerOpen,
-                        onTextFieldFocused = { if (emojiPickerOpen) emojiPickerOpen = false },
-                        onMicPermissionDenied = {
-                            // v1.3.7 — refus de permission = erreur utilisateur visible → rouge.
-                            scope.launch {
-                                snackbarHost.showError(voicePermissionDenied)
-                            }
-                        },
-                    )
-                }
-                // Round 13 — emoji/GIF/sticker picker: it sits BELOW the composer
-                // while open, so the message list shrinks above it instead of
-                // being covered. An emoji tap appends to the draft (visible in
-                // the box above — the draft is a plain String, no cursor is
-                // tracked, so insert-at-cursor is not available) and leaves the
-                // panel open for more picks. A sticker or GIF tap stages the file
-                // through the existing attachment path (`onAttachmentPicked`, the
-                // same one the attach button uses) and closes the panel — the
-                // staged chip sits in the composer bar above, and Send dispatches
-                // it as one MMS. The sticker URI comes from `stickerSendUri`, not
-                // `stickerAssetUri`: the latter is a `file:///android_asset/`
-                // URI the send path cannot read, while the former copies the PNG
-                // into the outgoing-MMS cache and returns a FileProvider
-                // `content://` URI (correct `image/png` MIME, too).
-                if (emojiPickerOpen) {
-                    EmojiPickerPanel(
-                        selectedTab = emojiPickerTab,
-                        onTabSelected = onPickerTabSelected,
-                        onClose = { emojiPickerOpen = false },
-                        onEmojiSelected = { emoji ->
-                            onPickerTabSelected(EmojiPickerTab.EMOJI)
-                            viewModel.updateDraft(state.draft + emoji)
-                        },
-                        onStickerSelected = { unicode ->
-                            onPickerTabSelected(EmojiPickerTab.STICKER)
-                            scope.launch {
-                                stickerSendUri(context, unicode)?.let { uri ->
-                                    viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
-                                }
-                            }
-                            emojiPickerOpen = false
-                        },
-                        onGifSelected = { uri ->
-                            onPickerTabSelected(EmojiPickerTab.GIF)
-                            viewModel.onAttachmentPicked(Uri.parse(uri), AttachmentKind.PHOTO)
-                            emojiPickerOpen = false
-                        },
-                        reservedTopPx = abovePanelHeightPx.toFloat(),
-                        reservedHeaderPx = topBarHeightPx.toFloat(),
-                        reservedBottomPx = imeBottomPx.toFloat(),
-                    )
-                }
-            }
-        },
-    ) { padding ->
-        // Audit P-Q8 (v1.2.0): `formatters` is already declared at function scope (above the
-        // Scaffold). Re-declaring it here forced a fresh allocation on every Scaffold-body
-        // recomposition — wasted work given the formatters are stateless cached singletons.
-        val todayLabel = stringResource(R.string.date_today)
-        val yesterdayLabel = stringResource(R.string.date_yesterday)
-        // v1.6.1 (audit PERF-04) — pré-calcul des séparateurs de jour HORS du lambda
-        // `itemsIndexed`. Avant : `sameDay` + `daySeparatorLabel` allouaient 3 Calendar
-        // par message visible (≈ 600 allocations sur thread de 200 msgs au premier rendu)
-        // ET re-couraient à chaque recomposition partielle (mise à jour `read` d'un
-        // message). Désormais : un seul `remember(state.messages, todayLabel,
-        // yesterdayLabel)` recalcule la liste de labels (`null` = pas de séparateur, sinon
-        // le label localisé prêt à afficher). Le bloc se reconstruit uniquement quand la
-        // liste change OU si la langue change (todayLabel/yesterdayLabel sont keys).
-        val daySeparatorLabels: List<String?> = remember(
-            state.messages, todayLabel, yesterdayLabel,
-        ) {
-            computeDaySeparatorLabels(state.messages) { timestampMillis ->
-                formatters.daySeparatorLabel(
-                    timestampMillis = timestampMillis,
-                    todayLabel = todayLabel,
-                    yesterdayLabel = yesterdayLabel,
-                )
-            }
-        }
-        // Feedback round 7 — sticky date header: the date of
-        // the topmost visible message, floating at the top of the list while
-        // scrolling. The label changes the moment the visible messages cross
-        // into another day; while many messages share one day the pill stays
-        // up for the whole stretch, so the user always knows what date they
-        // are viewing. `derivedStateOf` only re-emits when the label changes,
-        // so the overlay re-composes once per day boundary, not per frame.
-        // Round 43 — reversed: the topmost visible item has the HIGHEST
-        // LazyColumn index, and the day boundary for it is its own
-        // separator or the nearest OLDER message's (higher LazyColumn
-        // index = older). The inline separator lives at the top of the
-        // boundary item: the floating pill hides only while the whole
-        // boundary item is on screen (its top — the separator — visible).
-        // The fully-visible check is the same under either offset
-        // convention, so it does not depend on how LazyColumn measures
-        // offsets in a reversed list.
-        val stickyDateLabel by remember(daySeparatorLabels, leadingItemCount) {
-            derivedStateOf {
-                val info = listState.layoutInfo
-                val visible = info.visibleItemsInfo
-                val topIndex = visible.lastOrNull()?.index ?: return@derivedStateOf null
-                val lastIndex = info.totalItemsCount - 1
-                val boundaryChronoIndex = (topIndex..lastIndex).firstNotNullOfOrNull { lazy ->
-                    val chrono = ThreadListIndexing.chronoIndexForLazy(
-                        lazy,
-                        messageCount,
-                        leadingItemCount,
-                    )
-                    chrono?.takeIf { daySeparatorLabels.getOrNull(it) != null }
-                } ?: return@derivedStateOf null
-                val label = daySeparatorLabels[boundaryChronoIndex]
-                    ?: return@derivedStateOf null
-                val boundaryLazyIndex = ThreadListIndexing.lazyIndexForMessage(
-                    boundaryChronoIndex,
-                    messageCount,
-                    leadingItemCount,
-                )
-                val boundaryItem = visible.firstOrNull { it.index == boundaryLazyIndex }
-                val fullyVisible = boundaryItem != null &&
-                    boundaryItem.offset >= info.viewportStartOffset &&
-                    boundaryItem.offset + boundaryItem.size <= info.viewportEndOffset
-                if (fullyVisible) null else label
-            }
-        }
-        // Feedback round 8 — the sticky date pill floats only TEMPORARILY:
-        // it appears while the list is scrolling and slides up out of view
-        // shortly after scrolling stops, so it never sits on the thread
-        // while the user is reading. `isScrollInProgress` covers drag and
-        // fling in both directions; the hide is a 1 s idle delay, and the
-        // LaunchedEffect restarts (cancelling the delay) if scrolling
-        // resumes before it fires.
-        var showStickyDate by remember { mutableStateOf(false) }
-        val isScrolling = listState.isScrollInProgress
-        LaunchedEffect(isScrolling) {
-            if (isScrolling) {
-                showStickyDate = true
-            } else {
-                kotlinx.coroutines.delay(STICKY_DATE_HIDE_DELAY_MS)
-                showStickyDate = false
-            }
-        }
-        // v1.18.0 — Bundle de callbacks stable réutilisé par chaque item. Capture les setters
-        // `var by remember` (pendingDelete, pendingUnpin, pickingReactionFor,
-        // forwardingMessage, pendingRetryWatchdog) + les références ViewModel + les lambdas
-        // locales. Recréé
-        // uniquement si viewModel change (singleton scope ViewModel — donc 1 fois par
-        // composition de ThreadScreen). Référence stable → Compose peut skipper la
-        // recomposition des items dont le `msg` n'a pas changé.
-        // Client mode C2 — `state.isClientMode` is a key too: the retry
-        // gate below must rebuild when the mode flips, or a mode
-        // switch mid-thread would keep the old behaviour.
-        val itemActions = remember(viewModel, state.isClientMode) {
-            ThreadMessageItemActions(
-                onTogglePlayback = { audio -> viewModel.togglePlayback(audio.localUri, audio.toPlaybackUri()) },
-                onSeekPlayback = viewModel::seekPlaybackTo,
-                onTogglePlaybackAt = viewModel::togglePlayback,
-                onTapFailed = { msg ->
-                    // Client mode C3 — retry is wired on a linked
-                    // device (same-key resend via the hub); the
-                    // watchdog confirmation still applies.
-                    // Audit R3 (v1.14.8) — WATCHDOG_TIMEOUT → confirmation dialog (risque doublon).
-                    // SYNCHRONOUS = rejeté radio, retry direct sans risque.
-                    if (msg.errorCode == SendErrorCode.WATCHDOG_TIMEOUT) {
-                        pendingRetryWatchdog = msg
-                    } else {
-                        viewModel.retry(msg.id)
-                    }
-                },
-                onDelete = { msg -> pendingDelete = msg },
-                onReply = { msg -> viewModel.startReply(msg) },
-                onReact = { msgId -> pickingReactionFor = msgId },
-                // Round 12 — quick-reaction bar: sends the emoji immediately
-                // (same path as the picker); recording the recent happens in
-                // the ViewModel's setReaction. Round 21 — `null` removes the
-                // reaction (the bar toggles the applied emoji off).
-                onQuickReact = { msgId, emoji -> viewModel.setReaction(msgId, emoji) },
-                onForward = { msg -> forwardingMessage = msg },
-                onTranslate = { msg -> translateMessageExternal(msg) },
-                onCopy = { msg -> copyMessageBody(msg) },
-                // Feedback round 5 — épingler / désépingler (la VM compare à
-                // l'épingle courante du fil). Round 17 — unpinning asks
-                // first (a stray tap on "Unpin" drops the pin); pinning
-                // goes straight through.
-                onTogglePin = { msg ->
-                    if (msg.id == state.conversation?.pinnedMessageId) {
-                        pendingUnpin = msg
-                    } else {
-                        viewModel.togglePin(msg.id)
-                    }
-                },
-                onPhoneClick = onPhoneClick,
-                onSmartAction = onSmartAction,
-                // E2E — a key-change notice tap opens the safety-number
-                // sheet for this thread's peer.
-                onE2eNoticeVerify = { e2eVerificationOpen = true },
-            )
-        }
-        // v1.22.0 (double SIM) — résolveur SIM (subId → libellé) calculé une fois pour tout le
-        // fil. Retourne `null` en mono-SIM / permission absente / subId inconnu, donc aucun tag
-        // n'apparaît dans ces cas. Lambda stable (mémoïsée) : passable aux items sans casser le
-        // scoping de recomposition de [ThreadMessageItem].
-        val simLabeler = rememberSimLabeler()
-        // Feedback round 5 — pinned-message banner: the live copy from the
-        // loaded window wins when the message is loaded (so the banner
-        // follows text edits); the resolved outside-window copy is the
-        // fallback for an old pinned message. Hidden while searching — the
-        // search pill replaces the header, and the banner belongs to it.
-        val pinnedMessageId = state.conversation?.pinnedMessageId
-        val pinnedMessage = remember(state.messages, state.pinnedOutsideWindow, pinnedMessageId) {
-            pinnedMessageId?.let { id ->
-                state.messages.find { it.id == id } ?: state.pinnedOutsideWindow
-            }
-        }
-        val pinnedAt = state.conversation?.pinnedMessageAt
-        // Feedback round 9 — the last pinned message is remembered so the
-        // banner can animate OUT when it is unpinned: unpinning clears
-        // `pinnedMessage` immediately, so without this the exit animation
-        // would have nothing to draw.
-        var lastPinned by remember { mutableStateOf<Pair<Message, Long>?>(null) }
-        if (pinnedMessage != null && pinnedAt != null) {
-            lastPinned = pinnedMessage to pinnedAt
-        }
-        // Feedback round 7 — measured height of the floating pinned banner
-        // (px): the sticky date pill sits just below it, and the banner's
-        // height varies (32dp X box present or not), so it is measured
-        // rather than guessed.
-        var pinnedBannerHeightPx by remember { mutableStateOf(0) }
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                // Round 71 (item 15) — the custom background behind
-                // the messages only: the header (Scaffold topBar)
-                // and the composer (bottomBar) keep their surfaces.
-                ThreadBackground(
-                    background = threadBackground,
-                    imageFile = backgroundImageFile,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                LazyColumn(
+    // Round 72 — floating composer + glass fade: the custom
+    // background covers the WHOLE thread (header and composer
+    // included), not just the message list, so the bars float
+    // over it instead of cutting it off. The Scaffold itself is
+    // transparent; the bars draw their own glass over the
+    // background (see [GlassBarBackground]). The base colour is
+    // the theme background, so a thread with no custom
+    // background looks exactly as before.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        )
+        ThreadBackground(
+            background = threadBackground,
+            imageFile = backgroundImageFile,
             modifier = Modifier.fillMaxSize(),
-            state = listState,
-            // Round 43 — REVERSED: the list is bottom-anchored by
-            // layout (index 0 = newest = bottom), so the keyboard
-            // resize, the picker, content growth and new messages all
-            // move the content with them — no scroll compensation.
-            // The feed is newest-first ([reversedMessages]); the
-            // chronological index for each item is recovered inside.
-            reverseLayout = true,
-            // Feedback round 5 — room below the last message for a reaction
-            // badge hanging off its bottom edge (see [BubbleReactionOverlay]):
-            // without it the badge on the last message is clipped by the list
-            // viewport, where the composer starts.
-            contentPadding = PaddingValues(bottom = 24.dp),
-        ) {
-            // Round 67 — the typing row: the FIRST item of the
-            // reversed list (index 0, below the newest message),
-            // so it scrolls away with the thread instead of staying
-            // pinned above the composer. It leads even the trailing
-            // notices when both show. [leadingItemCount] is the
-            // shift both items add to every message's LazyColumn
-            // index. The item only exists while someone types, so
-            // it never shifts the message indices otherwise.
-            if (typingItemCount > 0) {
-                item(key = "typing-indicator", contentType = "typing-indicator") {
-                    // Round 71 — the group typing row shows the typers'
-                    // avatars (photo, else initials) beside the dots
-                    // bubble, resolved from the typing addresses +
-                    // names + member photos; the 1:1 row ignores them.
-                    val typingAvatars = remember(
-                        state.typingSenderAddresses,
-                        state.typingSenderNames,
-                        state.memberPhotos,
+        )
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                // Feedback round 5 — the top bar swaps between the thread header
+                // and the search pill, like the conversations list search (round 4):
+                // the pill slides in from the right over the header and slides back
+                // out when it closes; the header just fades.
+                // Round 17 — measured so the picker panel can stop at its bottom.
+                Box(modifier = Modifier.onSizeChanged { topBarHeightPx = it.height }) {
+                    AnimatedVisibility(
+                        visible = !threadSearchOpen,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
                     ) {
-                        resolveGroupTypingAvatars(
-                            state.typingSenderAddresses,
-                            state.typingSenderNames,
-                            state.memberPhotos,
-                            ringColor = avatarRingColor,
-                        )
-                    }
-                    ThreadTypingRow(
-                        isPeerTyping = state.isPeerTyping,
-                        typingAvatars = typingAvatars,
-                    )
-                }
-            }
-            // Round 71 item 21 — the inline scheduled bubbles: one
-            // item per pending schedule for this conversation, below
-            // the newest message (after the typing row, before the
-            // trailing notices in the reversed feed — see
-            // [leadingItemCount] above: future-dated, so they sit
-            // lowest). Each is the outgoing bubble at 50% opacity
-            // with its Cancel pill; tapping Cancel cancels the row
-            // and the bubble leaves with it (the flow re-emits).
-            // Keyed by scheduled id, so a cancel / fire never
-            // disturbs the scroll anchor or the message indices —
-            // the same key stability the messages rely on.
-            items(
-                scheduledItems,
-                key = { "scheduled-${it.id}" },
-                contentType = { "scheduled-inline" },
-            ) { scheduled ->
-                ScheduledInlineItem(
-                    scheduled = scheduled,
-                    isThreadEncrypted = isThreadEncrypted,
-                    customBubbleColorArgb = state.conversation?.bubbleColorArgb,
-                    onCancel = { id -> viewModel.cancelScheduledMessage(id) },
-                )
-            }
-            // E2E — notices newer than the last message (usually the
-            // activation notice, recorded before the first encrypted
-            // reply). They render BELOW the newest message, at the
-            // very bottom of the thread — so in the reversed list
-            // they lead the messages (index 0, or 1 when the typing
-            // row shows). [leadingItemCount] is the shift they add
-            // to every message's LazyColumn index.
-            if (e2eNoticePlacement.trailing.isNotEmpty()) {
-                item(key = "e2e-trailing-notices", contentType = "e2e-notices") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        for (notice in e2eNoticePlacement.trailing) {
-                            E2eNoticeRow(
-                                notice = notice,
-                                contactName = title,
-                                onVerify = { e2eVerificationOpen = true },
-                                        memberNames = state.memberNames,
-                            )
-                        }
-                    }
-                }
-            }
-            // v1.24.0 (finding A) — `key` stable pour que l'insertion des
-            // messages plus anciens ne détruise pas la position de scroll.
-            // Feedback round 5 — the "Load older messages" button is gone:
-            // older messages load automatically on scroll-up (see the
-            // auto-load effect above); they APPEND to this reversed feed,
-            // so existing items never shift. Round 43 — `index` here is
-            // the position in the reversed feed (0 = newest); the
-            // chronological index is `lastIndex - index` (see below).
-            itemsIndexed(
-                reversedMessages,
-                key = { _, m -> m.id },
-                // Audit PERF-M1 (v1.14.8) — `contentType` indique au recycleur Compose que
-                // les bulles audio / media / texte sont 3 layouts distincts. Sans ce hint
-                // Compose tente de réutiliser des compositions incompatibles → allocations
-                // forcées + jank sur scroll. 3 buckets stables = recyclage propre.
-                contentType = { _, m ->
-                    when {
-                        m.audioAttachment != null -> "audio"
-                        m.attachments.any { !it.isAudio } -> "media"
-                        else -> "text"
-                    }
-                },
-            ) { index, msg ->
-                // Round 43 — `index` is the position in the reversed
-                // feed (0 = newest); neighbours, separators and
-                // notices are all chronological, so they use the
-                // chronological index.
-                val chronoIndex = state.messages.lastIndex - index
-                // v1.18.0 — Dispatcher extrait vers [ThreadMessageItem]. Avant : ~140 lignes
-                // inline (audio / media / text bubble). Maintenant : 1 appel. Les valeurs
-                // dérivées (showTimestamp, burstPosition, senderLabel) sont calculées DANS
-                // l'item Composable, plus dans le scope LazyColumn. Recompositions
-                // mieux scopées : un item ne re-compose que sur changement de SON msg / prev /
-                // next, pas sur changement du state global du parent.
-                // Feedback round 5 — search highlight for this message, if any.
-                val searchHighlight = threadSearchHighlightById[msg.id] ?: SearchHighlight()
-                // Round 70 — live Read from presence (Kristin's read-receipt redesign,
-                // part (a)): while the peer is viewing this thread, our outgoing encrypted
-                // delivered messages show "Read" in real time. The bubbles render `readAt`
-                // through BubbleTimestamp, so the call site hands the item a DISPLAY copy
-                // with the live read time — the stored message (and the database) is
-                // untouched: no `readAt` is written for the live derivation, the leave
-                // receipt is what persists it. The time is `now`, the same convention the
-                // receipt watermark uses. A message with a durable `readAt` keeps its own
-                // time ([ReadReceiptPolicy.liveReadApplies]); groups never qualify
-                // (presence is 1:1 only). The copy differs from the stored message only
-                // in `readAt`, so the item's `when` conditions read it unchanged.
-                val displayMsg = if (
-                    com.relay.sms.e2e.ReadReceiptPolicy.liveReadApplies(
-                        msg,
-                        state.peerViewingLiveRead,
-                    )
-                ) {
-                    msg.copy(readAt = System.currentTimeMillis())
-                } else {
-                    msg
-                }
-                ThreadMessageItem(
-                    msg = displayMsg,
-                    prev = state.messages.getOrNull(chronoIndex - 1),
-                    next = state.messages.getOrNull(chronoIndex + 1),
-                    daySeparatorLabel = daySeparatorLabels.getOrNull(chronoIndex),
-                    // v1.28.4 — dans un groupe, la bulle nomme son expéditeur, pas le groupe.
-                    conversationDisplayName = if (state.conversation?.isGroup == true) {
-                        state.memberNames[msg.address] ?: msg.address
-                    } else {
-                        state.conversation?.displayName
-                    },
-                    // Relay — l'étiquette d'expéditeur ne s'affiche QUE dans les
-                    // groupes ; en 1:1, aucune étiquette au-dessus des bulles.
+                ThreadHeader(
+                    title = title,
+                    subtitleNumber = headerSubtitleNumber,
+                    // Round 71 — the members line under a named group's
+                    // title (null everywhere else — see [groupMembersLine]).
+                    groupMembersLine = groupMembersLine,
+                    // Round 67 — presence replaces the number under the
+                    // name on a Relay-to-Relay conversation (null
+                    // elsewhere). The whole name/number/status area
+                    // stays tappable for the Details panel (item 7).
+                    presenceStatus = presenceStatus,
                     isGroup = state.conversation?.isGroup == true,
-                    // Round 71 — the sender's avatar on an INCOMING group
-                    // bubble (photo, else initials, from the member maps):
-                    // groups only — 1:1 threads and outgoing bubbles
-                    // never get one.
-                    senderAvatar = if (state.conversation?.isGroup == true && msg.isIncoming) {
-                        groupSenderAvatar(
-                            msg.address,
-                            state.memberNames,
-                            state.memberPhotos,
-                            ringColor = avatarRingColor,
-                        )
+                    // Feedback round 7 — contact photo fallback: the custom
+                    // avatar still wins; the contact photo is resolved in
+                    // [ThreadViewModel] like the main list does.
+                    avatarUri = state.conversation?.avatarUri ?: state.contactPhotoUri,
+                    // Feedback round 10 — grey person avatar for a non-contact.
+                    isUnknownContact = state.conversation?.let {
+                        !it.isGroup && it.displayName == null
+                    } == true,
+                    canCall = canCall,
+                    onBack = onBack,
+                    // Client mode — tablet calls: the header call button
+                    // dials through the hub (the phone places the call,
+                    // the audio stays there) instead of opening this
+                    // device's dialer, which has no SIM to call with.
+                    // Hub mode keeps the system dialer.
+                    onCall = {
+                        if (state.isClientMode) {
+                            state.conversation?.addresses?.firstOrNull()?.raw?.let {
+                                clientCallViewModel.dial(it)
+                            }
+                        } else {
+                            viewModel.requestCall()
+                        }
+                    },
+                    // The ⋮ opens the details side panel directly (no
+                    // overflow menu any more) — same as tapping the name.
+                    onDetails = { detailsPanelOpen = true },
+                    // Round 71 — item 12: in a group thread, tapping
+                    // the NAME renames the group (the avatar still
+                    // opens Details, like the ⋮). Round 72 — linked
+                    // devices too: the rename rides the
+                    // `rename_conversation` frame to the hub now.
+                    onTitleClick = if (state.conversation?.isGroup == true) {
+                        { renameOpen = true }
                     } else {
                         null
                     },
-                    // Round 71 item 14 — the gradient's interpolated
-                    // colour for this bubble when it is visible and
-                    // outgoing, else the conversation's solid colour
-                    // (or null = default). Incoming bubbles never
-                    // carry a gradient colour (the map holds outgoing
-                    // ids only), so their rendering is untouched.
-                    bubbleColorArgb = gradientColorsByMessageId[msg.id]
-                        ?: state.conversation?.bubbleColorArgb,
-                    smishingReasons = state.smishingVerdicts[msg.id] ?: emptyList(),
-                    playbackProvider = playbackProvider,
-                    repliedToPreview = previewFor(msg),
-                    // v1.22.0 (double SIM) — tag SIM sur les messages REÇUS uniquement (la bulle
-                    // du contact, cf. demande). Les sortants portent aussi un `sub_id` (SIM
-                    // d'envoi par défaut) mais afficher "Vous · SIM 2" sur chaque burst sortant
-                    // serait du bruit non sollicité.
-                    simLabel = if (msg.isIncoming) simLabeler(msg.subId) else null,
-                    searchHighlight = searchHighlight,
-                    // Feedback round 5 — ce message est-il l'épinglé du fil ?
-                    // Le menu bulle affiche alors « Désépingler » au lieu d'« Épingler ».
-                    isPinnedMessage = msg.id == state.conversation?.pinnedMessageId,
-                    recentReactions = recentReactions,
-                    actions = itemActions,
-                    // E2E — the notices dated at or before this
-                    // message, rendered above its bubble (the
-                    // contact name is the conversation title: the
-                    // name or formatted number the header shows).
-                    // Round 49: the group member names travel too,
-                    // so a group notice can name its subject.
-                    e2eNotices = E2eNoticesForItem(
-                        notices = e2eNoticePlacement.before.getOrNull(chronoIndex) ?: emptyList(),
-                        contactName = title,
-                        memberNames = state.memberNames,
-                    ),
-                    // Client mode C2 — the thread is read-only: the
-                    // bubble menus hide their write actions.
-                    isClientMode = state.isClientMode,
-                    // Client mode C5 — the download states for this
-                    // thread's bubbles (empty in hub mode).
-                    downloadStates = state.attachmentDownloads,
-                    onRequestDownload = { id -> viewModel.requestAttachmentDownload(id) },
+                    onSearchClick = { threadSearchOpen = true },
+                    onMoreClick = { detailsPanelOpen = true },
+                    // Round 72 — the header floats: it draws its
+                    // glass over this background (see
+                    // [GlassBarBackground]), no solid surface.
+                    background = threadBackground,
+                    backgroundImageFile = backgroundImageFile,
                 )
-            }
-        }
-        // Audit R4 (v1.14.8) — Chip flottant "↓ N nouveau(x) message(s)" affiché en
-        // bas-droite quand l'user est scrollé vers le haut ET que de nouveaux messages
-        // sont arrivés. Tap → scroll animé + reset du compteur via le LaunchedEffect.
-        // Feedback round 5 — auto-load indicator: while older messages are
-        // loading above, a small chip (spinner + text) floats at the top of
-        // the list. It is an overlay, not a list item, so it never shifts
-        // the message indices or the scroll anchor. It only ever shows
-        // during a top load — never when fully loaded.
-        // Feedback round 6 — the pinned banner floats over the top of the
-        // list (no background band around it), fixed under the header with
-        // a slight gap — like the Figma design, where the first message
-        // peeks out from behind it. It draws under the loading chip above,
-        // so the transient spinner stays visible while older messages load.
-        // Hidden while searching — the search pill replaces the header, and
-        // the banner belongs to it. Feedback round 9 — the banner animates:
-        // it slides UP into its top spot when a message is pinned, and
-        // flies UP out through the top when it is closed/unpinned. The
-        // Column wrapper is load-bearing: `AnimatedVisibility` has a
-        // `ColumnScope` overload, and this spot sits in a `Box` (whose
-        // scope cannot call it) inside a `Column` — the compiler picked
-        // the `ColumnScope` overload and failed. Wrapping in a `Column`
-        // gives it the scope it needs.
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Client mode — tablet calls: the outgoing dial state
-            // floats over the top of the list, above the pinned
-            // banner — "Calling…" while the dial is in flight, "On
-            // call" once the phone reports it off-hook. The list
-            // stays usable underneath: the call is on the phone.
-            AnimatedVisibility(
-                visible = outgoingCall != null,
-                enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-            ) {
-                lastOutgoingCall?.let { ClientCallStatusRow(phase = it.phase) }
-            }
-            AnimatedVisibility(
-                visible = pinnedMessage != null && pinnedAt != null && !threadSearchOpen,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-            ) {
-            val pinned = lastPinned ?: return@AnimatedVisibility
-            PinnedMessageBanner(
-                message = pinned.first,
-                pinnedAt = pinned.second,
-                isGroup = state.conversation?.isGroup == true,
-                title = title,
-                memberNames = state.memberNames,
-                formatters = formatters,
-                // Client mode C2 — unpin is a hub-side write in C2,
-                // so the banner shows without its unpin action.
-                canUnpin = !state.isPanicDecoy,
-                onJump = { viewModel.jumpToPinnedMessage(pinned.first.id) },
-                // Round 17 — the banner X asks first too (same dialog as
-                // the menu Unpin).
-                onUnpin = { pendingUnpin = pinned.first },
-                // Feedback round 7 — measured so the sticky date pill can
-                // sit just below the banner (see [pinnedBannerHeightPx]).
-                modifier = Modifier.onSizeChanged { pinnedBannerHeightPx = it.height },
-            )
-            }
-        }
-        // Feedback round 7 — sticky date header, floating at the top of the
-        // list under the pinned banner (if any). `null` while the group's own
-        // inline separator is on screen, or when the list is empty. Hidden
-        // while older messages load: the "loading older" chip owns the same
-        // top-centre spot, and the list is mid-shift then anyway.
-        // Feedback round 8 — the pill floats only temporarily (see
-        // [showStickyDate]): it slides in while scrolling and slides up out
-        // of view shortly after scrolling stops.
-        if (!state.isLoadingOlder) {
-            val bannerHeightPx = if (pinnedMessage != null && pinnedAt != null && !threadSearchOpen) {
-                pinnedBannerHeightPx
-            } else {
-                0
-            }
-            StickyDatePill(
-                label = stickyDateLabel,
-                visible = stickyDateLabel != null && showStickyDate,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(
-                        top = with(LocalDensity.current) { bannerHeightPx.toDp() } + 8.dp,
-                    ),
-            )
-        }
-        if (state.isLoadingOlder) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 8.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                )
-                Text(
-                    text = stringResource(R.string.thread_loading_older),
-                    style = RelayText.BubbleMeta,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        // Feedback round 5 — after a jump to the pinned message the window
-        // is anchored on it, so the newest messages are not loaded. This
-        // button (same spot and style as the unseen-messages chip) takes the
-        // user back to the latest window; the return-to-bottom effect above
-        // scrolls once the tail window lands. It takes precedence over the
-        // unseen chip while anchored — both would stack on the same corner.
-        val isPinAnchored by viewModel.isPinAnchored.collectAsStateWithLifecycle()
-        if (isPinAnchored && state.messages.isNotEmpty()) {
-            FilledTonalButton(
-                shape = RoundedCornerShape(50),
-                onClick = {
-                    viewModel.clearWindowAnchor()
-                    pendingJumpToBottom = true
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(text = stringResource(R.string.thread_pinned_latest))
-            }
-        }
-        // Feedback round 5 — the four-way guard lives in a plain val, not
-        // in the `if` condition (Detekt ComplexCondition, same fix as the
-        // auto-load guard in batch 2).
-        val showUnseenChip = !isAtBottom && unseenCount > 0 &&
-            state.messages.isNotEmpty() && !isPinAnchored
-        if (showUnseenChip) {
-            FilledTonalButton(
-                shape = RoundedCornerShape(50),
-                onClick = {
-                    scope.launch {
-                        // Round 43 — the bottom of the reversed list is index 0.
-                        listState.animateScrollToItem(0)
                     }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp),
-            ) {
-                Text(
-                    text = androidx.compose.ui.res.pluralStringResource(
-                        id = R.plurals.thread_unseen_messages,
-                        count = unseenCount,
-                        unseenCount,
-                    ),
-                )
-            }
-        }
-                // Round 62 — scroll-down arrow: a floating button that appears
-                // when scrolled up in a thread and scrolls to the newest message
-                // (the bottom of the reversed list, index 0). Same spot as the
-                // unseen-messages chip and the pinned-latest button (BottomEnd,
-                // 16dp) — it only shows when neither of them does, so the three
-                // never stack on the same corner: the unseen chip wins while
-                // there are unseen messages, the pinned-latest button while the
-                // window is anchored on a pinned message.
-                // Round 63 — the button is a ROUNDED SQUARE (12dp), not the pill
-                // it was; and it waits until the user has scrolled up at least
-                // one full screen (viewport height) from the bottom — it used to
-                // appear on any scroll-up at all, which felt too soon. The 12dp
-                // radius matches Relay's other rounded-square surfaces
-                // (ConversationRow, ReplyQuoteCard); the reference repo's README
-                // shows no thread screenshot, so the exact radius is a
-                // device-check item for Kristin.
-                // The distance from the bottom: the first visible item's bottom
-                // edge sits at first.offset + first.size, and every item below
-                // it (indices < first.index) is fully below the viewport. Those
-                // heights are not in layoutInfo, so they are estimated from the
-                // visible items' average height — the estimate only gates an
-                // affordance, and it is exact while the first visible item is
-                // index 0. `isAtBottom` short-circuits it (a tall first item
-                // can push the estimate over the line while the newest message
-                // is still visible).
-                val scrolledUpAtLeastOneScreen by remember {
-                    androidx.compose.runtime.derivedStateOf {
-                        if (isAtBottom) return@derivedStateOf false
-                        val info = listState.layoutInfo
-                        val viewportHeight = info.viewportSize.height
-                        val visible = info.visibleItemsInfo
-                        if (viewportHeight <= 0 || visible.isEmpty()) return@derivedStateOf false
-                        val first = visible.first()
-                        val avgHeight = visible.sumOf { it.size }.toFloat() / visible.size
-                        val belowHeight = first.index * avgHeight
-                        val scrolledPx = (first.offset + first.size - viewportHeight) + belowHeight
-                        scrolledPx >= viewportHeight
+                    AnimatedVisibility(
+                        visible = threadSearchOpen,
+                        enter = slideInHorizontally { it } + fadeIn(),
+                        exit = slideOutHorizontally { it } + fadeOut(),
+                    ) {
+                        ThreadSearchHeader(
+                            query = threadSearchQuery,
+                            onQueryChange = {
+                                threadSearchQuery = it
+                                threadSearchIndex = 0
+                                viewModel.setThreadSearchQuery(it)
+                            },
+                            matchLabel = when {
+                                threadSearchQuery.isBlank() -> null
+                                threadSearchMatches.isEmpty() ->
+                                    stringResource(R.string.thread_search_no_results)
+                                else -> stringResource(
+                                    R.string.thread_search_match_count,
+                                    threadSearchCurrentIndex + 1,
+                                    threadSearchMatches.size,
+                                )
+                            },
+                            canNavigate = threadSearchMatches.isNotEmpty(),
+                            onPrevious = {
+                                threadSearchIndex = previousThreadSearchIndex(
+                                    threadSearchCurrentIndex,
+                                    threadSearchMatches.size,
+                                )
+                            },
+                            onNext = {
+                                threadSearchIndex = nextThreadSearchIndex(
+                                    threadSearchCurrentIndex,
+                                    threadSearchMatches.size,
+                                )
+                            },
+                            onClose = closeThreadSearch,
+                            focusRequester = threadSearchFocusRequester,
+                            // Round 72 — the search header floats
+                            // like the thread header (same glass).
+                            background = threadBackground,
+                            backgroundImageFile = backgroundImageFile,
+                        )
                     }
                 }
-                val showScrollDownArrow = scrolledUpAtLeastOneScreen && unseenCount == 0 &&
-                    state.messages.isNotEmpty() && !isPinAnchored
-                // Round 67 — the arrow FADES in and out (no pop), and
-                // it is SQUARE at last: the button's 40dp minimum
-                // height is kept and the width matches it. The
-                // rectangle came from the default 24dp content
-                // padding (18dp icon + 48dp padding = 66 wide, 40
-                // tall), so the padding is zeroed and the size is
-                // fixed at 40dp — the 18dp icon centres in the
-                // square. (The 40dp minimum lives on the button's
-                // inner row, so the outer fixed size still wins.)
-                Column(
+            },
+            snackbarHost = {
+                // v1.3.7 — branchement bi-couleur cohérent avec le système de marque :
+                //   - confirmations positives (`isError = false`, défaut) → fond slate-blue
+                //     `inverseSurface` (override de marque, cf. `Color.kt:SnackbarBg = BrandBlue`).
+                //   - notifications d'échec (`isError = true`, posé par les call sites
+                //     d'erreur via `showError` ou `Event.ShowSnackbar(isError = true)`) →
+                //     fond [BrandDanger] (`#C62828`), le rouge fort utilisé partout dans
+                //     l'app pour les destructives. Volontairement PAS `errorContainer`
+                //     Material 3 qui est pâle en light mode. v1.9.0 — extrait dans
+                //     `ui.components.RelaySnackbarHost` pour partage cross-écrans.
+                RelaySnackbarHost(snackbarHost)
+            },
+            bottomBar = {
+                // Client mode C3 — the composer is live on a linked
+                // device: sends go via the hub phone (the router's wire
+                // branch). Media sends fail cleanly there until C5.
+                // Round 20 — the keyboard padding lives on the WHOLE bottom bar
+                // (composer + picker), not on the composer alone: with it on the
+                // composer, tapping the picker search field shoved the composer
+                // to the top of the screen, left a keyboard-sized dead gap, and
+                // pushed the panel down behind the keyboard. As one unit, the
+                // composer stays glued above the picker and the picker above the
+                // keyboard. The window does not resize for the IME (edge-to-edge),
+                // so this padding is what lifts the bar at all — load-bearing.
+                Column(modifier = Modifier.imePadding()) {
+                    // Round 14 — the composer stays visible ABOVE the picker
+                    // (Kristin's screenshot): picked emojis land in the draft box
+                    // the user can see, instead of a hidden draft. The reply chip,
+                    // attachments bar and composer are measured together — the
+                    // panel takes its resting heights from the space below them.
+                    // Round 72 — floating composer: no solid panel
+                    // behind the reply chip / attachments / composer —
+                    // the glass (blur + fading scrim) sits behind
+                    // them, over the thread's full-screen background.
+                    // The pill and the send/mic circle keep their own
+                    // solid backgrounds. The picker panel below keeps
+                    // its own surface (it is not part of the bar).
+                    Box {
+                        GlassBarBackground(
+                            background = threadBackground,
+                            imageFile = backgroundImageFile,
+                            edge = GlassBarEdge.BOTTOM,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        Column(
+                            modifier = Modifier.onSizeChanged { abovePanelHeightPx = it.height },
+                        ) {
+                            // #8 contextual reply chip — renders above the composer when a reply is armed.
+                            // Cancelling drops the target without sending; sending the message clears it
+                            // automatically through `ThreadViewModel.doSend`.
+                            state.replyingTo?.let { target ->
+                                ComposerReplyChip(
+                                    preview = previewOf(target),
+                                    onCancel = viewModel::cancelReply,
+                                )
+                            }
+                            // v1.3.4 — bande staging des pièces jointes empilées (image / vidéo /
+                            // fichier). Affichée si non vide. Chaque chip a un X pour retirer la
+                            // PJ + supprimer son fichier cache. Tap sur Envoyer dans le composer
+                            // ci-dessous = 1 MMS multipart (texte + toutes les PJ).
+                            if (state.pendingAttachments.isNotEmpty()) {
+                                com.relay.sms.ui.components.PendingAttachmentsBar(
+                                    pending = state.pendingAttachments.map { p ->
+                                        com.relay.sms.ui.components.PendingAttachmentChipData(
+                                            id = p.file.absolutePath, // String stable (M4)
+                                            file = p.file,
+                                            mimeType = p.mimeType,
+                                            displayName = p.displayName,
+                                        )
+                                    },
+                                    onRemove = { id -> viewModel.removePendingAttachment(id) },
+                                )
+                            }
+                            // Round 62 — delayed sending: while a send waits out
+                            // its delay window, the banner above the composer
+                            // counts it down and offers Cancel (which restores
+                            // the text to the composer).
+                            state.delayedSend?.let { delayed ->
+                                DelayedSendBanner(
+                                    delayed = delayed,
+                                    onCancel = { viewModel.cancelDelayedSend() },
+                                )
+                            }
+                            // Round 67 — the typing row moved INTO the list
+                            // (the first LazyColumn item, below the newest
+                            // message — see [ThreadTypingRow]): it scrolls
+                            // away with the thread instead of staying
+                            // pinned above the composer. Nothing renders
+                            // here any more.
+                            ComposerBar(
+                                voice = state.voice,
+                                playback = playbackState,
+                                draft = state.draft,
+                                isSendingVoice = state.isSendingVoice,
+                                isSending = state.isSending,
+                                hasPendingAttachments = state.pendingAttachments.isNotEmpty(),
+                                // E2E — an encrypted 1:1 thread: "Relay message"
+                                // placeholder + the encrypted-send glyph.
+                                isEncrypted = isThreadEncrypted,
+                                onDraftChanged = viewModel::updateDraft,
+                                onSendText = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.send()
+                                    // v1.3.11 (F1) — drop focus + hide IME so the freshly-sent
+                                    // message becomes visible at the bottom of the thread.
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                },
+                                // Round 13 — long-press the send button to schedule: the
+                                // preset time goes through the existing `scheduleSend` path,
+                                // "Pick date and time" opens the DatePicker → TimePicker flow.
+                                scheduleMenuActions = ScheduleMenuActions(
+                                    onPresetSelected = { epoch -> viewModel.scheduleSend(epoch) },
+                                    onPickDateTime = { scheduleStep = "date" },
+                                ),
+                                onStartRecording = viewModel::startVoiceRecording,
+                                onStopRecording = viewModel::stopVoiceRecording,
+                                onCancelRecording = viewModel::discardVoiceDraft,
+                                onTogglePreview = viewModel::togglePreviewPlayback,
+                                onSeekPreview = viewModel::seekPreviewTo,
+                                onDiscardDraft = viewModel::discardVoiceDraft,
+                                onSendVoice = {
+                                    viewModel.sendVoiceMms()
+                                    // v1.3.11 (F1) — symmetrical retract for voice MMS dispatch.
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                },
+                                attachmentActions = ComposerAttachmentActions(
+                                    onAttachClick = { attachmentSheetOpen = true },
+                                    onCameraClick = onCameraClick,
+                                ),
+                                // Round 13 — the composer icon shows the last-used picker tab
+                                // and opens the panel to it. Round 14 — it toggles now that
+                                // the composer stays visible above the panel.
+                                emojiPickerButton = EmojiPickerButton(
+                                    iconRes = when (lastPickerTab) {
+                                        EmojiPickerTab.EMOJI -> R.drawable.ic_emoji_happy_outline
+                                        EmojiPickerTab.GIF -> R.drawable.ic_gif
+                                        EmojiPickerTab.STICKER -> R.drawable.ic_sticker
+                                    },
+                                    onClick = toggleEmojiPicker,
+                                ),
+                                // Round 14 — the panel is below the composer now: tapping
+                                // the text field (keyboard coming up) closes it, and the
+                                // composer drops its own navigation-bar padding while the
+                                // panel is open — the panel carries it.
+                                pickerOpen = emojiPickerOpen,
+                                onTextFieldFocused = { if (emojiPickerOpen) emojiPickerOpen = false },
+                                onMicPermissionDenied = {
+                                    // v1.3.7 — refus de permission = erreur utilisateur visible → rouge.
+                                    scope.launch {
+                                        snackbarHost.showError(voicePermissionDenied)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    // Round 13 — emoji/GIF/sticker picker: it sits BELOW the composer
+                    // while open, so the message list shrinks above it instead of
+                    // being covered. An emoji tap appends to the draft (visible in
+                    // the box above — the draft is a plain String, no cursor is
+                    // tracked, so insert-at-cursor is not available) and leaves the
+                    // panel open for more picks. A sticker or GIF tap stages the file
+                    // through the existing attachment path (`onAttachmentPicked`, the
+                    // same one the attach button uses) and closes the panel — the
+                    // staged chip sits in the composer bar above, and Send dispatches
+                    // it as one MMS. The sticker URI comes from `stickerSendUri`, not
+                    // `stickerAssetUri`: the latter is a `file:///android_asset/`
+                    // URI the send path cannot read, while the former copies the PNG
+                    // into the outgoing-MMS cache and returns a FileProvider
+                    // `content://` URI (correct `image/png` MIME, too).
+                    if (emojiPickerOpen) {
+                        EmojiPickerPanel(
+                            selectedTab = emojiPickerTab,
+                            onTabSelected = onPickerTabSelected,
+                            onClose = { emojiPickerOpen = false },
+                            onEmojiSelected = { emoji ->
+                                onPickerTabSelected(EmojiPickerTab.EMOJI)
+                                viewModel.updateDraft(state.draft + emoji)
+                            },
+                            onStickerSelected = { unicode ->
+                                onPickerTabSelected(EmojiPickerTab.STICKER)
+                                scope.launch {
+                                    stickerSendUri(context, unicode)?.let { uri ->
+                                        viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                                    }
+                                }
+                                emojiPickerOpen = false
+                            },
+                            onGifSelected = { uri ->
+                                onPickerTabSelected(EmojiPickerTab.GIF)
+                                viewModel.onAttachmentPicked(Uri.parse(uri), AttachmentKind.PHOTO)
+                                emojiPickerOpen = false
+                            },
+                            reservedTopPx = abovePanelHeightPx.toFloat(),
+                            reservedHeaderPx = topBarHeightPx.toFloat(),
+                            reservedBottomPx = imeBottomPx.toFloat(),
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            // Audit P-Q8 (v1.2.0): `formatters` is already declared at function scope (above the
+            // Scaffold). Re-declaring it here forced a fresh allocation on every Scaffold-body
+            // recomposition — wasted work given the formatters are stateless cached singletons.
+            val todayLabel = stringResource(R.string.date_today)
+            val yesterdayLabel = stringResource(R.string.date_yesterday)
+            // v1.6.1 (audit PERF-04) — pré-calcul des séparateurs de jour HORS du lambda
+            // `itemsIndexed`. Avant : `sameDay` + `daySeparatorLabel` allouaient 3 Calendar
+            // par message visible (≈ 600 allocations sur thread de 200 msgs au premier rendu)
+            // ET re-couraient à chaque recomposition partielle (mise à jour `read` d'un
+            // message). Désormais : un seul `remember(state.messages, todayLabel,
+            // yesterdayLabel)` recalcule la liste de labels (`null` = pas de séparateur, sinon
+            // le label localisé prêt à afficher). Le bloc se reconstruit uniquement quand la
+            // liste change OU si la langue change (todayLabel/yesterdayLabel sont keys).
+            val daySeparatorLabels: List<String?> = remember(
+                state.messages, todayLabel, yesterdayLabel,
+            ) {
+                computeDaySeparatorLabels(state.messages) { timestampMillis ->
+                    formatters.daySeparatorLabel(
+                        timestampMillis = timestampMillis,
+                        todayLabel = todayLabel,
+                        yesterdayLabel = yesterdayLabel,
+                    )
+                }
+            }
+            // Feedback round 7 — sticky date header: the date of
+            // the topmost visible message, floating at the top of the list while
+            // scrolling. The label changes the moment the visible messages cross
+            // into another day; while many messages share one day the pill stays
+            // up for the whole stretch, so the user always knows what date they
+            // are viewing. `derivedStateOf` only re-emits when the label changes,
+            // so the overlay re-composes once per day boundary, not per frame.
+            // Round 43 — reversed: the topmost visible item has the HIGHEST
+            // LazyColumn index, and the day boundary for it is its own
+            // separator or the nearest OLDER message's (higher LazyColumn
+            // index = older). The inline separator lives at the top of the
+            // boundary item: the floating pill hides only while the whole
+            // boundary item is on screen (its top — the separator — visible).
+            // The fully-visible check is the same under either offset
+            // convention, so it does not depend on how LazyColumn measures
+            // offsets in a reversed list.
+            val stickyDateLabel by remember(daySeparatorLabels, leadingItemCount) {
+                derivedStateOf {
+                    val info = listState.layoutInfo
+                    val visible = info.visibleItemsInfo
+                    val topIndex = visible.lastOrNull()?.index ?: return@derivedStateOf null
+                    val lastIndex = info.totalItemsCount - 1
+                    val boundaryChronoIndex = (topIndex..lastIndex).firstNotNullOfOrNull { lazy ->
+                        val chrono = ThreadListIndexing.chronoIndexForLazy(
+                            lazy,
+                            messageCount,
+                            leadingItemCount,
+                        )
+                        chrono?.takeIf { daySeparatorLabels.getOrNull(it) != null }
+                    } ?: return@derivedStateOf null
+                    val label = daySeparatorLabels[boundaryChronoIndex]
+                        ?: return@derivedStateOf null
+                    val boundaryLazyIndex = ThreadListIndexing.lazyIndexForMessage(
+                        boundaryChronoIndex,
+                        messageCount,
+                        leadingItemCount,
+                    )
+                    val boundaryItem = visible.firstOrNull { it.index == boundaryLazyIndex }
+                    val fullyVisible = boundaryItem != null &&
+                        boundaryItem.offset >= info.viewportStartOffset &&
+                        boundaryItem.offset + boundaryItem.size <= info.viewportEndOffset
+                    if (fullyVisible) null else label
+                }
+            }
+            // Feedback round 8 — the sticky date pill floats only TEMPORARILY:
+            // it appears while the list is scrolling and slides up out of view
+            // shortly after scrolling stops, so it never sits on the thread
+            // while the user is reading. `isScrollInProgress` covers drag and
+            // fling in both directions; the hide is a 1 s idle delay, and the
+            // LaunchedEffect restarts (cancelling the delay) if scrolling
+            // resumes before it fires.
+            var showStickyDate by remember { mutableStateOf(false) }
+            val isScrolling = listState.isScrollInProgress
+            LaunchedEffect(isScrolling) {
+                if (isScrolling) {
+                    showStickyDate = true
+                } else {
+                    kotlinx.coroutines.delay(STICKY_DATE_HIDE_DELAY_MS)
+                    showStickyDate = false
+                }
+            }
+            // v1.18.0 — Bundle de callbacks stable réutilisé par chaque item. Capture les setters
+            // `var by remember` (pendingDelete, pendingUnpin, pickingReactionFor,
+            // forwardingMessage, pendingRetryWatchdog) + les références ViewModel + les lambdas
+            // locales. Recréé
+            // uniquement si viewModel change (singleton scope ViewModel — donc 1 fois par
+            // composition de ThreadScreen). Référence stable → Compose peut skipper la
+            // recomposition des items dont le `msg` n'a pas changé.
+            // Client mode C2 — `state.isClientMode` is a key too: the retry
+            // gate below must rebuild when the mode flips, or a mode
+            // switch mid-thread would keep the old behaviour.
+            val itemActions = remember(viewModel, state.isClientMode) {
+                ThreadMessageItemActions(
+                    onTogglePlayback = { audio -> viewModel.togglePlayback(audio.localUri, audio.toPlaybackUri()) },
+                    onSeekPlayback = viewModel::seekPlaybackTo,
+                    onTogglePlaybackAt = viewModel::togglePlayback,
+                    onTapFailed = { msg ->
+                        // Client mode C3 — retry is wired on a linked
+                        // device (same-key resend via the hub); the
+                        // watchdog confirmation still applies.
+                        // Audit R3 (v1.14.8) — WATCHDOG_TIMEOUT → confirmation dialog (risque doublon).
+                        // SYNCHRONOUS = rejeté radio, retry direct sans risque.
+                        if (msg.errorCode == SendErrorCode.WATCHDOG_TIMEOUT) {
+                            pendingRetryWatchdog = msg
+                        } else {
+                            viewModel.retry(msg.id)
+                        }
+                    },
+                    onDelete = { msg -> pendingDelete = msg },
+                    onReply = { msg -> viewModel.startReply(msg) },
+                    onReact = { msgId -> pickingReactionFor = msgId },
+                    // Round 12 — quick-reaction bar: sends the emoji immediately
+                    // (same path as the picker); recording the recent happens in
+                    // the ViewModel's setReaction. Round 21 — `null` removes the
+                    // reaction (the bar toggles the applied emoji off).
+                    onQuickReact = { msgId, emoji -> viewModel.setReaction(msgId, emoji) },
+                    onForward = { msg -> forwardingMessage = msg },
+                    onTranslate = { msg -> translateMessageExternal(msg) },
+                    onCopy = { msg -> copyMessageBody(msg) },
+                    // Feedback round 5 — épingler / désépingler (la VM compare à
+                    // l'épingle courante du fil). Round 17 — unpinning asks
+                    // first (a stray tap on "Unpin" drops the pin); pinning
+                    // goes straight through.
+                    onTogglePin = { msg ->
+                        if (msg.id == state.conversation?.pinnedMessageId) {
+                            pendingUnpin = msg
+                        } else {
+                            viewModel.togglePin(msg.id)
+                        }
+                    },
+                    onPhoneClick = onPhoneClick,
+                    onSmartAction = onSmartAction,
+                    // E2E — a key-change notice tap opens the safety-number
+                    // sheet for this thread's peer.
+                    onE2eNoticeVerify = { e2eVerificationOpen = true },
+                )
+            }
+            // v1.22.0 (double SIM) — résolveur SIM (subId → libellé) calculé une fois pour tout le
+            // fil. Retourne `null` en mono-SIM / permission absente / subId inconnu, donc aucun tag
+            // n'apparaît dans ces cas. Lambda stable (mémoïsée) : passable aux items sans casser le
+            // scoping de recomposition de [ThreadMessageItem].
+            val simLabeler = rememberSimLabeler()
+            // Feedback round 5 — pinned-message banner: the live copy from the
+            // loaded window wins when the message is loaded (so the banner
+            // follows text edits); the resolved outside-window copy is the
+            // fallback for an old pinned message. Hidden while searching — the
+            // search pill replaces the header, and the banner belongs to it.
+            val pinnedMessageId = state.conversation?.pinnedMessageId
+            val pinnedMessage = remember(state.messages, state.pinnedOutsideWindow, pinnedMessageId) {
+                pinnedMessageId?.let { id ->
+                    state.messages.find { it.id == id } ?: state.pinnedOutsideWindow
+                }
+            }
+            val pinnedAt = state.conversation?.pinnedMessageAt
+            // Feedback round 9 — the last pinned message is remembered so the
+            // banner can animate OUT when it is unpinned: unpinning clears
+            // `pinnedMessage` immediately, so without this the exit animation
+            // would have nothing to draw.
+            var lastPinned by remember { mutableStateOf<Pair<Message, Long>?>(null) }
+            if (pinnedMessage != null && pinnedAt != null) {
+                lastPinned = pinnedMessage to pinnedAt
+            }
+            // Feedback round 7 — measured height of the floating pinned banner
+            // (px): the sticky date pill sits just below it, and the banner's
+            // height varies (32dp X box present or not), so it is measured
+            // rather than guessed.
+            var pinnedBannerHeightPx by remember { mutableStateOf(0) }
+            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    // Round 72 — the background lives behind the
+                    // whole Scaffold now (see above), so the list
+                    // no longer draws its own copy here.
+                    LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                // Round 43 — REVERSED: the list is bottom-anchored by
+                // layout (index 0 = newest = bottom), so the keyboard
+                // resize, the picker, content growth and new messages all
+                // move the content with them — no scroll compensation.
+                // The feed is newest-first ([reversedMessages]); the
+                // chronological index for each item is recovered inside.
+                reverseLayout = true,
+                // Feedback round 5 — room below the last message for a reaction
+                // badge hanging off its bottom edge (see [BubbleReactionOverlay]):
+                // without it the badge on the last message is clipped by the list
+                // viewport, where the composer starts.
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                // Round 67 — the typing row: the FIRST item of the
+                // reversed list (index 0, below the newest message),
+                // so it scrolls away with the thread instead of staying
+                // pinned above the composer. It leads even the trailing
+                // notices when both show. [leadingItemCount] is the
+                // shift both items add to every message's LazyColumn
+                // index. The item only exists while someone types, so
+                // it never shifts the message indices otherwise.
+                if (typingItemCount > 0) {
+                    item(key = "typing-indicator", contentType = "typing-indicator") {
+                        // Round 71 — the group typing row shows the typers'
+                        // avatars (photo, else initials) beside the dots
+                        // bubble, resolved from the typing addresses +
+                        // names + member photos; the 1:1 row ignores them.
+                        val typingAvatars = remember(
+                            state.typingSenderAddresses,
+                            state.typingSenderNames,
+                            state.memberPhotos,
+                        ) {
+                            resolveGroupTypingAvatars(
+                                state.typingSenderAddresses,
+                                state.typingSenderNames,
+                                state.memberPhotos,
+                                ringColor = avatarRingColor,
+                            )
+                        }
+                        ThreadTypingRow(
+                            isPeerTyping = state.isPeerTyping,
+                            typingAvatars = typingAvatars,
+                        )
+                    }
+                }
+                // Round 71 item 21 — the inline scheduled bubbles: one
+                // item per pending schedule for this conversation, below
+                // the newest message (after the typing row, before the
+                // trailing notices in the reversed feed — see
+                // [leadingItemCount] above: future-dated, so they sit
+                // lowest). Each is the outgoing bubble at 50% opacity
+                // with its Cancel pill; tapping Cancel cancels the row
+                // and the bubble leaves with it (the flow re-emits).
+                // Keyed by scheduled id, so a cancel / fire never
+                // disturbs the scroll anchor or the message indices —
+                // the same key stability the messages rely on.
+                items(
+                    scheduledItems,
+                    key = { "scheduled-${it.id}" },
+                    contentType = { "scheduled-inline" },
+                ) { scheduled ->
+                    ScheduledInlineItem(
+                        scheduled = scheduled,
+                        isThreadEncrypted = isThreadEncrypted,
+                        customBubbleColorArgb = state.conversation?.bubbleColorArgb,
+                        onCancel = { id -> viewModel.cancelScheduledMessage(id) },
+                    )
+                }
+                // E2E — notices newer than the last message (usually the
+                // activation notice, recorded before the first encrypted
+                // reply). They render BELOW the newest message, at the
+                // very bottom of the thread — so in the reversed list
+                // they lead the messages (index 0, or 1 when the typing
+                // row shows). [leadingItemCount] is the shift they add
+                // to every message's LazyColumn index.
+                if (e2eNoticePlacement.trailing.isNotEmpty()) {
+                    item(key = "e2e-trailing-notices", contentType = "e2e-notices") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            for (notice in e2eNoticePlacement.trailing) {
+                                E2eNoticeRow(
+                                    notice = notice,
+                                    contactName = title,
+                                    onVerify = { e2eVerificationOpen = true },
+                                            memberNames = state.memberNames,
+                                )
+                            }
+                        }
+                    }
+                }
+                // v1.24.0 (finding A) — `key` stable pour que l'insertion des
+                // messages plus anciens ne détruise pas la position de scroll.
+                // Feedback round 5 — the "Load older messages" button is gone:
+                // older messages load automatically on scroll-up (see the
+                // auto-load effect above); they APPEND to this reversed feed,
+                // so existing items never shift. Round 43 — `index` here is
+                // the position in the reversed feed (0 = newest); the
+                // chronological index is `lastIndex - index` (see below).
+                itemsIndexed(
+                    reversedMessages,
+                    key = { _, m -> m.id },
+                    // Audit PERF-M1 (v1.14.8) — `contentType` indique au recycleur Compose que
+                    // les bulles audio / media / texte sont 3 layouts distincts. Sans ce hint
+                    // Compose tente de réutiliser des compositions incompatibles → allocations
+                    // forcées + jank sur scroll. 3 buckets stables = recyclage propre.
+                    contentType = { _, m ->
+                        when {
+                            m.audioAttachment != null -> "audio"
+                            m.attachments.any { !it.isAudio } -> "media"
+                            else -> "text"
+                        }
+                    },
+                ) { index, msg ->
+                    // Round 43 — `index` is the position in the reversed
+                    // feed (0 = newest); neighbours, separators and
+                    // notices are all chronological, so they use the
+                    // chronological index.
+                    val chronoIndex = state.messages.lastIndex - index
+                    // v1.18.0 — Dispatcher extrait vers [ThreadMessageItem]. Avant : ~140 lignes
+                    // inline (audio / media / text bubble). Maintenant : 1 appel. Les valeurs
+                    // dérivées (showTimestamp, burstPosition, senderLabel) sont calculées DANS
+                    // l'item Composable, plus dans le scope LazyColumn. Recompositions
+                    // mieux scopées : un item ne re-compose que sur changement de SON msg / prev /
+                    // next, pas sur changement du state global du parent.
+                    // Feedback round 5 — search highlight for this message, if any.
+                    val searchHighlight = threadSearchHighlightById[msg.id] ?: SearchHighlight()
+                    // Round 70 — live Read from presence (Kristin's read-receipt redesign,
+                    // part (a)): while the peer is viewing this thread, our outgoing encrypted
+                    // delivered messages show "Read" in real time. The bubbles render `readAt`
+                    // through BubbleTimestamp, so the call site hands the item a DISPLAY copy
+                    // with the live read time — the stored message (and the database) is
+                    // untouched: no `readAt` is written for the live derivation, the leave
+                    // receipt is what persists it. The time is `now`, the same convention the
+                    // receipt watermark uses. A message with a durable `readAt` keeps its own
+                    // time ([ReadReceiptPolicy.liveReadApplies]); groups never qualify
+                    // (presence is 1:1 only). The copy differs from the stored message only
+                    // in `readAt`, so the item's `when` conditions read it unchanged.
+                    val displayMsg = if (
+                        com.relay.sms.e2e.ReadReceiptPolicy.liveReadApplies(
+                            msg,
+                            state.peerViewingLiveRead,
+                        )
+                    ) {
+                        msg.copy(readAt = System.currentTimeMillis())
+                    } else {
+                        msg
+                    }
+                    ThreadMessageItem(
+                        msg = displayMsg,
+                        prev = state.messages.getOrNull(chronoIndex - 1),
+                        next = state.messages.getOrNull(chronoIndex + 1),
+                        daySeparatorLabel = daySeparatorLabels.getOrNull(chronoIndex),
+                        // v1.28.4 — dans un groupe, la bulle nomme son expéditeur, pas le groupe.
+                        conversationDisplayName = if (state.conversation?.isGroup == true) {
+                            state.memberNames[msg.address] ?: msg.address
+                        } else {
+                            state.conversation?.displayName
+                        },
+                        // Relay — l'étiquette d'expéditeur ne s'affiche QUE dans les
+                        // groupes ; en 1:1, aucune étiquette au-dessus des bulles.
+                        isGroup = state.conversation?.isGroup == true,
+                        // Round 71 — the sender's avatar on an INCOMING group
+                        // bubble (photo, else initials, from the member maps):
+                        // groups only — 1:1 threads and outgoing bubbles
+                        // never get one.
+                        senderAvatar = if (state.conversation?.isGroup == true && msg.isIncoming) {
+                            groupSenderAvatar(
+                                msg.address,
+                                state.memberNames,
+                                state.memberPhotos,
+                                ringColor = avatarRingColor,
+                            )
+                        } else {
+                            null
+                        },
+                        // Round 71 item 14 — the gradient's interpolated
+                        // colour for this bubble when it is visible and
+                        // outgoing, else the conversation's solid colour
+                        // (or null = default). Incoming bubbles never
+                        // carry a gradient colour (the map holds outgoing
+                        // ids only), so their rendering is untouched.
+                        bubbleColorArgb = gradientColorsByMessageId[msg.id]
+                            ?: state.conversation?.bubbleColorArgb,
+                        smishingReasons = state.smishingVerdicts[msg.id] ?: emptyList(),
+                        playbackProvider = playbackProvider,
+                        repliedToPreview = previewFor(msg),
+                        // v1.22.0 (double SIM) — tag SIM sur les messages REÇUS uniquement (la bulle
+                        // du contact, cf. demande). Les sortants portent aussi un `sub_id` (SIM
+                        // d'envoi par défaut) mais afficher "Vous · SIM 2" sur chaque burst sortant
+                        // serait du bruit non sollicité.
+                        simLabel = if (msg.isIncoming) simLabeler(msg.subId) else null,
+                        searchHighlight = searchHighlight,
+                        // Feedback round 5 — ce message est-il l'épinglé du fil ?
+                        // Le menu bulle affiche alors « Désépingler » au lieu d'« Épingler ».
+                        isPinnedMessage = msg.id == state.conversation?.pinnedMessageId,
+                        recentReactions = recentReactions,
+                        actions = itemActions,
+                        // E2E — the notices dated at or before this
+                        // message, rendered above its bubble (the
+                        // contact name is the conversation title: the
+                        // name or formatted number the header shows).
+                        // Round 49: the group member names travel too,
+                        // so a group notice can name its subject.
+                        e2eNotices = E2eNoticesForItem(
+                            notices = e2eNoticePlacement.before.getOrNull(chronoIndex) ?: emptyList(),
+                            contactName = title,
+                            memberNames = state.memberNames,
+                        ),
+                        // Client mode C2 — the thread is read-only: the
+                        // bubble menus hide their write actions.
+                        isClientMode = state.isClientMode,
+                        // Client mode C5 — the download states for this
+                        // thread's bubbles (empty in hub mode).
+                        downloadStates = state.attachmentDownloads,
+                        onRequestDownload = { id -> viewModel.requestAttachmentDownload(id) },
+                        // Round 72 — tap-to-jump: the quote is its own
+                        // tappable region; tapping it jumps to the
+                        // quoted message. The flash marks the landing
+                        // row while [jumpHighlightId] names it.
+                        onQuoteClick = { quotedId -> viewModel.jumpToQuotedMessage(quotedId) },
+                        isJumpHighlighted = msg.id == jumpHighlightId,
+                    )
+                }
+            }
+            // Audit R4 (v1.14.8) — Chip flottant "↓ N nouveau(x) message(s)" affiché en
+            // bas-droite quand l'user est scrollé vers le haut ET que de nouveaux messages
+            // sont arrivés. Tap → scroll animé + reset du compteur via le LaunchedEffect.
+            // Feedback round 5 — auto-load indicator: while older messages are
+            // loading above, a small chip (spinner + text) floats at the top of
+            // the list. It is an overlay, not a list item, so it never shifts
+            // the message indices or the scroll anchor. It only ever shows
+            // during a top load — never when fully loaded.
+            // Feedback round 6 — the pinned banner floats over the top of the
+            // list (no background band around it), fixed under the header with
+            // a slight gap — like the Figma design, where the first message
+            // peeks out from behind it. It draws under the loading chip above,
+            // so the transient spinner stays visible while older messages load.
+            // Hidden while searching — the search pill replaces the header, and
+            // the banner belongs to it. Feedback round 9 — the banner animates:
+            // it slides UP into its top spot when a message is pinned, and
+            // flies UP out through the top when it is closed/unpinned. The
+            // Column wrapper is load-bearing: `AnimatedVisibility` has a
+            // `ColumnScope` overload, and this spot sits in a `Box` (whose
+            // scope cannot call it) inside a `Column` — the compiler picked
+            // the `ColumnScope` overload and failed. Wrapping in a `Column`
+            // gives it the scope it needs.
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Client mode — tablet calls: the outgoing dial state
+                // floats over the top of the list, above the pinned
+                // banner — "Calling…" while the dial is in flight, "On
+                // call" once the phone reports it off-hook. The list
+                // stays usable underneath: the call is on the phone.
+                AnimatedVisibility(
+                    visible = outgoingCall != null,
+                    enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                ) {
+                    lastOutgoingCall?.let { ClientCallStatusRow(phase = it.phase) }
+                }
+                AnimatedVisibility(
+                    visible = pinnedMessage != null && pinnedAt != null && !threadSearchOpen,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                ) {
+                val pinned = lastPinned ?: return@AnimatedVisibility
+                PinnedMessageBanner(
+                    message = pinned.first,
+                    pinnedAt = pinned.second,
+                    isGroup = state.conversation?.isGroup == true,
+                    title = title,
+                    memberNames = state.memberNames,
+                    formatters = formatters,
+                    // Client mode C2 — unpin is a hub-side write in C2,
+                    // so the banner shows without its unpin action.
+                    canUnpin = !state.isPanicDecoy,
+                    onJump = { viewModel.jumpToPinnedMessage(pinned.first.id) },
+                    // Round 17 — the banner X asks first too (same dialog as
+                    // the menu Unpin).
+                    onUnpin = { pendingUnpin = pinned.first },
+                    // Feedback round 7 — measured so the sticky date pill can
+                    // sit just below the banner (see [pinnedBannerHeightPx]).
+                    modifier = Modifier.onSizeChanged { pinnedBannerHeightPx = it.height },
+                )
+                }
+            }
+            // Feedback round 7 — sticky date header, floating at the top of the
+            // list under the pinned banner (if any). `null` while the group's own
+            // inline separator is on screen, or when the list is empty. Hidden
+            // while older messages load: the "loading older" chip owns the same
+            // top-centre spot, and the list is mid-shift then anyway.
+            // Feedback round 8 — the pill floats only temporarily (see
+            // [showStickyDate]): it slides in while scrolling and slides up out
+            // of view shortly after scrolling stops.
+            if (!state.isLoadingOlder) {
+                val bannerHeightPx = if (pinnedMessage != null && pinnedAt != null && !threadSearchOpen) {
+                    pinnedBannerHeightPx
+                } else {
+                    0
+                }
+                StickyDatePill(
+                    label = stickyDateLabel,
+                    visible = stickyDateLabel != null && showStickyDate,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(
+                            top = with(LocalDensity.current) { bannerHeightPx.toDp() } + 8.dp,
+                        ),
+                )
+            }
+            if (state.isLoadingOlder) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.thread_loading_older),
+                        style = RelayText.BubbleMeta,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            // Feedback round 5 — after a jump to the pinned message the window
+            // is anchored on it, so the newest messages are not loaded. This
+            // button (same spot and style as the unseen-messages chip) takes the
+            // user back to the latest window; the return-to-bottom effect above
+            // scrolls once the tail window lands. It takes precedence over the
+            // unseen chip while anchored — both would stack on the same corner.
+            val isPinAnchored by viewModel.isPinAnchored.collectAsStateWithLifecycle()
+            if (isPinAnchored && state.messages.isNotEmpty()) {
+                FilledTonalButton(
+                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        viewModel.clearWindowAnchor()
+                        pendingJumpToBottom = true
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(16.dp),
                 ) {
-                    AnimatedVisibility(
-                        visible = showScrollDownArrow,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        FilledTonalButton(
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(0.dp),
-                            onClick = {
-                                scope.launch {
-                                    // Round 43 — the bottom of the reversed list is index 0.
-                                    listState.animateScrollToItem(0)
-                                }
-                            },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.KeyboardArrowDown,
-                                contentDescription = stringResource(R.string.thread_scroll_to_bottom),
-                                modifier = Modifier.size(18.dp),
-                            )
+                    Icon(
+                        Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(text = stringResource(R.string.thread_pinned_latest))
+                }
+            }
+            // Feedback round 5 — the four-way guard lives in a plain val, not
+            // in the `if` condition (Detekt ComplexCondition, same fix as the
+            // auto-load guard in batch 2).
+            val showUnseenChip = !isAtBottom && unseenCount > 0 &&
+                state.messages.isNotEmpty() && !isPinAnchored
+            if (showUnseenChip) {
+                FilledTonalButton(
+                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        scope.launch {
+                            // Round 43 — the bottom of the reversed list is index 0.
+                            listState.animateScrollToItem(0)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp),
+                ) {
+                    Text(
+                        text = androidx.compose.ui.res.pluralStringResource(
+                            id = R.plurals.thread_unseen_messages,
+                            count = unseenCount,
+                            unseenCount,
+                        ),
+                    )
+                }
+            }
+                    // Round 62 — scroll-down arrow: a floating button that appears
+                    // when scrolled up in a thread and scrolls to the newest message
+                    // (the bottom of the reversed list, index 0). Same spot as the
+                    // unseen-messages chip and the pinned-latest button (BottomEnd,
+                    // 16dp) — it only shows when neither of them does, so the three
+                    // never stack on the same corner: the unseen chip wins while
+                    // there are unseen messages, the pinned-latest button while the
+                    // window is anchored on a pinned message.
+                    // Round 63 — the button is a ROUNDED SQUARE (12dp), not the pill
+                    // it was; and it waits until the user has scrolled up at least
+                    // one full screen (viewport height) from the bottom — it used to
+                    // appear on any scroll-up at all, which felt too soon. The 12dp
+                    // radius matches Relay's other rounded-square surfaces
+                    // (ConversationRow, ReplyQuoteCard); the reference repo's README
+                    // shows no thread screenshot, so the exact radius is a
+                    // device-check item for Kristin.
+                    // The distance from the bottom: the first visible item's bottom
+                    // edge sits at first.offset + first.size, and every item below
+                    // it (indices < first.index) is fully below the viewport. Those
+                    // heights are not in layoutInfo, so they are estimated from the
+                    // visible items' average height — the estimate only gates an
+                    // affordance, and it is exact while the first visible item is
+                    // index 0. `isAtBottom` short-circuits it (a tall first item
+                    // can push the estimate over the line while the newest message
+                    // is still visible).
+                    val scrolledUpAtLeastOneScreen by remember {
+                        androidx.compose.runtime.derivedStateOf {
+                            if (isAtBottom) return@derivedStateOf false
+                            val info = listState.layoutInfo
+                            val viewportHeight = info.viewportSize.height
+                            val visible = info.visibleItemsInfo
+                            if (viewportHeight <= 0 || visible.isEmpty()) return@derivedStateOf false
+                            val first = visible.first()
+                            val avgHeight = visible.sumOf { it.size }.toFloat() / visible.size
+                            val belowHeight = first.index * avgHeight
+                            val scrolledPx = (first.offset + first.size - viewportHeight) + belowHeight
+                            scrolledPx >= viewportHeight
                         }
                     }
-                }
-        }
+                    val showScrollDownArrow = scrolledUpAtLeastOneScreen && unseenCount == 0 &&
+                        state.messages.isNotEmpty() && !isPinAnchored
+                    // Round 67 — the arrow FADES in and out (no pop), and
+                    // it is SQUARE at last: the button's 40dp minimum
+                    // height is kept and the width matches it. The
+                    // rectangle came from the default 24dp content
+                    // padding (18dp icon + 48dp padding = 66 wide, 40
+                    // tall), so the padding is zeroed and the size is
+                    // fixed at 40dp — the 18dp icon centres in the
+                    // square. (The 40dp minimum lives on the button's
+                    // inner row, so the outer fixed size still wins.)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp),
+                    ) {
+                        AnimatedVisibility(
+                            visible = showScrollDownArrow,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                        ) {
+                            FilledTonalButton(
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                onClick = {
+                                    scope.launch {
+                                        // Round 43 — the bottom of the reversed list is index 0.
+                                        listState.animateScrollToItem(0)
+                                    }
+                                },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = stringResource(R.string.thread_scroll_to_bottom),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+            }
+            }
         }
     }
 
@@ -2223,7 +2316,12 @@ fun ThreadScreen(
         ) {
             androidx.compose.material3.DatePicker(
                 state = datePickerState,
-                title = { Text(stringResource(R.string.thread_schedule_date_title), modifier = Modifier.padding(start = 24.dp, top = 16.dp)) },
+                title = {
+                    Text(
+                        stringResource(R.string.thread_schedule_date_title),
+                        modifier = Modifier.padding(start = 24.dp, top = 16.dp),
+                    )
+                },
             )
         }
     }
@@ -2466,20 +2564,16 @@ fun ThreadScreen(
                     onToggleMute = { viewModel.toggleMute() },
                     onBlock = { askBlock = true },
                     // Client mode C3 — Schedule and Block are wired
-                    // on a linked device (wire frames); Rename and
-                    // Delete stay hidden (no rename frame — a local
-                    // rename would be overwritten by the next sync;
-                    // no delete frame at all).
+                    // on a linked device (wire frames); Delete stays
+                    // hidden (no delete frame at all). Round 72 —
+                    // Rename is wired too now (the
+                    // `rename_conversation` frame).
                     onDelete = if (state.isClientMode) {
                         null
                     } else {
                         { askDelete = true }
                     },
-                    onRename = if (state.isClientMode) {
-                        null
-                    } else {
-                        { renameOpen = true }
-                    },
+                    onRename = { renameOpen = true },
                     onCreateContact = { viewModel.requestCreateContact() },
                     onAddContact = { viewModel.requestAddContact() },
                     onEditContact = { viewModel.requestEditContact() },
@@ -2857,7 +2951,9 @@ private fun PinnedMessageBanner(
 }
 
 /**
- * Relay UI refresh — thread header: 64dp, canvas background. Back chevron (24dp,
+ * Relay UI refresh — thread header: 64dp, floating over the thread
+ * background (no solid surface — the glass behind it is
+ * [GlassBarBackground]). Back chevron (24dp,
  * on-surface) + 37dp avatar + name; the search, call and ⋮ glyphs are 24dp
  * on-surface-variant, and the ⋮ uses `ic_more_vert_tall` so its DRAWN height
  * (19.4dp) matches the search and call glyphs. The 36dp hit areas leave the
@@ -2896,198 +2992,213 @@ private fun ThreadHeader(
     onDetails: () -> Unit,
     /**
      * Round 71 — item 12: in a group thread, tapping the NAME
-     * renames the group. Null everywhere else (1:1 threads, and
-     * linked devices where renaming is hidden) — the name area
-     * then stays part of the Details tap, as today.
+     * renames the group. Null everywhere else (1:1 threads) —
+     * the name area then stays part of the Details tap, as today.
      */
     onTitleClick: (() -> Unit)? = null,
     /** Feedback round 5 — opens the in-conversation search pill. */
     onSearchClick: () -> Unit,
     /** The ⋮ opens the details side panel directly (no overflow menu). */
     onMoreClick: () -> Unit,
+    /**
+     * Round 72 — the glass behind the header: the thread's custom
+     * background (null = the default theme background) and its
+     * image file, for the floating header's blur + fading scrim
+     * (see [GlassBarBackground]). The header itself paints no
+     * surface any more — it floats over the background.
+     */
+    background: ConversationBackground? = null,
+    backgroundImageFile: File? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .statusBarsPadding()
-            .background(cs.surface),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                // Round 4 — 56dp -> 64dp: the header was still cramped after round 3
-                // (44dp -> 56dp). Same elements and order; the extra height is pure
-                // breathing room.
-                // Feedback round 6 — end padding 4dp -> 9dp, so the ⋮ sits 27dp
-                // from the edge like the home screen's (see ConversationsScreen).
-                .height(64.dp)
-                .padding(start = 4.dp, end = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onBack)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                // Feedback round 7 — on-surface, 24dp, like the Settings
-                // back arrow (was brand blue, 22dp).
-                Icon(
-                    Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.action_back),
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+    // Round 72 — floating header: no solid surface — the glass
+    // (blur + fading scrim) sits behind the row, over the
+    // thread's full-screen background.
+    Box(modifier = Modifier.statusBarsPadding()) {
+        GlassBarBackground(
+            background = background,
+            imageFile = backgroundImageFile,
+            edge = GlassBarEdge.TOP,
+            modifier = Modifier.matchParentSize(),
+        )
+        Column {
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onDetails)
-                    .semantics { role = Role.Button },
+                    .fillMaxWidth()
+                    // Round 4 — 56dp -> 64dp: the header was still cramped after round 3
+                    // (44dp -> 56dp). Same elements and order; the extra height is pure
+                    // breathing room.
+                    // Feedback round 6 — end padding 4dp -> 9dp, so the ⋮ sits 27dp
+                    // from the edge like the home screen's (see ConversationsScreen).
+                    .height(64.dp)
+                    .padding(start = 4.dp, end = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RelayAvatar(
-                    label = title,
-                    // Feedback round 6 — 32dp -> 37dp: 5px taller, as measured
-                    // in Figma. The initials keep their fixed size, so the
-                    // bigger circle gives them the same breathing room the
-                    // 48dp home avatars already have.
-                    size = 37.dp,
-                    customUri = avatarUri,
-                    isGroup = isGroup,
-                    isUnknownContact = isUnknownContact,
-                )
-                // Feedback round 5 — avatar-to-text gap 8dp -> 16dp, matching
-                // the pinned-thread screenshot (measured 17dp; 16dp is the
-                // standard step, within 1px).
-                Spacer(Modifier.width(16.dp))
-                // Round 71 — item 12: in a group thread the NAME
-                // itself renames the group (the avatar keeps
-                // opening Details, like the ⋮) — [onTitleClick]
-                // is null everywhere else, and the Column stays
-                // plain text then, inside the Details tap.
-                Column(
-                    modifier = Modifier.weight(1f).then(
-                        if (onTitleClick != null) {
-                            Modifier.clickable(onClick = onTitleClick)
-                                .semantics { role = Role.Button }
-                        } else {
-                            Modifier
-                        },
-                    ),
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack)
+                        .semantics { role = Role.Button },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = title,
-                        style = RelayText.ThreadTitle,
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    // Feedback round 7 — on-surface, 24dp, like the Settings
+                    // back arrow (was brand blue, 22dp).
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back),
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(24.dp),
                     )
-                    // Round 67 — presence replaces the number under
-                    // the name on a Relay-to-Relay conversation (the
-                    // dot + "Active now" / "Last seen …", same 12sp
-                    // as the number); the number shows otherwise.
-                    if (presenceStatus != null) {
-                        PresenceSubtitle(status = presenceStatus)
-                    } else if (groupMembersLine != null) {
-                        // Round 71 — a named group shows its members
-                        // under the name, same 12sp as the number,
-                        // truncated with an ellipsis like the title.
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDetails)
+                        .semantics { role = Role.Button },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RelayAvatar(
+                        label = title,
+                        // Feedback round 6 — 32dp -> 37dp: 5px taller, as measured
+                        // in Figma. The initials keep their fixed size, so the
+                        // bigger circle gives them the same breathing room the
+                        // 48dp home avatars already have.
+                        size = 37.dp,
+                        customUri = avatarUri,
+                        isGroup = isGroup,
+                        isUnknownContact = isUnknownContact,
+                    )
+                    // Feedback round 5 — avatar-to-text gap 8dp -> 16dp, matching
+                    // the pinned-thread screenshot (measured 17dp; 16dp is the
+                    // standard step, within 1px).
+                    Spacer(Modifier.width(16.dp))
+                    // Round 71 — item 12: in a group thread the NAME
+                    // itself renames the group (the avatar keeps
+                    // opening Details, like the ⋮) — [onTitleClick]
+                    // is null everywhere else, and the Column stays
+                    // plain text then, inside the Details tap.
+                    Column(
+                        modifier = Modifier.weight(1f).then(
+                            if (onTitleClick != null) {
+                                Modifier.clickable(onClick = onTitleClick)
+                                    .semantics { role = Role.Button }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    ) {
                         Text(
-                            text = groupMembersLine,
-                            style = RelayText.Timestamp.copy(fontSize = 12.sp),
-                            color = cs.onSurfaceVariant,
+                            text = title,
+                            style = RelayText.ThreadTitle,
+                            color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    } else if (subtitleNumber != null) {
-                        Text(
-                            text = subtitleNumber,
-                            // Feedback round 5 — 13sp -> 12sp, matching the
-                            // pinned-thread screenshot (number band ~7px tall).
-                            style = RelayText.Timestamp.copy(fontSize = 12.sp),
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        // Round 67 — presence replaces the number under
+                        // the name on a Relay-to-Relay conversation (the
+                        // dot + "Active now" / "Last seen …", same 12sp
+                        // as the number); the number shows otherwise.
+                        if (presenceStatus != null) {
+                            PresenceSubtitle(status = presenceStatus)
+                        } else if (groupMembersLine != null) {
+                            // Round 71 — a named group shows its members
+                            // under the name, same 12sp as the number,
+                            // truncated with an ellipsis like the title.
+                            Text(
+                                text = groupMembersLine,
+                                style = RelayText.Timestamp.copy(fontSize = 12.sp),
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else if (subtitleNumber != null) {
+                            Text(
+                                text = subtitleNumber,
+                                // Feedback round 5 — 13sp -> 12sp, matching the
+                                // pinned-thread screenshot (number band ~7px tall).
+                                style = RelayText.Timestamp.copy(fontSize = 12.sp),
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                // Feedback round 5 — header icon order matches the Figma thread:
+                // search (magnifier), call, ⋮. The magnifier opens the
+                // in-conversation search pill. Same icon and tint as the
+                // conversations list search (`ic_search`, on-surface-variant like
+                // the ⋮ next to it — feedback round 7: the thread used on-surface,
+                // darker than the home header).
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        // Feedback round 5 — 44dp -> 36dp, matching the
+                        // pinned-thread screenshot (icon centres ~33-36dp apart).
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onSearchClick)
+                        .semantics { role = Role.Button },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_search),
+                        contentDescription = stringResource(R.string.thread_search_hint),
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                if (canCall) {
+                    // Feedback round 6 — 5dp between the search and the call
+                    // icon, so the magnifier sits a touch further left.
+                    Spacer(Modifier.width(5.dp))
+                    // The outlined call icon (`ic_call_outline`, outline
+                    // handset), like the desktop thread header. Tinted
+                    // on-surface-variant at the call site, like the search
+                    // magnifier and the ⋮ next to it. The call action
+                    // itself is unchanged. The 22dp size is kept: the
+                    // outline glyph fills its 19x19 viewBox, so it
+                    // renders at the same ~50px as the search and ⋮
+                    // glyphs. The 36dp touch box is unchanged.
+                    Box(
+                        modifier = Modifier
+                            // Feedback round 5 — 44dp -> 36dp, as the search box.
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onCall)
+                            .semantics { role = Role.Button },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_call_outline),
+                            contentDescription = stringResource(R.string.action_call),
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-            }
-            // Feedback round 5 — header icon order matches the Figma thread:
-            // search (magnifier), call, ⋮. The magnifier opens the
-            // in-conversation search pill. Same icon and tint as the
-            // conversations list search (`ic_search`, on-surface-variant like
-            // the ⋮ next to it — feedback round 7: the thread used on-surface,
-            // darker than the home header).
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    // Feedback round 5 — 44dp -> 36dp, matching the
-                    // pinned-thread screenshot (icon centres ~33-36dp apart).
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onSearchClick)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_search),
-                    contentDescription = stringResource(R.string.thread_search_hint),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            if (canCall) {
-                // Feedback round 6 — 5dp between the search and the call
-                // icon, so the magnifier sits a touch further left.
-                Spacer(Modifier.width(5.dp))
-                // The outlined call icon (`ic_call_outline`, outline
-                // handset), like the desktop thread header. Tinted
-                // on-surface-variant at the call site, like the search
-                // magnifier and the ⋮ next to it. The call action
-                // itself is unchanged. The 22dp size is kept: the
-                // outline glyph fills its 19x19 viewBox, so it
-                // renders at the same ~50px as the search and ⋮
-                // glyphs. The 36dp touch box is unchanged.
                 Box(
                     modifier = Modifier
                         // Feedback round 5 — 44dp -> 36dp, as the search box.
                         .size(36.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onCall)
+                        .clickable(onClick = onMoreClick)
                         .semantics { role = Role.Button },
                     contentAlignment = Alignment.Center,
                 ) {
+                    // Feedback round 7 — `ic_more_vert_tall` instead of Material
+                    // MoreVert: the drawn glyph is 19.4dp tall, matching the
+                    // search and call glyphs (MoreVert drew at 16dp). Tinted
+                    // on-surface-variant like the home header's ⋮.
                     Icon(
-                        painter = painterResource(R.drawable.ic_call_outline),
-                        contentDescription = stringResource(R.string.action_call),
+                        painter = painterResource(R.drawable.ic_more_vert_tall),
+                        contentDescription = stringResource(R.string.action_more),
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
-            }
-            Box(
-                modifier = Modifier
-                    // Feedback round 5 — 44dp -> 36dp, as the search box.
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onMoreClick)
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.Center,
-            ) {
-                // Feedback round 7 — `ic_more_vert_tall` instead of Material
-                // MoreVert: the drawn glyph is 19.4dp tall, matching the
-                // search and call glyphs (MoreVert drew at 16dp). Tinted
-                // on-surface-variant like the home header's ⋮.
-                Icon(
-                    painter = painterResource(R.drawable.ic_more_vert_tall),
-                    contentDescription = stringResource(R.string.action_more),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
-                )
             }
         }
     }
@@ -3115,80 +3226,95 @@ private fun ThreadSearchHeader(
     onNext: () -> Unit,
     onClose: () -> Unit,
     focusRequester: FocusRequester,
+    /**
+     * Round 72 — the glass behind the search header, like the
+     * thread header's (see [ThreadHeader]): the thread's custom
+     * background and its image file, or nulls for the default
+     * theme background.
+     */
+    background: ConversationBackground? = null,
+    backgroundImageFile: File? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     // Hoisted: stringResource is @Composable and cannot run inside .semantics {}.
     val closeLabel = stringResource(R.string.action_close)
-    Column(
-        modifier = Modifier
-            .statusBarsPadding()
-            .background(cs.surface),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RelayTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier.weight(1f).height(48.dp),
-                placeholder = stringResource(R.string.thread_search_hint),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                    onSearch = { onNext() },
-                ),
-                cornerRadius = 24.dp,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                focusRequester = focusRequester,
-                trailingIcon = {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onClose)
-                            .semantics {
-                                contentDescription = closeLabel
-                                role = Role.Button
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close_circle_outline),
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                },
-            )
-            matchLabel?.let { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp),
+    // Round 72 — floating header: no solid surface — the glass
+    // (blur + fading scrim) sits behind the row, over the
+    // thread's full-screen background.
+    Box(modifier = Modifier.statusBarsPadding()) {
+        GlassBarBackground(
+            background = background,
+            imageFile = backgroundImageFile,
+            edge = GlassBarEdge.TOP,
+            modifier = Modifier.matchParentSize(),
+        )
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RelayTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    placeholder = stringResource(R.string.thread_search_hint),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onSearch = { onNext() },
+                    ),
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    focusRequester = focusRequester,
+                    trailingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onClose)
+                                .semantics {
+                                    contentDescription = closeLabel
+                                    role = Role.Button
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close_circle_outline),
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    },
                 )
-            }
-            IconButton(onClick = onPrevious, enabled = canNavigate) {
-                Icon(
-                    Icons.Outlined.KeyboardArrowUp,
-                    contentDescription = stringResource(R.string.thread_search_previous),
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            IconButton(onClick = onNext, enabled = canNavigate) {
-                Icon(
-                    Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.thread_search_next),
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
+                matchLabel?.let { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+                IconButton(onClick = onPrevious, enabled = canNavigate) {
+                    Icon(
+                        Icons.Outlined.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.thread_search_previous),
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                IconButton(onClick = onNext, enabled = canNavigate) {
+                    Icon(
+                        Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.thread_search_next),
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
     }
@@ -4671,6 +4797,15 @@ private fun ThreadMessageItem(
     playbackProvider: () -> com.relay.sms.data.voice.VoicePlaybackController.PlaybackState,
     repliedToPreview: ReplyQuotePreview?,
     /**
+     * Round 72 — tap-to-jump for reply quotes: the quote is
+     * its own tappable region; tapping it jumps to the quoted
+     * message. The callback receives the QUOTED message id
+     * ([Message.replyToMessageId]); null = the quote is not
+     * tappable (the pre-round-72 behaviour). The jump itself
+     * is a graceful no-op when the target is gone.
+     */
+    onQuoteClick: ((Long) -> Unit)? = null,
+    /**
      * v1.22.0 (double SIM) — libellé court de la SIM d'arrivée de ce message (ex. "SIM 2",
      * "POST", nom donné par l'user). `null` sur mono-SIM / permission absente / message sans
      * `sub_id` : aucun tag n'est alors ajouté. Résolu par le parent via [rememberSimLabeler].
@@ -4685,6 +4820,12 @@ private fun ThreadMessageItem(
     searchHighlight: SearchHighlight = SearchHighlight(),
     /** Feedback round 5 — ce message est l'épinglé du fil (menu « Désépingler »). */
     isPinnedMessage: Boolean = false,
+    /**
+     * Round 72 — tap-to-jump flash: true while this message is
+     * the quote-jump landing spot. The row tints briefly so the
+     * message is easy to spot after the jump, then fades back.
+     */
+    isJumpHighlighted: Boolean = false,
     /** Round 12 — recent reaction emojis for the quick-reaction bar. */
     recentReactions: List<String> = emptyList(),
     actions: ThreadMessageItemActions,
@@ -4716,6 +4857,17 @@ private fun ThreadMessageItem(
 ) {
     // Taille du texte des messages : tout l'élément (séparateur, bulle, citation, horodatage).
     MessageTextSize {
+        // Round 72 — tap-to-jump flash: the landing row tints
+        // briefly so the quoted message is easy to spot, then
+        // fades back to transparent when the highlight clears.
+        val jumpBackground by animateColorAsState(
+            targetValue = if (isJumpHighlighted) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            } else {
+                Color.Transparent
+            },
+            label = "quoteJumpHighlight",
+        )
         // Round 54 — the Column wrapper is load-bearing: this item emits the
         // day separator, the E2E notices and the bubble as sibling roots, and
         // in this reversed list those roots stack bottom-up, so without this
@@ -4724,7 +4876,11 @@ private fun ThreadMessageItem(
         // Column stacks its children top-to-bottom whatever the list's
         // direction, so the separator stays above the bubble it belongs to.
         // Same pattern as NoteMessageItem.
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(jumpBackground, RoundedCornerShape(16.dp)),
+        ) {
             // Date separator (calendar day boundary) — affiché au-dessus du 1er msg du jour.
             daySeparatorLabel?.let { label ->
                 DateSeparator(label = label)
@@ -4913,6 +5069,15 @@ private fun ThreadMessageItem(
                 else -> "$baseSenderLabel · $simLabel"
             }
 
+            // Round 72 — tap-to-jump: the quote tap for THIS
+            // message. The quoted id is fixed per row, so the
+            // bubbles get a plain `() -> Unit` that jumps to it.
+            // Null when this message is not a reply or the screen
+            // did not wire jumping.
+            val quoteTap: (() -> Unit)? = msg.replyToMessageId?.let { targetId ->
+                onQuoteClick?.let { jump -> { jump(targetId) } }
+            }
+
             when {
                 // E2E — the undecryptable-message placeholder: a
                 // notice-style row, not a bubble — no lock, no menu,
@@ -4940,6 +5105,7 @@ private fun ThreadMessageItem(
                         senderAvatar = senderAvatar,
                         playbackProvider = playbackProvider,
                         repliedToPreview = repliedToPreview,
+                        onQuoteClick = quoteTap,
                         searchHighlight = searchHighlight,
                         onDelete = gatedOnDelete,
                         onReply = gatedOnReply,
@@ -4976,6 +5142,7 @@ private fun ThreadMessageItem(
                         // toggle is gone with the menu's "Star" entry.
                         toggles = gatedToggles,
                         repliedToPreview = repliedToPreview,
+                        onQuoteClick = quoteTap,
                         showTimestamp = showTimestamp,
                         showStatus = showStatus,
                         senderLabel = senderLabel,
@@ -5023,6 +5190,7 @@ private fun ThreadMessageItem(
                         toggles = gatedToggles,
                         onPhoneClick = actions.onPhoneClick,
                         repliedToPreview = repliedToPreview,
+                        onQuoteClick = quoteTap,
                         senderLabel = senderLabel,
                         senderAvatar = senderAvatar,
                         searchHighlight = searchHighlight,
@@ -5068,6 +5236,7 @@ private fun ThreadMessageItem(
                         toggles = gatedToggles,
                         onPhoneClick = actions.onPhoneClick,
                         repliedToPreview = repliedToPreview,
+                        onQuoteClick = quoteTap,
                         senderLabel = senderLabel,
                         senderAvatar = senderAvatar,
                         customBubbleColorArgb = bubbleColorArgb,

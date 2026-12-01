@@ -238,15 +238,15 @@
     <string name="e2e_settings_auto_discover_title">Trouver automatiquement les contacts Relay</string>
     <string name="e2e_settings_auto_discover_subtitle">Envoie un court message invisible quand tu ouvres une conversation pour voir si l’autre personne utilise Relay, 3 maximum par contact et par mois.</string>
     <string name="e2e_settings_typing_title">Indicateurs de frappe</string>
-    <string name="e2e_settings_typing_subtitle">Afficher quand l’autre personne tape, et lui montrer quand vous tapez.</string>
+    <string name="e2e_settings_typing_subtitle">Permettre aux autres de voir quand vous tapez.</string>
     <string name="e2e_settings_presence_title">Présence et dernière activité</string>
-    <string name="e2e_settings_presence_subtitle">Afficher quand vous êtes actif et quand vous étiez actif pour la dernière fois, et voir la même chose pour les autres.</string>
+    <string name="e2e_settings_presence_subtitle">Permettre aux autres de voir quand vous êtes actif et quand vous étiez actif pour la dernière fois.</string>
     <string name="e2e_settings_read_receipts_title">Accusés de lecture</string>
     <string name="e2e_settings_read_receipts_subtitle">Afficher quand l’autre personne a lu vos messages, et lui montrer quand vous avez lu les siens.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
-    <string name="settings_typing_indicators_info">Quand vous tapez, Relay envoie un petit message de données invisible à l’autre personne pour qu’elle voie que vous tapez, et inversement. Ce n’est pas un SMS : rien de visible n’apparaît jamais sur son téléphone, et il ne va qu’aux personnes qui utilisent Relay. Désactivez ceci pour ne plus envoyer ni voir d’indicateurs de frappe.</string>
+    <string name="settings_typing_indicators_info">Quand vous tapez, Relay envoie un petit message de données invisible à l’autre personne pour qu’elle voie que vous tapez, et inversement. Ce n’est pas un SMS : rien de visible n’apparaît jamais sur son téléphone, et il ne va qu’aux personnes qui utilisent Relay. Désactivez ceci pour ne plus envoyer d’indicateurs de frappe — vous verrez toujours quand les autres tapent.</string>
     <!-- Round 65 — the group typing label above the composer ("Alice is typing"). -->
     <string name="typing_sender_single">%1$s est en train d’écrire</string>
     <string name="typing_senders_multiple">%1$s sont en train d’écrire</string>
@@ -260,6 +260,10 @@
     <string name="presence_last_seen_yesterday">Vu hier</string>
     <string name="presence_last_seen_days">Vu il y a %1$d j</string>
     <string name="presence_last_seen_long_ago">Vu il y a longtemps</string>
+    <!-- Round 72 — the group presence header status. -->
+    <string name="group_presence_active_single">%1$s est actif</string>
+    <string name="group_presence_active_multiple">%1$s sont actifs</string>
+    <string name="group_presence_last_seen">%1$s · %2$s</string>
     <string name="e2e_settings_verified_count">%1$d contacts</string>
     <string name="e2e_settings_no_verified">Aucun contact vérifié pour l’instant</string>
     <string name="e2e_settings_attribution">Le chiffrement de bout en bout de Relay utilise vodozemac, la bibliothèque de chiffrement open source de Matrix, auditée de manière indépendante par Least Authority en 2022.</string>

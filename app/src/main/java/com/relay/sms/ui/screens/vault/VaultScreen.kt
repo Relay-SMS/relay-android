@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -75,6 +75,8 @@ import com.relay.sms.ui.components.RelayRow
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.TopSearchPill
+import com.relay.sms.ui.components.bottomMenuSelectAction
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.screens.conversations.isConversationEncrypted
 import com.relay.sms.ui.security.StrongBiometrics
@@ -307,6 +309,13 @@ class VaultViewModel @Inject constructor(
      * `sessionUnlocked` persiste à travers l'aller-retour ThreadScreen
      * ↔ VaultScreen (cf. fix v1.13.1).
      *
+     * Round 72 — PAS appelé non plus sur un changement d'onglet (menu
+     * bas) : la session reste ouverte d'un onglet à l'autre tant que
+     * l'app est au premier plan, sinon chaque retour sur le Coffre
+     * redemanderait le second facteur. Elle se referme toujours en
+     * arrière-plan (`lockVaultOnLeave`, actif par défaut) et sur
+     * retour arrière depuis le Coffre.
+     *
      * Idempotent. Si déjà locked, no-op.
      */
     fun lockVaultSession() = vault.lock()
@@ -401,7 +410,16 @@ class VaultViewModel @Inject constructor(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: VaultViewModel = hiltViewModel()) {
+fun VaultScreen(
+    onBack: () -> Unit,
+    onOpenThread: (Long) -> Unit,
+    // Round 72 — the Vault is a top-level tab now, a peer of the
+    // conversation list: the bottom menu switches tabs (see the
+    // bottomBar below), it no longer pops back to the list.
+    onOpenMessages: () -> Unit,
+    onOpenScheduledMessages: () -> Unit,
+    viewModel: VaultViewModel = hiltViewModel(),
+) {
     val rows by viewModel.state.collectAsStateWithLifecycle()
     // Round 62 — the vault rows' avatars + lock badges (see the
     // ViewModel): photos resolved like the list's, badges from the
@@ -512,8 +530,19 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
     // On suit désormais la session. `wasOpen` évite de sortir dès la première composition, avant
     // que le second facteur n'ait eu le temps d'ouvrir la session : seule une transition
     // ouvert → fermé fait sortir.
+    // Round 72 — the Vault is a top-level tab now, so its back-stack
+    // entry is popped with saved state on a tab switch and restored
+    // on return (see AppRoot.navigateToTopLevel). `wasOpen` is
+    // deliberately plain `remember`, NOT `rememberSaveable`: a
+    // restored entry whose session closed while it was away (the
+    // vault locks on background by default) must re-run the entry
+    // gate and re-prompt — with a saved `wasOpen = true` the effect
+    // below would instead pop the screen the instant it returns,
+    // bouncing the user back to the list before any prompt. Within
+    // one composition lifetime the behaviour is unchanged: only an
+    // open → closed transition pops.
     val sessionOpen by viewModel.vaultSessionOpen.collectAsStateWithLifecycle()
-    var wasOpen by rememberSaveable { mutableStateOf(false) }
+    var wasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(sessionOpen) {
         if (sessionOpen) {
             wasOpen = true
@@ -747,66 +776,53 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
         }
     }
 
+    // Round 72 — the top search pill (see [rememberVaultSearch]).
+    val vaultSearch = rememberVaultSearch(rows)
+
     Scaffold(
         topBar = topBar@{
             if (selectionMode) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = androidx.compose.ui.res.pluralStringResource(
-                                id = R.plurals.conversations_selection_count,
-                                count = selectedIds.size,
-                                selectedIds.size,
-                            ),
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { viewModel.clearSelection() }) {
-                            Icon(
-                                Icons.Outlined.Close,
-                                contentDescription = stringResource(R.string.action_cancel),
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { viewModel.bulkMoveSelectedOut() }) {
-                            Icon(
-                                Icons.Outlined.LockOpen,
-                                contentDescription = stringResource(R.string.bulk_vault_move_out),
-                            )
-                        }
-                    },
+                VaultSelectionTopBar(
+                    selectedIds = selectedIds,
+                    onClearSelection = { viewModel.clearSelection() },
+                    onBulkMoveOut = { viewModel.bulkMoveSelectedOut() },
                 )
                 return@topBar
             }
-            TopAppBar(
-                title = { Text(stringResource(R.string.vault_title)) },
-                navigationIcon = {
-                    IconButton(onClick = lockedOnBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.action_back))
-                    }
-                },
+            // Round 72 — no title bar and no back button on a
+            // top-level tab: the top is the search pill, like the
+            // conversation list's. Selection mode above still wins
+            // over the pill while selecting.
+            TopSearchPill(
+                query = vaultSearch.query,
+                onQueryChange = vaultSearch.onQueryChange,
             )
         },
         snackbarHost = { RelaySnackbarHost(snackbarHost) },
         bottomBar = {
-            // Round 64 — the bottom menu (Messages / Vault), shown
-            // only while the Vault has content (an empty Vault has no
-            // bar — the menu's visibility rule is "Vault non-empty").
-            // Vault is selected here; tapping Messages locks the Vault
-            // and pops back to the list (the same [lockedOnBack] the
-            // back arrow and the system back use — idempotent via
-            // `backGuard`). Tapping Vault is a no-op (already here).
+            // Round 72 — the bottom menu (Messages / Vault /
+            // Scheduled), all three tabs at all times, like the
+            // conversation list's. The old rows.isNotEmpty() guard
+            // is gone: an empty Vault still shows the menu, so the
+            // user can switch tabs from here. Vault is selected;
+            // tapping Messages or Scheduled switches tabs (the
+            // vault session stays open across tab switches — it
+            // locks on background and on system back, see
+            // [lockedOnBack] — so returning here needs no
+            // re-prompt). Tapping Vault is a no-op (already here).
             // No decoy gate needed: the Vault screen itself is
             // unreachable in a panic-decoy session.
-            if (rows.isNotEmpty()) {
-                RelayBottomMenu(
-                    selected = BottomMenuDestination.VAULT,
-                    onSelect = { destination ->
-                        if (destination == BottomMenuDestination.MESSAGES) lockedOnBack()
-                    },
-                )
-            }
+            RelayBottomMenu(
+                selected = BottomMenuDestination.VAULT,
+                onSelect = { destination ->
+                    bottomMenuSelectAction(
+                        destination,
+                        onOpenMessages = onOpenMessages,
+                        onOpenVault = {},
+                        onOpenScheduledMessages = onOpenScheduledMessages,
+                    )
+                },
+            )
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -839,25 +855,41 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
                     )
                 }
                 else -> {
-                    if (rows.isEmpty()) {
+                    if (vaultSearch.visibleRows.isEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            // Round 17 — Kristin's own vault icon (bubbles
-                            // + padlock) and the encryption explainer body.
-                            RelayEmptyState(
-                                iconRes = R.drawable.ic_vault,
-                                headline = stringResource(R.string.vault_empty),
-                                body = stringResource(R.string.vault_empty_body),
-                                // Round 18 — Kristin's icon at its designed size (80dp),
-                                // like her mockup, not the shared 48dp default.
-                                iconSize = 80.dp,
-                            )
+                            if (vaultSearch.query.isNotBlank()) {
+                                // Round 72 — a query with no matches
+                                // says so, instead of the "vault is
+                                // empty" explainer (the vault is not
+                                // empty — the filter just matches
+                                // nothing).
+                                Text(
+                                    text = stringResource(R.string.thread_search_no_results),
+                                    style = RelayText.Preview,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                        .padding(horizontal = 24.dp),
+                                )
+                            } else {
+                                // Round 17 — Kristin's own vault icon (bubbles
+                                // + padlock) and the encryption explainer body.
+                                RelayEmptyState(
+                                    iconRes = R.drawable.ic_vault,
+                                    headline = stringResource(R.string.vault_empty),
+                                    body = stringResource(R.string.vault_empty_body),
+                                    // Round 18 — Kristin's icon at its designed size (80dp),
+                                    // like her mockup, not the shared 48dp default.
+                                    iconSize = 80.dp,
+                                )
+                            }
                         }
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            items(rows, key = { it.id }) { c ->
+                            items(vaultSearch.visibleRows, key = { it.id }) { c ->
                                 VaultConversationRowItem(
                                     conversation = c,
                                     contactPhotoUri = contactPhotos[c.id],
@@ -1006,6 +1038,25 @@ fun VaultScreen(onBack: () -> Unit, onOpenThread: (Long) -> Unit, viewModel: Vau
 }
 
 /**
+ * Round 72 — whether a vault row matches the top search pill's
+ * query: the contact name, any address (raw or normalized number),
+ * or the last-message preview, case-insensitive. A blank query
+ * matches everything. Pure (no Compose) so the filter is
+ * unit-testable without a Compose host.
+ */
+internal fun vaultQueryMatches(conversation: Conversation, query: String): Boolean {
+    val needle = query.trim()
+    if (needle.isEmpty()) return true
+    if (conversation.displayName?.contains(needle, ignoreCase = true) == true) return true
+    val matchesAddress = conversation.addresses.any { address ->
+        address.raw.contains(needle, ignoreCase = true) ||
+            address.normalized.contains(needle, ignoreCase = true)
+    }
+    if (matchesAddress) return true
+    return conversation.lastMessagePreview?.contains(needle, ignoreCase = true) == true
+}
+
+/**
  * Round 62 — one vault row, extracted out of [VaultScreen] so the
  * screen stays under Detekt's LongMethod ceiling (it was already
  * near it before the vault avatars + lock badge landed): the row
@@ -1092,4 +1143,73 @@ private tailrec fun android.content.Context.findVaultActivity(): androidx.fragme
     is android.content.ContextWrapper -> baseContext.findVaultActivity()
     is android.app.Activity -> null
     else -> null
+}
+
+/**
+ * Round 72 — the Vault's top search pill state. The query is
+ * per-screen state: it survives tab switches with the saved
+ * back-stack entry, so returning to the Vault keeps the filter
+ * the user typed. The pill filters the rows by name, number, and
+ * last-message preview (see [vaultQueryMatches]). Extracted from
+ * [VaultScreen] — the screen is at Detekt's LongMethod ceiling.
+ */
+@Composable
+private fun rememberVaultSearch(rows: List<Conversation>): VaultSearchState {
+    var query by rememberSaveable { mutableStateOf("") }
+    val visibleRows = remember(query, rows) {
+        if (query.isBlank()) rows else rows.filter { vaultQueryMatches(it, query) }
+    }
+    return VaultSearchState(
+        query = query,
+        visibleRows = visibleRows,
+        onQueryChange = { query = it },
+    )
+}
+
+/** The search state [rememberVaultSearch] owns. */
+private data class VaultSearchState(
+    val query: String,
+    val visibleRows: List<Conversation>,
+    val onQueryChange: (String) -> Unit,
+)
+
+/**
+ * The Vault's selection-mode top bar (selected count + clear +
+ * move-out), extracted from [VaultScreen] — the screen is at
+ * Detekt's LongMethod ceiling.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VaultSelectionTopBar(
+    selectedIds: Set<Long>,
+    onClearSelection: () -> Unit,
+    onBulkMoveOut: () -> Unit,
+) {
+    TopAppBar(
+        title = {
+            Text(
+                text = androidx.compose.ui.res.pluralStringResource(
+                    id = R.plurals.conversations_selection_count,
+                    count = selectedIds.size,
+                    selectedIds.size,
+                ),
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = onClearSelection) {
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.action_cancel),
+                )
+            }
+        },
+        actions = {
+            IconButton(onClick = onBulkMoveOut) {
+                Icon(
+                    Icons.Outlined.LockOpen,
+                    contentDescription = stringResource(R.string.bulk_vault_move_out),
+                )
+            }
+        },
+    )
 }

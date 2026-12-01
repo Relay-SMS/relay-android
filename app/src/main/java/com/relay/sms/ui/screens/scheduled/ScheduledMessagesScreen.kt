@@ -11,26 +11,24 @@ package com.relay.sms.ui.screens.scheduled
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -48,11 +46,16 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.usecase.CancelScheduledMessageUseCase
 import com.relay.sms.domain.usecase.DeleteScheduledMessageUseCase
 import com.relay.sms.domain.usecase.RetryScheduledMessageUseCase
+import com.relay.sms.ui.components.BottomMenuDestination
+import com.relay.sms.ui.components.RelayBottomMenu
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayEmptyState
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.TopSearchPill
+import com.relay.sms.ui.components.bottomMenuSelectAction
+import com.relay.sms.ui.components.bottomMenuVisible
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.util.rememberChatFormatters
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -98,10 +101,17 @@ class ScheduledMessagesViewModel @Inject constructor(
     private val cancel: CancelScheduledMessageUseCase,
     private val retry: RetryScheduledMessageUseCase,
     private val delete: DeleteScheduledMessageUseCase,
-    // Client mode C3 — the mode filter (hub-created schedules are
-    // invisible in V1: no `list_scheduled` frame exists to fetch
-    // them, and a hub-mode leftover must not be offered for cancel
-    // here — cancelling it would only cancel the local record).
+    // Client mode C3 — the mode filter. A keyless row is a hub-mode
+    // leftover with no wire schedule: it must not be offered for
+    // cancel here — cancelling it would only cancel the local
+    // record. Round 72 — the phone's schedules DO arrive now (the
+    // `scheduled_messages` snapshot + the live
+    // `scheduled_message_new` / `scheduled_message_cancelled`
+    // frames, mirrored into this table under `hub:<phone row id>`
+    // keys), and they cancel on the hub by row id — so a mirrored
+    // row, whose key is non-null, passes this filter like a
+    // client-created schedule, and only keyless leftovers stay
+    // hidden.
     settings: SettingsRepository,
     // Scheduled avatars — the cached contacts lookup, the same
     // mechanism as the conversation list's contact photos.
@@ -215,10 +225,46 @@ class ScheduledMessagesViewModel @Inject constructor(
     }
 }
 
+/**
+ * Round 72 — whether a scheduled message matches the top search
+ * pill's query: the message body, any recipient label (contact name
+ * or raw number, as resolved for the row), or any raw/normalized
+ * address, case-insensitive. A blank query matches everything.
+ * Pure (no Compose) so the filter is unit-testable without a
+ * Compose host.
+ */
+internal fun scheduledQueryMatches(
+    message: ScheduledMessage,
+    recipients: List<ScheduledRecipient>,
+    query: String,
+): Boolean {
+    val needle = query.trim()
+    if (needle.isEmpty()) return true
+    if (message.body.contains(needle, ignoreCase = true)) return true
+    if (recipients.any { it.label.contains(needle, ignoreCase = true) }) return true
+    return message.addresses.any {
+        it.raw.contains(needle, ignoreCase = true) ||
+            it.normalized.contains(needle, ignoreCase = true)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduledMessagesScreen(
-    onBack: () -> Unit,
+    // Round 72 — no `onBack`: a top-level tab has no back button,
+    // and the system back pops through the NavController on its own
+    // (back from a tab lands on the Messages list — see
+    // AppRoot.navigateToTopLevel).
+    // Round 72 — Scheduled is a top-level tab now, a peer of the
+    // conversation list: the bottom menu switches tabs (see the
+    // bottomBar below), it no longer pops back to the list.
+    // `isPanicDecoy` hides the menu in a decoy session (a Vault
+    // item would reveal the feature exists) — AppRoot passes the
+    // lock state, like the conversation list reads it from its
+    // ViewModel.
+    onOpenMessages: () -> Unit,
+    onOpenVault: () -> Unit,
+    isPanicDecoy: Boolean = false,
     viewModel: ScheduledMessagesViewModel = hiltViewModel(),
 ) {
     val pending by viewModel.pending.collectAsStateWithLifecycle()
@@ -264,25 +310,66 @@ fun ScheduledMessagesScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Round 72 — the top search pill filters both sections (message
+    // body, recipient name or number — see
+    // [scheduledQueryMatches]). The query is per-screen state: it
+    // survives tab switches with the saved back-stack entry, so
+    // returning here keeps the filter the user typed. The filtering
+    // happens here, in front of [ScheduledMessagesContent], so the
+    // content file itself is untouched.
+    var scheduledQuery by rememberSaveable { mutableStateOf("") }
+    val visiblePending = remember(scheduledQuery, pending, recipients) {
+        if (scheduledQuery.isBlank()) {
+            pending
+        } else {
+            pending.filter { scheduledQueryMatches(it, recipients[it.id].orEmpty(), scheduledQuery) }
+        }
+    }
+    val visibleFailed = remember(scheduledQuery, failed, recipients) {
+        if (scheduledQuery.isBlank()) {
+            failed
+        } else {
+            failed.filter { scheduledQueryMatches(it, recipients[it.id].orEmpty(), scheduledQuery) }
+        }
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.scheduled_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
-                },
+            // Round 72 — no title bar and no back button on a
+            // top-level tab: the top is the search pill, like the
+            // conversation list's.
+            TopSearchPill(
+                query = scheduledQuery,
+                onQueryChange = { scheduledQuery = it },
             )
         },
         // Round 17 — the shared host: rounded bar + red for errors, like
         // every other screen (the plain host rendered square and blue).
         snackbarHost = { RelaySnackbarHost(snackbarHost) },
+        bottomBar = {
+            // Round 72 — the bottom menu (Messages / Vault /
+            // Scheduled), all three tabs at all times, like the
+            // conversation list's. The old pushed-screen shape had
+            // no menu at all here — tapping Scheduled hid it
+            // entirely. Scheduled is selected; tapping Messages or
+            // Vault switches tabs. Hidden in a panic-decoy session,
+            // like the list's menu (see [bottomMenuVisible]).
+            if (bottomMenuVisible(archived = false, isPanicDecoy = isPanicDecoy)) {
+                RelayBottomMenu(
+                    selected = BottomMenuDestination.SCHEDULED,
+                    onSelect = { destination ->
+                        bottomMenuSelectAction(
+                            destination,
+                            onOpenMessages = onOpenMessages,
+                            onOpenVault = onOpenVault,
+                            onOpenScheduledMessages = {},
+                        )
+                    },
+                )
+            }
+        },
     ) { padding ->
-        if (pending.isEmpty() && failed.isEmpty()) {
+        if (visiblePending.isEmpty() && visibleFailed.isEmpty()) {
             // v1.15.1 — Empty state enrichi : icône + titre + mode d'emploi détaillé.
             // L'user qui ouvre cette page sans message programmé doit comprendre comment
             // en créer un — sinon il referme et la feature reste invisible.
@@ -293,15 +380,29 @@ fun ScheduledMessagesScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Round 17 — Kristin's own clock icon for the empty state.
-                RelayEmptyState(
-                    iconRes = R.drawable.ic_empty_scheduled,
-                    headline = stringResource(R.string.scheduled_empty),
-                    body = stringResource(R.string.scheduled_empty_explainer),
-                    // Round 18 — Kristin's icon at its designed size (67dp),
-                    // like her mockup, not the shared 48dp default.
-                    iconSize = 67.dp,
-                )
+                if (scheduledQuery.isNotBlank()) {
+                    // Round 72 — a query with no matches says so,
+                    // instead of the "no scheduled messages"
+                    // explainer (schedules exist — the filter just
+                    // matches nothing).
+                    Text(
+                        text = stringResource(R.string.thread_search_no_results),
+                        style = RelayText.Preview,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                    )
+                } else {
+                    // Round 17 — Kristin's own clock icon for the empty state.
+                    RelayEmptyState(
+                        iconRes = R.drawable.ic_empty_scheduled,
+                        headline = stringResource(R.string.scheduled_empty),
+                        body = stringResource(R.string.scheduled_empty_explainer),
+                        // Round 18 — Kristin's icon at its designed size (67dp),
+                        // like her mockup, not the shared 48dp default.
+                        iconSize = 67.dp,
+                    )
+                }
             }
         } else {
             // Round 71 item 22 — the list itself (thread-like rows under
@@ -310,8 +411,8 @@ fun ScheduledMessagesScreen(
             // retry still toasts here: the snackbar host is this
             // screen's, not the content's.
             ScheduledMessagesContent(
-                pending = pending,
-                failed = failed,
+                pending = visiblePending,
+                failed = visibleFailed,
                 recipients = recipients,
                 formatters = formatters,
                 todayLabel = todayLabel,

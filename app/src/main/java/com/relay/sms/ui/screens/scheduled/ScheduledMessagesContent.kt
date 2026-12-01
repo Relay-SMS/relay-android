@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -41,7 +40,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
@@ -50,6 +48,7 @@ import com.relay.sms.ui.components.GroupMemberAvatar
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayGroupAvatar
 import com.relay.sms.ui.components.SmartActionPill
+import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
@@ -199,10 +198,9 @@ private fun SectionHeader(
 
 /**
  * Round 71 item 22 — one scheduled entry as a thread row: the
- * recipient's avatar on the left, a compact "To:" name line above
- * the bubble (a thread has the name in its header; this screen has
- * many recipients, so the name line above each bubble is the honest
- * equivalent), the message as a thread-style outgoing bubble at
+ * recipient's avatar on the left (the avatar identifies the
+ * recipient — round 72 removed the "To:" name line above the
+ * bubble), the message as a thread-style outgoing bubble at
  * full opacity, the "Scheduled for:" / "Was due:" line INSIDE the
  * bubble as its second line (Kristin's item-21 mockup puts it
  * there), and the action pills UNDERNEATH the bubble — Cancel for a
@@ -281,14 +279,6 @@ private fun ScheduledRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.scheduled_to, recipients),
-                style = RelayText.ConvoName,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
             Box(
                 modifier = Modifier
                     .widthIn(min = 32.dp, max = 320.dp)
@@ -312,12 +302,25 @@ private fun ScheduledRow(
                             color = bubbleColors.text,
                         )
                     }
-                    Text(
-                        text = stringResource(whenLabelRes, whenLabel),
-                        style = RelayText.Timestamp,
-                        color = bubbleColors.text.copy(alpha = 0.85f),
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
+                    // Round 72 — the "Scheduled for …" / "Was due:" line
+                    // reads in the message timestamp's exact style:
+                    // [RelayText.BubbleMeta] (12sp) in [BubbleTimestamp]'s
+                    // meta colour (the bubble text at 0.85 on a
+                    // white-on-coloured bubble, full opacity otherwise),
+                    // pinned to a 1x font scale by [FixedTypeSize]. It was
+                    // RelayText.Timestamp (13sp) before.
+                    FixedTypeSize {
+                        Text(
+                            text = stringResource(whenLabelRes, whenLabel),
+                            style = RelayText.BubbleMeta,
+                            color = if (bubbleColors.text == Color.White) {
+                                bubbleColors.text.copy(alpha = 0.85f)
+                            } else {
+                                bubbleColors.text
+                            },
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
                 }
             }
             Row(

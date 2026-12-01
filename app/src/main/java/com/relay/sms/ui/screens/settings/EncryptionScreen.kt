@@ -229,7 +229,9 @@ fun EncryptionScreen(
                     )
                 }
                 // Round 62 — typing indicators (Relay-to-Relay,
-                // data SMS): one toggle gates both directions.
+                // data SMS): a sending-only toggle (round 72) —
+                // off stops THIS phone sending its typing, and
+                // the peer's typing still shows.
                 // Round 65 — MOVED to Settings → Sending: Kristin
                 // looked for it there, and it is a Sending setting
                 // in spirit (it decides what goes out with every
@@ -253,8 +255,9 @@ fun EncryptionScreen(
                     )
                 }
                 // Round 67 — presence / last-active (Relay-to-Relay,
-                // data SMS), right below typing indicators: one toggle
-                // gates both directions. ON by default.
+                // data SMS), right below typing indicators: a
+                // sending-only toggle (round 72), like typing.
+                // ON by default.
                 item {
                     RelaySwitchRow(
                         icon = Icons.Outlined.Visibility,

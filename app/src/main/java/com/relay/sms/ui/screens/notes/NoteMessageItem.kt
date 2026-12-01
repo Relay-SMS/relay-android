@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.notes
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,10 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
@@ -132,13 +135,49 @@ fun NoteMessageItem(
      * `repliedToPreview`.
      */
     repliedToPreview: ReplyQuotePreview? = null,
+    /**
+     * Round 72 — tap-to-jump for reply quotes: the quote is its
+     * own tappable region; tapping it jumps to the quoted entry.
+     * The callback receives the QUOTED entry id
+     * ([NoteMessage.replyToMessageId]); null = the quote is not
+     * tappable. The jump itself is a graceful no-op when the
+     * target is not in the loaded list.
+     */
+    onQuoteClick: ((Long) -> Unit)? = null,
+    /**
+     * Round 72 — tap-to-jump flash: true while this entry is the
+     * quote-jump landing spot. The row tints briefly so the entry
+     * is easy to spot after the jump, then fades back.
+     */
+    isJumpHighlighted: Boolean = false,
 ) {
     val display = remember(noteMessage) { noteMessage.toDisplayMessage() }
     val displayPrev = remember(prev) { prev?.toDisplayMessage() }
     val displayNext = remember(next) { next?.toDisplayMessage() }
     val showTimestamp = isLastOfSenderRun(display, displayNext)
     val burst = computeNoteBurstPosition(displayPrev, display, displayNext)
-    Column {
+    // Round 72 — tap-to-jump: the quote tap for THIS entry, and
+    // the landing flash. The quoted id is fixed per row, so the
+    // bubbles get a plain `() -> Unit` that jumps to it. Null
+    // when this entry is not a reply or the screen did not wire
+    // jumping. The row tints briefly, then fades back when the
+    // highlight clears.
+    val quoteTap: (() -> Unit)? = noteMessage.replyToMessageId?.let { targetId ->
+        onQuoteClick?.let { jump -> { jump(targetId) } }
+    }
+    val jumpBackground by animateColorAsState(
+        targetValue = if (isJumpHighlighted) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+        } else {
+            Color.Transparent
+        },
+        label = "quoteJumpHighlight",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(jumpBackground, RoundedCornerShape(16.dp)),
+    ) {
         if (daySeparatorLabel != null) {
             NoteDateSeparator(label = daySeparatorLabel)
         }
@@ -153,6 +192,7 @@ fun NoteMessageItem(
                 onDelete = onDelete,
                 onReply = onReply,
                 repliedToPreview = repliedToPreview,
+                onQuoteClick = quoteTap,
                 showTimestamp = showTimestamp,
                 showStatus = false,
                 customBubbleColorArgb = customBubbleColorArgb,
@@ -169,6 +209,7 @@ fun NoteMessageItem(
                 onDelete = onDelete,
                 onReply = onReply,
                 repliedToPreview = repliedToPreview,
+                onQuoteClick = quoteTap,
                 onCopy = onCopy,
                 onForward = onForward,
                 toggles = toggles,
@@ -184,6 +225,7 @@ fun NoteMessageItem(
                 onDelete = onDelete,
                 onReply = onReply,
                 repliedToPreview = repliedToPreview,
+                onQuoteClick = quoteTap,
                 onTranslate = onTranslate,
                 onCopy = onCopy,
                 onEdit = onEdit,

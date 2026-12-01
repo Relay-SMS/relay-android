@@ -94,7 +94,7 @@ class EncryptionSettingsViewModel @Inject constructor(
         val autoDiscoverRelayContacts: Boolean = false,
         /**
          * Round 62 — typing indicators (Relay-to-Relay, data SMS),
-         * ON by default. One toggle gates BOTH directions (see
+         * ON by default. A sending-only toggle (round 72 — see
          * [com.relay.sms.domain.settings.EncryptionSettings
          * .typingIndicators]). Round 67 — back here from Settings →
          * Sending (round 65 moved it there; typing only works
@@ -103,7 +103,7 @@ class EncryptionSettingsViewModel @Inject constructor(
         val typingIndicators: Boolean = true,
         /**
          * Round 67 — presence / last-active (Relay-to-Relay, data
-         * SMS), ON by default. One toggle gates BOTH directions,
+         * SMS), ON by default. A sending-only toggle (round 72),
          * like typing (see [com.relay.sms.domain.settings
          * .EncryptionSettings.presenceIndicators]).
          */
@@ -185,7 +185,7 @@ class EncryptionSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Flips typing indicators (both directions). */
+    /** Flips typing indicators (whether this phone SENDS them). */
     fun setTypingIndicators(enabled: Boolean) {
         viewModelScope.launch(io) {
             settings.update {
@@ -196,7 +196,7 @@ class EncryptionSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Flips presence / last-active (both directions). */
+    /** Flips presence / last-active (whether this phone SENDS it). */
     fun setPresenceIndicators(enabled: Boolean) {
         viewModelScope.launch(io) {
             settings.update {

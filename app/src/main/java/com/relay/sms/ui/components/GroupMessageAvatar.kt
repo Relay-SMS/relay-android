@@ -23,6 +23,10 @@ import androidx.compose.ui.graphics.Color
  * overlaps the corner and hangs 6dp below the bubble's bottom edge;
  * the typing avatars overlap each other by 6px (~6dp), each one
  * starting 22dp after the previous.
+ * Round 72 — the message avatar grows to 32dp (her design's
+ * avatar is slightly bigger than the built 28dp one; the typing
+ * avatars keep 28dp), its centre 8dp right and 8dp above the
+ * corner, hanging 10dp below the bottom edge.
  *
  * [ringColor] is the cut-out ring's colour (see
  * [ConversationBackground.avatarRingColor]): `null` = the theme
@@ -30,7 +34,10 @@ import androidx.compose.ui.graphics.Color
  * colour (a solid background colour, where the cut-out still works
  * and the ring stays invisible on the background itself), and
  * [Color.Transparent] = no ring at all — over a background IMAGE,
- * where a flat ring would paint a halo over the photo. The ring
+ * where a flat ring would paint a halo over the photo. Round 72 —
+ * the "ring" is a solid backing circle BEHIND the avatar, not a
+ * border stroke on top of it (the stroke rendered pixelated on
+ * black); the three colour cases are unchanged. The ring
  * rides the avatar (not a bubble parameter) because the bubbles
  * sit at Detekt's 20-parameter limit and the next addition there
  * needs a bundle: the avatar IS the bundle.

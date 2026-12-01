@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -28,121 +29,170 @@ import com.relay.sms.R
 import com.relay.sms.ui.theme.brandBlue
 
 /**
- * Round 71 — which destinations the bottom menu renders, in order:
- * Messages always, Vault only while the Vault has content, Scheduled
- * only while a scheduled message exists. Pure (no Compose) so the
- * visibility rules are unit-testable without a Compose host.
+ * Round 72 — which destinations the bottom menu renders, in order:
+ * Messages, Vault, Scheduled — ALL THREE, at all times, on every
+ * top-level screen. The round-64/71 content gates are gone: the
+ * menu no longer hides Vault while the Vault is empty or Scheduled
+ * while no message is scheduled — those gates were the two bugs
+ * (tapping Vault dropped Scheduled from the menu; tapping
+ * Scheduled hid the menu entirely). Pure (no Compose) so the rule
+ * is unit-testable without a Compose host.
  */
-internal fun bottomMenuDestinations(
-    vaultHasContent: Boolean,
-    hasScheduledMessages: Boolean,
-): List<BottomMenuDestination> {
-    val destinations = mutableListOf(BottomMenuDestination.MESSAGES)
-    if (vaultHasContent) destinations += BottomMenuDestination.VAULT
-    if (hasScheduledMessages) destinations += BottomMenuDestination.SCHEDULED
-    return destinations
-}
+internal fun bottomMenuDestinations(): List<BottomMenuDestination> =
+    listOf(
+        BottomMenuDestination.MESSAGES,
+        BottomMenuDestination.VAULT,
+        BottomMenuDestination.SCHEDULED,
+    )
 
 /**
- * Round 71 — whether the conversation list shows the bottom menu at
+ * Round 72 — whether a top-level screen shows the bottom menu at
  * all. Pure (no Compose) so the rule is unit-testable: the menu
- * shows when EITHER the Vault or Scheduled has content — either
- * alone is enough — never in the archived list, and never in a
- * panic-decoy session (the whole menu is suppressed there, Vault
- * item included, so the feature stays undiscoverable).
+ * shows on every top-level screen — never in the archived list,
+ * and never in a panic-decoy session (the whole menu is suppressed
+ * there, Vault item included, so the feature stays undiscoverable).
+ * Content no longer gates it: an empty Vault or an empty Scheduled
+ * list still shows all three tabs.
  */
 internal fun bottomMenuVisible(
     archived: Boolean,
-    vaultHasContent: Boolean,
-    hasScheduledMessages: Boolean,
     isPanicDecoy: Boolean,
-): Boolean = !archived && (vaultHasContent || hasScheduledMessages) && !isPanicDecoy
+): Boolean = !archived && !isPanicDecoy
 
 /**
- * Round 71 — what a bottom-menu tap does on the conversation list.
+ * Round 72 — what a bottom-menu tap does on a top-level screen.
  * Pure (no Compose) so the navigation mapping is unit-testable.
- * Vault and Scheduled open their screens; Messages is a no-op
- * (already here — the menu only lives on the list, so there is no
- * persistent "Scheduled selected" state to maintain).
+ * Every destination navigates now: Messages goes back to the
+ * conversation list, Vault and Scheduled to their screens. (Round
+ * 71 made Messages a no-op — the menu only lived on the list, so
+ * there was nowhere to go. The menu now lives on all three tabs,
+ * so Messages must navigate from Vault and Scheduled.)
  */
 internal fun bottomMenuSelectAction(
     destination: BottomMenuDestination,
+    onOpenMessages: () -> Unit,
     onOpenVault: () -> Unit,
     onOpenScheduledMessages: () -> Unit,
 ) {
     when (destination) {
+        BottomMenuDestination.MESSAGES -> onOpenMessages()
         BottomMenuDestination.VAULT -> onOpenVault()
         BottomMenuDestination.SCHEDULED -> onOpenScheduledMessages()
-        BottomMenuDestination.MESSAGES -> Unit
+    }
+}
+
+/**
+ * Round 72 — the bottom menu's colours, in one place.
+ *
+ * Light mode is unchanged (the active tab stays brand blue
+ * #1E4FD8, the pill the scheme `primaryContainer`).
+ *
+ * Dark mode follows Kristin's call (2026-11-30, the Signal
+ * pattern): the icons and labels keep the EXACT same colour
+ * active or not ([onSurface]) — no colour change on the icon —
+ * and only the indicator marks the active tab: a rounded pill of
+ * grey LIGHTER than the bar, behind the icon. The bar is dark (and
+ * true black under AMOLED), so the pill is the surface lightened
+ * toward white by [DARK_INDICATOR_LIGHTEN] — solid grey, visible
+ * on black and on dark-navy surfaces alike, dark enough that the
+ * light icon on it still reads (~13:1 on black).
+ */
+internal data class BottomMenuColors(
+    val selectedIcon: Color,
+    val unselectedIcon: Color,
+    val selectedText: Color,
+    val unselectedText: Color,
+    val indicator: Color,
+)
+
+/** Round 72 — how far the dark-mode active pill lightens from the bar surface toward white. */
+internal const val DARK_INDICATOR_LIGHTEN = 0.22f
+
+/**
+ * Round 72 — the menu colours for a theme. Pure (no Compose) so
+ * the rules are unit-testable: light mode keeps the blue active
+ * tab, dark mode keeps one icon/label colour and marks the active
+ * tab with the lighter-grey pill only.
+ */
+internal fun bottomMenuColors(
+    isDark: Boolean,
+    surface: Color,
+    onSurface: Color,
+    onSurfaceVariant: Color,
+    primaryContainer: Color,
+    brandBlue: Color,
+): BottomMenuColors {
+    return if (isDark) {
+        BottomMenuColors(
+            selectedIcon = onSurface,
+            unselectedIcon = onSurface,
+            selectedText = onSurface,
+            unselectedText = onSurface,
+            indicator = lerp(surface, Color.White, DARK_INDICATOR_LIGHTEN),
+        )
+    } else {
+        BottomMenuColors(
+            selectedIcon = brandBlue,
+            unselectedIcon = onSurfaceVariant,
+            selectedText = brandBlue,
+            unselectedText = onSurfaceVariant,
+            indicator = primaryContainer,
+        )
     }
 }
 
 /**
  * Round 64 — the bottom menu: a standard Material 3 [NavigationBar],
- * full-width — Messages (left) and Vault (right), plus Scheduled
- * (round 71, rightmost, only while a scheduled message exists). The
- * style follows the Tempo app's bottom menu (two items, pill
- * indicator on the active one) as seen in its README screenshots
- * ONLY — this is Relay's own implementation in Relay's theme
- * colours (brand blue indicator, never Tempo's purple), no Tempo
- * code was read or copied.
+ * full-width — Messages (left), Vault, Scheduled (right). The style
+ * follows the Tempo app's bottom menu (two items, pill indicator on
+ * the active one) as seen in its README screenshots ONLY — this is
+ * Relay's own implementation in Relay's theme colours (brand blue
+ * indicator, never Tempo's purple), no Tempo code was read or copied.
  *
- * The bar shows only when the Vault or Scheduled has content (its
- * visibility is the caller's job — see [bottomMenuVisible]). It is
- * suppressed in a panic-decoy session entirely — a Vault item would
- * reveal the feature exists. The Messages item uses the outlined
- * chat-bubble icon; the Vault item reuses the lock icon the overflow
- * menu used to carry.
+ * Round 72 — the menu is a tab bar now: all three destinations
+ * render at all times on every top-level screen (Messages, Vault,
+ * Scheduled are peers in the bottom-menu scaffold — see AppRoot),
+ * and tapping one switches tabs instead of pushing a screen. The
+ * content gates are gone (see [bottomMenuDestinations]).
  *
  * The destinations live in [BottomMenuDestination] (own file).
  *
- * Round 71 — dark mode: the active tab is light gray, not blue.
- * In dark mode the bar (surface) is dark, so the light-mode
- * treatment — dark-blue pill (`primaryContainer` #004788) + blue
- * icon/text — is hard to read. The bar darkness is read off the
- * scheme itself (surface luminance), so this follows the app's
- * theme mode (System/Light/Dark), dynamic colours, and AMOLED
- * true black — not just the system setting. Light mode is
- * unchanged (blue active, which Kristin likes).
- *
- * Round 71 — a third item, Scheduled (rightmost), joins the menu:
- * "Scheduled messages" moved out of the conversation-list overflow
- * menu here. It renders only while a scheduled message exists
- * ([hasScheduledMessages]); the Vault item likewise renders only
- * while [vaultHasContent]. Both default to the round-64 behaviour
- * (Vault shown, Scheduled hidden) so the Vault screen's call site
- * — which guards on its own non-empty rows — stays unchanged.
+ * Dark mode (round 72, Kristin 2026-11-30, Signal pattern): the
+ * active tab is marked by a lighter-grey pill behind the icon
+ * only — the icons keep the same colour active or not (see
+ * [bottomMenuColors]). Light mode is unchanged (blue active, which
+ * Kristin likes). The bar darkness is read off the scheme itself
+ * (surface luminance), so this follows the app's theme mode
+ * (System/Light/Dark), dynamic colours, and AMOLED true black —
+ * not just the system setting.
  */
 @Composable
 fun RelayBottomMenu(
     selected: BottomMenuDestination,
     onSelect: (BottomMenuDestination) -> Unit,
     modifier: Modifier = Modifier,
-    vaultHasContent: Boolean = true,
-    hasScheduledMessages: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = cs.surface.luminance() < 0.5f
-    // No neutral light gray exists in the theme (the pale scheme
-    // colours are blue-tinted, which is what dark mode must avoid),
-    // so the pill is a fixed light gray #D3D3D3. Dark icon on it is
-    // ~11.5:1, white label on the dark bar ~17:1.
-    val selectedIconColor = if (isDark) cs.surface else brandBlue()
-    val selectedTextColor = if (isDark) cs.onSurface else brandBlue()
-    val indicatorColor = if (isDark) Color(0xFFD3D3D3) else cs.primaryContainer
+    val colors = bottomMenuColors(
+        isDark = isDark,
+        surface = cs.surface,
+        onSurface = cs.onSurface,
+        onSurfaceVariant = cs.onSurfaceVariant,
+        primaryContainer = cs.primaryContainer,
+        brandBlue = brandBlue(),
+    )
     NavigationBar(
         modifier = modifier,
         containerColor = cs.surface,
         contentColor = cs.onSurface,
     ) {
-        for (destination in bottomMenuDestinations(vaultHasContent, hasScheduledMessages)) {
+        for (destination in bottomMenuDestinations()) {
             BottomMenuItem(
                 destination = destination,
                 selected = selected == destination,
                 onSelect = onSelect,
-                selectedIconColor = selectedIconColor,
-                selectedTextColor = selectedTextColor,
-                indicatorColor = indicatorColor,
+                colors = colors,
             )
         }
     }
@@ -153,15 +203,17 @@ fun RelayBottomMenu(
  * destinations share the item code (icon + label + colours) instead
  * of triplicating the [NavigationBarItem] block. Scheduled reuses
  * the `ic_schedule` drawable the overflow menu used to carry.
+ *
+ * Round 72 — the colours arrive as one [BottomMenuColors]: the
+ * dark-mode rule (same icon colour active or not, pill only) lives
+ * in [bottomMenuColors], not in this item.
  */
 @Composable
 private fun RowScope.BottomMenuItem(
     destination: BottomMenuDestination,
     selected: Boolean,
     onSelect: (BottomMenuDestination) -> Unit,
-    selectedIconColor: Color,
-    selectedTextColor: Color,
-    indicatorColor: Color,
+    colors: BottomMenuColors,
 ) {
     val label = when (destination) {
         BottomMenuDestination.MESSAGES -> stringResource(R.string.bottom_menu_messages)
@@ -194,9 +246,11 @@ private fun RowScope.BottomMenuItem(
             )
         },
         colors = NavigationBarItemDefaults.colors(
-            selectedIconColor = selectedIconColor,
-            selectedTextColor = selectedTextColor,
-            indicatorColor = indicatorColor,
+            selectedIconColor = colors.selectedIcon,
+            unselectedIconColor = colors.unselectedIcon,
+            selectedTextColor = colors.selectedText,
+            unselectedTextColor = colors.unselectedText,
+            indicatorColor = colors.indicator,
         ),
     )
 }

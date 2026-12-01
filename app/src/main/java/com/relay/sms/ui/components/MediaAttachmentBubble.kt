@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.ImageLoader
@@ -61,6 +62,7 @@ import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
+import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
@@ -154,6 +156,12 @@ fun MediaAttachmentBubble(
      */
     onPhoneClick: (String) -> Unit = {},
     repliedToPreview: com.relay.sms.ui.components.ReplyQuotePreview? = null,
+    /**
+     * Round 72 — tap-to-jump for reply quotes: the quote is its
+     * own tappable region; tapping it jumps to the quoted message.
+     * Null = the quote is not tappable (the pre-round-72 behaviour).
+     */
+    onQuoteClick: (() -> Unit)? = null,
     /** v1.3.3 #7 — étiquette d'expéditeur ; voir [MessageBubble] pour la sémantique. */
     senderLabel: String? = null,
     /**
@@ -258,9 +266,17 @@ fun MediaAttachmentBubble(
         // wrapped its content and `Arrangement.End` did nothing, so a SENT
         // image landed on the left like a received one (text and audio rows
         // both fill the width). The overlaid timestamp pill is untouched.
+        // Round 72 — an incoming GROUP message starts 21dp in (see
+        // [groupMessageRowStartPadding], [MessageBubble]): her
+        // design's avatar sits ~12px from the screen edge, not ~3px.
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .padding(
+                start = groupMessageRowStartPadding(senderAvatar != null && !isOut),
+                end = 12.dp,
+                top = 3.dp,
+                bottom = 3.dp,
+            )
             .heightIn(min = 32.dp),
         horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
@@ -296,6 +312,7 @@ fun MediaAttachmentBubble(
                         bubbleColor = bgColor,
                         textColor = if (isOut) outgoingTextColor else cs.onSurface,
                         modifier = Modifier.fillMaxWidth(),
+                        onClick = onQuoteClick,
                     )
                 }
                 Spacer(Modifier.size(4.dp))
@@ -319,6 +336,20 @@ fun MediaAttachmentBubble(
             // n'importe quelle image, dans les deux thèmes) ; avec une légende,
             // elle vit dans le fond de la légende (voir ci-dessous). Avant, elle
             // se plaçait sous la vignette, hors de tout fond de bulle.
+            // Round 72 — the caption-less overlay pill below anchors to
+            // the outer Box, whose bottom edge sits BELOW the thumbnail
+            // whenever [BubbleReactionOverlay] reserves room for the
+            // badge or the group avatar hanging off its bottom edge
+            // (see [overlayTimestampBottomPadding]).
+            val hasVisibleReaction = message.reactionEmoji?.let {
+                IncomingReactionDecoder.isVisibleEmoji(it)
+            } == true
+            val hasBottomAvatar = senderAvatar != null && !isOut
+            val overlayPillBottomPadding = overlayTimestampBottomPadding(
+                hasVisibleReaction = hasVisibleReaction,
+                hasBottomAvatar = hasBottomAvatar,
+                hasMoreAttachments = autres.isNotEmpty(),
+            )
             Box {
                 Column {
                     BubbleReactionOverlay(
@@ -373,7 +404,7 @@ fun MediaAttachmentBubble(
                         textColor = Color.White,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 8.dp, bottom = 8.dp)
+                            .padding(end = 8.dp, bottom = overlayPillBottomPadding)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.Black.copy(alpha = 0.5f))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -694,6 +725,44 @@ internal fun imagePreviewShowsPlaceholderBackground(
     hasOverride: Boolean,
     modelOverride: Any?,
 ): Boolean = hasOverride && modelOverride == null
+
+/**
+ * Round 72 — the bottom padding of the caption-less overlay
+ * timestamp pill ([BubbleTimestamp] over the thumbnail in
+ * [MediaAttachmentBubble]): the pill anchors to the outer Box,
+ * whose bottom edge sits BELOW the thumbnail whenever
+ * [BubbleReactionOverlay] reserves room for the badge (20dp) or
+ * the group avatar ([GROUP_AVATAR_BOTTOM_RESERVE], 10dp) hanging
+ * off its bottom edge. Without compensation the pill was pushed
+ * 20dp down with a reaction, landing 12dp BELOW the thumbnail in
+ * the exact band the badge occupies, so the badge covered the
+ * pill's right end (the lock — Kristin's round-71 screenshot,
+ * the "8:02 PM 🔒 ❤️" pill floating below the "Dang looks sooo
+ * good" bubble). The reserve only moves the pill when the overlay
+ * Box is the bottom of the stack (a single attachment — with more,
+ * the pill anchors to the last thumbnail, which carries no
+ * reserve), so [hasMoreAttachments] keeps the usual 8dp there.
+ * With a reaction the pill sits 4dp higher still, the same 8dp
+ * clearance the text bubbles keep between their timestamp line
+ * and the badge (the badge intrudes ~4dp above the thumbnail's
+ * bottom edge).
+ */
+internal fun overlayTimestampBottomPadding(
+    hasVisibleReaction: Boolean,
+    hasBottomAvatar: Boolean,
+    hasMoreAttachments: Boolean,
+): Dp = if (!hasMoreAttachments) {
+    when {
+        // 20dp = the badge reserve, +4dp = the extra lift.
+        hasVisibleReaction -> 8.dp + 20.dp + 4.dp
+        // [GROUP_AVATAR_BOTTOM_RESERVE] = the avatar reserve: the
+        // pill keeps its usual 8dp spot over the thumbnail.
+        hasBottomAvatar -> 8.dp + GROUP_AVATAR_BOTTOM_RESERVE
+        else -> 8.dp
+    }
+} else {
+    8.dp
+}
 
 /**
  * Thumbnail image via Coil. Tap = ACTION_VIEW; round 22 — long-press opens

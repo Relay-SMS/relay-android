@@ -16,6 +16,12 @@ package com.relay.sms.ui.components
  * Round 71 — [SCHEDULED] joins them, rightmost: "Scheduled
  * messages" moved out of the conversation-list overflow menu into
  * the bottom menu, showing only while a scheduled message exists.
+ *
+ * Round 72 — all three render at all times on every top-level
+ * screen (the content gates are gone — see
+ * [com.relay.sms.ui.components.bottomMenuDestinations]): Messages,
+ * Vault and Scheduled are peers in the bottom-menu scaffold, and
+ * tapping one switches tabs.
  */
 enum class BottomMenuDestination {
     MESSAGES,

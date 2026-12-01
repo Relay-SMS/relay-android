@@ -9,6 +9,7 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,8 +101,14 @@ internal fun replyQuoteSenderLabel(
  * The name is bold on the first line, the quoted text is a
  * single line truncated with an ellipsis on the second.
  *
- * The quote is intentionally non-interactive: tapping it does
- * not jump to the quoted message (as before).
+ * Round 72 — tap-to-jump: when [onClick] is non-null the
+ * quote is its own tappable region — tapping it jumps to the
+ * quoted message, while tapping elsewhere on the bubble keeps
+ * the bubble's normal action. The inner clickable wins over
+ * the bubble's `combinedClickable` for taps (the same pattern
+ * as the copy pill), and a long-press still falls through to
+ * the bubble's menu. Null = non-interactive (the pre-round-72
+ * behaviour).
  */
 @Composable
 fun ReplyQuoteCard(
@@ -109,6 +116,7 @@ fun ReplyQuoteCard(
     bubbleColor: Color,
     textColor: Color,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     // The darker shade of the host bubble — the whole point of
     // the redesign: the quote reads as part of the bubble, not
@@ -118,6 +126,7 @@ fun ReplyQuoteCard(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(containerColor)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
     ) {
         Column {

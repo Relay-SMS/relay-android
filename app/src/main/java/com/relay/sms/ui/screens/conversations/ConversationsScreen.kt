@@ -250,6 +250,9 @@ internal fun duplicateNameSubtitleNumber(
     }
     ?.let { conv.addresses.firstOrNull()?.raw }
 
+// Round 72 — the bottom menu is a tab bar now: AppRoot navigates
+// to the ScheduledMessages tab with the tab helper, and all three
+// tabs stay visible there.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationsScreen(
@@ -290,14 +293,6 @@ fun ConversationsScreen(
     // resservait sa valeur en cache (`isPanicDecoy = false`) le temps de redemarrer, ce qui
     // faisait apparaitre l'icone du Coffre en session leurre.
     val isPanicDecoy by viewModel.isPanicDecoy.collectAsStateWithLifecycle()
-    // Round 64 — whether the Vault holds at least one conversation:
-    // the bottom menu (Messages / Vault) shows only then.
-    val vaultHasContent by viewModel.vaultHasContent.collectAsStateWithLifecycle()
-    // Round 71 — whether a scheduled message is still actionable:
-    // the bottom menu's "Scheduled" item shows only then, and the
-    // menu as a whole shows when either the Vault or Scheduled has
-    // content (see [ConversationsBottomBar]).
-    val hasScheduledMessages by viewModel.hasScheduledMessages.collectAsStateWithLifecycle()
     // Client mode C2 — the row-gesture gating, decided once (see
     // [rowGating]): the row lambdas below read the flags.
     val gating = rowGating(isPanicDecoy, state.selectionMode, isClientMode)
@@ -833,8 +828,6 @@ fun ConversationsScreen(
         bottomBar = {
             ConversationsBottomBar(
                 archived = archived,
-                vaultHasContent = vaultHasContent,
-                hasScheduledMessages = hasScheduledMessages,
                 isPanicDecoy = isPanicDecoy,
                 onOpenVault = onOpenVault,
                 onOpenScheduledMessages = onOpenScheduledMessages,
@@ -1050,10 +1043,12 @@ fun ConversationsScreen(
                                 onToggleArchive = { viewModel.toggleArchived(conv) },
                                 onToggleMute = { viewModel.toggleMuted(conv) },
                                 onToggleUnread = { viewModel.toggleUnread(conv) },
-                                // Client mode C3 — no rename frame (a
-                                // local rename would be overwritten by
-                                // the next sync), so the action is null
-                                // on a linked device.
+                                // Round 72 — the rename frame exists
+                                // (`rename_conversation`), but the list
+                                // rename stays hidden on a linked device:
+                                // tablet rename is scoped to the thread
+                                // header / Details (the list ViewModel
+                                // has no client-sender path).
                                 onRename = if (isClientMode) null else { nom -> viewModel.rename(conv, nom) },
                             )
                         }
@@ -1317,39 +1312,35 @@ fun ConversationsScreen(
 }
 
 /**
- * Round 64 — the conversation list's bottom menu (Messages / Vault),
- * extracted from [ConversationsScreen] so its branches do not push
- * that function over Detekt's complexity threshold. Visible only when
- * the Vault or Scheduled has content, and never in a panic-decoy
- * session (a Vault item would reveal the feature exists) or in the
- * archived list. Messages is selected here; tapping Vault opens it
- * (single-top, see AppRoot), tapping Messages is a no-op (already
- * here).
+ * Round 64 — the conversation list's bottom menu (Messages / Vault /
+ * Scheduled), extracted from [ConversationsScreen] so its branches
+ * do not push that function over Detekt's complexity threshold.
  *
- * Round 71 — a third item, Scheduled, joins the menu (rightmost),
- * rendered only while a scheduled message exists; the menu as a
- * whole now shows when EITHER the Vault or Scheduled has content
- * (see [bottomMenuVisible]). Tapping Scheduled opens the existing
- * ScheduledMessages screen (same destination the overflow menu used
- * to navigate to).
+ * Round 72 — all three tabs render at all times (see
+ * [bottomMenuVisible]): the content gates are gone — an empty Vault
+ * or no scheduled message no longer hides its tab. Messages is
+ * selected here; tapping Vault or Scheduled switches tabs (AppRoot
+ * navigates with the tab helper), tapping Messages is a no-op
+ * (already here — `onOpenMessages` is `{}`).
  */
 @Composable
 private fun ConversationsBottomBar(
     archived: Boolean,
-    vaultHasContent: Boolean,
-    hasScheduledMessages: Boolean,
     isPanicDecoy: Boolean,
     onOpenVault: () -> Unit,
     onOpenScheduledMessages: () -> Unit,
 ) {
-    if (bottomMenuVisible(archived, vaultHasContent, hasScheduledMessages, isPanicDecoy)) {
+    if (bottomMenuVisible(archived, isPanicDecoy)) {
         RelayBottomMenu(
             selected = BottomMenuDestination.MESSAGES,
             onSelect = { destination ->
-                bottomMenuSelectAction(destination, onOpenVault, onOpenScheduledMessages)
+                bottomMenuSelectAction(
+                    destination,
+                    onOpenMessages = {},
+                    onOpenVault = onOpenVault,
+                    onOpenScheduledMessages = onOpenScheduledMessages,
+                )
             },
-            vaultHasContent = vaultHasContent,
-            hasScheduledMessages = hasScheduledMessages,
         )
     }
 }
@@ -2504,8 +2495,10 @@ private fun SwipeableConversationRow(
                 }
             },
             // v1.28.3 — renommer, sur un groupe seulement, et hors mode leurre comme les autres.
-            // Client mode C3 — `onRename` is null on a linked device
-            // (no rename frame), so the item stays hidden there.
+            // Round 72 — `onRename` is null on a linked device
+            // (list rename stays hidden there — tablet rename is
+            // scoped to the thread header / Details), so the item
+            // stays hidden there.
             onRenameRequested = rowActions?.takeIf { conversation.isGroup && it.onRename != null }?.let {
                 {
                     actionsSheetOpen = false
@@ -2665,7 +2658,9 @@ class ConversationRowActions(
     val onToggleUnread: () -> Unit,
     /**
      * v1.28.3 — nom choisi (brut) d'un groupe ; normalisé plus bas.
-     * Client mode C3 — null on a linked device (no rename frame).
+     * Round 72 — null on a linked device (list rename stays
+     * hidden there; tablet rename is scoped to the thread
+     * header / Details).
      */
     val onRename: ((String?) -> Unit)?,
 )

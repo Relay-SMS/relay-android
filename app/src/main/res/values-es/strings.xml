@@ -244,15 +244,15 @@
     <string name="e2e_settings_auto_discover_title">Buscar contactos de Relay automáticamente</string>
     <string name="e2e_settings_auto_discover_subtitle">Envía un mensaje corto e invisible cuando abres una conversación para ver si la otra persona usa Relay, como máximo 3 por contacto al mes.</string>
     <string name="e2e_settings_typing_title">Indicadores de escritura</string>
-    <string name="e2e_settings_typing_subtitle">Mostrar cuando la otra persona está escribiendo y permitir que vea cuando tú escribes.</string>
+    <string name="e2e_settings_typing_subtitle">Permite que los demás vean cuando estás escribiendo.</string>
     <string name="e2e_settings_presence_title">Presencia y última vez</string>
-    <string name="e2e_settings_presence_subtitle">Mostrar cuándo estás activo y cuándo estuviste activo por última vez, y ver lo mismo de los demás.</string>
+    <string name="e2e_settings_presence_subtitle">Permite que los demás vean cuándo estás activo y cuándo estuviste activo por última vez.</string>
     <string name="e2e_settings_read_receipts_title">Recibos de lectura</string>
     <string name="e2e_settings_read_receipts_subtitle">Mostrar cuando la otra persona ha leído tus mensajes y permitir que vea cuando tú has leído los suyos.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
-    <string name="settings_typing_indicators_info">Cuando escribes, Relay envía un pequeño mensaje de datos invisible a la otra persona para que vea que estás escribiendo, y lo mismo al revés. No es un mensaje de texto: nunca aparece nada visible en su teléfono, y solo se envía a personas que usan Relay. Desactívalo para dejar de enviar y de ver los indicadores de escritura.</string>
+    <string name="settings_typing_indicators_info">Cuando escribes, Relay envía un pequeño mensaje de datos invisible a la otra persona para que vea que estás escribiendo, y lo mismo al revés. No es un mensaje de texto: nunca aparece nada visible en su teléfono, y solo se envía a personas que usan Relay. Desactívalo para dejar de enviar indicadores de escritura — seguirás viendo cuando otros escriben.</string>
     <!-- Round 65 — the group typing label above the composer ("Alice is typing"). -->
     <string name="typing_sender_single">%1$s está escribiendo</string>
     <string name="typing_senders_multiple">%1$s están escribiendo</string>
@@ -266,6 +266,10 @@
     <string name="presence_last_seen_yesterday">Visto por última vez ayer</string>
     <string name="presence_last_seen_days">Visto por última vez hace %1$d días</string>
     <string name="presence_last_seen_long_ago">Visto por última vez hace mucho tiempo</string>
+    <!-- Round 72 — the group presence header status. -->
+    <string name="group_presence_active_single">%1$s está activo</string>
+    <string name="group_presence_active_multiple">%1$s están activos</string>
+    <string name="group_presence_last_seen">%1$s · %2$s</string>
     <string name="e2e_settings_verified_count">%1$d contactos</string>
     <string name="e2e_settings_no_verified">Aún no hay contactos verificados</string>
     <string name="e2e_settings_attribution">El cifrado de extremo a extremo de Relay usa vodozemac, la biblioteca de cifrado de código abierto de Matrix, auditada de forma independiente por Least Authority en 2022.</string>

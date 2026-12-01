@@ -13,6 +13,7 @@ import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.repository.ConversationRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 /**
  * Round 62 — the category sheet's actions (Mark all as read, Delete all
@@ -23,12 +24,19 @@ import kotlinx.coroutines.launch
  * not how this project treats Detekt. Callers reach the handler
  * through `ConversationsViewModel.categoryActions`; the methods keep
  * the exact behavior they had on the ViewModel (launched on [scope]).
+ *
+ * Round 72 — the ids resolve through a SUSPEND function at call time
+ * ([categoryConversationIds]), not a pre-built map read: the
+ * management screen's copy of that map was a `stateIn` flow nobody
+ * ever collected, so it stayed empty forever and "Delete all
+ * messages" silently no-op'd there (round 71 diagnosis). Resolving
+ * at call time makes the handler independent of any UI collection.
  */
 class CategoryActionsHandler(
     private val repo: ConversationRepository,
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
-    private val categoryConversationIds: () -> Map<MessageCategory, List<Long>>,
+    private val categoryConversationIds: suspend (MessageCategory) -> List<Long>,
 ) {
 
     /**
@@ -37,12 +45,12 @@ class CategoryActionsHandler(
      * [ConversationRepository.markRead] path as opening a thread —
      * so the linked-device badge clearing (round 62 item 2's
      * read/dismiss frame) fires for these messages too once it
-     * lands, with no second, parallel badge path. The ids come
-     * from the state's pre-filter map (every tab's ids, whatever
-     * is selected); an empty category is a no-op.
+     * lands, with no second, parallel badge path. The ids resolve
+     * at call time (see the class note); an empty category is a
+     * no-op.
      */
     fun markCategoryAsRead(category: MessageCategory) = scope.launch {
-        val ids = categoryConversationIds()[category].orEmpty()
+        val ids = categoryConversationIds(category)
         for (id in ids) {
             runCatching { repo.markRead(id) }
         }
@@ -59,11 +67,28 @@ class CategoryActionsHandler(
      * (latest message + sticky), so its tab may move or vanish
      * on the next emission; that is the existing classification,
      * not a deletion of the category.
+     *
+     * Round 72 — the empty-ids no-op and the deleted count are
+     * both logged: the old path logged nothing, which is why the
+     * management screen's silent no-op and a genuinely empty
+     * category were indistinguishable in the field.
      */
     fun deleteAllMessagesInCategory(category: MessageCategory) = scope.launch {
-        val ids = categoryConversationIds()[category].orEmpty()
-        if (ids.isEmpty()) return@launch
+        val ids = categoryConversationIds(category)
+        if (ids.isEmpty()) {
+            Timber.i("Category delete-all: no conversations in %s, nothing to delete", category)
+            return@launch
+        }
         runCatching { repo.deleteAllMessagesInConversations(ids) }
+            .onSuccess { deleted ->
+                Timber.i(
+                    "Category delete-all: deleted %d messages from %d conversations in %s",
+                    deleted,
+                    ids.size,
+                    category,
+                )
+            }
+            .onFailure { Timber.w(it, "Category delete-all: failed for %s", category) }
     }
 
     /**

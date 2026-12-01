@@ -123,9 +123,16 @@ fun EmojiReactionBadge(
  * bubble's bottom-START corner (incoming group messages only):
  * the reaction badge hangs off the bottom-END for incoming (the
  * opposite corner — "côté opposé au speaker"), so the two never
- * compete for the same spot. An avatar-only bubble reserves 6dp
- * below the bubble for the part of the circle that hangs past its
- * bottom edge; with a reaction the 20dp reserve already covers it.
+ * compete for the same spot. An avatar-only bubble reserves
+ * [GROUP_AVATAR_BOTTOM_RESERVE] below the bubble for the part of
+ * the circle that hangs past its bottom edge; with a reaction the
+ * 20dp reserve already covers it.
+ * Round 72 — the avatar is [GROUP_SENDER_AVATAR_SIZE] (32dp, was
+ * 28dp — her design's avatar is slightly bigger) and hangs
+ * [GROUP_AVATAR_OFFSET_Y] (10dp, was 6dp) below the bubble, so it
+ * sits lower with breathing room between it and the bubble, as in
+ * her design. Its backing circle ([GroupSenderAvatarCircle]) is
+ * 2dp wider than the avatar on every side.
  */
 @Composable
 fun BubbleReactionOverlay(
@@ -164,7 +171,14 @@ fun BubbleReactionOverlay(
     // 8dp above it, measured on Kristin's screenshot), so an
     // avatar-only bubble reserves 6dp instead; with a reaction the
     // 20dp reserve already covers the avatar too.
-    Box(modifier = Modifier.padding(bottom = if (visibleReaction != null) 20.dp else 6.dp)) {
+    // Round 72 — the avatar hangs [GROUP_AVATAR_OFFSET_Y] (10dp)
+    // past the edge now, so the avatar-only reserve is
+    // [GROUP_AVATAR_BOTTOM_RESERVE] (10dp) instead of 6dp.
+    Box(
+        modifier = Modifier.padding(
+            bottom = if (visibleReaction != null) 20.dp else GROUP_AVATAR_BOTTOM_RESERVE,
+        ),
+    ) {
         content()
         if (visibleReaction != null) {
             EmojiReactionBadge(
@@ -191,12 +205,22 @@ fun BubbleReactionOverlay(
             // the bubble's bottom-start corner (measured on Kristin's
             // screenshot): it overlaps the corner and hangs 6dp below
             // the bottom edge, like the badge on its own corner.
+            // Round 72 — 32dp circle ([GROUP_SENDER_AVATAR_SIZE],
+            // her design's avatar is slightly bigger), hanging
+            // 10dp below the bottom edge ([GROUP_AVATAR_OFFSET_Y]):
+            // its centre sits 8dp right and 8dp above the corner,
+            // so the bigger circle overlaps the bubble less, with
+            // more breathing room between avatar and bubble, as in
+            // her design. The x offset is unchanged, so the avatar
+            // still starts 10dp left of the bubble's left edge —
+            // the row's start padding (see [MessageBubble]) is
+            // what moves it in from the screen edge.
             GroupSenderAvatarCircle(
                 avatar = avatar,
-                size = 28.dp,
+                size = GROUP_SENDER_AVATAR_SIZE,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = (-10).dp, y = 6.dp),
+                    .offset(x = GROUP_AVATAR_OFFSET_X, y = GROUP_AVATAR_OFFSET_Y),
             )
         }
     }

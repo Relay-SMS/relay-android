@@ -1198,14 +1198,17 @@ class ConversationsViewModel @Inject constructor(
      * [CategoryActionsHandler] (Mark all as read, Delete all messages,
      * Auto-delete 24h) so this ViewModel stays under Detekt's
      * TooManyFunctions threshold. The handler launches on
-     * [viewModelScope] and reads the ids from [state], exactly as the
-     * methods did when they lived here.
+     * [viewModelScope] and reads the ids from [state] — live here,
+     * because the list screen collects [state] while it is visible
+     * (unlike the management screen's uncollected maps, round 72).
      */
     val categoryActions = CategoryActionsHandler(
         repo = repo,
         settings = settings,
         scope = viewModelScope,
-        categoryConversationIds = { state.value.categoryConversationIds },
+        categoryConversationIds = { category ->
+            state.value.categoryConversationIds[category].orEmpty()
+        },
     )
 
     /**
@@ -1230,13 +1233,16 @@ class ConversationsViewModel @Inject constructor(
      * messages, Auto-delete 24h) for the same reason as
      * [categoryActions]: this ViewModel stays under Detekt's
      * TooManyFunctions threshold. The handler launches on
-     * [viewModelScope] and reads the ids from [state].
+     * [viewModelScope] and reads the ids from [state] — live here,
+     * because the list screen collects [state] while it is visible.
      */
     val customCategoryActions = CustomCategoryActionsHandler(
         repo = repo,
         settings = settings,
         scope = viewModelScope,
-        customCategoryConversationIds = { state.value.customCategoryConversationIds },
+        customCategoryConversationIds = { categoryId ->
+            state.value.customCategoryConversationIds[categoryId].orEmpty()
+        },
     )
 
     /**

@@ -19,9 +19,13 @@ import java.io.InputStream
  * Room row stores only the relative path, never the bytes.
  *
  * The file is app-private internal storage, so no permission is
- * needed to read it back, and it is local-only like the background
- * itself (never synced, never backed up — the backup marks the
- * path `@Transient` for the same reason).
+ * needed to read it back. The file itself is never backed up
+ * (the backup marks the path `@Transient` for the same reason),
+ * but the BYTES sync since round 72: the sync layer reads them
+ * back through [readBytes] and carries them as the
+ * `set_chat_background` frame's `image_b64`, and stores a
+ * linked device's bytes here through [saveBytes] — so the same
+ * background shows on every device.
  *
  * Every BitmapFactory call is guarded end to end (`runCatching`
  * around the `Options` construction too — the constructor itself
@@ -132,6 +136,49 @@ class ChatBackgroundStore(private val filesDir: File) {
     fun delete(conversationId: Long): Boolean {
         return runCatching { File(dir, fileName(conversationId)).delete() }.getOrDefault(false)
     }
+
+    /**
+     * Round 72 — stores already-downscaled JPEG [bytes] verbatim
+     * for [conversationId], overwriting any previous background
+     * for that conversation. The sync path uses this, not
+     * [saveImage]: the bytes arrive already downscaled (the
+     * sender's picker did the downscale, or the hub's own store
+     * did), so no Bitmap decode runs here — and this stays safe
+     * on plain JVM. Returns the relative path to store in Room,
+     * or `null` when the bytes are empty, over
+     * [MAX_INPUT_BYTES], or not a JPEG (the SOI marker) — a
+     * corrupt or hostile frame never becomes a stored file.
+     */
+    fun saveBytes(conversationId: Long, bytes: ByteArray): String? {
+        if (bytes.isEmpty() || bytes.size > MAX_INPUT_BYTES) return null
+        if (!isJpeg(bytes)) return null
+        return try {
+            dir.mkdirs()
+            File(dir, fileName(conversationId)).writeBytes(bytes)
+            relativePath(conversationId)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Round 72 — reads the stored image for a Room row back as
+     * bytes, or `null` when the path is not one this store could
+     * have written ([resolveFile]) or the file cannot be read.
+     * The sync snapshot and the hub-local forwarder use this to
+     * put the stored image on the wire.
+     */
+    fun readBytes(relativePath: String?): ByteArray? {
+        val file = resolveFile(relativePath) ?: return null
+        return runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    /** True when [bytes] start with the JPEG SOI marker — every JPEG does. */
+    private fun isJpeg(bytes: ByteArray): Boolean =
+        bytes.size >= 3 &&
+            bytes[0] == 0xFF.toByte() &&
+            bytes[1] == 0xD8.toByte() &&
+            bytes[2] == 0xFF.toByte()
 
     /**
      * The downscale factor (a power of two, as `inSampleSize`

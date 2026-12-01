@@ -242,15 +242,15 @@
     <string name="e2e_settings_auto_discover_title">Relay-Kontakte automatisch finden</string>
     <string name="e2e_settings_auto_discover_subtitle">Sendet eine kurze unsichtbare Nachricht, wenn du eine Unterhaltung öffnest, um zu prüfen, ob die andere Person Relay nutzt — höchstens 3 pro Kontakt und Monat.</string>
     <string name="e2e_settings_typing_title">Tippindikatoren</string>
-    <string name="e2e_settings_typing_subtitle">Anzeigen, wenn die andere Person tippt, und sie sehen lassen, wenn Sie tippen.</string>
+    <string name="e2e_settings_typing_subtitle">Lassen Sie andere sehen, wenn Sie tippen.</string>
     <string name="e2e_settings_presence_title">Anwesenheit und zuletzt gesehen</string>
-    <string name="e2e_settings_presence_subtitle">Zeigen, wann Sie aktiv sind und wann Sie zuletzt aktiv waren, und dasselbe für andere sehen.</string>
+    <string name="e2e_settings_presence_subtitle">Lassen Sie andere sehen, wann Sie aktiv sind und wann Sie zuletzt aktiv waren.</string>
     <string name="e2e_settings_read_receipts_title">Lesebestätigungen</string>
     <string name="e2e_settings_read_receipts_subtitle">Anzeigen, wenn die andere Person Ihre Nachrichten gelesen hat, und sie sehen lassen, wenn Sie ihre gelesen haben.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
-    <string name="settings_typing_indicators_info">Wenn Sie tippen, sendet Relay eine winzige unsichtbare Datennachricht an die andere Person, damit sie sieht, dass Sie tippen, und umgekehrt genauso. Es ist keine SMS – auf dem Telefon der anderen Person erscheint nichts Sichtbares – und sie geht nur an Personen, die Relay nutzen. Schalten Sie dies aus, um Tippanzeigen nicht mehr zu senden und zu sehen.</string>
+    <string name="settings_typing_indicators_info">Wenn Sie tippen, sendet Relay eine winzige unsichtbare Datennachricht an die andere Person, damit sie sieht, dass Sie tippen, und umgekehrt genauso. Es ist keine SMS – auf dem Telefon der anderen Person erscheint nichts Sichtbares – und sie geht nur an Personen, die Relay nutzen. Schalten Sie dies aus, um keine Tippanzeigen mehr zu senden — Sie sehen weiterhin, wenn andere tippen.</string>
     <!-- Round 65 — the group typing label above the composer ("Alice is typing"). -->
     <string name="typing_sender_single">%1$s tippt</string>
     <string name="typing_senders_multiple">%1$s tippen</string>
@@ -264,6 +264,10 @@
     <string name="presence_last_seen_yesterday">Zuletzt gesehen gestern</string>
     <string name="presence_last_seen_days">Zuletzt gesehen vor %1$d Tagen</string>
     <string name="presence_last_seen_long_ago">Zuletzt gesehen vor langer Zeit</string>
+    <!-- Round 72 — the group presence header status. -->
+    <string name="group_presence_active_single">%1$s ist aktiv</string>
+    <string name="group_presence_active_multiple">%1$s sind aktiv</string>
+    <string name="group_presence_last_seen">%1$s · %2$s</string>
     <string name="e2e_settings_verified_count">%1$d Kontakte</string>
     <string name="e2e_settings_no_verified">Noch keine verifizierten Kontakte</string>
     <string name="e2e_settings_attribution">Die Ende-zu-Ende-Verschlüsselung von Relay nutzt vodozemac, die Open-Source-Verschlüsselungsbibliothek von Matrix, die 2022 von Least Authority unabhängig geprüft wurde.</string>

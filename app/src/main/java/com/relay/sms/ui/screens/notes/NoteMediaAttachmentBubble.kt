@@ -81,6 +81,12 @@ fun NoteMediaAttachmentBubble(
      * Null = not a reply. Forwarded to [MediaAttachmentBubble].
      */
     repliedToPreview: ReplyQuotePreview? = null,
+    /**
+     * Round 72 — tap-to-jump for reply quotes: forwarded to
+     * [MediaAttachmentBubble], whose quote is its own tappable
+     * region. Null = the quote is not tappable.
+     */
+    onQuoteClick: (() -> Unit)? = null,
 ) {
     val attachments = noteMessage.attachments
     val models = remember { mutableStateMapOf<Long, Any?>() }
@@ -130,6 +136,7 @@ fun NoteMediaAttachmentBubble(
         onDelete = onDelete,
         onReply = onReply,
         repliedToPreview = repliedToPreview,
+        onQuoteClick = onQuoteClick,
         onReact = null,
         onCopy = onCopy,
         onForward = onForward,

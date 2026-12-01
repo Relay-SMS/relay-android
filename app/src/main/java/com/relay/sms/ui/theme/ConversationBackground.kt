@@ -21,9 +21,13 @@ import com.relay.sms.domain.model.Conversation
  * It is only meaningful with an image — a solid colour ignores it
  * and never shows the slider.
  *
- * The background is LOCAL-ONLY: it is never synced to linked
- * devices (each device picks its own), so nothing here ever
- * reaches the wire.
+ * The background syncs (round 72): a pick on one device
+ * becomes a `set_chat_background` frame (SYNC_PROTOCOL.md,
+ * "Chat background sync") — the hub applies it and forwards
+ * it to every linked device, and the hub sends the current
+ * backgrounds after every snapshot — so the same background
+ * shows on every device. Nothing here ever reaches the wire
+ * directly: the sync layer builds the frame from these fields.
  */
 data class ConversationBackground(
     val imagePath: String? = null,
@@ -87,7 +91,9 @@ data class ConversationBackground(
      * background), while an image has no single canvas colour — the
      * ring is [Color.Transparent] (no visible ring) rather than a
      * flat theme-colour halo over the photo. Default background →
-     * the theme background, as before.
+     * the theme background, as before. Round 72 — the "ring" is a
+     * solid backing circle BEHIND the avatar, not a border stroke;
+     * [Color.Transparent] now means NO backing circle at all.
      */
     fun avatarRingColor(themeBackground: Color): Color = when {
         imagePath != null -> Color.Transparent

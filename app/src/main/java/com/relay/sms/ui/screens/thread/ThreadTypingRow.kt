@@ -50,6 +50,16 @@ import com.relay.sms.ui.components.TypingIndicatorBubble
  * row is unchanged — the bare bubble, no avatar. TalkBack still
  * announces who is typing (the same "Alice is typing" string,
  * built from the avatar labels).
+ *
+ * Round 72 — branch order matters: [isPeerTyping] is true for a
+ * group too (the manager derives the typing conversation set
+ * from the same (conversation, sender) store as the sender map,
+ * so a group START sets both), so the avatar branch must win
+ * whenever avatars resolved — checking [isPeerTyping] first
+ * rendered the bare bubble in every group and the avatars never
+ * showed. A 1:1 thread has no typing avatars, so it still takes
+ * the bare-bubble branch. The choice lives in [typingRowStyle]
+ * so the precedence is unit-testable without Compose.
  */
 @Composable
 fun ThreadTypingRow(
@@ -57,27 +67,53 @@ fun ThreadTypingRow(
     typingAvatars: List<GroupMessageAvatar>,
     modifier: Modifier = Modifier,
 ) {
-    if (isPeerTyping) {
-        TypingIndicatorBubble(
-            modifier = modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
-        )
-    } else if (typingAvatars.isNotEmpty()) {
-        val names = typingAvatars.map { it.label }
-        val description = if (names.size == 1) {
-            stringResource(R.string.typing_sender_single, names.first())
-        } else {
-            stringResource(R.string.typing_senders_multiple, names.joinToString(", "))
+    when (typingRowStyle(isPeerTyping, typingAvatars.size)) {
+        TypingRowStyle.AVATARS -> {
+            val names = typingAvatars.map { it.label }
+            val description = if (names.size == 1) {
+                stringResource(R.string.typing_sender_single, names.first())
+            } else {
+                stringResource(R.string.typing_senders_multiple, names.joinToString(", "))
+            }
+            Row(
+                modifier = modifier
+                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp)
+                    .semantics { contentDescription = description },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TypingAvatarStack(avatars = typingAvatars)
+                Spacer(modifier = Modifier.width(12.dp))
+                TypingIndicatorBubble()
+            }
         }
-        Row(
-            modifier = modifier
-                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp)
-                .semantics { contentDescription = description },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TypingAvatarStack(avatars = typingAvatars)
-            Spacer(modifier = Modifier.width(12.dp))
-            TypingIndicatorBubble()
+        TypingRowStyle.BARE_BUBBLE -> {
+            TypingIndicatorBubble(
+                modifier = modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+            )
         }
+        TypingRowStyle.NONE -> Unit
+    }
+}
+
+/**
+ * Round 72 — which typing row renders, as a pure function of the
+ * two inputs (no Compose, so plain-JVM testable): avatars win
+ * over the bare bubble — a group typer sets [isPeerTyping] AND
+ * resolves avatars, and the avatars are the row there. The bare
+ * bubble is the 1:1 row (no avatars ever resolve there). Nothing
+ * renders when nobody is typing.
+ */
+enum class TypingRowStyle {
+    AVATARS,
+    BARE_BUBBLE,
+    NONE,
+}
+
+fun typingRowStyle(isPeerTyping: Boolean, avatarCount: Int): TypingRowStyle {
+    return when {
+        avatarCount > 0 -> TypingRowStyle.AVATARS
+        isPeerTyping -> TypingRowStyle.BARE_BUBBLE
+        else -> TypingRowStyle.NONE
     }
 }
 
@@ -87,7 +123,10 @@ fun ThreadTypingRow(
  * of overlap, measured on Kristin's screenshot), the later avatars
  * drawing on top of the earlier ones. Each circle carries the 2dp
  * background ring ([GroupSenderAvatarCircle]), so the front avatar
- * reads as cut out from the one behind it.
+ * reads as cut out from the one behind it. Round 72 — the ring is
+ * a solid backing circle BEHIND each avatar (2dp wider on every
+ * side), not a border stroke; the 22dp step and the 28dp circles
+ * are unchanged.
  */
 @Composable
 private fun TypingAvatarStack(avatars: List<GroupMessageAvatar>) {

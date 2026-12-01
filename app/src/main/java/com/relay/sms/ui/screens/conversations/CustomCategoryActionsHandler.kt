@@ -11,6 +11,7 @@ import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 /**
  * Round 64 — the custom-category sheet's actions (Mark all as read,
@@ -20,23 +21,32 @@ import kotlinx.coroutines.launch
  * under Detekt's TooManyFunctions threshold. The three methods are a
  * cohesive unit over [repo] + [settings] + the custom-category id
  * map, and keep the exact behaviour of their built-in twins (launched
- * on [scope]). The ids come from the state's pre-filter map (every
- * tab's ids, whatever is selected); an empty category is a no-op.
+ * on [scope]).
+ *
+ * Round 72 — the ids resolve through a SUSPEND function at call time
+ * ([customCategoryConversationIds]), not a pre-built map read: the
+ * management screen's copy of that map was a `stateIn` flow nobody
+ * ever collected, so it stayed empty forever and "Delete all
+ * messages" silently no-op'd there (round 71 diagnosis — the user
+ * confirmed on device that the conversation kept its messages).
+ * Resolving at call time makes the handler independent of any UI
+ * collection.
  */
 class CustomCategoryActionsHandler(
     private val repo: ConversationRepository,
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
-    private val customCategoryConversationIds: () -> Map<Long, List<Long>>,
+    private val customCategoryConversationIds: suspend (Long) -> List<Long>,
 ) {
 
     /**
      * Round 64 — the custom-category sheet's "Mark all as read":
      * every conversation assigned to the category goes through the
      * SAME [ConversationRepository.markRead] path as opening a thread.
+     * The ids resolve at call time (see the class note).
      */
     fun markCustomCategoryAsRead(categoryId: Long) = scope.launch {
-        val ids = customCategoryConversationIds()[categoryId].orEmpty()
+        val ids = customCategoryConversationIds(categoryId)
         for (id in ids) {
             runCatching { repo.markRead(id) }
         }
@@ -49,11 +59,34 @@ class CustomCategoryActionsHandler(
      * [ConversationRepository.deleteAllMessagesInConversations]. The
      * conversations themselves stay (empty threads) and the category
      * is NOT deleted — only emptied.
+     *
+     * Round 72 — the empty-ids no-op and the deleted count are
+     * both logged: the old path logged nothing, which is why the
+     * management screen's silent no-op and a genuinely empty
+     * category were indistinguishable in the field.
      */
     fun deleteAllMessagesInCustomCategory(categoryId: Long) = scope.launch {
-        val ids = customCategoryConversationIds()[categoryId].orEmpty()
-        if (ids.isEmpty()) return@launch
+        val ids = customCategoryConversationIds(categoryId)
+        if (ids.isEmpty()) {
+            Timber.i(
+                "Category delete-all: no conversations in custom category %d, nothing to delete",
+                categoryId,
+            )
+            return@launch
+        }
         runCatching { repo.deleteAllMessagesInConversations(ids) }
+            .onSuccess { deleted ->
+                Timber.i(
+                    "Category delete-all: deleted %d messages from %d conversations " +
+                        "in custom category %d",
+                    deleted,
+                    ids.size,
+                    categoryId,
+                )
+            }
+            .onFailure {
+                Timber.w(it, "Category delete-all: failed for custom category %d", categoryId)
+            }
     }
 
     /**

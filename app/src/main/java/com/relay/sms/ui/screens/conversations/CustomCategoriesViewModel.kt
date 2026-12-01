@@ -22,6 +22,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,9 +43,17 @@ import javax.inject.Inject
  * box carries the verification-code retention instead of the
  * delete-after-24h option. The mute / mark / delete / auto-delete
  * actions reuse the list's handlers ([CategoryActionsHandler] for
- * built-ins, [CustomCategoryActionsHandler] for customs), fed by
- * this ViewModel's own id maps, so the behaviour is exactly the
- * tab long-press sheet's.
+ * built-ins, [CustomCategoryActionsHandler] for customs), so the
+ * behaviour is exactly the tab long-press sheet's.
+ *
+ * Round 72 — the handlers resolve their conversation ids
+ * AUTHORITATIVELY at call time (a DAO query for customs, a fresh
+ * first-emission computation for built-ins), NOT from a `stateIn`
+ * map: the old private maps were never collected by any UI, so
+ * their combine never ran, they stayed `emptyMap()` forever, and
+ * "Delete all messages" (and "Mark all as read") silently no-op'd
+ * on this screen — the user confirmed the messages stayed on
+ * device (round 71). The dead maps are gone.
  */
 @HiltViewModel
 class CustomCategoriesViewModel @Inject constructor(
@@ -88,38 +97,34 @@ class CustomCategoriesViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
-     * Round 67 — the conversation ids per EFFECTIVE built-in category
-     * (non-archived list, like the main list), for the built-in
-     * boxes' mark-all-read / delete-all actions. Explicit
-     * assignments apply here too: a conversation moved out of OTP
-     * is not in OTP's action set.
+     * Round 72 — a built-in category's conversation ids, resolved
+     * AUTHORITATIVELY at call time from fresh first emissions of
+     * the conversations and both assignment flows, through the same
+     * effective-category computation the list uses (explicit
+     * assignments override the classifier — a conversation moved
+     * out of OTP is not in OTP's delete set). No single DAO query
+     * can answer this: membership is classifier + assignments, so
+     * it is computed here instead of stored. The twin for customs
+     * is [CustomCategoryRepository.conversationIdsForCategory], a
+     * single cross-ref query.
      */
-    private val builtinConversationIds: StateFlow<Map<MessageCategory, List<Long>>> = combine(
-        conversationRepo.observeAll(includeArchived = false),
-        repo.observeAllBuiltinAssignments(),
-        repo.observeAllAssignments(),
-    ) { conversations, builtinAssigns, customAssigns ->
-        categoryConversationIds(
+    private suspend fun builtinConversationIdsFor(category: MessageCategory): List<Long> {
+        val conversations = conversationRepo.observeAll(includeArchived = false).first()
+        val builtinAssigns = repo.observeAllBuiltinAssignments().first()
+        val customAssigns = repo.observeAllAssignments().first()
+        return categoryConversationIds(
             conversations,
             builtinAssigns,
             customAssigns.values.flatten().toSet(),
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
-
-    /** Round 67 — the custom boxes' ids, same source as the list's tabs. */
-    private val customConversationIds: StateFlow<Map<Long, List<Long>>> = combine(
-        conversationRepo.observeAll(includeArchived = false),
-        repo.observeAllAssignments(),
-    ) { conversations, assignments ->
-        customCategoryConversationIds(conversations, assignments)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+        )[category].orEmpty()
+    }
 
     /** Round 67 — the built-in boxes' sheet actions (mark / delete / auto-delete). */
     val categoryActions = CategoryActionsHandler(
         repo = conversationRepo,
         settings = settings,
         scope = viewModelScope,
-        categoryConversationIds = { builtinConversationIds.value },
+        categoryConversationIds = { category -> builtinConversationIdsFor(category) },
     )
 
     /** Round 67 — the custom boxes' sheet actions (mark / delete / auto-delete). */
@@ -127,7 +132,7 @@ class CustomCategoriesViewModel @Inject constructor(
         repo = conversationRepo,
         settings = settings,
         scope = viewModelScope,
-        customCategoryConversationIds = { customConversationIds.value },
+        customCategoryConversationIds = { categoryId -> repo.conversationIdsForCategory(categoryId) },
     )
 
     fun create(name: String, colorArgb: Int?) = viewModelScope.launch {

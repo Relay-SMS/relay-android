@@ -48,10 +48,13 @@ import com.relay.sms.e2e.PlainReason
 import com.relay.sms.e2e.PresenceEntryPoint
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.PresencePolicy
+import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptPolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.sync.client.ClientActionSenderEntryPoint
+import com.relay.sms.sync.client.ClientPresenceSender
+import com.relay.sms.sync.client.ClientPresenceSenderEntryPoint
 import com.relay.sms.sync.client.ClientSendManagerEntryPoint
 import com.relay.sms.sync.client.ClientSyncEngineEntryPoint
 import com.relay.sms.sync.client.ClientTypingSender
@@ -342,6 +345,46 @@ class ThreadViewModel @Inject constructor(
 
     fun clearPinJumpTarget() {
         _pinJumpTarget.value = null
+    }
+
+    /**
+     * Round 72 — tap-to-jump for reply quotes: the quoted
+     * message the quote tap wants the list to scroll to. Set
+     * by [jumpToQuotedMessage]; the screen scrolls to it once
+     * it is in the loaded window, highlights it briefly, then
+     * clears it with [clearQuoteJumpTarget]. The same shape as
+     * [pinJumpTarget], but a transient navigation — never
+     * anchored, so no "Latest" button: the scroll arrow is the
+     * way back to the newest messages.
+     */
+    private val _quoteJumpTarget = MutableStateFlow<Long?>(null)
+    val quoteJumpTarget: StateFlow<Long?> = _quoteJumpTarget.asStateFlow()
+
+    fun clearQuoteJumpTarget() {
+        _quoteJumpTarget.value = null
+    }
+
+    /**
+     * Round 72 — jumps to the message a reply quote targets.
+     * When it is already in the loaded window, just scroll to
+     * it; otherwise load the window around it first (same
+     * [jumpToMessage] loader as search and the pin) and scroll
+     * once it lands. A deleted / unresolvable target is a
+     * silent no-op — the quote tap does nothing, no crash, no
+     * error. The window is never anchored (see
+     * [quoteJumpTarget]).
+     */
+    fun jumpToQuotedMessage(messageId: Long) {
+        if (_state.value.messages.any { it.id == messageId }) {
+            _quoteJumpTarget.value = messageId
+        } else {
+            viewModelScope.launch {
+                val target = runCatching { repo.findMessageById(messageId) }.getOrNull()
+                    ?: return@launch
+                windowAnchor.value = WindowAnchor(target.id, target.date)
+                _quoteJumpTarget.value = messageId
+            }
+        }
     }
 
     /**
@@ -659,13 +702,21 @@ class ThreadViewModel @Inject constructor(
         val e2eVerified: Boolean = false,
         /**
          * Round 62 — typing indicators: the peer is typing right
-         * now in this thread (1:1 only — groups report their
-         * senders in [typingSenderAddresses] /
-         * [typingSenderNames] instead, and [isPeerTyping] stays
-         * false for a group: a group has no single peer).
-         * Observed live from [com.relay.sms.e2e
+         * now in this thread. Observed live from [com.relay.sms.e2e
          * .TypingIndicatorManager]: the thread shows the animated
          * bubble above the composer while this is true.
+         *
+         * Round 72 — this is true for a GROUP too, not 1:1 only:
+         * the manager derives the typing conversation set from
+         * the same (conversation, sender) store as the sender
+         * map, so a group START sets this AND fills
+         * [typingSenderAddresses]. The row ([ThreadTypingRow])
+         * prefers the avatars whenever they resolved, so a group
+         * still shows its typers' avatars beside the bubble
+         * instead of the bare 1:1 bubble — the earlier comment
+         * claiming this stays false for groups was wrong, and
+         * the row's old branch order trusted it (round 72 group
+         * typing avatars never showed).
          */
         val isPeerTyping: Boolean = false,
         /**
@@ -692,12 +743,29 @@ class ThreadViewModel @Inject constructor(
          * ENCRYPTED) conversation — the peer viewing the thread
          * right now ([PeerPresence.Active]), or when they were
          * last seen ([PeerPresence.LastSeen]). [PeerPresence.None]
-         * everywhere else (not encrypted, a group, no signal yet,
-         * or the toggle off): the header keeps showing the phone
-         * number as today. Observed live from [PresenceManager]
-         * (see [refreshPeerPresence]).
+         * everywhere else (not encrypted, a group, or no signal
+         * yet): the header keeps showing the phone number as
+         * today. Observed live from [PresenceManager]
+         * (see [refreshPeerPresence]). Round 72 — receiving is
+         * never gated on this phone's toggle: the toggle
+         * controls whether this phone SENDS presence, not
+         * whether it shows the peer's.
          */
         val peerPresence: PeerPresence = PeerPresence.None,
+        /**
+         * Round 72 — group presence: the members of this group
+         * thread with a presence signal, active members first
+         * (most recently seen first within each half) — each
+         * with their display name and last activity time. Empty
+         * in a 1:1 thread, when the group is not encrypted, and
+         * when no member has signalled yet. Observed live from
+         * [PresenceManager] (see [refreshGroupPresence]); the
+         * header shows WHO is active (or was last seen) from
+         * this list. Group last-seen is in-memory only on the
+         * hub (see [PresenceManager]), so a restart clears this
+         * until the members' next signals.
+         */
+        val groupPresence: List<GroupMemberPresence> = emptyList(),
         /**
          * Round 70 — live Read from presence (Kristin's
          * read-receipt redesign, part (a)): `true` while the peer
@@ -768,6 +836,25 @@ class ThreadViewModel @Inject constructor(
         /** The peer is not viewing; last activity at [lastSeenMs]. */
         data class LastSeen(val lastSeenMs: Long) : PeerPresence
     }
+
+    /**
+     * Round 72 — one member's presence in a group thread, as
+     * the header shows it: their canonical [address], display
+     * [name] (the raw address when no name is known yet),
+     * whether they are viewing the thread right now ([active]),
+     * and their last activity timestamp ([lastSeenMs] — every
+     * recorded member has one: VIEWING and STOP both stamp it).
+     */
+    data class GroupMemberPresence(
+        /** The member's canonical address (the sender key). */
+        val address: String,
+        /** The display name, or the raw address as fallback. */
+        val name: String,
+        /** True while the member is viewing the thread. */
+        val active: Boolean,
+        /** The member's last VIEWING / STOP, epoch millis. */
+        val lastSeenMs: Long,
+    )
 
     /** Staged attachment awaiting user confirmation in the composer. */
     data class PendingAttachment(
@@ -1404,6 +1491,18 @@ class ThreadViewModel @Inject constructor(
                 }
                 .onEach { groupState ->
                     _state.update { it.copy(e2eGroupState = groupState) }
+                    // Round 72 — the group became encrypted while
+                    // the thread was already open: no VIEWING ever
+                    // went out (the send gate was closed), so start
+                    // now — but only while the thread is visible.
+                    // The mirror of the 1:1 peer-state observer
+                    // above. The header status is re-derived too:
+                    // a group presence signal recorded before the
+                    // group was encrypted becomes displayable now.
+                    if (groupState == GroupEncryptionState.Encrypted && threadVisible) {
+                        startPresence()
+                    }
+                    refreshGroupPresence()
                 }
                 .launchIn(viewModelScope)
             e2e.noticeStore().observeNotices(conversationId)
@@ -1435,6 +1534,18 @@ class ThreadViewModel @Inject constructor(
                 .launchIn(viewModelScope)
             presence.presenceManager().lastSeenMs
                 .onEach { refreshPeerPresence() }
+                .launchIn(viewModelScope)
+            // Round 72 — group presence (receive side): the
+            // per-member store, mapped to this conversation.
+            // Either flow re-derives the header list (see
+            // [refreshGroupPresence]): the active senders flip
+            // members in and out of "active", the timestamps
+            // feed "Last seen …".
+            presence.presenceManager().groupActiveSenders
+                .onEach { refreshGroupPresence() }
+                .launchIn(viewModelScope)
+            presence.presenceManager().groupLastSeenMs
+                .onEach { refreshGroupPresence() }
                 .launchIn(viewModelScope)
         }
 
@@ -1749,6 +1860,59 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
+     * Round 72 — group presence: the thread's per-member
+     * presence list as the header shows it, re-derived from
+     * the store's current values. Shown only on an ENCRYPTED
+     * group conversation (a 1:1 thread uses [peerPresence]
+     * instead; a non-encrypted group has not proven its
+     * members run Relay — a spoofed packet must not conjure a
+     * status there): active members first, most recently seen
+     * first within each half. Names come from [UiState
+     * .memberNames] (keyed by raw address, matched on the
+     * canonical form, like [refreshTypingSenderNames]) with the
+     * raw address as the fallback — a member whose name arrives
+     * later (their first bubble, or a typing lookup) re-runs
+     * this through the member-names merge points. A failed
+     * entry-point resolution (JVM tests) leaves the header on
+     * the members line: presence is additive.
+     */
+    private fun refreshGroupPresence() {
+        val manager = presenceManagerOrNull()
+        val conv = _state.value.conversation
+        val groupEncrypted = conv?.isGroup == true &&
+            _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+        if (manager == null || !groupEncrypted) {
+            if (_state.value.groupPresence.isNotEmpty()) {
+                _state.update { it.copy(groupPresence = emptyList()) }
+            }
+            return
+        }
+        val active = manager.groupActiveSendersFor(conversationId)
+        val names = _state.value.memberNames
+        val byCanonical = names.entries
+            .groupBy({ it.key.canonicalPhone() }, { it.value })
+            .mapValues { it.value.first() }
+        val entries = manager.groupLastSeenMs.value
+            .filter { (key, _) -> key.first == conversationId }
+            .map { (key, seenAtMs) ->
+                val address = key.second
+                GroupMemberPresence(
+                    address = address,
+                    name = byCanonical[address] ?: address,
+                    active = address in active,
+                    lastSeenMs = seenAtMs,
+                )
+            }
+            .sortedWith(
+                compareByDescending<GroupMemberPresence> { it.active }
+                    .thenByDescending { it.lastSeenMs },
+            )
+        if (entries != _state.value.groupPresence) {
+            _state.update { it.copy(groupPresence = entries) }
+        }
+    }
+
+    /**
      * Round 67 — last active / presence (send side): VIEWING goes
      * out once, when the thread becomes visible with a live
      * session; the heartbeat job re-sends it every 20 s while the
@@ -1760,6 +1924,13 @@ class ThreadViewModel @Inject constructor(
      * retries. Idempotent: a VIEWING already out is a no-op, so
      * the conversation, peer-state and visibility triggers below
      * can all call it freely.
+     *
+     * Round 72 — groups send too (the group frame, one data SMS
+     * per member — see [canSendPresence] / [sendPresenceNow]);
+     * the group send is async, so a STOP launched from
+     * [onCleared] may be cancelled before it runs — the
+     * receiver's 45 s active window is the safety net there,
+     * the same as the group typing STOP.
      */
     private fun startPresence() {
         if (presenceActive) return
@@ -1790,26 +1961,116 @@ class ThreadViewModel @Inject constructor(
 
     /**
      * Round 67 — whether a presence packet may go out right now:
-     * the toggle is on, the thread is 1:1, and it has a live E2E
-     * session (Relay-to-Relay, proven — a peer without a session
-     * has not shown it runs Relay yet).
+     * the toggle is on, and the thread has a live E2E session
+     * (Relay-to-Relay, proven — a peer without a session has
+     * not shown it runs Relay yet). Round 72 — groups: a group
+     * thread needs the GROUP encrypted ([GroupEncryptionState
+     * .Encrypted], every member ENCRYPTED + group-capable) —
+     * the same "proven Relay" bar, per member. The toggle is
+     * the ONLY user-facing gate: turning it off stops sending,
+     * never showing (round 72, sending-only).
      */
     private fun canSendPresence(): Boolean {
         val conv = _state.value.conversation ?: return false
-        if (conv.isGroup) return false
         if (!cachedSettings.value.encryption.presenceIndicators) return false
-        return _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+        return if (conv.isGroup) {
+            _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+        } else {
+            _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+        }
     }
 
-    /** Round 67 — one presence packet to this thread's peer, synchronously. */
+    /**
+     * Round 67 — one presence packet to this thread's peer, synchronously. Round 72 —
+     * a tablet thread sends the `send_presence` frame to the hub instead
+     * ([sendClientPresenceNow]); the debounce around it (VIEWING once, heartbeat,
+     * STOP on leave / clear) is shared with this path.
+     */
     private fun sendPresenceNow(viewing: Boolean): Boolean {
+        return if (_state.value.isClientMode) {
+            sendClientPresenceNow(viewing)
+        } else {
+            sendHubPresenceNow(viewing)
+        }
+    }
+
+    /**
+     * Round 67 — the hub half of [sendPresenceNow], split out so
+     * the client branch fits Detekt's ReturnCount cap: one
+     * presence packet to this thread's peer, synchronously.
+     * Round 72 — a group thread sends the group frame instead,
+     * one data SMS per member, via [PresenceSender
+     * .sendGroupPresence] — that call suspends (the group id
+     * needs a member-list lookup), so it runs in [viewModelScope]
+     * and this returns `true` optimistically (the heartbeat
+     * re-sends every 20 s, so a failed group send is retried, not
+     * lost). A STOP launched from [onCleared] may be cancelled
+     * before it runs — the receiver's 45 s active window is the
+     * safety net there.
+     */
+    private fun sendHubPresenceNow(viewing: Boolean): Boolean {
         val conv = _state.value.conversation ?: return false
-        val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
         val sender = runCatching { presenceEntryPoint() }.getOrNull()?.presenceSender()
             ?: return false
+        return if (conv.isGroup) {
+            sendGroupPresenceNow(conv, sender, viewing)
+        } else {
+            sendPeerPresenceNow(conv, sender, viewing)
+        }
+    }
+
+    /** Round 72 — the group half of [sendHubPresenceNow] (async, optimistic `true`). */
+    private fun sendGroupPresenceNow(
+        conv: Conversation,
+        sender: PresenceSender,
+        viewing: Boolean,
+    ): Boolean {
+        val members = conv.addresses.map { it.raw }
+        if (members.isEmpty()) return false
+        viewModelScope.launch {
+            runCatching {
+                sender.sendGroupPresence(
+                    members,
+                    cachedSettings.value.sending.defaultSubId,
+                    viewing,
+                )
+            }
+        }
+        return true
+    }
+
+    /** Round 67 — the 1:1 half of [sendHubPresenceNow] (synchronous). */
+    private fun sendPeerPresenceNow(
+        conv: Conversation,
+        sender: PresenceSender,
+        viewing: Boolean,
+    ): Boolean {
+        val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
         return runCatching {
             sender.sendPresence(address, cachedSettings.value.sending.defaultSubId, viewing)
         }.getOrDefault(false)
+    }
+
+    /**
+     * Round 72 — tablet presence send: one `send_presence` frame
+     * to the hub for this thread (VIEWING when [viewing] is true,
+     * STOP when false), via [ClientPresenceSender]. The channel
+     * send suspends, so it runs in [viewModelScope] and this
+     * returns `true` optimistically, like the tablet typing path:
+     * the heartbeat re-sends every 20 s, so a failed frame is
+     * retried, not lost. NonCancellable so a STOP launched from
+     * [onCleared] still lands after the scope starts closing —
+     * the receiver's 45 s expiry is the fallback if the link is
+     * already down, not the plan. A sender Hilt cannot serve
+     * (JVM unit tests) reads as a failed send, so no VIEWING ever
+     * goes out there.
+     */
+    private fun sendClientPresenceNow(viewing: Boolean): Boolean {
+        val sender = clientPresenceSenderOrNull() ?: return false
+        viewModelScope.launch(NonCancellable) {
+            runCatching { sender.sendPresence(conversationId, viewing) }
+        }
+        return true
     }
 
     /**
@@ -3234,6 +3495,20 @@ class ThreadViewModel @Inject constructor(
         }.getOrNull()
 
     /**
+     * Round 72 — tablet presence send: the client sender, via the
+     * entry point (the constructor is at the Detekt 20-parameter
+     * cap). Null when Hilt cannot serve it (JVM unit tests with
+     * a mocked context) — the caller treats that as a failed send.
+     */
+    private fun clientPresenceSenderOrNull(): ClientPresenceSender? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ClientPresenceSenderEntryPoint::class.java,
+            ).clientPresenceSender()
+        }.getOrNull()
+
+    /**
      * Round 67 — presence: the sender and the store, via the
      * entry point (the constructor is at the Detekt 20-parameter
      * cap). Throws when Hilt cannot serve it (JVM unit tests with
@@ -3376,6 +3651,20 @@ class ThreadViewModel @Inject constructor(
     fun renameGroup(raw: String?) {
         viewModelScope.launch {
             toggleConvState.rename(conversationId, raw)
+            // Round 72 — on a linked device the local rename above
+            // is only the optimistic write (the use case never
+            // broadcasts from client mode): the `rename_conversation`
+            // frame tells the hub, which normalizes, stores, and
+            // broadcasts the name to the group's Relay members —
+            // and the normalized name comes back through the usual
+            // `conversation_updated` push. Fire-and-forget: a frame
+            // that cannot go out leaves the optimistic name in
+            // place until the next sync corrects it.
+            if (_state.value.isClientMode) {
+                runCatching {
+                    clientActionSenderOrNull()?.renameConversation(conversationId, raw)
+                }
+            }
             _events.tryEmit(Event.ShowSnackbar(context.getString(com.relay.sms.R.string.group_renamed)))
         }
     }
@@ -3403,6 +3692,9 @@ class ThreadViewModel @Inject constructor(
             if (noms.isNotEmpty()) {
                 _state.update { it.copy(memberNames = it.memberNames + noms) }
                 refreshTypingSenderNames()
+                // Round 72 — a name that arrived also renames a
+                // group-presence member (same member-names map).
+                refreshGroupPresence()
             }
         }
     }
@@ -3461,6 +3753,9 @@ class ThreadViewModel @Inject constructor(
                 }
                 state.copy(memberNames = mergedNames, typingSenderNames = ordered)
             }
+            // Round 72 — a name that arrived also renames a
+            // group-presence member (same member-names map).
+            refreshGroupPresence()
         }
     }
 
@@ -3493,9 +3788,11 @@ class ThreadViewModel @Inject constructor(
      * ([ChatBackgroundStore]); only a successful store reaches the
      * Room write, so a failed pick leaves the old background
      * untouched. A solid colour or a clear also deletes the stored
-     * image file. The write is local-only (no sync frame — the
-     * tablet picks its own background), in hub mode and in client
-     * mode alike. The store is built from the injected context,
+     * image file. Round 72 — the write syncs: the use case's sink
+     * carries the new background to the other devices (the hub
+     * broadcasts it, a linked device sends it to the hub as
+     * `set_chat_background`), in hub mode and in client mode
+     * alike. The store is built from the injected context,
      * like [recentReactionsStore]: the constructor is at the
      * Detekt 20-parameter limit.
      */

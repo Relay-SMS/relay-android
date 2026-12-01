@@ -27,12 +27,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.ui.components.SmartActionPill
+import com.relay.sms.ui.theme.FixedTypeSize
+import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
 import com.relay.sms.ui.theme.onBrandBlue
@@ -83,6 +86,16 @@ fun ScheduledInlineItem(
         incomingBackground = bubbleIncomingColor(cs),
         incomingText = cs.onSurface,
     )
+    // Round 72 — the message timestamp's colour, [BubbleTimestamp]'s
+    // rule (see MessageStatusLine.kt): the bubble text at 0.85 on a
+    // white-on-coloured bubble, full opacity otherwise — a
+    // dynamic-colour onPrimary is already AA at full opacity, and
+    // attenuating it would drop it below the threshold.
+    val metaColor = if (bubbleColors.text == Color.White) {
+        bubbleColors.text.copy(alpha = 0.85f)
+    } else {
+        bubbleColors.text
+    }
     // The "Scheduled for …" date, formatted exactly like the
     // Scheduled list screen's rows (see [ScheduledInline]).
     val whenLabel = remember(scheduled.scheduledAt) {
@@ -126,13 +139,22 @@ fun ScheduledInlineItem(
                         style = MaterialTheme.typography.bodyLarge,
                         color = bubbleColors.text,
                     )
-                    Text(
-                        text = stringResource(R.string.scheduled_when, whenLabel),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = bubbleColors.text,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.align(Alignment.End),
-                    )
+                    // Round 72 — the "Scheduled for …" line reads in the
+                    // message timestamp's exact style: [RelayText.BubbleMeta]
+                    // (12sp) in the meta colour above, pinned to a 1x font
+                    // scale by [FixedTypeSize] — the same rule
+                    // [BubbleTimestamp] renders "Sent"/"Read"/"Delivered"
+                    // with. It was bodyMedium (14sp) in full-opacity bubble
+                    // text before.
+                    FixedTypeSize {
+                        Text(
+                            text = stringResource(R.string.scheduled_when, whenLabel),
+                            style = RelayText.BubbleMeta,
+                            color = metaColor,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
                 }
             }
             SmartActionPill(

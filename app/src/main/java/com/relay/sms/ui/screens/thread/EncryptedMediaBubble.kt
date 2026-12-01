@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.thread
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.relay.sms.R
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.voice.VoicePlaybackController
@@ -136,6 +138,12 @@ fun EncryptedMediaBubble(
     senderAvatar: GroupMessageAvatar? = null,
     playbackProvider: () -> VoicePlaybackController.PlaybackState,
     repliedToPreview: ReplyQuotePreview?,
+    /**
+     * Round 72 — tap-to-jump for reply quotes: forwarded to the
+     * delegated bubble, whose quote is its own tappable region.
+     * Null = the quote is not tappable.
+     */
+    onQuoteClick: (() -> Unit)? = null,
     searchHighlight: SearchHighlight,
     onDelete: (() -> Unit)?,
     onReply: (() -> Unit)?,
@@ -301,8 +309,17 @@ fun EncryptedMediaBubble(
     // preference. The playback file is not released here (there
     // is no way to know when an external viewer finishes); the
     // 24-hour stale purge is the backstop.
+    //
+    // Round 72 — the playback file resolves through FileProvider
+    // (`file_provider_paths.xml` must declare the
+    // `e2e_media_playback` cache-path): it did not, so the opener
+    // resolved no URI and the tap died silently while the preview
+    // — which never touches FileProvider — rendered fine. The
+    // entry is added; a decrypt failure still toasts below
+    // instead of dying silently, so a future failure is never a
+    // dead tap either.
     val defaultOpener = rememberAttachmentOpener()
-    val onOpen = remember(resolver, defaultOpener, storedById, scope) {
+    val onOpen = remember(resolver, defaultOpener, storedById, scope, context) {
         {
                 attachment: Attachment ->
             scope.launch {
@@ -313,8 +330,22 @@ fun EncryptedMediaBubble(
                     }
 
                     is Outcome.Failure -> {
-                        // The resolver marked the row failed; the
-                        // thread re-renders as the failed row.
+                        // Round 72 — a failed tap-to-open is never
+                        // silent any more: the resolver marked the
+                        // row failed (so the thread re-renders as
+                        // the failed row) except on a missing key,
+                        // which marks nothing — either way the user
+                        // gets a toast instead of a dead tap. Same
+                        // Toast mechanism the bubbles already use
+                        // ([MessageBubble]'s copy toast) and the
+                        // existing `e2e_decrypt_failed` string (all
+                        // locales), so no new string and no new UI
+                        // pattern.
+                        Toast.makeText(
+                            context,
+                            R.string.e2e_decrypt_failed,
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
             }
@@ -355,8 +386,15 @@ fun EncryptedMediaBubble(
                         }
 
                         is Outcome.Failure -> {
-                            // The resolver marked the row failed;
-                            // the thread re-renders as the failed row.
+                            // Round 72 — same as tap-to-open above:
+                            // a failed audio decrypt never dies
+                            // silently; the toast names it instead of
+                            // leaving a dead play tap.
+                            Toast.makeText(
+                                context,
+                                R.string.e2e_decrypt_failed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     }
                 }
@@ -385,6 +423,7 @@ fun EncryptedMediaBubble(
                 onForward = onForward,
                 toggles = toggles,
                 repliedToPreview = repliedToPreview,
+                onQuoteClick = onQuoteClick,
                 showTimestamp = showTimestamp,
                 showStatus = showStatus,
                 senderLabel = senderLabel,
@@ -411,6 +450,7 @@ fun EncryptedMediaBubble(
                 toggles = toggles,
                 onPhoneClick = onPhoneClick,
                 repliedToPreview = repliedToPreview,
+                onQuoteClick = onQuoteClick,
                 senderLabel = senderLabel,
                 senderAvatar = senderAvatar,
                 searchHighlight = searchHighlight,

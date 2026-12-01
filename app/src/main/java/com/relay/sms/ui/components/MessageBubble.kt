@@ -145,6 +145,12 @@ fun MessageBubble(
     searchHighlight: SearchHighlight = SearchHighlight(),
     repliedToPreview: ReplyQuotePreview? = null,
     /**
+     * Round 72 — tap-to-jump for reply quotes: the quote is its
+     * own tappable region; tapping it jumps to the quoted message.
+     * Null = the quote is not tappable (the pre-round-72 behaviour).
+     */
+    onQuoteClick: (() -> Unit)? = null,
+    /**
      * v1.3.3 #7 — étiquette d'expéditeur intégrée dans la bulle ("Vous" pour les
      * messages sortants, nom du contact pour les messages reçus). `null` = pas
      * d'étiquette (cas des bulles "Middle" et "Last" dans un burst). Le caller
@@ -283,7 +289,18 @@ fun MessageBubble(
     )
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+        modifier = Modifier.fillMaxWidth()
+            // Round 72 — an incoming GROUP message (one carrying a
+            // group avatar) starts 21dp in ([groupMessageRowStartPadding]):
+            // her design's bubble starts ~21px from the screen edge
+            // and her avatar ~12px, against ~10px / ~3px built, so
+            // the whole group row moves in and the avatar is no
+            // longer jammed against the left edge. 1:1 and outgoing
+            // bubbles keep the 12dp start.
+            .padding(
+                start = groupMessageRowStartPadding(senderAvatar != null && !isOut),
+                end = 12.dp,
+            )
             .padding(bubbleVerticalPadding(burstPosition)),
         horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top,
@@ -413,6 +430,7 @@ fun MessageBubble(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 8.dp),
+                                onClick = onQuoteClick,
                             )
                         }
                         if (!senderLabel.isNullOrBlank()) {
@@ -566,7 +584,24 @@ fun MessageBubble(
                             textColor = textColor,
                             // Feedback round 5 — 12dp above the timestamp (was 2dp):
                             // the time sat too close under the text.
-                            modifier = Modifier.padding(top = 12.dp).align(Alignment.End),
+                            // Round 72 — the timestamp's extra start padding
+                            // with a group avatar (see
+                            // [groupAvatarTimestampStartPadding]): the time
+                            // is right-aligned, so on a wide bubble this
+                            // changes nothing, but on a NARROW bubble it
+                            // widens the bubble and starts the time 8dp
+                            // clear of the avatar instead of jammed
+                            // against it (the "Mom Cell" / "Right" case:
+                            // the time started 2dp under the avatar's
+                            // right edge).
+                            modifier = Modifier
+                                .padding(
+                                    top = 12.dp,
+                                    start = groupAvatarTimestampStartPadding(
+                                        senderAvatar != null && !isOut,
+                                    ),
+                                )
+                                .align(Alignment.End),
                         )
                     }
                 }

@@ -25,10 +25,10 @@ import java.io.File
  * conversation's custom background drawn behind the messages, or
  * nothing (the theme background shows through) when there is none.
  *
- * Only the message-list area gets it: the caller places this as
- * the first child of the list's [Box], so the header and the
- * composer — both outside that Box, on their own surfaces — keep
- * their existing surfaces and contrast.
+ * Round 72 — it now covers the WHOLE thread: the caller places
+ * this behind the Scaffold (see `ThreadScreen`), so the header
+ * and the composer float over it too, with their own glass
+ * (see [GlassBarBackground]) instead of their old surfaces.
  *
  * An image is drawn cropped to fill, with the dimming overlay on
  * top of it and under the bubbles (see [ConversationBackground

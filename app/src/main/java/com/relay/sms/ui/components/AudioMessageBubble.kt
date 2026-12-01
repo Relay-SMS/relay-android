@@ -131,6 +131,12 @@ fun AudioMessageBubble(
      */
     toggles: BubbleMenuToggles? = null,
     repliedToPreview: ReplyQuotePreview? = null,
+    /**
+     * Round 72 — tap-to-jump for reply quotes: the quote is its
+     * own tappable region; tapping it jumps to the quoted message.
+     * Null = the quote is not tappable (the pre-round-72 behaviour).
+     */
+    onQuoteClick: (() -> Unit)? = null,
     showTimestamp: Boolean = false,
     // Feedback round 4 — statut découplé de l'heure (voir [MessageBubble]).
     showStatus: Boolean = false,
@@ -277,7 +283,15 @@ fun AudioMessageBubble(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        // Round 72 — an incoming GROUP message starts 21dp in (see
+        // [groupMessageRowStartPadding], [MessageBubble]): her
+        // design's avatar sits ~12px from the screen edge, not ~3px.
+        modifier = Modifier.fillMaxWidth().padding(
+            start = groupMessageRowStartPadding(senderAvatar != null && !isOut),
+            end = 12.dp,
+            top = 2.dp,
+            bottom = 2.dp,
+        ),
         horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -324,6 +338,7 @@ fun AudioMessageBubble(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp),
+                            onClick = onQuoteClick,
                         )
                     }
                     if (!senderLabel.isNullOrBlank()) {

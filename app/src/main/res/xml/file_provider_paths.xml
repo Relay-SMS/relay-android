@@ -26,4 +26,14 @@
          clears, and the resolver purges stale files (older than 24 h) on the
          next playback call. -->
     <cache-path name="notes_playback" path="notes_playback/" />
+    <!-- Encrypted MMS media — the decrypted playback files
+         [E2eMediaResolver] writes for tap-to-open (and video thumbnails),
+         handed to external viewers via the remembered-viewer opener. Same
+         transient-plaintext shape as notes_playback (24 h stale purge).
+         Round 72 — this entry was MISSING: without it FileProvider refuses
+         the playback file, the opener resolves no URI and tap-to-open dies
+         silently (no viewer, no picker, no error) while the preview — which
+         never touches FileProvider — renders fine. Plain images were
+         unaffected (filesDir/mms_attachments is declared above). -->
+    <cache-path name="e2e_media_playback" path="e2e_media_playback/" />
 </paths>

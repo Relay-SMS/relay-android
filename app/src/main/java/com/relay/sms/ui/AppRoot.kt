@@ -60,6 +60,7 @@ import com.relay.sms.ui.navigation.Lock
 import com.relay.sms.ui.navigation.MediaGallery
 import com.relay.sms.ui.navigation.Migration
 import com.relay.sms.ui.navigation.NoteThread
+import com.relay.sms.ui.navigation.Route
 import com.relay.sms.ui.navigation.SafetyCallSetup
 import com.relay.sms.ui.navigation.ScheduledMessages
 import com.relay.sms.ui.navigation.Settings
@@ -384,10 +385,12 @@ fun AppRoot() {
             // in from the right like the thread: popping back from Settings
             // slides the list back in from the left, so the return reads as
             // the reverse of the open instead of a fade under a slide.
-            // Feedback round 10 — same mirror for Archived and the Vault,
-            // which now slide in too. The branch lives in
+            // Feedback round 10 — same mirror for Archived, which
+            // slides in too. The branch lives in
             // [slideBackInTransition] so it does not push AppRoot over the
-            // Detekt complexity threshold.
+            // Detekt complexity threshold. (Round 72 — the Vault used
+            // to mirror here as well; as a top-level tab it fades in
+            // now, so popping back from it fades too.)
             popEnterTransition = {
                 slideBackInTransition(initialState, glissementRetourEntrant, fonduEntrant)
             },
@@ -414,26 +417,32 @@ fun AppRoot() {
                 // Client mode — direct route to Linked devices for the
                 // no-SIM nudge card on the empty conversation list.
                 onOpenLinkedDevices = { nav.navigate(LinkedDevices) },
-                onOpenVault = { nav.navigate(Vault) { launchSingleTop = true } },
+                onOpenVault = { nav.navigateToTopLevel(Vault) },
                 onOpenArchived = { nav.navigate(Conversations(archived = true)) },
                 onOpenBlocked = { nav.navigate(Blocked) },
                 // Feedback round 8 — Scheduled messages moved here from
                 // Settings: it lives in the main menu under "New group".
-                onOpenScheduledMessages = { nav.navigate(ScheduledMessages) },
+                // Round 72 — the bottom menu is a tab bar now: Vault
+                // and Scheduled are peers of this list, switched with
+                // the tab helper (single instance each, back from a
+                // tab lands here).
+                onOpenScheduledMessages = { nav.navigateToTopLevel(ScheduledMessages) },
                 // Round 64 — the categories management screen, from the
                 // tab row's "Manage" pill.
                 onOpenCustomCategories = { nav.navigate(CustomCategories) },
                 onBack = if (args.archived) ({ nav.popBackStack() }) else null,
             )
         }
-        // Feedback round 10 — the Vault slides in from the right like the
-        // thread and Settings (Kristin), 300 ms, and slides back out to the
-        // right on back. Returning to it from a thread opened inside it
-        // slides it back in from the left, mirroring the thread's slide
-        // out — the same mirror the conversation list uses.
+        // Round 72 — the Vault is a top-level tab now, a peer of the
+        // conversation list (no back button, no title bar — search
+        // pill at the top, bottom menu with all three tabs). It no
+        // longer slides in from the right: tab switches fade like
+        // the list (the NavHost-level 80 ms fade). The pop-enter
+        // slide mirror stays: returning to the Vault from a thread
+        // opened inside it still slides back in from the left,
+        // mirroring the thread's slide out — the same mirror the
+        // conversation list uses.
         composable<Vault>(
-            enterTransition = { glissementEntrant },
-            popExitTransition = { glissementSortant },
             popEnterTransition = {
                 slideBackInTransition(initialState, glissementRetourEntrant, fonduEntrant)
             },
@@ -447,6 +456,8 @@ fun AppRoot() {
                 // des deux côtés — un doublon `Thread(id)` en backstack coûte à l'user un
                 // appui « retour » supplémentaire.
                 onOpenThread = { id -> nav.navigate(Thread(id)) { launchSingleTop = true } },
+                onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
+                onOpenScheduledMessages = { nav.navigateToTopLevel(ScheduledMessages) },
             )
         }
         composable<Blocked> { BlockedNumbersScreen(onBack = { nav.popBackStack() }) }
@@ -492,15 +503,16 @@ fun AppRoot() {
             LinkedDevicesScreen(onBack = { nav.popBackStack() })
         }
         // v1.15.1 — Liste + annulation des messages programmés.
-        // Round 17 — Scheduled Messages slides in from the right like the
-        // thread and Settings (300 ms), instead of the NavHost-level 80 ms
-        // fade that read as a snap in and out.
-        composable<ScheduledMessages>(
-            enterTransition = { glissementEntrant },
-            popExitTransition = { glissementSortant },
-        ) {
+        // Round 72 — Scheduled is a top-level tab now, a peer of the
+        // conversation list (no back button, no title bar — search
+        // pill at the top, bottom menu with all three tabs). It no
+        // longer slides in from the right: tab switches fade like
+        // the list (the NavHost-level 80 ms fade).
+        composable<ScheduledMessages> {
             com.relay.sms.ui.screens.scheduled.ScheduledMessagesScreen(
-                onBack = { nav.popBackStack() },
+                onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
+                onOpenVault = { nav.navigateToTopLevel(Vault) },
+                isPanicDecoy = isPanicDecoy,
             )
         }
         composable<SafetyCallSetup> {
@@ -932,18 +944,17 @@ private fun LockScreenNavEffect(nav: NavController, showLock: Boolean) {
  * thread and Settings, which both slide in from the right on open. Kept as
  * a top-level helper (not inline in [AppRoot]) so the `||` does not push
  * `AppRoot` over the Detekt cyclomatic-complexity threshold.
+ *
+ * Round 72 — the Vault and Scheduled Messages are top-level tabs now:
+ * they fade in like the list instead of sliding, so popping back from
+ * them fades too — they no longer count as slide-return routes.
  */
 private fun isSlideReturnRoute(route: String?): Boolean {
     // Feedback round 9 — Compose slides in from the right like the thread
     // and Settings, so popping back from it slides the list back in from
     // the left too.
-    // Feedback round 10 — the Vault slides in from the right too, so
-    // popping back from it slides the list back in from the left as well.
-    // Round 17 — Scheduled Messages slides in now, so the return mirrors
-    // it too.
     return route?.contains("Thread") == true || route?.contains("Settings") == true ||
-        route?.contains("Compose") == true || route?.contains("Vault") == true ||
-        route?.contains("ScheduledMessages") == true
+        route?.contains("Compose") == true
 }
 
 /**
@@ -1019,6 +1030,29 @@ private val glissementSortant = slideOutHorizontally(
 private val glissementRetourEntrant = slideInHorizontally(
     animationSpec = tween(THREAD_TRANSITION_MS, easing = FastOutSlowInEasing),
 ) { -it }
+
+/**
+ * Round 72 — tab navigation between the three top-level screens
+ * (Messages / Vault / Scheduled). One instance of each: [popUpTo]
+ * the start destination keeps the stack at [Conversations, tab] —
+ * never deeper — so the system back from a tab always returns to
+ * the Messages list, and [launchSingleTop] + [restoreState] keep a
+ * tab's ViewModel and per-screen state (e.g. its search query)
+ * across switches instead of rebuilding it. The Vault's entry
+ * gate re-runs on a restore whose session closed meanwhile (see
+ * VaultScreen's `wasOpen` note), so a locked vault re-prompts
+ * instead of bouncing.
+ *
+ * Top-level helper (not inline in [AppRoot]) so the root stays
+ * under the Detekt method-length threshold.
+ */
+private fun NavController.navigateToTopLevel(route: Route) {
+    navigate(route) {
+        popUpTo(Conversations()) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
 
 /**
  * Round 64 — the categories management screen destination, extracted
