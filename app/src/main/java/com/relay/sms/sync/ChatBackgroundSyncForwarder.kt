@@ -59,7 +59,18 @@ import javax.inject.Singleton
  */
 @Singleton
 class ChatBackgroundSyncForwarder @Inject constructor(
-    private val server: SyncServer,
+    /**
+     * Round 72 CI fix — the server as a [dagger.Lazy]: the
+     * background use case reaches this forwarder through
+     * [ChatBackgroundSyncSink], and the server reaches that use
+     * case back through its E2E source, so an eager server here
+     * is a Dagger dependency cycle. The server is only ever
+     * touched at runtime — a background pick, long after the
+     * graph is built — so deferring its resolution breaks the
+     * cycle without changing behaviour. Do NOT "simplify" this
+     * back to an eager [SyncServer].
+     */
+    private val server: dagger.Lazy<SyncServer>,
     private val repository: ConversationRepository,
     private val clientActions: ClientActionGateway,
     @ApplicationContext private val context: Context,
@@ -77,7 +88,7 @@ class ChatBackgroundSyncForwarder @Inject constructor(
             if (runCatching { clientActions.isClientMode() }.getOrDefault(false)) {
                 sendToHub(conversationId, frame, previous)
             } else {
-                server.broadcastChatBackground(frame)
+                server.get().broadcastChatBackground(frame)
             }
         }.onFailure {
             Timber.w(it, "ChatBackgroundSyncForwarder: background forward failed")

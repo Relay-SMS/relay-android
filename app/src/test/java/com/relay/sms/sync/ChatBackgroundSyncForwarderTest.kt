@@ -94,7 +94,7 @@ class ChatBackgroundSyncForwarderTest {
         val server = mockk<SyncServer>(relaxed = true)
         val context = mockk<Context>()
         every { context.filesDir } returns tempDir
-        return server to ChatBackgroundSyncForwarder(server, repo, gateway, context)
+        return server to ChatBackgroundSyncForwarder(dagger.Lazy { server }, repo, gateway, context)
     }
 
     private fun storeImage(conversationId: Long) {

@@ -38,7 +38,19 @@ import javax.inject.Singleton
  */
 @Singleton
 class ScheduledSyncForwarder @Inject constructor(
-    private val server: SyncServer,
+    /**
+     * Round 72 CI fix — the server as a [dagger.Lazy]: the
+     * scheduling use case reaches this forwarder through
+     * [ScheduledSyncSink], and the server reaches that use case
+     * back through its own message source, so an eager server
+     * here is a Dagger dependency cycle. The server is only
+     * ever touched at runtime — a schedule created or
+     * cancelled, long after the graph is built — so deferring
+     * its resolution breaks the cycle without changing
+     * behaviour. Do NOT "simplify" this back to an eager
+     * [SyncServer].
+     */
+    private val server: dagger.Lazy<SyncServer>,
 ) : ScheduledSyncSink {
 
     override suspend fun onScheduledCreated(
@@ -48,7 +60,7 @@ class ScheduledSyncForwarder @Inject constructor(
         sendAt: Long,
     ) {
         runCatching {
-            server.broadcastScheduledMessageNew(
+            server.get().broadcastScheduledMessageNew(
                 SyncProtocol.ScheduledMessageNew(
                     messageId = messageId.toString(),
                     conversationId = conversationId.toString(),
@@ -62,7 +74,7 @@ class ScheduledSyncForwarder @Inject constructor(
 
     override suspend fun onScheduledCancelled(messageId: Long) {
         runCatching {
-            server.broadcastScheduledMessageCancelled(
+            server.get().broadcastScheduledMessageCancelled(
                 SyncProtocol.ScheduledMessageCancelled(
                     messageId = messageId.toString(),
                 ),

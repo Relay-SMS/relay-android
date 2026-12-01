@@ -33,7 +33,7 @@ class ScheduledSyncForwarderTest {
     @Test
     fun `a phone-created schedule forwards one new frame with the row id`() = runTest {
         val server = mockk<SyncServer>(relaxed = true)
-        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(server)
+        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(dagger.Lazy { server })
 
         forwarder.onScheduledCreated(4242L, 123L, "Happy birthday!", sendAt)
 
@@ -53,7 +53,7 @@ class ScheduledSyncForwarderTest {
     @Test
     fun `a cancelled schedule forwards one cancelled frame with the row id`() = runTest {
         val server = mockk<SyncServer>(relaxed = true)
-        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(server)
+        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(dagger.Lazy { server })
 
         forwarder.onScheduledCancelled(4242L)
 
@@ -69,7 +69,7 @@ class ScheduledSyncForwarderTest {
         val server = mockk<SyncServer>(relaxed = true)
         coEvery { server.broadcastScheduledMessageNew(any()) } throws RuntimeException("boom")
         coEvery { server.broadcastScheduledMessageCancelled(any()) } throws RuntimeException("boom")
-        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(server)
+        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(dagger.Lazy { server })
 
         // No assertion on the calls themselves: the test fails if either throws.
         forwarder.onScheduledCreated(4242L, 123L, "Happy birthday!", sendAt)
@@ -88,7 +88,7 @@ class ScheduledSyncForwarderTest {
             messageSource = mockk(relaxed = true),
             syncWakelock = mockk(relaxed = true),
         )
-        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(server)
+        val forwarder: ScheduledSyncSink = ScheduledSyncForwarder(dagger.Lazy { server })
 
         forwarder.onScheduledCreated(4242L, 123L, "Happy birthday!", sendAt)
         forwarder.onScheduledCancelled(4242L)

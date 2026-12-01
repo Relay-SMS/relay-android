@@ -23,11 +23,12 @@ import javax.inject.Singleton
  * The hub's live-forward seams to linked devices (SYNC_PROTOCOL.md):
  * the use cases and the E2E receive path depend on the sink
  * interfaces only, and these bind them to the server-backed
- * forwarders — no dependency cycle (a server's own seam never
- * points back at the use case or handler that feeds it). They
- * live here, not in [RepositoryModule]: that module is at the
- * Detekt function ceiling (35 per class), and a fourth sink
- * binding would push it over.
+ * forwarders. The forwarders take the server as a [dagger.Lazy]:
+ * a forwarder's use case is reached back from the server's own
+ * sources, so an eager server would be a Dagger dependency
+ * cycle. They live here, not in [RepositoryModule]: that module
+ * is at the Detekt function ceiling (35 per class), and a fourth
+ * sink binding would push it over.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -48,9 +49,9 @@ abstract class SyncSinkModule {
      * devices (SYNC_PROTOCOL.md, `scheduled_message_new` /
      * `scheduled_message_cancelled`): the scheduling use cases
      * depend on the [ScheduledSyncSink] seam only, and this binds
-     * it to the server-backed forwarder — no dependency cycle (the
-     * server's own schedule seam never points back at the use
-     * cases).
+     * it to the server-backed forwarder. The forwarder takes the
+     * server lazily, so the use case → forwarder → server → use
+     * case loop is not a Dagger cycle (CI: DependencyCycle).
      */
     @Binds @Singleton
     abstract fun bindScheduledSyncSink(impl: ScheduledSyncForwarder): ScheduledSyncSink
@@ -60,8 +61,9 @@ abstract class SyncSinkModule {
      * devices (SYNC_PROTOCOL.md, `set_chat_background`): the
      * background use case depends on the [ChatBackgroundSyncSink]
      * seam only, and this binds it to the server-backed
-     * forwarder — no dependency cycle (the server's own
-     * background seam never points back at the use case).
+     * forwarder. The forwarder takes the server lazily, so the
+     * use case → forwarder → server → use case loop is not a
+     * Dagger cycle (CI: DependencyCycle).
      */
     @Binds @Singleton
     abstract fun bindChatBackgroundSyncSink(impl: ChatBackgroundSyncForwarder): ChatBackgroundSyncSink
