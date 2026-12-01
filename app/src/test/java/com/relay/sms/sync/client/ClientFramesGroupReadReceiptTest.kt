@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test
 
 /**
  * Gap 4c — the `send_group_read_receipt` encoder. Split out of
- * [ServerFrameParserTest]: that class sits at Detekt's LargeClass
- * threshold, and the group encoder test would tip it over (the
+ * [ServerFrameParserTest]: that class sat at Detekt's LargeClass
+ * threshold, and the group encoder test would have tipped it over (the
  * same split-out precedent as [ClientActionSenderReadReceiptTest]).
  */
 class ClientFramesGroupReadReceiptTest {
