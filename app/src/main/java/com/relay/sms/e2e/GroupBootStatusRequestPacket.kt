@@ -37,19 +37,9 @@ package com.relay.sms.e2e
  * [BootStatusResponder]): the read half is the group frame
  * ([GroupReadReceiptPacket], `0x08`), which lands on the
  * requester's group thread via the existing receive path; the
- * presence half is a 1:1 STOP ([PresencePacket], `0x06`) to
- * the requester. Presence is a per-PEER signal, not a
- * per-thread one — the STOP says "this member was reachable
- * now" — and a group-scoped presence (who is viewing the
- * group thread) has no defined frame and no display anywhere
- * yet: live group presence does not exist either (see
- * [PresenceManager]), so the boot check cannot invent it
- * here. The STOP stamps the requester's 1:1 last-seen for
- * that member when a 1:1 thread exists, and is dropped
- * silently for a group-only member, exactly like a 1:1 STOP
- * from a peer with no thread. The flags still carry the
- * requester's toggles, so a future group-presence frame can
- * reuse this request unchanged.
+ * presence half is a group STOP ([GroupPresencePacket], `0x0C`)
+ * to every member, plus the 1:1 STOP ([PresencePacket], `0x06`)
+ * to the requester for their 1:1 thread.
  *
  * Data SMS only, never `RLYH:` text, for the same reason as
  * the 1:1 request (see [BootStatusRequestPacket]).

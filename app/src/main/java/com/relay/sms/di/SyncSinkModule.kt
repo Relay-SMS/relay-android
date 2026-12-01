@@ -1,0 +1,68 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.di
+
+import com.relay.sms.domain.sync.ChatBackgroundSyncSink
+import com.relay.sms.domain.sync.ScheduledSyncSink
+import com.relay.sms.e2e.TypingSyncSink
+import com.relay.sms.sync.ChatBackgroundSyncForwarder
+import com.relay.sms.sync.ScheduledSyncForwarder
+import com.relay.sms.sync.TypingSyncForwarder
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+/**
+ * The hub's live-forward seams to linked devices (SYNC_PROTOCOL.md):
+ * the use cases and the E2E receive path depend on the sink
+ * interfaces only, and these bind them to the server-backed
+ * forwarders — no dependency cycle (a server's own seam never
+ * points back at the use case or handler that feeds it). They
+ * live here, not in [RepositoryModule]: that module is at the
+ * Detekt function ceiling (35 per class), and a fourth sink
+ * binding would push it over.
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class SyncSinkModule {
+
+    /**
+     * Round 66 — the hub's peer-typing forward to linked devices
+     * (SYNC_PROTOCOL.md, `typing`): the E2E receive path depends
+     * on the [TypingSyncSink] seam only, and this binds it to the
+     * server-backed forwarder — no dependency cycle (the server's
+     * own E2E seam never points back at the handler).
+     */
+    @Binds @Singleton
+    abstract fun bindTypingSyncSink(impl: TypingSyncForwarder): TypingSyncSink
+
+    /**
+     * Round 72 — the hub's live scheduled-message forward to linked
+     * devices (SYNC_PROTOCOL.md, `scheduled_message_new` /
+     * `scheduled_message_cancelled`): the scheduling use cases
+     * depend on the [ScheduledSyncSink] seam only, and this binds
+     * it to the server-backed forwarder — no dependency cycle (the
+     * server's own schedule seam never points back at the use
+     * cases).
+     */
+    @Binds @Singleton
+    abstract fun bindScheduledSyncSink(impl: ScheduledSyncForwarder): ScheduledSyncSink
+
+    /**
+     * Round 72 — the hub's live chat-background forward to linked
+     * devices (SYNC_PROTOCOL.md, `set_chat_background`): the
+     * background use case depends on the [ChatBackgroundSyncSink]
+     * seam only, and this binds it to the server-backed
+     * forwarder — no dependency cycle (the server's own
+     * background seam never points back at the use case).
+     */
+    @Binds @Singleton
+    abstract fun bindChatBackgroundSyncSink(impl: ChatBackgroundSyncForwarder): ChatBackgroundSyncSink
+}

@@ -12,6 +12,7 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoOpClientSendGateway
+import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
 import javax.inject.Inject
@@ -60,7 +61,17 @@ class RetryScheduledMessageUseCase @Inject constructor(
         if (clientSend.isClientMode()) {
             val row = repo.findById(id)
                 ?: return Outcome.Failure(AppError.NotFound("scheduled message"))
-            if (row.clientMessageId == null) {
+            // A schedule with no client key was not created on
+            // this device, and neither was a mirrored phone
+            // schedule (`hub:<id>` — round 72: it lives on the hub
+            // and is never FAILED locally, so there is nothing to
+            // retry here, and re-scheduling it would create a
+            // second, client-owned schedule for the same text. The
+            // hub retries its own schedules; the tablet only
+            // mirrors).
+            if (row.clientMessageId == null ||
+                ScheduledMessage.hubMessageId(row.clientMessageId) != null
+            ) {
                 return Outcome.Failure(AppError.Validation("this schedule was not created on this device"))
             }
             val sendAt = System.currentTimeMillis() + RETRY_DELAY_MS

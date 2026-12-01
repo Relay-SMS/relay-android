@@ -8,6 +8,7 @@
 package com.relay.sms.sync.client
 
 import androidx.annotation.VisibleForTesting
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.ClientConversationStateEntity
@@ -236,7 +237,8 @@ class ClientSyncEngine @Inject constructor(
      * never sends typing or presence and never writes categories
      * back to the hub.
      */
-    private val displaySeams: ClientDisplaySeams = ClientDisplaySeams(null, null, null),
+    private val displaySeams: ClientDisplaySeams =
+        ClientDisplaySeams(null, null, null, null, null),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1254,6 +1256,29 @@ class ClientSyncEngine @Inject constructor(
             // the phone's.
             is ServerFrame.CustomCategories -> onCustomCategories(frame.value)
 
+            // Round 72 — scheduled messages on linked devices:
+            // the hub's pending-schedule snapshot
+            // (`scheduled_messages`) and the live
+            // `scheduled_message_new` /
+            // `scheduled_message_cancelled` frames; the mirror
+            // feeds the tablet's own scheduled table, so its
+            // Scheduled Messages screen shows the phone's
+            // schedules exactly like the phone shows them. One
+            // branch for all three (keeps this `when` under the
+            // complexity cap); the split lives in
+            // [onScheduledFrame].
+            is ServerFrame.ScheduledMessages,
+            is ServerFrame.ScheduledMessageNew,
+            is ServerFrame.ScheduledMessageCancelled,
+            -> onScheduledFrame(frame)
+
+            // Round 72 — chat backgrounds on linked devices: the
+            // hub's `set_chat_background` frames, live and from
+            // the snapshot; the applier stores the image and
+            // writes the mirror row, so the tablet's thread shows
+            // the hub's background exactly like the phone does.
+            is ServerFrame.SetChatBackground -> onChatBackground(frame.value)
+
             // Client mode — tablet calls: one branch for all three
             // call frames (keeps this `when` under the complexity
             // cap); the split lives in [onCallFrame].
@@ -1948,18 +1973,29 @@ class ClientSyncEngine @Inject constructor(
      * must never take the client down. The frame's `t` is
      * informational only and is NOT passed on: the store stamps
      * its own receipt clock (its `nowMs` default), so hub/client
-     * clock skew cannot stick or cut an indicator short. Groups
-     * are dropped: presence is 1:1 only (the phone's store never
-     * holds a group id, so a group frame would be a protocol
-     * surprise, not a signal). The store's toggle gate applies
-     * here too — it reads the client's own settings, so a linked
-     * device with presence indicators off shows nothing.
+     * clock skew cannot stick or cut an indicator short.
+     * Receiving is never gated on this device's own toggle
+     * (round 72): the toggle controls whether this device
+     * SENDS presence, not whether it shows the hub's.
+     *
+     * Round 72 — groups route per-member: a frame for a group
+     * row lands in the store keyed by the frame's sender
+     * ([PresenceManager.onGroupPresenceReceived]), so the
+     * tablet's group thread shows WHO is viewing; a 1:1 row
+     * keeps the existing path. The `presence` frame already
+     * carried the sender, so no wire change was needed for
+     * the live half.
      */
     private suspend fun onPresence(value: SyncProtocol.Presence) {
         val hubId = value.conversationId.toLongOrNull() ?: return
-        val row = resolvePresenceRow(hubId) ?: return
+        val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
+            ?: return
         val manager = displaySeams.presenceManager ?: return
-        runCatching { manager.onPresenceReceived(row.id, value.viewing) }
+        if (PhoneAddress.list(row.addressesCsv).size > 1) {
+            runCatching { manager.onGroupPresenceReceived(row.id, value.sender, value.viewing) }
+        } else {
+            runCatching { manager.onPresenceReceived(row.id, value.viewing) }
+        }
     }
 
     /**
@@ -1979,14 +2015,30 @@ class ClientSyncEngine @Inject constructor(
      * snapshot is sent after `sync_complete`, so the
      * conversations are mirrored by the time it lands, like
      * [onCustomCategories]).
+     *
+     * Round 72 — entries WITH a sender are the group half:
+     * each resolves to its group row and lands per-member
+     * ([collectGroupSnapshotEntry], [PresenceManager
+     * .applyGroupSnapshot]) — the same wholesale rule, on the
+     * per-member maps. One caveat: the hub's group map is
+     * in-memory only, so after a hub restart the snapshot
+     * carries no group entries and the tablet's group state
+     * clears until the members' next heartbeats (at most 20 s
+     * of viewing) refill it.
      */
     private suspend fun onPresenceSnapshot(value: SyncProtocol.PresenceSnapshot) {
         val manager = displaySeams.presenceManager ?: return
         val resolved = mutableMapOf<Long, Long>()
+        val groupResolved = mutableMapOf<Pair<Long, String>, Long>()
         for (entry in value.entries) {
-            collectSnapshotEntry(entry, resolved)
+            if (entry.sender != null) {
+                collectGroupSnapshotEntry(entry, groupResolved)
+            } else {
+                collectSnapshotEntry(entry, resolved)
+            }
         }
         runCatching { manager.applySnapshot(resolved) }
+        runCatching { manager.applyGroupSnapshot(groupResolved) }
     }
 
     /**
@@ -2006,17 +2058,97 @@ class ClientSyncEngine @Inject constructor(
     }
 
     /**
+     * Round 72 — one GROUP snapshot entry's local row: the
+     * entry carries a sender, so it resolves to its group row
+     * (not the 1:1-only [resolvePresenceRow]) and lands
+     * per-member. A helper like [collectSnapshotEntry]: a bad
+     * hub id, an unresolvable conversation, a 1:1 row (a
+     * sender-bearing entry for a 1:1 conversation is a protocol
+     * surprise), or a missing sender drops that one entry
+     * silently, never the whole frame.
+     */
+    private suspend fun collectGroupSnapshotEntry(
+        entry: SyncedPresenceEntry,
+        resolved: MutableMap<Pair<Long, String>, Long>,
+    ) {
+        val sender = entry.sender ?: return
+        val hubId = entry.conversationId.toLongOrNull() ?: return
+        val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
+            ?: return
+        if (PhoneAddress.list(row.addressesCsv).size <= 1) return
+        // Round 72 — the sender arrives in whatever form the hub
+        // stored it; canonicalise it here, because
+        // [PresenceManager.applyGroupSnapshot] takes canonical
+        // senders verbatim and every lookup canonicalises too —
+        // a raw +1 sender would never match a lookup.
+        resolved[row.id to sender.canonicalPhone()] = entry.lastSeen
+    }
+
+    /**
      * Round 71 — the hub id → local 1:1 row for a presence
-     * frame. Null for an unknown conversation or a group (the
-     * phone's presence store is 1:1 only — a group id never
-     * carries a signal). The DAO read is fail-soft: a throwing
-     * DAO drops the frame, never the client.
+     * frame. Null for an unknown conversation or a group. Used
+     * only by the sender-less snapshot path
+     * ([collectSnapshotEntry]): a group entry carries a sender
+     * and resolves through [collectGroupSnapshotEntry] instead,
+     * and a live frame resolves its row directly in
+     * [onPresence]. The DAO read is fail-soft: a throwing DAO
+     * drops the frame, never the client.
      */
     private suspend fun resolvePresenceRow(hubId: Long): ConversationEntity? {
         val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
             ?: return null
         if (PhoneAddress.list(row.addressesCsv).size > 1) return null
         return row
+    }
+
+    // -- Round 72: scheduled frames --------------------------------
+
+    /**
+     * Round 72 — the scheduled frames, split out of [onFrame] the
+     * way [onPresenceFrame] splits the presence frames: one
+     * backfill snapshot and two live frames, all feeding the same
+     * mirror. Best-effort throughout: a missing mirror drops the
+     * frame (a hand-constructed engine in a test has none), and a
+     * throwing mirror is swallowed — a bad frame must never take
+     * the client down; the next snapshot re-sends the full state.
+     */
+    private suspend fun onScheduledFrame(frame: ServerFrame) {
+        val mirror = displaySeams.scheduledMirror ?: return
+        when (frame) {
+            is ServerFrame.ScheduledMessages -> runCatching { mirror.applySnapshot(frame.value.entries) }
+            is ServerFrame.ScheduledMessageNew -> runCatching { mirror.applyNew(frame.value) }
+            is ServerFrame.ScheduledMessageCancelled -> runCatching {
+                mirror.applyCancelled(frame.value.messageId)
+            }
+            else -> Unit
+        }
+    }
+
+    // -- Round 72: chat background frames --------------------------
+
+    /**
+     * Round 72 — one `set_chat_background` frame from the hub:
+     * the hub's current background for one conversation, live or
+     * from the snapshot. The hub id resolves to the LOCAL row
+     * through the mirror's join key ([ConversationDao
+     * .findByHubConversationId]), like [onPresence]; the
+     * applier stores the image and writes the mirror row, so the
+     * thread renders it exactly like the hub does. Best-effort
+     * throughout: a non-numeric id, an unknown conversation, a
+     * missing applier, or an invalid frame drops the frame
+     * silently, and a throwing applier is swallowed — a bad
+     * frame must never take the client down; the next snapshot
+     * re-sends the full state. The snapshot sends these frames
+     * after `sync_complete`, so the conversations are mirrored
+     * by the time they land; a frame arriving before its
+     * conversation drops that one frame only.
+     */
+    private suspend fun onChatBackground(value: SyncProtocol.SetChatBackground) {
+        val applier = displaySeams.chatBackgroundApplier ?: return
+        val hubId = value.conversationId.toLongOrNull() ?: return
+        val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
+            ?: return
+        runCatching { applier.apply(row.id, value) }
     }
 
     // -- Round 67 item 14: custom categories -----------------------

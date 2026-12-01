@@ -108,10 +108,13 @@ Slice 2 — no bytes cross the channel yet.
 | Server → client | `hub_status` | `{"type":"hub_status","is_default_sms":false}` |
 | Server → client | `typing` | `{"type":"typing","conversation_id":"123","sender":"+14845551234","typing":true,"t":1732800000000}` |
 | Server → client | `presence` | `{"type":"presence","conversation_id":"123","sender":"+33612345678","viewing":true,"t":1732800000000}` |
-| Server → client | `presence_snapshot` | `{"type":"presence_snapshot","entries":[{"conversation_id":"123","last_seen":1732800000000}]}` |
+| Server → client | `presence_snapshot` | `{"type":"presence_snapshot","entries":[{"conversation_id":"123","last_seen":1732800000000},{"conversation_id":"124","sender":"+33612345678","last_seen":1732800000000}]}` |
 | Client → server | `send_read_receipt` | `{"type":"send_read_receipt","conversation_id":"123","read_up_to":1732800000000}` |
 | Client → server | `send_typing` | `{"type":"send_typing","conversation_id":"123","typing":true}` |
+| Client → server | `send_presence` | `{"type":"send_presence","conversation_id":"123","viewing":true,"t":1732800000000}` |
 | Client → server | `rename_conversation` | `{"type":"rename_conversation","conversation_id":"123","custom_name":"Family"}` |
+| Client → server | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
+| Server → client | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 
 Flow: the desktop sends `sync_request` after auth. The phone answers
 `sync_started` (totals + the current max message id as the cursor),
@@ -212,8 +215,9 @@ receipt (45 s, same as the phone) and must never use `t` for
 expiry (clock skew). Best-effort on both sides, like typing: the
 hub forwards only for conversations it can resolve, and a
 receiver that does not know the conversation drops the frame
-silently. A linked device never SENDS presence — display only, by
-design.
+silently. A linked device sends its own viewing state via
+`send_presence` (round 72) — see below; the `presence` frame
+itself is hub → client only.
 
 `presence_snapshot` (round 71) is the presence backfill, hub →
 client only: the CANONICAL shape is the entries array —
@@ -225,24 +229,43 @@ sends ever uses it.) The phone sends the snapshot after every
 `sync_request` — both `full` and `new_only` — right after the
 snapshot, after `e2e_notices` and before `custom_categories`, so a
 linked device learns the phone's current last-seen values on every
-(re)connect. The entries are the phone's persisted per-conversation
-last-seen timestamps (round 69 `PresenceLastSeenStore`, capped at
-200 conversations), most-recently-seen first; `conversation_id` is
+(re)connect. The entries are the phone's per-conversation
+last-seen timestamps, most-recently-seen first; `conversation_id` is
 the hub conversation id as a decimal string, `last_seen` is the
-peer's last activity time in epoch millis. The phone is the source
+peer's last activity time in epoch millis. 1:1 entries come from the
+persisted store (round 69 `PresenceLastSeenStore`, capped at 200
+conversations). Group entries (round 72) carry an optional `sender`
+— the CANONICAL member address — one entry per group member, merged
+most-recent-first with the 1:1 entries; an absent or null `sender`
+means a 1:1 entry. Group last-seen is in-memory only on the hub, so
+after a hub restart the snapshot carries no group entries until
+members' next heartbeats refill it. The phone is the source
 of truth: the receiver replaces its presence map with the snapshot
 WHOLESALE — an empty `entries` is a real state (no conversation
 has a last-seen yet) and clears the receiver's map — and uses the
 snapshot's timestamps DIRECTLY as the last-seen values, never
 re-stamping them with the receipt time (clock skew: the phone's
-clock wrote them, the receiver's clock ages them). 1:1 only: the
-phone stores last-seen per 1:1 conversation, so a group id never
-appears here. A failed read on the phone skips the frame (an empty
+clock wrote them, the receiver's clock ages them). A failed read on the phone skips the frame (an empty
 set would wrongly clear the receiver's state) and the next sync
 re-sends it. The snapshot is the backfill — it does not replace
 the live `presence` frames, which keep the map fresh afterwards
 (VIEWING heartbeats, STOP on leave), and it is never sent outside
 a sync: there is no live collector for it.
+
+**Group presence (`0x0C` data SMS, round 72).** When a member
+views a group thread, their phone sends one data SMS on the
+handshake port (47832) to EVERY other member — the same invisible
+transport as group typing (`0x05`), presence (`0x06`), and the
+group read receipt (`0x08`). The packet is 23 bytes:
+`[RLYH:4][version:1=0x01][type:1=0x0C][group id:16][state:1]`.
+The group id is the same id as group typing / group boot status
+request (`0x0A`) / group read receipt, derived from the full member
+list. The state byte is `0x01` = viewing the group thread,
+`0x00` = stopped viewing (lenient decode — only `0x01` means
+viewing). Receivers record per-member presence (active window 45 s,
+refreshed by the sender's 20 s heartbeat while viewing) and forward
+it to linked devices through the existing `presence` sync frame.
+Old builds drop an unknown `0x0C` silently.
 
 Group boot status check (round 71) needs NO new sync frame: on
 boot the hub sends a group status request (a `0x0A` data SMS,
@@ -284,6 +307,25 @@ waits for a reply. The client debounces (START once, 4 s heartbeat,
 STOP on idle / stop / send / leave / clear) — the desktop since
 round 70, the tablet since round 71; the phone forwards every frame
 it receives and adds no debouncing of its own.
+
+`send_presence` (round 72) is the presence request frame, client →
+server only: a linked device (tablet) whose user is viewing a thread
+asks the hub to forward that viewing state to the peer — the mirror
+of `send_typing`, for presence. `conversation_id` is the hub
+conversation id as a decimal string; `viewing` `true` is VIEWING,
+`false` is STOP. `t` is the sender's time in epoch millis —
+INFORMATIONAL ONLY: receivers expire on their OWN 45 s clock and
+must never use `t` for expiry (clock skew); it defaults to 0 on
+decode, so a sender that carries no clock still parses. The phone
+gates it (conversation exists, 1:1 only, peer ENCRYPTED, phone's own
+presence toggle on) and sends the 0x06 data SMS through the same
+sender as its own presence; a gated frame is dropped silently, and
+the phone answers NOTHING either way — the linked device sends this
+fire-and-forget and never waits for a reply. 1:1 only for now (a
+linked device sending group presence is a follow-on; the hub's own
+group presence is the 0x0C packet above). Triggers mirror the
+phone's own presence send (thread-visible, 20 s heartbeat, stop on
+leave).
 
 Group name sync (round 71) needs NO new server → client frame,
 and ONE new phone-to-phone packet plus ONE new client → server
@@ -716,6 +758,8 @@ as "scheduling unavailable".
 | Server → client | `scheduled_messages` | `{"type":"scheduled_messages","entries":[{"message_id":"4242","conversation_id":"123","body":"Happy birthday!","send_at":1800000000000,"state":"pending"}]}` |
 | Client → server | `cancel_scheduled_by_id` | `{"type":"cancel_scheduled_by_id","message_id":"4242"}` |
 | Server → client | `schedule_cancelled` (by-id ack) | `{"type":"schedule_cancelled","message_id":"4242"}` |
+| Server → client | `scheduled_message_new` | `{"type":"scheduled_message_new","message_id":"4242","conversation_id":"123","body":"Happy birthday!","send_at":1800000000000,"state":"pending"}` |
+| Server → client | `scheduled_message_cancelled` | `{"type":"scheduled_message_cancelled","message_id":"4242"}` |
 
 `schedule_message` schedules a text message in an existing
 conversation for `send_at` (epoch millis) — the phone resolves the
@@ -819,10 +863,53 @@ conversation title crosses in the entry — the desktop resolves it
 from its own synced conversations, falling back to the
 conversation id. A failed read skips the frame (an empty snapshot
 from a failed read would wrongly clear the desktop's list); the
-next sync re-sends it. A schedule created on the phone while the
-desktop is already connected appears only on the next reconnect —
-there is no live `scheduled_message_new` frame yet; that is a
-follow-on.
+next sync re-sends it.
+
+**Live scheduled updates (round 72).** The phone broadcasts
+`scheduled_message_new` to every authenticated session the moment
+it creates a schedule, and `scheduled_message_cancelled` the
+moment one is cancelled on the phone, deleted from its Scheduled
+Messages screen, or cancelled by a linked device by row id — so a
+linked device learns the change without waiting for the next
+(re)connect. Both frames carry only phone-created schedules, the
+same set the snapshot lists: a row carrying a `client_message_id`
+is a linked device's own schedule, which it already tracks by that
+key, so it never crosses live either. `scheduled_message_new` is
+one snapshot entry on its own — `message_id` (the phone's
+scheduled-row id, the key the receiver tracks the entry under),
+`conversation_id`, `body`, `send_at` (epoch millis), `state`
+(always `"pending"`) — minus `has_attachments`: the live frame
+carries no attachment flag, so a linked device shows an MMS
+schedule as a text row until the next snapshot corrects it (the
+snapshot is the reconciler, and it re-sends the full state on
+every (re)connect). `scheduled_message_cancelled` carries only
+`message_id`. The receiver upserts the NEW entry by `message_id`
+(a re-delivered frame refreshes the entry instead of duplicating
+it) and removes the CANCELLED entry by `message_id`, ignoring an
+unknown id. A session may receive both the `schedule_cancelled`
+ack and the broadcast for its own cancel — the broadcast rides
+alongside the ack — and both mean "gone": the receiver removes the
+entry either way. A cancel by client key broadcasts too (the phone
+deletes through its own delete path, which broadcasts): a receiver
+that never tracked that row id ignores it. Neither frame is ever
+acked; a missed frame is repaired by the next snapshot. No
+protocol bump: the additions are additive, and a client that does
+not know the types ignores them.
+
+**Tablet mirroring (round 72).** The tablet mirrors the phone's
+schedules into its own scheduled table, so its Scheduled Messages
+screen shows them through the flow it already reads: each
+mirrored row carries `client_message_id = "hub:<phone row id>"`
+(the unique index dedups re-deliveries), its conversation is the
+local row resolved by hub id, and its body + time come from the
+frame. A mirrored row can never fire on the tablet — the send
+attempt defers in client mode, and the hub phone owns the
+scheduler. Cancelling a mirrored row from the tablet sends
+`cancel_scheduled_by_id` (it has no client key to cancel by); a
+failed cancel restores the local row, like a failed cancel by key.
+Retrying a mirrored row is refused: the schedule lives on the hub,
+and re-scheduling it would create a second, client-owned schedule
+for the same text.
 
 **Cancel by row id (round 71).** `cancel_scheduled_by_id` cancels
 a phone-created schedule by its `message_id` — the phone-created
@@ -1474,6 +1561,99 @@ colour, and vice versa):
   (optimistic local row + revert) — the gradient reverts with the
   colour, as one write-back. `set_chat_color` before auth is
   a protocol violation, like any other post-auth frame.
+
+## Chat background sync (round 72, protocol version 1)
+
+The per-chat background — an image, or a solid colour, plus a
+brightness slider for images — syncs between the phone, the
+desktop, and client-mode tablets, in all directions. It follows
+the settings-sync pattern (the maps-provider sync above), except
+it carries NO write marker and NO `conversation_updated`: the
+frame itself is the whole state, and the hub's broadcast of it
+is the ordering — last write wins, and the phone's row is
+authoritative after the first sync. Same JSON envelope, same
+`type` field, same rules. No protocol bump: every addition is
+additive, and a round-71 client talking to a round-72 phone
+receives `set_chat_background` frames carrying a `type` it does
+not know and ignores them; a round-72 client talking to a
+round-71 phone never receives the frame and keeps its local
+backgrounds (mixed-version behavior, documented, not an error
+state).
+
+One frame carries a background, in both directions:
+
+- `kind: "image"` — `image_b64` is the JPEG bytes as standard
+  base64 (base64url also decodes on the phone), `brightness`
+  optional 0–100 (absent = the theme default). The picker
+  downscales the image to a max 1080 px edge before it is ever
+  sent, so the payload is a few hundred KB at most.
+- `kind: "color"` — `color` is `"#RRGGBB"` (uppercase, no alpha,
+  same form as `chat_color`). No file, just the hex.
+- `kind: "clear"` — removes the background (back to the default
+  theme background). Carries neither `color` nor `image_b64`.
+
+Gradients are NOT synced: a background frame never carries a
+gradient id, and a gradient pick on one device stays local to
+that device (the gradient section above is unchanged).
+
+Two directions carry the frame:
+
+- Clients → phone: a linked device sends `set_chat_background`
+  and the hub applies it locally, answers with `action_result`
+  (`ok: false` code `invalid_request` for a malformed kind, a
+  malformed colour, non-JPEG or oversized image bytes, or a
+  brightness outside 0–100; `unknown_conversation` for an
+  unknown or vault conversation; `internal` for a store
+  failure), and broadcasts the frame to every session —
+  including the sender, which re-applies it idempotently — so
+  the other linked devices learn it. That broadcast, not the
+  ack, is the confirmation and what carries the background to
+  the other devices. A desktop pick applies optimistically and
+  reverts to the last phone-confirmed background on refusal; a
+  tablet pick does the same through its `ClientAction
+  .SetChatBackground` write-back (optimistic local row +
+  revert). `set_chat_background` before auth is a protocol
+  violation, like any other post-auth frame.
+- Phone → clients: a background picked on the phone is sent to
+  all linked devices as the same frame (no `action_result`
+  involved — the phone is authoritative). A linked device
+  receiving the frame saves the image bytes to its local
+  background file (one file per conversation, `bg_<id>.jpg`,
+  exactly the file the local picker writes), stores the
+  reference + brightness on the conversation row, and applies
+  it, so the chat shows the new background. A colour is a row
+  write only; a clear deletes the file and clears the row.
+
+On (re)connect the hub sends the current backgrounds so a
+reconnecting device picks them up: after `custom_categories`,
+the last post-snapshot frames in the stream, one live
+`set_chat_background` frame per conversation with a
+non-default background (image or colour) — no new snapshot
+frame type, so any implementation of the frame above handles
+them. A failed snapshot read skips the frames (never a partial
+snapshot).
+
+One frame, no chunking: the picker downscales to 1080 px and
+the phone refuses decoded images over 2 MiB (`invalid_request`),
+so the payload always fits a single WebSocket text frame —
+the same precedent as `set_contact_photo`, which already
+carries up to 512 KB in one frame. The attachment/chunked
+transfer is not used for backgrounds.
+
+Two limitations, documented, not error states:
+
+- A stale clear: there is no "clear everything" frame, so a
+  device that was offline while the hub cleared a background
+  keeps the stale one until that conversation's background next
+  changes. The live `clear` frame covers the online case; the
+  snapshot only sends non-default backgrounds.
+- Snapshot size: one frame per backgrounded conversation on
+  every reconnect — a user with many image backgrounds pays
+  that on each (re)connect, until a delta is added.
+
+Vault conversations never sync backgrounds: the hub refuses
+`set_chat_background` for them (`unknown_conversation`) and
+the snapshot filters them out.
 
 ## E2E safety numbers + notices (round 42, protocol version 1)
 

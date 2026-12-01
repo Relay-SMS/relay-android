@@ -968,15 +968,18 @@ class ConversationRepositoryImpl @Inject constructor(
         }
 
     /**
-     * Round 71 (item 15) — the background write. LOCAL-ONLY by
-     * design: no `clientActions` send, no frame — the hub never
-     * learns about it, so a tablet in client mode keeps the
-     * background IT chose (and the hub's `conversation_updated`
-     * frames never carry background fields to overwrite it with).
-     * The brightness is clamped to 0.0–1.0 on the way in; the
-     * caller upholds "one of image / colour" (the DAO writes all
-     * three columns together, so a half-written background is
-     * impossible).
+     * Round 71 (item 15) — the background write. The repository
+     * itself stays local-only (no `clientActions` send, no frame
+     * here): the sync rides one layer up, in
+     * [com.relay.sms.domain.usecase.ToggleConversationStateUseCase
+     * .setBackground], whose sink carries the new background to
+     * the other devices — so the hub's own `setChatBackground`
+     * write-back and the tablet's mirror apply (which also land
+     * here, through the sync source and the applier) never
+     * re-send it. The brightness is clamped to 0.0–1.0 on the way
+     * in; the caller upholds "one of image / colour" (the DAO
+     * writes all three columns together, so a half-written
+     * background is impossible).
      */
     override suspend fun setBackground(
         id: Long,

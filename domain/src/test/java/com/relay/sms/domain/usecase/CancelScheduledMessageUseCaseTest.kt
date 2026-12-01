@@ -14,6 +14,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
+import com.relay.sms.domain.sync.ScheduledSyncSink
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -38,6 +39,25 @@ class CancelScheduledMessageUseCaseTest {
         override fun scheduleAt(scheduledMessageId: Long, epochMillis: Long) = Unit
         override fun cancel(scheduledMessageId: Long) {
             cancelled += scheduledMessageId
+        }
+    }
+
+    /** Round 72 — the sink fake: records every broadcast. */
+    private class FakeSink : ScheduledSyncSink {
+        val created = mutableListOf<Long>()
+        val cancelled = mutableListOf<Long>()
+
+        override suspend fun onScheduledCreated(
+            messageId: Long,
+            conversationId: Long,
+            body: String,
+            sendAt: Long,
+        ) {
+            created += messageId
+        }
+
+        override suspend fun onScheduledCancelled(messageId: Long) {
+            cancelled += messageId
         }
     }
 
@@ -89,6 +109,41 @@ class CancelScheduledMessageUseCaseTest {
         assertThat(outcome).isEqualTo(Outcome.Success(true))
         assertThat(repo.attachmentsCleared).isEqualTo(1)
         assertThat(scheduler.cancelled).containsExactly(ID)
+    }
+
+    /**
+     * Round 72 — a cancel that really took broadcasts
+     * `scheduled_message_cancelled`, so linked devices drop the
+     * schedule without waiting for the next (re)connect.
+     */
+    @Test
+    fun `une annulation qui prend diffuse l annulation aux appareils lies`() {
+        val repo = FakeRepo(Outcome.Success(true))
+        val sink = FakeSink()
+
+        val outcome = runBlocking {
+            CancelScheduledMessageUseCase(repo, FakeScheduler(), sink = sink).invoke(ID)
+        }
+
+        assertThat(outcome).isEqualTo(Outcome.Success(true))
+        assertThat(sink.cancelled).containsExactly(ID)
+    }
+
+    /**
+     * Round 72 — a cancel that came too late (the send was already
+     * claimed) broadcasts nothing: the schedule is still live.
+     */
+    @Test
+    fun `une annulation trop tardive ne diffuse rien`() {
+        val repo = FakeRepo(Outcome.Success(false))
+        val sink = FakeSink()
+
+        val outcome = runBlocking {
+            CancelScheduledMessageUseCase(repo, FakeScheduler(), sink = sink).invoke(ID)
+        }
+
+        assertThat(outcome).isEqualTo(Outcome.Success(false))
+        assertThat(sink.cancelled).isEmpty()
     }
 
     /**

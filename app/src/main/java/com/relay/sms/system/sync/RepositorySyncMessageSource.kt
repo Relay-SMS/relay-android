@@ -53,6 +53,7 @@ import com.relay.sms.sync.AttachmentData
 import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.AvatarOpenResult
 import com.relay.sms.sync.CancelResult
+import com.relay.sms.sync.ChatBackgroundEntry
 import com.relay.sms.sync.ContactReadiness
 import com.relay.sms.sync.CreateConversationResult
 import com.relay.sms.sync.MapsProviderState
@@ -71,6 +72,7 @@ import com.relay.sms.sync.UploadResult
 import com.relay.sms.sync.VpnAddressProvider
 import com.relay.sms.sync.parseChatColorArgb
 import com.relay.sms.sync.toChatColorHex
+import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.theme.BubbleGradient
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -242,6 +244,19 @@ class RepositorySyncMessageSource @Inject constructor(
 
     /** Serializes all send handling — see the class KDoc. */
     private val sendMutex = Mutex()
+
+    /**
+     * Round 72 — the on-disk home of per-chat background images
+     * ([ChatBackgroundStore]), built from the app context like
+     * the thread screen builds it: the hub reads a stored image
+     * back for the snapshot and the forwarder, and stores a
+     * linked device's image bytes here on apply. Lazy on purpose:
+     * [ChatBackgroundStore] reads `context.filesDir` at build
+     * time, and an eager read would make every construction pay
+     * for it — including unit tests whose mocked Context doesn't
+     * stub `filesDir` — even when no background is ever touched.
+     */
+    private val backgroundStore by lazy { ChatBackgroundStore(context.filesDir) }
 
     /**
      * Round 48 — (conversationId, messageId) pairs withheld as
@@ -1392,6 +1407,57 @@ class RepositorySyncMessageSource @Inject constructor(
         }
         repository.setChatColor(conversationId, finalArgb, finalGradient)
         return ActionResult(ok = true)
+    }
+
+    override suspend fun setChatBackground(
+        conversationId: Long,
+        imageBytes: ByteArray?,
+        colorArgb: Int?,
+        brightness: Float?,
+    ): ActionResult {
+        if (resolveActionTarget(conversationId) == null) return unknownConversation()
+        // The engine already validated the frame, but the source
+        // re-checks the bytes it is about to store: a non-JPEG or
+        // oversized image is a client bug (`invalid_request`), so
+        // the sender reverts instead of waiting for a broadcast
+        // that never comes. `null` bytes clear the image half.
+        if (imageBytes != null) {
+            val path = backgroundStore.saveBytes(conversationId, imageBytes)
+                ?: return ActionResult(
+                    ok = false,
+                    code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                    message = "That background image isn't valid.",
+                )
+            repository.setBackground(conversationId, path, null, brightness)
+        } else if (colorArgb != null) {
+            backgroundStore.delete(conversationId)
+            repository.setBackground(conversationId, null, colorArgb, null)
+        } else {
+            backgroundStore.delete(conversationId)
+            repository.setBackground(conversationId, null, null, null)
+        }
+        return ActionResult(ok = true)
+    }
+
+    override suspend fun chatBackgrounds(): List<ChatBackgroundEntry> {
+        // Vault-masked like the conversation snapshot itself: a
+        // vault conversation's background never crosses, and a
+        // conversation whose image file can no longer be read is
+        // skipped, not advertised as an image — the receiver keeps
+        // whatever it already has for it.
+        return allConversations().first()
+            .filter { !it.inVault }
+            .filter { it.backgroundImagePath != null || it.backgroundColorArgb != null }
+            .mapNotNull { conversation ->
+                val bytes = conversation.backgroundImagePath?.let { backgroundStore.readBytes(it) }
+                if (conversation.backgroundImagePath != null && bytes == null) return@mapNotNull null
+                ChatBackgroundEntry(
+                    conversationId = conversation.id,
+                    imageBytes = bytes,
+                    colorArgb = conversation.backgroundColorArgb,
+                    brightness = conversation.backgroundBrightness,
+                )
+            }
     }
 
     override suspend fun setBlocked(conversationId: Long, blocked: Boolean): ActionResult {

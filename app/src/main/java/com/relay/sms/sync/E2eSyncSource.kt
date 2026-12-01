@@ -188,6 +188,31 @@ interface E2eSyncSource {
     suspend fun sendTyping(conversationId: Long, typing: Boolean): Boolean
 
     /**
+     * Round 72 — applies `send_presence`: forwards the linked
+     * device's viewing state to the peer as the presence packet
+     * (the 0x06 data SMS), through the same sender ([com.relay.sms
+     * .e2e.PresenceSender]) the phone uses for its own viewing.
+     * No debouncing here: the tablet debounces (VIEWING once,
+     * heartbeat every 20 s, STOP on leave) and the phone just
+     * forwards what it receives — the same packet, same expiry
+     * semantics as the phone's own presence.
+     *
+     * Gated, in this order (the settings read last, like the
+     * probe gates and [sendTyping] — a settings read must not
+     * precede a cheap refusal): the conversation must exist and
+     * be 1:1 (presence is 1:1 only — a group has no single peer
+     * to address, and no group presence packet exists yet), its
+     * peer must hold a live ENCRYPTED session; the phone's own
+     * presence-indicators toggle must be on. Returns `true`
+     * when the packet went out, `false` when it was gated off
+     * (or the radio refused) — the caller answers NOTHING either
+     * way: a gated frame is dropped silently, and a sent presence
+     * packet needs no ack (the tablet sends `send_presence`
+     * fire-and-forget).
+     */
+    suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean
+
+    /**
      * Round 71 — applies `rename_conversation`: renames the
      * group [conversationId] to [name] (null = clear it),
      * through the same rename the phone uses for its own
@@ -213,11 +238,21 @@ interface E2eSyncSource {
  * [lastSeen] is the peer's last activity time in epoch millis,
  * used verbatim by the receiver — never re-stamped with the
  * receipt time (clock skew).
+ *
+ * Round 72 — [sender] is the per-member half: the canonical
+ * address of the group member this entry is about, present
+ * only on group entries. Absent (null) means a 1:1 entry —
+ * the peer is the conversation's single other member. The
+ * field is optional with a null default, so an old receiver
+ * (whose decoder ignores unknown keys) reads a group entry
+ * as a 1:1 one and drops it at the group check, and an old
+ * sender simply never sends group entries.
  */
 @Serializable
 data class SyncedPresenceEntry(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("last_seen") val lastSeen: Long,
+    @SerialName("sender") val sender: String? = null,
 )
 
 /**

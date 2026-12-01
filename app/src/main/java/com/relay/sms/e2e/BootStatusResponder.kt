@@ -53,9 +53,9 @@ import javax.inject.Singleton
  * read state needs
  * [com.relay.sms.domain.settings.EncryptionSettings.readReceipts].
  * Receiving the responses on the requester's side follows the
- * existing rules unchanged (presence receive is toggle-gated in
- * [PresenceManager]; receipt receive is deliberately not gated,
- * like every other receipt — see [E2eHandshakeHandler]).
+ * existing rules unchanged (presence receive is never gated —
+ * round 72, sending-only; receipt receive is deliberately not
+ * gated, like every other receipt — see [E2eHandshakeHandler]).
  *
  * The answer only goes to an encrypted 1:1 peer with a 1:1
  * conversation here: the requester only sends to such peers, and
@@ -85,16 +85,15 @@ import javax.inject.Singleton
  *   member learning the read state is exactly what the live
  *   group receipt does.
  * - Presence: a 1:1 STOP to the requester ([PresenceSender]),
- *   the same packet as the 1:1 answer. Presence is a per-PEER
- *   signal — the STOP says "this member was reachable now" —
- *   and a group-scoped presence (who is viewing the group
- *   thread) has no defined frame and no display anywhere yet
- *   (live group presence does not exist either — see
- *   [PresenceManager]), so there is no group presence packet
- *   to send. The STOP stamps the requester's 1:1 last-seen
- *   for this member when a 1:1 thread exists, and is dropped
- *   silently for a group-only member, exactly like a 1:1 STOP
- *   from a peer with no thread.
+ *   the same packet as the 1:1 answer — it stamps the
+ *   requester's 1:1 last-seen for this member when a 1:1 thread
+ *   exists, and is dropped silently for a group-only member,
+ *   exactly like a 1:1 STOP from a peer with no thread. Round
+ *   72 — AND a group STOP ([PresenceSender.sendGroupPresence],
+ *   the 0x0C frame) to every member: the requester's GROUP
+ *   thread shows this member as last-seen there too. Same
+ *   "reachable now, not viewing" honesty as the 1:1 STOP — a
+ *   boot answer never claims viewing.
  *
  * Best-effort: a failed send is swallowed — the requester asked
  * once and will ask again on its next boot, so there is nothing
@@ -196,6 +195,16 @@ class BootStatusResponder @Inject constructor(
                 presenceSender.sendPresence(address, subId, viewing = false)
             }.getOrDefault(false)
             if (sent) answered = true
+            // Round 72 — the group half: a group STOP to every
+            // member, so the requester's group thread shows this
+            // member as last-seen there too (the 1:1 STOP above
+            // only stamps the 1:1 thread). Best-effort like the
+            // 1:1 send: a refused group send still leaves the
+            // other signals to go out.
+            val groupSent = runCatching {
+                presenceSender.sendGroupPresence(target.members, subId, viewing = false)
+            }.getOrDefault(false)
+            if (groupSent) answered = true
         }
         if (request.readRequested && current.encryption.readReceipts) {
             val readUpTo = runCatching {

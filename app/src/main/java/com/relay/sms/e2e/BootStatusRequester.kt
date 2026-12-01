@@ -117,18 +117,27 @@ class BootStatusRequester @Inject constructor(
      * still counts as attempted (no retry — best-effort), and a
      * peer whose 1:1 lookup throws is skipped without failing
      * the rest.
+     *
+     * Round 72 — presence is ALWAYS requested now: receiving
+     * presence is never gated on our own toggle (the toggle
+     * controls whether THIS phone sends its presence, not
+     * whether it sees the peer's), so asking for it is always
+     * right — the peer's responder still gates its answer on
+     * THEIR toggle. Read state stays gated on our read-receipts
+     * toggle (unchanged: read receipts are not this item). The
+     * request always asks for at least presence, so there is
+     * no longer a both-off early return.
      */
     private suspend fun requestAll(): Int {
         val current = settings.hydratedOrNull() ?: AppSettings()
         val encryption = current.encryption
-        if (!encryption.presenceIndicators && !encryption.readReceipts) return 0
         val subId = current.sending.defaultSubId
         return requestOneToOne(
-            encryption.presenceIndicators,
+            presenceRequested = true,
             encryption.readReceipts,
             subId,
         ) + requestGroups(
-            encryption.presenceIndicators,
+            presenceRequested = true,
             encryption.readReceipts,
             subId,
         )

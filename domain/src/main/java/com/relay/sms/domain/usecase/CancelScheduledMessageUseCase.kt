@@ -12,8 +12,11 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoOpClientSendGateway
+import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
+import com.relay.sms.domain.sync.NoOpScheduledSyncSink
+import com.relay.sms.domain.sync.ScheduledSyncSink
 import javax.inject.Inject
 
 /**
@@ -39,6 +42,14 @@ class CancelScheduledMessageUseCase @Inject constructor(
      * hub tests compiling untouched; Hilt always provides the real one.
      */
     private val clientSend: ClientSendGateway = NoOpClientSendGateway,
+    /**
+     * Round 72 — the live scheduled-message sink. Default NoOp
+     * keeps the hub tests compiling untouched; Hilt always provides
+     * the real one. A cancel that really took is broadcast to
+     * linked devices as `scheduled_message_cancelled`, so they
+     * drop the schedule without waiting for the next (re)connect.
+     */
+    private val sink: ScheduledSyncSink = NoOpScheduledSyncSink,
 ) {
     /** @return `true` si la ligne est passée en `CANCELLED`, `false` si l'envoi était déjà en vol. */
     suspend operator fun invoke(id: Long): Outcome<Boolean> {
@@ -50,9 +61,23 @@ class CancelScheduledMessageUseCase @Inject constructor(
         // leftover with no wire schedule: the local cancel below is
         // the whole job.
         if (clientSend.isClientMode()) {
-            val key = repo.findById(id)?.clientMessageId
-            if (key != null && !clientSend.cancelScheduled(key)) {
-                return Outcome.Failure(AppError.ClientOffline)
+            val row = repo.findById(id)
+            val hubId = ScheduledMessage.hubMessageId(row?.clientMessageId)
+            if (hubId != null) {
+                // Round 72 — a mirrored phone schedule (its key is
+                // `hub:<phone row id>`): cancel it on the hub by
+                // its row id, like the desktop's
+                // `cancel_scheduled_by_id` — the row has no client
+                // key to cancel by. Offline keeps the row PENDING,
+                // as for a client-keyed cancel.
+                if (!clientSend.cancelScheduledById(hubId)) {
+                    return Outcome.Failure(AppError.ClientOffline)
+                }
+            } else {
+                val key = row?.clientMessageId
+                if (key != null && !clientSend.cancelScheduled(key)) {
+                    return Outcome.Failure(AppError.ClientOffline)
+                }
             }
         }
         // Cancel WorkManager first — si le worker s'exécute pile entre notre call et le DB update,
@@ -103,6 +128,11 @@ class CancelScheduledMessageUseCase @Inject constructor(
         // nulle part, personne ne les aurait jamais retrouvees.
         com.relay.sms.core.result.runCatchingCancellable { repo.clearAttachments(id) }
             .onFailure { timber.log.Timber.w(it, "cancel: attachments of scheduled %d not cleared", id) }
+        // Round 72 — the cancel really took: tell linked devices
+        // live. On a linked device this is a no-op (its server is
+        // not running — the hub broadcasts when it processes the
+        // wire cancel, and the mirror drops the row then).
+        sink.onScheduledCancelled(id)
         return Outcome.Success(true)
     }
 }

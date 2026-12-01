@@ -46,4 +46,36 @@ data class ScheduledMessage(
      * l'issue ne sera jamais connue — et l'écran doit pouvoir le dire.
      */
     enum class State { PENDING, SENT, FAILED, CANCELLED, INTERRUPTED }
+
+    companion object {
+        /**
+         * Round 72 — the `client_message_id` prefix marking a row
+         * that MIRRORS a schedule the hub phone created, not a
+         * schedule this device created. The tablet stores the
+         * phone's schedules in its own scheduled table (so its
+         * Scheduled Messages screen shows them through the flow it
+         * already reads), keyed `hub:<phone row id>` — the unique
+         * index on `client_message_id` dedups re-deliveries, and
+         * the prefix tells the cancel / retry / delete use cases
+         * the row lives on the hub (cancel by row id, never retry).
+         * A hub-mode leftover has NO key at all; a client-created
+         * schedule carries a UUID — neither starts with this
+         * prefix, so the three key shapes never collide.
+         */
+        const val HUB_KEY_PREFIX = "hub:"
+
+        /** The mirror key for the hub phone's scheduled row [hubMessageId]. */
+        fun hubKey(hubMessageId: String): String = "$HUB_KEY_PREFIX$hubMessageId"
+
+        /**
+         * The hub phone's scheduled-row id when [clientMessageId]
+         * is a mirror key, else null. A non-empty remainder is
+         * required — a bare `hub:` names no row.
+         */
+        fun hubMessageId(clientMessageId: String?): String? {
+            val id = clientMessageId?.takeIf { it.startsWith(HUB_KEY_PREFIX) }
+                ?.removePrefix(HUB_KEY_PREFIX)
+            return id?.takeIf { it.isNotEmpty() }
+        }
+    }
 }

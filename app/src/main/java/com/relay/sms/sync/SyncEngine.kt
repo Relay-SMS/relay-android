@@ -139,7 +139,10 @@ import java.util.concurrent.ConcurrentHashMap
  * ([onRenameConversation]) the same way: a linked device's
  * rename becomes the phone's own rename (normalized, applied,
  * and broadcast to the group's Relay members as the 0x0B
- * group-name packet), answering nothing.
+ * group-name packet), answering nothing. Round 72 adds the
+ * `send_presence` handler ([onSendPresence]) the same way:
+ * the tablet's viewing becomes the phone's 0x06 presence
+ * packet, gated by the source, answering nothing.
  * Round 71 adds the presence snapshot ([sendPresenceSnapshot]):
  * after every snapshot the engine sends the phone's current
  * per-conversation last-seen values as `presence_snapshot`,
@@ -147,6 +150,19 @@ import java.util.concurrent.ConcurrentHashMap
  * heartbeats while it was away still learns them on connect.
  * The live presence forwarding is untouched — the snapshot is
  * additive, on connect only.
+ *
+ * Round 72 adds the chat-background sync ([onSetChatBackground],
+ * [sendChatBackgroundSnapshot]): a linked device's
+ * `set_chat_background` is applied through the source, answered
+ * with `action_result`, and forwarded to every authenticated
+ * session through [broadcastFrame] (the server's broadcast —
+ * the originator hears its own frame back as an echo and
+ * re-applies it idempotently); a hub-local pick reaches the
+ * sessions the same way, through the forwarder's server
+ * broadcast. After every snapshot the engine sends one
+ * `set_chat_background` per conversation with a non-default
+ * background, so a reconnecting device picks the current
+ * backgrounds up.
  *
  * The engine holds no state beyond the session: cursors live on the
  * desktop. The per-conversation "max sent id" tracking exists only
@@ -177,6 +193,11 @@ import java.util.concurrent.ConcurrentHashMap
  * @param e2eSource the E2E store seam, or null when the session
  * has none (tests): no E2E frame is sent and the E2E commands
  * answer `ok: false` instead of crashing.
+ * @param broadcastFrame the server's broadcast to every
+ * authenticated session, or null when the session has none
+ * (tests): a successfully applied `set_chat_background` is
+ * forwarded through it, so the other linked devices learn the
+ * new background without waiting for the next (re)connect.
  */
 class SyncEngine(
     private val source: SyncMessageSource,
@@ -186,6 +207,7 @@ class SyncEngine(
     private val callDialer: CallDialer? = null,
     private val noteSource: NoteSyncSource? = null,
     private val e2eSource: E2eSyncSource? = null,
+    private val broadcastFrame: (suspend (String) -> Unit)? = null,
 ) {
     private val engineJob = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + engineJob)
@@ -373,6 +395,33 @@ class SyncEngine(
         scope.launch {
             runAction("set_chat_color", request.conversationId, null) {
                 source.setChatColor(it, request.color, request.gradient)
+            }
+        }
+    }
+
+    /**
+     * Round 72 — handles a `set_chat_background`, answered with
+     * `action_result` (`ok: true` on success, `ok: false` with a
+     * code on refusal — the conversation id is echoed either way,
+     * so the sender attributes the reply to one pick and reverts
+     * its optimistic change on refusal). A successfully applied
+     * background is then forwarded to every authenticated session
+     * through [broadcastFrame] — that push, not the ack, is what
+     * carries the background to the other linked devices (the
+     * originator hears its own frame back as an echo and
+     * re-applies it idempotently). Same shape as the other
+     * handlers: starts a job and returns immediately, so a slow
+     * image write never blocks the frame loop.
+     */
+    fun onSetChatBackground(request: SyncProtocol.SetChatBackground) {
+        scope.launch {
+            try {
+                runSetChatBackground(source, send, broadcastFrame, request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Timber.w(t, "SyncEngine: set chat background failed")
+                runCatching { send(setChatBackgroundFailedInternal(request.conversationId)) }
             }
         }
     }
@@ -761,6 +810,29 @@ class SyncEngine(
     }
 
     /**
+     * Round 72 — handles a `send_presence`: answered with
+     * NOTHING, either way. The tablet sends this fire-and-forget
+     * when its user views a thread (VIEWING once, heartbeat
+     * every 20 s, STOP on leave — the tablet debounces, the
+     * phone just forwards), and the phone gates it (its own
+     * presence-indicators toggle, 1:1 only, live E2E session —
+     * see [E2eSyncSource.sendPresence]) and sends the 0x06 data
+     * SMS; a gated frame is dropped silently, and a sent
+     * presence packet needs no ack. A non-numeric conversation
+     * id is dropped the same way (the frame is unusable, not a
+     * protocol violation — the socket stays up). A session
+     * without an E2E source drops it too. Same shape as
+     * [onSendTyping]: starts a job and returns immediately, so
+     * a slow send never blocks the frame loop.
+     */
+    fun onSendPresence(request: SyncProtocol.SendPresence) {
+        scope.launch {
+            val conversationId = request.conversationId.toLongOrNull() ?: return@launch
+            runCatching { e2eSource?.sendPresence(conversationId, request.viewing) }
+        }
+    }
+
+    /**
      * Round 71 — handles a `rename_conversation`: answered with
      * NOTHING, either way. A linked device sends this
      * fire-and-forget when its user renames a group, and the
@@ -899,8 +971,9 @@ class SyncEngine(
         // Round 71 — the scheduled snapshot rides right after the
         // presence snapshot, so a fresh connection learns the
         // phone's pending schedules without waiting for a change
-        // — the backfill for the scheduled list, which has no live
-        // frames yet. The snapshot replaces the desktop's
+        // — the backfill for the live `scheduled_message_new` /
+        // `scheduled_message_cancelled` frames (round 72) it missed
+        // while it was away. The snapshot replaces the receiver's
         // phone-originated entries wholesale.
         sendScheduledSnapshot()
         // Round 67 item 14 — custom categories: the full state
@@ -909,9 +982,16 @@ class SyncEngine(
         // assignments without waiting for a change. Never null —
         // an empty state is a real state (no custom categories:
         // the client clears its tabs), so the frame always goes
-        // out — it is the last post-snapshot frame, after the
-        // E2E sets.
+        // out.
         send(SyncProtocol.encodeCustomCategories(source.customCategories()))
+        // Round 72 — chat backgrounds: one `set_chat_background`
+        // per conversation with a non-default background rides
+        // last, after the custom categories, so a fresh connection
+        // learns the phone's backgrounds without waiting for a
+        // change — the backfill for the live frames it missed
+        // while it was away. A failure here must never fail the
+        // message sync (see [sendChatBackgroundSnapshot]).
+        sendChatBackgroundSnapshot()
     }
 
     /**
@@ -982,6 +1062,40 @@ class SyncEngine(
             throw e
         } catch (t: Throwable) {
             Timber.w(t, "SyncEngine: scheduled snapshot unreadable, skipping")
+        }
+    }
+
+    /**
+     * Round 72 — sends the chat-background snapshot last, after
+     * the custom categories: one `set_chat_background` frame per
+     * conversation with a non-default background (an image, a
+     * solid colour — the image bytes ride inline, already
+     * downscaled by the picker, so no chunking). An empty
+     * snapshot sends nothing — unlike the presence and scheduled
+     * snapshots there is no "clear everything" frame, so a
+     * receiver keeps whatever backgrounds it already has for
+     * conversations the hub does not name; a device that was
+     * offline while the hub cleared a background keeps the stale
+     * one until that conversation's background next changes (the
+     * live `clear` frame covers the online case). A failed read
+     * skips the frames the same way — and the next sync re-sends
+     * them. A failure here must never fail the message sync.
+     */
+    private suspend fun sendChatBackgroundSnapshot() {
+        try {
+            for (entry in source.chatBackgrounds()) {
+                val frame = buildSetChatBackground(
+                    entry.conversationId,
+                    entry.imageBytes,
+                    entry.colorArgb,
+                    entry.brightness,
+                )
+                send(SyncProtocol.encodeSetChatBackground(frame))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: chat background snapshot unreadable, skipping")
         }
     }
 

@@ -89,11 +89,16 @@ internal class FakeClientSendGateway(
         Outcome.Success(SendReport(dispatched = listOf(1L), failed = emptyList(), blocked = emptyList())),
     var scheduleResult: Boolean = true,
     var cancelResult: Boolean = true,
+    /** Round 72 — the `cancel_scheduled_by_id` result, same rule as [cancelResult]. */
+    var cancelByIdResult: Boolean = true,
 ) : ClientSendGateway {
     val sendTextCalls = mutableListOf<RecordedSend>()
     val sendMediaCalls = mutableListOf<RecordedMediaSend>()
     val scheduleCalls = mutableListOf<RecordedSchedule>()
     val cancelCalls = mutableListOf<String>()
+
+    /** Round 72 — the `cancel_scheduled_by_id` calls, by the phone's row id. */
+    val cancelByIdCalls = mutableListOf<String>()
 
     override suspend fun isClientMode(): Boolean = clientMode
 
@@ -141,6 +146,11 @@ internal class FakeClientSendGateway(
     override suspend fun cancelScheduled(clientMessageId: String): Boolean {
         cancelCalls += clientMessageId
         return cancelResult
+    }
+
+    override suspend fun cancelScheduledById(messageId: String): Boolean {
+        cancelByIdCalls += messageId
+        return cancelByIdResult
     }
 
     override suspend fun saveNoteMessage(
@@ -207,6 +217,14 @@ internal class FakeConversationRepository(
     val markReadIds = mutableListOf<Long>()
     val markUnreadIds = mutableListOf<Long>()
     val customNames = mutableListOf<Pair<Long, String?>>()
+
+    /** One recorded [setBackground] call. */
+    data class BackgroundWrite(
+        val id: Long,
+        val imagePath: String?,
+        val colorArgb: Int?,
+        val brightness: Float?,
+    )
     override fun observeAll(includeArchived: Boolean): Flow<List<Conversation>> = flowOf(emptyList())
     override fun observeVault(): Flow<List<Conversation>> = flowOf(emptyList())
     override fun observeVaultCount(): Flow<Int> = flowOf(0)
@@ -253,14 +271,18 @@ internal class FakeConversationRepository(
         TODO("not needed by this test")
 
     // Round 71 (item 15) — the background write is local-only and
-    // no client-mode test exercises it yet.
+    // no client-mode test exercises it yet. Round 72 — it now
+    // records its calls, so the sink test can verify the write
+    // happened before the sink was notified.
+    val backgroundWrites = mutableListOf<BackgroundWrite>()
     override suspend fun setBackground(
         id: Long,
         imagePath: String?,
         colorArgb: Int?,
         brightness: Float?,
-    ) =
-        TODO("not needed by this test")
+    ) {
+        backgroundWrites += BackgroundWrite(id, imagePath, colorArgb, brightness)
+    }
 
     override suspend fun setCustomName(id: Long, name: String?) {
         customNames += id to name

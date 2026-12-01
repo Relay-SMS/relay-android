@@ -50,6 +50,26 @@ sealed interface ClientAction {
         val gradient: String? = null,
     ) : ClientAction
 
+    /**
+     * Round 72 — sets (or clears, with `kind == "clear"`) a
+     * conversation's chat background (`set_chat_background`).
+     * [kind] is `"image"` | `"color"` | `"clear"`, exactly as
+     * the hub's frame carries it; [color] is the wire
+     * `"#RRGGBB"` (image and clear carry none); [imageBase64]
+     * is the downscaled JPEG as standard base64 (colour and
+     * clear carry none); [brightness] is the wire 0–100 dimming
+     * (image only, absent = the default). The sender resolves
+     * only the conversation id to a hub id, never the payload.
+     * Backgrounds only — a gradient never rides this action.
+     */
+    data class SetChatBackground(
+        val localConversationId: Long,
+        val kind: String,
+        val color: String?,
+        val imageBase64: String?,
+        val brightness: Int?,
+    ) : ClientAction
+
     /** Sets (or clears, with `emoji == null`) a message's reaction (`set_reaction`). */
     data class SetReaction(
         val localConversationId: Long,

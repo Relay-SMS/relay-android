@@ -89,6 +89,23 @@ interface ScheduledMessageDao {
     @Query("SELECT * FROM scheduled_messages WHERE client_message_id = :key LIMIT 1")
     suspend fun findByClientMessageId(key: String): ScheduledMessageEntity?
 
+    /**
+     * Round 72 — tous les envois programmés miroirs du téléphone (leur clé commence par le
+     * préfixe `hub:` — voir [com.relay.sms.domain.model.ScheduledMessage.HUB_KEY_PREFIX]).
+     * Le miroir client ([com.relay.sms.sync.client.ClientScheduledMirror]) remplace le jeu
+     * miroir à chaque snapshot : les lignes absentes du nouveau snapshot sont celles que le
+     * téléphone ne liste plus, et partent avec lui.
+     */
+    @Query("SELECT * FROM scheduled_messages WHERE client_message_id LIKE :prefix || '%'")
+    suspend fun findByClientMessageIdPrefix(prefix: String): List<ScheduledMessageEntity>
+
+    /**
+     * Round 72 — supprime la ligne miroir portant cette clé (le `scheduled_message_cancelled`
+     * live). Au plus une ligne : l'index UNIQUE sur `client_message_id` l'impose.
+     */
+    @Query("DELETE FROM scheduled_messages WHERE client_message_id = :key")
+    suspend fun deleteByClientMessageId(key: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: ScheduledMessageEntity): Long
 

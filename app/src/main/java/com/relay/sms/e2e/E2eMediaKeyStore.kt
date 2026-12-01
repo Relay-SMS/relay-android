@@ -84,10 +84,11 @@ class E2eMediaKeyStore @Inject constructor(
 
     /**
      * Round 67 — stores a key WE sent, retained at send time
-     * ([E2eMediaGateImpl]) so a later MEDIA_KEY_REQUEST from
-     * the receiver can be answered with the SAME key (same id).
-     * Same row, same first-wins rule as [store] — but it does
-     * NOT emit on [keyArrivals]: nothing local flips on a
+     * ([E2eMediaGateImpl] for 1:1 sends,
+     * [E2eGroupSessionManager] for group sends since round 72)
+     * so a later MEDIA_KEY_REQUEST from the receiver can be
+     * answered with the SAME key (same id). Same row, same
+     * first-wins rule as [store] — but it does NOT emit on [keyArrivals]: nothing local flips on a
      * sent key (our own parts are never relay-media named
      * locally, and the thread renders from the plaintext
      * original), so no re-push and no pending → decryptable

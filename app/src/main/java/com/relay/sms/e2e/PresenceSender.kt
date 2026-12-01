@@ -26,10 +26,25 @@ import javax.inject.Singleton
  * would be silently dropped by its OS, but there is no reason
  * to spend the segment finding that out. The toggle gates the
  * send in the caller, next to the session check.
+ *
+ * Round 72 — groups: [sendGroupPresence] sends the group frame
+ * ([GroupPresencePacket], 23 bytes — the group id plus the
+ * state byte) to every member of the group, so the receivers
+ * know WHICH group and WHO is viewing (the sender is the
+ * data-SMS origin address). Same gate as 1:1, on the group
+ * being encrypted ([GroupEncryptionState.Encrypted]) — the
+ * caller checks. The group id needs the full member list
+ * (thread + ourselves), which is a suspend lookup
+ * ([E2eGroupSessionManager.resolveMemberList]), so the group
+ * send is suspend while the 1:1 send stays synchronous. One
+ * data SMS per member per event — a VIEWING plus its 20 s
+ * heartbeats in a group of N costs at most 3 × (N − 1) segments
+ * a minute (same budget shape as group typing, per member).
  */
 @Singleton
 class PresenceSender @Inject constructor(
     private val dataSmsSender: E2eDataSmsSender,
+    private val groupSessions: E2eGroupSessionManager,
 ) {
     /**
      * Sends one presence packet to [address] (VIEWING when
@@ -43,6 +58,46 @@ class PresenceSender @Inject constructor(
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = PresencePacket.encode(viewing),
+            kind = DataSmsKind.PRESENCE,
+        )
+
+    /**
+     * Round 72 — sends one group presence packet to every
+     * member of the group ([memberAddresses] = the thread's
+     * addresses, the other members — never ourselves). The
+     * group id is derived from the full member list, so this
+     * suspends on the session manager's lookup. Returns `true`
+     * when at least one member's send was accepted; `false`
+     * when the member list (and so the group id) could not be
+     * resolved, or every send failed. Best-effort per member:
+     * one member's failure never blocks the rest. The mirror
+     * of [TypingIndicatorSender.sendGroupTyping].
+     */
+    suspend fun sendGroupPresence(
+        memberAddresses: List<String>,
+        subId: Int?,
+        viewing: Boolean,
+    ): Boolean {
+        if (memberAddresses.isEmpty()) return false
+        val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
+            ?: return false
+        val packet = runCatching {
+            GroupPresencePacket.encode(E2eGroupWireFormat.deriveGroupIdHex(full), viewing)
+        }.getOrNull() ?: return false
+        var anySent = false
+        for (address in memberAddresses) {
+            if (sendGroupData(address, subId, packet)) anySent = true
+        }
+        return anySent
+    }
+
+    /** One group presence data SMS on the handshake port; `true` when accepted. */
+    private fun sendGroupData(address: String, subId: Int?, data: ByteArray): Boolean =
+        dataSmsSender.sendDataMessage(
+            address = address,
+            subId = subId,
+            port = E2eHandshake.E2E_DATA_SMS_PORT,
+            data = data,
             kind = DataSmsKind.PRESENCE,
         )
 }

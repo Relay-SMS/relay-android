@@ -17,6 +17,9 @@ import com.relay.sms.domain.e2e.GroupNameSyncGateway
 import com.relay.sms.domain.e2e.NoOpGroupNameSyncGateway
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.sync.ChatBackgroundSyncSink
+import com.relay.sms.domain.sync.NoOpChatBackgroundSyncSink
+import com.relay.sms.domain.sync.PreviousChatBackground
 import com.relay.sms.domain.vault.VaultMover
 import javax.inject.Inject
 
@@ -40,6 +43,16 @@ class ToggleConversationStateUseCase @Inject constructor(
      * provides the real one. Same precedent as [clientActions].
      */
     private val groupNameSync: GroupNameSyncGateway = NoOpGroupNameSyncGateway,
+    /**
+     * Round 72 — the chat-background sync sink. Default NoOp
+     * keeps the hub tests compiling untouched; Hilt always
+     * provides the real one. A background pick is broadcast to
+     * linked devices as `set_chat_background` as soon as it
+     * lands, so they learn it without waiting for the next
+     * (re)connect — and a linked device's pick goes to the hub
+     * the same way.
+     */
+    private val backgroundSink: ChatBackgroundSyncSink = NoOpChatBackgroundSyncSink,
 ) {
     suspend fun setPinned(id: Long, pinned: Boolean) = repo.setPinned(id, pinned)
     suspend fun setArchived(id: Long, archived: Boolean) = repo.setArchived(id, archived)
@@ -99,8 +112,10 @@ class ToggleConversationStateUseCase @Inject constructor(
      * entrées. Round 71 — le nom se synchronise : après l'écriture locale, le nouveau nom part
      * vers les autres membres ([groupNameSync]) — en best-effort, sans jamais faire échouer le
      * renommage local (un envoi refusé perd seulement la synchronisation ; le prochain
-     * renommage la retente). Hors mode client : sur un appareil lié, le renommage est masqué
-     * dans l'interface, et le téléphone hub reste la seule source des renommages.
+     * renommage la retente). En mode client : sur un appareil lié, l'écriture locale est
+     * l'optimisme seulement — le renommage part vers le hub par la trame
+     * `rename_conversation` (voir le ViewModel du fil, round 72), et le hub reste la source
+     * des renommages (le nom normalisé revient par `conversation_updated`).
      */
     suspend fun rename(id: Long, raw: String?) {
         val name = com.relay.sms.domain.model.GroupName.normalize(raw)
@@ -123,12 +138,21 @@ class ToggleConversationStateUseCase @Inject constructor(
 
     /**
      * Round 71 (item 15) — writes the per-chat custom background
-     * (image path, solid colour, brightness) — local-only, no sync
-     * frame. See [com.relay.sms.domain.repository
-     * .ConversationRepository.setBackground].
+     * (image path, solid colour, brightness). Round 72 — the
+     * write syncs: the previous background is captured first
+     * (the linked-device revert needs it), the row is written,
+     * and the sink carries the new background to the other
+     * devices. Best-effort: the local write already landed, so
+     * a failed send never fails the pick. See [com.relay.sms
+     * .domain.repository.ConversationRepository.setBackground].
      */
-    suspend fun setBackground(id: Long, imagePath: String?, colorArgb: Int?, brightness: Float?) =
+    suspend fun setBackground(id: Long, imagePath: String?, colorArgb: Int?, brightness: Float?) {
+        val previous = runCatching { repo.findById(id) }.getOrNull()?.let {
+            PreviousChatBackground(it.backgroundImagePath, it.backgroundColorArgb, it.backgroundBrightness)
+        }
         repo.setBackground(id, imagePath, colorArgb, brightness)
+        runCatching { backgroundSink.onBackgroundChanged(id, previous) }
+    }
 
     /**
      * Audit P0-1 (v1.2.0): vault toggling **must** go through [VaultMover] (impl

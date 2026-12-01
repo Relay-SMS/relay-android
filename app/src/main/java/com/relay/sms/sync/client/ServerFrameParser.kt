@@ -70,6 +70,18 @@ sealed interface ServerFrame {
     data class Presence(val value: SyncProtocol.Presence) : ServerFrame
     data class PresenceSnapshot(val value: SyncProtocol.PresenceSnapshot) : ServerFrame
     data class CustomCategories(val value: SyncProtocol.CustomCategories) : ServerFrame
+
+    /** Round 72 — one chat background, live or from the snapshot (the hub just set it). */
+    data class SetChatBackground(val value: SyncProtocol.SetChatBackground) : ServerFrame
+
+    /** Round 72 — the hub's pending-schedule snapshot (after every snapshot). */
+    data class ScheduledMessages(val value: SyncProtocol.ScheduledMessages) : ServerFrame
+
+    /** Round 72 — one phone-created schedule, live (the hub just created it). */
+    data class ScheduledMessageNew(val value: SyncProtocol.ScheduledMessageNew) : ServerFrame
+
+    /** Round 72 — one phone-created schedule is gone, live (cancelled or deleted). */
+    data class ScheduledMessageCancelled(val value: SyncProtocol.ScheduledMessageCancelled) : ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
     data class NoteMessagesBatch(val value: SyncProtocol.NoteMessagesBatch) : ServerFrame
     data class NoteCreated(val value: SyncProtocol.NoteCreated) : ServerFrame
@@ -229,8 +241,10 @@ object ServerFrameParser {
      * `end_call_result`), the round-66 typing frame (`typing`),
      * the round-69 presence frame (`presence`), the round-71
      * presence backfill (`presence_snapshot`), and the round-67
-     * item-14 custom-category frame (`custom_categories`). A
-     * well-formed message of an unknown type comes back as
+     * item-14 custom-category frame (`custom_categories`), plus
+     * the round-72 scheduled frames (`scheduled_messages`,
+     * `scheduled_message_new`, `scheduled_message_cancelled`).
+     * A well-formed message of an unknown type comes back as
      * [ServerFrame.Unknown], like in [parse].
      */
     private fun parseCallFrames(type: String, obj: JsonObject): ServerFrame = when (type) {
@@ -249,6 +263,14 @@ object ServerFrameParser {
         "presence_snapshot" -> decodePresenceSnapshot(obj) ?: ServerFrame.Malformed
         "custom_categories" -> decode<SyncProtocol.CustomCategories>(obj)
             ?.let(ServerFrame::CustomCategories) ?: ServerFrame.Malformed
+        "scheduled_messages" -> decode<SyncProtocol.ScheduledMessages>(obj)
+            ?.let(ServerFrame::ScheduledMessages) ?: ServerFrame.Malformed
+        "scheduled_message_new" -> decode<SyncProtocol.ScheduledMessageNew>(obj)
+            ?.let(ServerFrame::ScheduledMessageNew) ?: ServerFrame.Malformed
+        "scheduled_message_cancelled" -> decode<SyncProtocol.ScheduledMessageCancelled>(obj)
+            ?.let(ServerFrame::ScheduledMessageCancelled) ?: ServerFrame.Malformed
+        "set_chat_background" -> decode<SyncProtocol.SetChatBackground>(obj)
+            ?.let(ServerFrame::SetChatBackground) ?: ServerFrame.Malformed
         else -> ServerFrame.Unknown(type)
     }
 
@@ -350,6 +372,10 @@ object ClientFrames {
     fun encodeSetChatColor(value: SyncProtocol.SetChatColor): String =
         withType(value, "set_chat_color").toString()
 
+    /** Round 72 — encodes a `set_chat_background` (image, colour, or clear). */
+    fun encodeSetChatBackground(value: SyncProtocol.SetChatBackground): String =
+        withType(value, "set_chat_background").toString()
+
     /** Client mode C3 — encodes a `set_reaction` (a null emoji removes the reaction). */
     fun encodeSetReaction(value: SyncProtocol.SetReaction): String =
         withType(value, "set_reaction").toString()
@@ -369,6 +395,14 @@ object ClientFrames {
     /** Client mode C3 — encodes a `cancel_scheduled`. */
     fun encodeCancelScheduled(value: SyncProtocol.CancelScheduled): String =
         withType(value, "cancel_scheduled").toString()
+
+    /**
+     * Round 72 — encodes a `cancel_scheduled_by_id` (cancel a
+     * phone-created schedule by the phone's row id — a mirrored
+     * row has no client key to cancel by).
+     */
+    fun encodeCancelScheduledById(value: SyncProtocol.CancelScheduledById): String =
+        withType(value, "cancel_scheduled_by_id").toString()
 
     /** Client mode C4 — encodes a `contacts_request` (re-fetch the contact snapshot). */
     fun encodeContactsRequest(): String =
@@ -393,6 +427,25 @@ object ClientFrames {
     /** Round 71 — encodes a `send_typing` (this linked device's user is typing in a thread). */
     fun encodeSendTyping(value: SyncProtocol.SendTyping): String =
         withType(value, "send_typing").toString()
+
+    /**
+     * Round 72 — encodes a `send_presence` (this linked device's
+     * user is viewing a thread). The shape mirrors
+     * `send_typing`, plus the sender's time `t` (epoch millis,
+     * informational only — the phone forwards immediately and
+     * the receiver expires on its own clock).
+     */
+    fun encodeSendPresence(value: SyncProtocol.SendPresence): String =
+        withType(value, "send_presence").toString()
+
+    /**
+     * Round 72 — encodes a `rename_conversation` (this linked
+     * device's user renamed a group). The shape is the
+     * desktop's, unchanged: hub conversation id as a decimal
+     * string + `custom_name` (null / absent clears the name).
+     */
+    fun encodeRenameConversation(value: SyncProtocol.RenameConversation): String =
+        withType(value, "rename_conversation").toString()
 
     /**
      * Round 71 item 3 — encodes a `send_read_receipt` (a linked

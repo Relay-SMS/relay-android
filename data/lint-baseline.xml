@@ -199,16 +199,6 @@
             column="19"/>
     </issue>
 
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `String.toUri` instead?"
-        errorLine1="        val destFolder = DocumentFile.fromTreeUri(context, Uri.parse(destString))"
-        errorLine2="                                                           ~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/relay/sms/data/backup/BackupService.kt"
-            line="90"
-            column="60"/>
-    </issue>
 
     <issue
         id="UseKtx"
@@ -221,16 +211,6 @@
             column="30"/>
     </issue>
 
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `String.toUri` instead?"
-        errorLine1="            context.contentResolver.delete(Uri.parse(telephonyUri), null, null)"
-        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/relay/sms/data/repository/ConversationRepositoryImpl.kt"
-            line="503"
-            column="44"/>
-    </issue>
 
     <issue
         id="UseKtx"
@@ -353,16 +333,6 @@
             column="17"/>
     </issue>
 
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `String.toUri` instead?"
-        errorLine1="            Uri.parse(&quot;content://mms/$mmsId/addr&quot;),"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/relay/sms/data/sms/TelephonyReader.kt"
-            line="571"
-            column="13"/>
-    </issue>
 
     <issue
         id="UseKtx"

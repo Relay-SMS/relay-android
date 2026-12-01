@@ -314,7 +314,16 @@ class E2eMediaResolver @Inject constructor(
     }
 
     companion object {
-        /** Subdirectory of `cacheDir` holding transient plaintext playback files. */
+        /**
+         * Subdirectory of `cacheDir` holding transient plaintext playback files.
+         *
+         * Round 72 — tap-to-open resolves these files through
+         * FileProvider, so `file_provider_paths.xml` MUST declare
+         * a `cache-path` for this directory (it did not, and the
+         * opener silently resolved no URI — dead tap, no viewer,
+         * no picker, while the preview rendered fine). Rename
+         * this only together with that declaration.
+         */
         const val PLAYBACK_DIR = "e2e_media_playback"
 
         /** A playback file older than this is stale and purged on the next playback call. */

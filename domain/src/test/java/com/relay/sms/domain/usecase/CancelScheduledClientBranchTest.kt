@@ -134,4 +134,37 @@ class CancelScheduledClientBranchTest {
         assertThat(gateway.cancelCalls).isEmpty()
         assertThat(repo.cancelled).containsExactly(5L).inOrder()
     }
+
+    /**
+     * Round 72 — a mirrored phone schedule (`hub:<phone row id>`)
+     * cancels on the hub by its row id: it has no client key to
+     * cancel by, and `cancel_scheduled` with the mirror key would
+     * match nothing on the hub.
+     */
+    @Test
+    fun `client cancel of a mirrored row cancels by row id`() = runBlocking {
+        val repo = FakeRepo(listOf(row(5L, "hub:4242")))
+        val gateway = FakeClientSendGateway(clientMode = true)
+        val useCase = CancelScheduledMessageUseCase(repo, FakeScheduler(), gateway)
+
+        val res = useCase(5L)
+
+        assertThat(res).isEqualTo(Outcome.Success(true))
+        assertThat(gateway.cancelByIdCalls).containsExactly("4242")
+        assertThat(gateway.cancelCalls).isEmpty()
+        assertThat(repo.cancelled).containsExactly(5L).inOrder()
+    }
+
+    @Test
+    fun `offline client cancel of a mirrored row fails and the row stays pending`() = runBlocking {
+        val repo = FakeRepo(listOf(row(5L, "hub:4242")))
+        val gateway = FakeClientSendGateway(clientMode = true, cancelByIdResult = false)
+        val useCase = CancelScheduledMessageUseCase(repo, FakeScheduler(), gateway)
+
+        val res = useCase(5L)
+
+        assertThat(res).isEqualTo(Outcome.Failure(AppError.ClientOffline))
+        assertThat(gateway.cancelByIdCalls).containsExactly("4242")
+        assertThat(repo.cancelled).isEmpty()
+    }
 }

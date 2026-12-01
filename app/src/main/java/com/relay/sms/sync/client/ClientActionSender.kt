@@ -15,6 +15,7 @@ import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.domain.clientmode.ClientAction
 import com.relay.sms.domain.clientmode.ClientActionGateway
+import com.relay.sms.domain.model.GroupName
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
@@ -359,6 +360,35 @@ class ClientActionSender @Inject constructor(
         )
     }
 
+    /**
+     * Round 72 — sends a `rename_conversation` for the group
+     * this device just renamed: the hub conversation id (the
+     * protocol rule — a decimal string) + the new name, or null
+     * to clear it. Fire-and-forget, NOT a [ClientAction]: the
+     * phone answers NOTHING either way (it normalizes the name
+     * with [GroupName] — 40 chars, invisible characters
+     * stripped — applies it, and broadcasts it to the group's
+     * Relay members as the 0x0B group-name packet), so there is
+     * no `action_result` to await and no revert to hold — the
+     * renaming device learns the normalized name back through
+     * the usual `conversation_updated` push. The caller applies
+     * the rename locally first (the optimistic write), so a
+     * frame that cannot go out (offline, or a conversation with
+     * no hub id) just returns false and the next sync corrects
+     * the local name. A blank name normalizes to null (clear),
+     * never to an empty string — the frame never carries `""`.
+     * Group-only: the caller only sends for group threads (the
+     * hub drops a 1:1 on this frame).
+     */
+    suspend fun renameConversation(localConversationId: Long, raw: String?): Boolean {
+        val hubId = hubConversationId(localConversationId) ?: return false
+        return channel.send(
+            ClientFrames.encodeRenameConversation(
+                SyncProtocol.RenameConversation(hubId.toString(), GroupName.normalize(raw)),
+            ),
+        )
+    }
+
     /** The `action_result` for a write-back (or a refused create): revert on `ok:false`. */
     suspend fun onActionResult(result: SyncProtocol.ActionResult) {
         when (result.action) {
@@ -547,6 +577,21 @@ class ClientActionSender @Inject constructor(
                 ActionKey(ACTION_SET_CHAT_COLOR, hubId.toString(), null),
             )
         }
+        is ClientAction.SetChatBackground -> {
+            val hubId = hubConversationId(action.localConversationId) ?: return null
+            EncodedAction(
+                ClientFrames.encodeSetChatBackground(
+                    SyncProtocol.SetChatBackground(
+                        hubId.toString(),
+                        action.kind,
+                        action.color,
+                        action.imageBase64,
+                        action.brightness,
+                    ),
+                ),
+                ActionKey(ACTION_SET_CHAT_BACKGROUND, hubId.toString(), null),
+            )
+        }
         is ClientAction.SetReaction -> {
             val hubConvId = hubConversationId(action.localConversationId) ?: return null
             val hubMsgId = messageDao.findById(action.localMessageId)?.hubMessageId ?: return null
@@ -666,6 +711,7 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_SET_MUTED = "set_muted"
         private const val ACTION_SET_BLOCKED = "set_blocked"
         private const val ACTION_SET_CHAT_COLOR = "set_chat_color"
+        private const val ACTION_SET_CHAT_BACKGROUND = "set_chat_background"
         private const val ACTION_SET_REACTION = "set_reaction"
         private const val ACTION_SET_PINNED_MESSAGE = "set_pinned_message"
         private const val ACTION_CREATE_CONVERSATION = "create_conversation"

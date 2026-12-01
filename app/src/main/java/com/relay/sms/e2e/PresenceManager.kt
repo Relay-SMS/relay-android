@@ -7,10 +7,9 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.di.ApplicationScope
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -54,12 +53,6 @@ import javax.inject.Singleton
  * timestamps (the app data directory goes with it); there is
  * no backup/sync for them, by design.
  *
- * The toggle gates the display here: when presence is OFF,
- * incoming packets are dropped before they reach the store, so
- * the header simply shows the number — and a peer still viewing
- * when the user turns the toggle back ON reappears at their next
- * heartbeat (at most 20 s later).
- *
  * Round 71 — the backfill ([applySnapshot]): a linked device
  * runs this same store, fed by the hub's `presence_snapshot`
  * frame on (re)connect instead of by data SMS. The snapshot
@@ -68,21 +61,39 @@ import javax.inject.Singleton
  * that missed the fire-and-forget heartbeats still shows the
  * same "Active now" / "Last seen …" as the phone.
  *
- * 1:1 only for v1: the store is keyed by conversation id, and a
- * group has no single peer — a group presence packet has no
- * defined frame yet (see [PresencePacket]), so nothing feeds a
- * group id here.
+ * Round 72 — sending-only gating: the toggle no longer gates
+ * the receive side. Turning presence OFF stops THIS phone
+ * sending its own VIEWING / STOP (the send gate lives in the
+ * thread ViewModel), but incoming packets still land here, so
+ * the header keeps showing the peer's "Active now" / "Last
+ * seen …" — the same sending-only rule read receipts already
+ * follow. The manager no longer reads settings at all.
+ *
+ * Round 72 — groups: the store is still keyed by conversation
+ * id for 1:1, and per (conversation, sender) for groups (see
+ * [onGroupPresenceReceived]) — a group has no single peer, so
+ * each member's activity is tracked on their own clock, like
+ * group typing ([TypingIndicatorManager]). Group last-seen is
+ * IN-MEMORY ONLY: the persisted store ([PresenceLastSeenStore])
+ * is keyed by conversation id alone, so it cannot hold a
+ * per-member timestamp — a restart drops group last-seen until
+ * the member's next VIEWING or STOP (at most one heartbeat
+ * interval while they view, and every leave re-stamps it). The
+ * `presence_snapshot` backfill carries the group half too:
+ * entries with a `sender` are per-member ([applyGroupSnapshot]),
+ * entries without one stay 1:1 ([applySnapshot]) — so a linked
+ * device that missed the live frames still learns the group's
+ * last-seen on (re)connect.
  */
 @Singleton
 class PresenceManager @Inject constructor(
-    private val settings: AppSettingsSource,
     @ApplicationScope private val appScope: CoroutineScope,
     // Round 69 — the persisted last-seen timestamps. Nullable
     // with a null default so the existing hand-constructed
     // managers in tests keep compiling (they pass no store and
     // stay in-memory only); Hilt always provides the real store
     // in production. Only this parameter has a default — the
-    // other two do not — so no second parameterless @Inject
+    // other one does not — so no second parameterless @Inject
     // constructor is generated (the round-67 Hilt trap).
     private val lastSeenStore: PresenceLastSeenStore? = null,
 ) {
@@ -130,19 +141,16 @@ class PresenceManager @Inject constructor(
      * stamps the activity time and marks the peer active (and
      * re-arms its expiry), STOP stamps the activity time too —
      * the peer was viewing until now — and clears the active
-     * mark at once. A no-op when the toggle is off. Suspends
-     * only to read the toggle from the store
-     * ([AppSettingsSource.hydratedOrNull] — a receiver can wake
-     * on a cold process, where `state.value` would still hold
-     * the defaults); the read is free when the process is
-     * already hydrated.
+     * mark at once. Never gated on the toggle (round 72): the
+     * toggle controls whether THIS phone sends presence, not
+     * whether it shows the peer's. Suspends only to persist the
+     * timestamp ([PresenceLastSeenStore.record]).
      */
     suspend fun onPresenceReceived(
         conversationId: Long,
         viewing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ) {
-        if (!presenceIndicatorsEnabled()) return
         if (viewing) {
             synchronized(lock) {
                 _lastSeenMs.value = _lastSeenMs.value + (conversationId to nowMs)
@@ -187,14 +195,12 @@ class PresenceManager @Inject constructor(
      *
      * Persisted wholesale too ([PresenceLastSeenStore.replaceAll]):
      * the per-entry record would leave dropped conversations in
-     * the store, and the next restart would resurrect them. A
-     * no-op when the toggle is off, like [onPresenceReceived].
+     * the store, and the next restart would resurrect them.
      */
     suspend fun applySnapshot(
         entries: Map<Long, Long>,
         nowMs: Long = System.currentTimeMillis(),
     ) {
-        if (!presenceIndicatorsEnabled()) return
         val activeIds = entries
             .filter { (_, seenAtMs) -> PresencePolicy.isActive(seenAtMs, nowMs) }
             .keys
@@ -210,6 +216,46 @@ class PresenceManager @Inject constructor(
         lastSeenStore?.replaceAll(entries)
     }
 
+    /**
+     * Round 72 — the group presence backfill
+     * (`presence_snapshot` entries with a `sender`): replaces
+     * the group last-seen map WHOLESALE with [entries]
+     * ((conversation id, canonical sender) → the phone's last
+     * activity times, used verbatim — never re-stamped with the
+     * receipt time). The phone is the source of truth: a member
+     * the snapshot does not name drops out of the map, and an
+     * empty snapshot clears it.
+     *
+     * The active set is re-derived from the new map, not left
+     * alone: an entry inside [PresencePolicy.ACTIVE_WINDOW_MS]
+     * of [nowMs] counts as viewing right now (its expiry is
+     * re-armed for a full window, like a fresh heartbeat),
+     * everything else drops out of the active set at once. The
+     * mirror of [applySnapshot], on the per-member maps — and
+     * in-memory only, like every other group write here: no
+     * persistence, and the 1:1 snapshot never touches these
+     * maps (a 1:1-only snapshot leaves group presence alone).
+     */
+    fun applyGroupSnapshot(
+        entries: Map<Pair<Long, String>, Long>,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val active = entries
+            .filter { (_, seenAtMs) -> PresencePolicy.isActive(seenAtMs, nowMs) }
+            .keys
+        synchronized(lock) {
+            groupExpiryJobs.values.forEach { it.cancel() }
+            groupExpiryJobs.clear()
+            _groupLastSeenMs.value = entries
+            _groupActiveSenders.value = active
+                .groupBy({ it.first }, { it.second })
+                .mapValues { it.value.toSet() }
+        }
+        for ((conversationId, sender) in active) {
+            armGroupExpiry(conversationId, sender, entries.getValue(conversationId to sender))
+        }
+    }
+
     /** For tests: whether [conversationId]'s peer is viewing right now. */
     fun isActive(conversationId: Long): Boolean =
         _activeConversationIds.value.contains(conversationId)
@@ -217,8 +263,110 @@ class PresenceManager @Inject constructor(
     /** For tests: the last activity timestamp for [conversationId], or null. */
     fun lastSeenMsFor(conversationId: Long): Long? = _lastSeenMs.value[conversationId]
 
-    private suspend fun presenceIndicatorsEnabled(): Boolean =
-        (settings.hydratedOrNull() ?: AppSettings()).encryption.presenceIndicators
+    /**
+     * Round 72 — the last activity timestamp per GROUP member:
+     * (conversation id, canonical sender address) → the last
+     * VIEWING (or STOP) received from that member in that
+     * group. In-memory only (see the class KDoc): never
+     * persisted, never backfilled by a snapshot.
+     */
+    private val _groupLastSeenMs = MutableStateFlow<Map<Pair<Long, String>, Long>>(emptyMap())
+    val groupLastSeenMs: StateFlow<Map<Pair<Long, String>, Long>> = _groupLastSeenMs.asStateFlow()
+
+    /**
+     * Round 72 — the members viewing each group thread right
+     * now: conversation id → the canonical addresses with a
+     * live VIEWING there. The thread header reads WHO is active
+     * from here; the timestamps above feed "Last seen …" once
+     * a member drops out.
+     */
+    private val _groupActiveSenders = MutableStateFlow<Map<Long, Set<String>>>(emptyMap())
+    val groupActiveSenders: StateFlow<Map<Long, Set<String>>> = _groupActiveSenders.asStateFlow()
+
+    /** The group active-expiry job per (conversation, sender). Guarded by [lock]. */
+    private val groupExpiryJobs = mutableMapOf<Pair<Long, String>, Job>()
+
+    /**
+     * Round 72 — records a group presence packet for
+     * [conversationId] from [senderAddress] (the data-SMS
+     * origin address, or the sync frame's sender on a linked
+     * device): VIEWING stamps the member's activity time and
+     * marks them active (and re-arms their expiry), STOP stamps
+     * the activity time too — the member was viewing until now
+     * — and clears their active mark at once. The address is
+     * canonicalised, so the same number in +1 / no-+1 form is
+     * one member. Never gated on the toggle, like the 1:1 path.
+     * Not suspend: nothing here reads settings or persists —
+     * group last-seen is in-memory only (see the class KDoc).
+     */
+    fun onGroupPresenceReceived(
+        conversationId: Long,
+        senderAddress: String,
+        viewing: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val sender = senderAddress.canonicalPhone()
+        val key = conversationId to sender
+        if (viewing) {
+            synchronized(lock) {
+                _groupLastSeenMs.value = _groupLastSeenMs.value + (key to nowMs)
+                _groupActiveSenders.value = _groupActiveSenders.value +
+                    (conversationId to ((_groupActiveSenders.value[conversationId] ?: emptySet()) + sender))
+            }
+            armGroupExpiry(conversationId, sender, nowMs)
+        } else {
+            synchronized(lock) {
+                groupExpiryJobs.remove(key)?.cancel()
+                _groupLastSeenMs.value = _groupLastSeenMs.value + (key to nowMs)
+                val remaining = (_groupActiveSenders.value[conversationId] ?: emptySet()) - sender
+                _groupActiveSenders.value = if (remaining.isEmpty()) {
+                    _groupActiveSenders.value - conversationId
+                } else {
+                    _groupActiveSenders.value + (conversationId to remaining)
+                }
+            }
+        }
+    }
+
+    /** For tests: whether [senderAddress] is viewing [conversationId] right now. */
+    fun isGroupMemberActive(conversationId: Long, senderAddress: String): Boolean =
+        _groupActiveSenders.value[conversationId]?.contains(senderAddress.canonicalPhone()) == true
+
+    /** For tests: the canonical addresses viewing [conversationId] right now. */
+    fun groupActiveSendersFor(conversationId: Long): Set<String> =
+        _groupActiveSenders.value[conversationId] ?: emptySet()
+
+    /** For tests: the last activity timestamp for [senderAddress] in [conversationId], or null. */
+    fun groupLastSeenMsFor(conversationId: Long, senderAddress: String): Long? =
+        _groupLastSeenMs.value[conversationId to senderAddress.canonicalPhone()]
+
+    private fun armGroupExpiry(conversationId: Long, sender: String, seenAtMs: Long) {
+        // The same shape as [armExpiry], keyed per member: the
+        // remove, the launch and the put are one atomic step
+        // under the lock, and the job clears only if nothing
+        // newer arrived while it slept. The timestamp is NOT
+        // cleared here: expiry only ends "Active now" — "Last
+        // seen …" keeps reading it.
+        val key = conversationId to sender
+        synchronized(lock) {
+            groupExpiryJobs.remove(key)?.cancel()
+            groupExpiryJobs[key] = appScope.launch {
+                delay(PresencePolicy.ACTIVE_WINDOW_MS)
+                synchronized(lock) {
+                    groupExpiryJobs.remove(key)
+                    if (_groupLastSeenMs.value[key] == seenAtMs) {
+                        val remaining =
+                            (_groupActiveSenders.value[conversationId] ?: emptySet()) - sender
+                        _groupActiveSenders.value = if (remaining.isEmpty()) {
+                            _groupActiveSenders.value - conversationId
+                        } else {
+                            _groupActiveSenders.value + (conversationId to remaining)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private fun armExpiry(conversationId: Long, seenAtMs: Long) {
         // The remove, the launch and the put are one atomic step

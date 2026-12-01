@@ -33,6 +33,21 @@ import javax.inject.Inject
  * frames exactly like the phone shows it from data SMS. The
  * client never sends presence.
  *
+ * Round 72 — the background applier the `set_chat_background`
+ * frames feed ([ChatBackgroundApplier]): the same store the
+ * thread background already reads on the hub, so a linked
+ * device shows the same chat background as the phone. The
+ * client applies what the hub sends; a hub-side pick on the
+ * tablet goes through the action sender instead.
+ *
+ * Round 72 — the schedule mirror the `scheduled_messages`
+ * snapshot and the live `scheduled_message_new` /
+ * `scheduled_message_cancelled` frames feed
+ * ([ClientScheduledMirror]): the tablet's mirror of the hub
+ * phone's pending schedules. Null by default: a
+ * hand-constructed engine drops the scheduled frames — a
+ * display-only miss, the same precedent as the other seams.
+ *
  * NOTE: the parameters have NO defaults on purpose. An @Inject
  * constructor whose parameters ALL have defaults makes Kotlin
  * generate a second, parameterless @Inject constructor, and
@@ -44,4 +59,6 @@ class ClientDisplaySeams @Inject constructor(
     val typingManager: TypingIndicatorManager?,
     val customCategorySyncDao: CustomCategorySyncDao?,
     val presenceManager: PresenceManager?,
+    val chatBackgroundApplier: ChatBackgroundApplier?,
+    val scheduledMirror: ClientScheduledMirror?,
 )

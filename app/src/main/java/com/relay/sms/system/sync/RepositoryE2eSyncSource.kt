@@ -31,6 +31,7 @@ import com.relay.sms.e2e.E2eSafetyNumber
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.HandshakeChannel
 import com.relay.sms.e2e.IdentityKeys
+import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
 import com.relay.sms.e2e.ReadReceiptSender
@@ -100,12 +101,28 @@ class RepositoryE2eSyncSource @Inject constructor(
     // one the thread ViewModel's `canSendTyping` reads).
     private val typingSender: TypingIndicatorSender,
     private val groupStateProvider: E2eGroupStateProvider,
+    // Round 72 — the presence gate + send for `send_presence`:
+    // the 0x06 sender ([presenceSender] — the same one the
+    // thread ViewModel uses for the phone's own viewing).
+    private val presenceSender: PresenceSender,
     // Round 71 — the persisted last-seen timestamps for
     // `presence_snapshot`: the same store the presence manager
     // writes (see [com.relay.sms.e2e.PresenceManager]) — the
     // phone is authoritative, and the store already caps the
     // map at 200 conversations.
     private val lastSeenStore: PresenceLastSeenStore,
+    // Round 72 — the group half of `presence_snapshot`: the
+    // presence manager's in-memory per-member map (see
+    // [com.relay.sms.e2e.PresenceManager.groupLastSeenMs]) —
+    // the persisted store above is keyed by conversation id
+    // alone, so it cannot hold a per-member timestamp. Nullable
+    // with a null default so the existing hand-constructed
+    // sources in tests keep compiling (they pass no manager
+    // and send 1:1-only snapshots); Hilt always provides the
+    // real manager in production. Only this parameter has a
+    // default — the others do not — so no second parameterless
+    // @Inject constructor is generated (the round-67 Hilt trap).
+    private val presenceManager: com.relay.sms.e2e.PresenceManager? = null,
     // Round 71 — the group rename for
     // `rename_conversation`: the same use case the thread and
     // list ViewModels rename through (normalize + store +
@@ -139,14 +156,28 @@ class RepositoryE2eSyncSource @Inject constructor(
      * receiver clears its map, a real state. The store already
      * caps the map at 200 conversations, so no second cap is
      * applied here.
+     *
+     * Round 72 — the group half: the presence manager's
+     * in-memory per-member map joins the entries, each with
+     * its sender ([SyncedPresenceEntry.sender]) — the persisted
+     * store cannot hold a per-member timestamp. The two halves
+     * merge into one most-recent-first list, so the receiver
+     * sees one ordering. A null manager (a hand-constructed
+     * source in a test) sends the 1:1 half only.
      */
-    override suspend fun presenceSnapshot(): List<SyncedPresenceEntry> =
-        lastSeenStore.snapshot()
+    override suspend fun presenceSnapshot(): List<SyncedPresenceEntry> {
+        val oneToOne = lastSeenStore.snapshot()
             .entries
-            .sortedByDescending { it.value }
             .map { (conversationId, seenAtMs) ->
                 SyncedPresenceEntry(conversationId.toString(), seenAtMs)
             }
+        val groups = presenceManager?.groupLastSeenMs?.value
+            ?.entries
+            ?.map { (key, seenAtMs) ->
+                SyncedPresenceEntry(key.first.toString(), seenAtMs, sender = key.second)
+            } ?: emptyList()
+        return (oneToOne + groups).sortedByDescending { it.lastSeen }
+    }
 
     override fun observeMediaKeyArrivals(): Flow<String> = mediaKeys.keyArrivals
 
@@ -266,6 +297,45 @@ class RepositoryE2eSyncSource @Inject constructor(
             } else {
                 typingSender.sendGroupTyping(addresses, subId, typing)
             }
+        }
+
+    /**
+     * Round 72 — `send_presence`: the tablet's viewing becomes
+     * our 0x06 data SMS, through the same sender the thread
+     * ViewModel uses for the phone's own viewing. Gated, in
+     * this order (the settings read last, like the probe gates
+     * and [sendTyping]): the conversation must exist, be 1:1
+     * (presence is 1:1 only — a group has no single peer to
+     * address, and no group presence packet exists yet), and
+     * its peer must hold a live ENCRYPTED session; the phone's
+     * own presence-indicators toggle must be on. No debouncing
+     * here: the tablet debounces (VIEWING once, heartbeat every
+     * 20 s, STOP on leave) and every received frame is forwarded
+     * as its own packet — the receiver's 45 s expiry is the
+     * safety net for a lost STOP, as for the phone's own
+     * presence. The packet leaves on the same subscription the
+     * thread's sends use (design §11.1): the default SMS
+     * subscription from settings, `null` (system default) when
+     * unreadable. `false` on any gate — or when the radio
+     * refuses — the caller answers nothing either way (a gated
+     * frame is dropped silently).
+     */
+    override suspend fun sendPresence(conversationId: Long, viewing: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            val conversation = conversationDao.findById(conversationId)
+                ?: return@withContext false
+            val addresses = PhoneAddress.list(conversation.addressesCsv).map { it.raw }
+            if (addresses.size != 1) return@withContext false
+            if (peerRepository.state(addresses.first()) != E2ePeerState.ENCRYPTED) {
+                return@withContext false
+            }
+            val current = settings.hydratedOrNull() ?: AppSettings()
+            if (!current.encryption.presenceIndicators) return@withContext false
+            presenceSender.sendPresence(
+                addresses.first(),
+                current.sending.defaultSubId,
+                viewing,
+            )
         }
 
     /**

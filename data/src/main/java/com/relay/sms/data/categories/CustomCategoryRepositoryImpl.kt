@@ -58,6 +58,10 @@ class CustomCategoryRepositoryImpl @Inject constructor(
     override fun observeCategoryIdsForConversation(conversationId: Long): Flow<List<Long>> =
         dao.observeCategoryIdsForConversation(conversationId).flowOn(io)
 
+    /** Round 72 — one suspend query; the DAO method already exists. */
+    override suspend fun conversationIdsForCategory(categoryId: Long): List<Long> =
+        dao.conversationIdsForCategory(categoryId)
+
     override fun observeAllBuiltinAssignments(): Flow<Map<Long, Set<MessageCategory>>> =
         dao.observeAllBuiltinCrossRefs()
             .map { refs ->

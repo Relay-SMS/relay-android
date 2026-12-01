@@ -9,8 +9,6 @@ package com.relay.sms.e2e
 
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.di.ApplicationScope
-import com.relay.sms.domain.settings.AppSettings
-import com.relay.sms.domain.settings.AppSettingsSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,11 +31,15 @@ import javax.inject.Singleton
  * the id [TypingIndicatorPolicy.EXPIRY_MS] later unless a newer
  * heartbeat re-armed it first, so a lost STOP — or a peer whose
  * app died mid-typing — can never leave a stuck indicator. A
- * STOP clears immediately. The toggle gates the display here:
- * when typing indicators are OFF, incoming packets are dropped
- * before they reach the set, so both UIs simply see nothing —
- * and a peer still typing when the user turns the toggle back ON
- * reappears at their next heartbeat (at most 5 s later).
+ * STOP clears immediately.
+ *
+ * Round 72 — sending-only gating: the toggle no longer gates
+ * the receive side. Turning typing indicators OFF stops THIS
+ * phone sending its own START / STOP (the send gate lives in
+ * the thread ViewModel), but incoming packets still land here,
+ * so the thread keeps showing the peer typing — the same
+ * sending-only rule read receipts already follow. The manager
+ * no longer reads settings at all.
  *
  * Round 65 — groups: the store is keyed by (conversation,
  * sender), not by conversation alone, so a group can hold
@@ -53,7 +55,6 @@ import javax.inject.Singleton
  */
 @Singleton
 class TypingIndicatorManager @Inject constructor(
-    private val settings: AppSettingsSource,
     @ApplicationScope private val appScope: CoroutineScope,
 ) {
     private val lock = Any()
@@ -78,14 +79,12 @@ class TypingIndicatorManager @Inject constructor(
 
     /**
      * Records a typing packet for [conversationId]: START adds the
-     * id (and re-arms its expiry), STOP removes it at once. A
-     * no-op when the toggle is off. Suspends only to read the
-     * toggle from the store ([AppSettingsSource.hydratedOrNull] —
-     * a receiver can wake on a cold process, where `state.value`
-     * would still hold the defaults); the read is free when the
-     * process is already hydrated.
+     * id (and re-arms its expiry), STOP removes it at once.
+     * Never gated on the toggle (round 72): the toggle controls
+     * whether THIS phone sends typing, not whether it shows the
+     * peer's. No longer suspend: nothing here reads settings.
      */
-    suspend fun onTypingReceived(
+    fun onTypingReceived(
         conversationId: Long,
         typing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
@@ -100,10 +99,10 @@ class TypingIndicatorManager @Inject constructor(
      * typing set (and re-arms their expiry), STOP removes that
      * sender — the conversation stays typing while any sender
      * remains. The address is canonicalised, so the same number
-     * in +1 / no-+1 form is one sender. A no-op when the toggle
-     * is off, like the 1:1 path.
+     * in +1 / no-+1 form is one sender. Never gated on the
+     * toggle, like the 1:1 path.
      */
-    suspend fun onGroupTypingReceived(
+    fun onGroupTypingReceived(
         conversationId: Long,
         senderAddress: String,
         typing: Boolean,
@@ -119,13 +118,12 @@ class TypingIndicatorManager @Inject constructor(
     fun typingSendersFor(conversationId: Long): Set<String> =
         _typingSenders.value[conversationId] ?: emptySet()
 
-    private suspend fun record(
+    private fun record(
         conversationId: Long,
         senderKey: String,
         typing: Boolean,
         nowMs: Long,
     ) {
-        if (!typingIndicatorsEnabled()) return
         if (typing) {
             synchronized(lock) {
                 lastSeenMs[conversationId to senderKey] = nowMs
@@ -136,9 +134,6 @@ class TypingIndicatorManager @Inject constructor(
             clear(conversationId, senderKey)
         }
     }
-
-    private suspend fun typingIndicatorsEnabled(): Boolean =
-        (settings.hydratedOrNull() ?: AppSettings()).encryption.typingIndicators
 
     /**
      * Recomputes both exposed flows from the live keys. Callers

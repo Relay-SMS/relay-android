@@ -340,6 +340,56 @@ class SyncServer @Inject constructor(
     }
 
     /**
+     * Round 72 — broadcasts one phone-created schedule to every
+     * authenticated session (see [ScheduledSyncForwarder]). The
+     * mirror of [broadcastPresence]: a no-op when the server is
+     * not running; a dead socket just skips (the [broadcast]
+     * rule). Best-effort: the caller never depends on the
+     * delivery — a linked device that misses a NEW learns it from
+     * the next `scheduled_messages` snapshot, and the snapshot is
+     * the reconciler either way.
+     */
+    suspend fun broadcastScheduledMessageNew(value: SyncProtocol.ScheduledMessageNew) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodeScheduledMessageNew(value))
+    }
+
+    /**
+     * Round 72 — broadcasts one applied chat background to every
+     * authenticated session (see [ChatBackgroundSyncForwarder]
+     * for a hub-local pick, and the engine's
+     * `set_chat_background` relay for a linked device's pick).
+     * The mirror of [broadcastScheduledMessageNew]: a no-op when
+     * the server is not running; a dead socket just skips (the
+     * [broadcast] rule). Best-effort: the caller never depends
+     * on the delivery — a linked device that misses a frame
+     * learns the current backgrounds from the next snapshot's
+     * `set_chat_background` frames, and the snapshot is the
+     * reconciler either way. The broadcast goes to every
+     * session, including the one whose pick it carries — the
+     * receiver re-applies the same background idempotently.
+     */
+    suspend fun broadcastChatBackground(value: SyncProtocol.SetChatBackground) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodeSetChatBackground(value))
+    }
+
+    /**
+     * Round 72 — broadcasts one schedule removal to every
+     * authenticated session (see [ScheduledSyncForwarder]). The
+     * mirror of [broadcastScheduledMessageNew]: a no-op when the
+     * server is not running; a dead socket just skips (the
+     * [broadcast] rule). Best-effort: the caller never depends on
+     * the delivery — a linked device that misses a CANCELLED keeps
+     * a stale entry until the next `scheduled_messages` snapshot
+     * prunes it, and the snapshot is the reconciler either way.
+     */
+    suspend fun broadcastScheduledMessageCancelled(value: SyncProtocol.ScheduledMessageCancelled) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodeScheduledMessageCancelled(value))
+    }
+
+    /**
      * Live calls — starts the call-state observer and the
      * collector that broadcasts its events to every authenticated
      * session. The collector launches BEFORE the observer starts:
@@ -571,6 +621,12 @@ class SyncServer @Inject constructor(
             callDialer = callDialer,
             noteSource = noteSource,
             e2eSource = e2eSource,
+            // Round 72 — a `set_chat_background` the engine
+            // applies is forwarded to every authenticated session
+            // through the server's broadcast (the originator hears
+            // its own frame back as an echo); without it a linked
+            // device's pick would land on the hub only.
+            broadcastFrame = { frame -> broadcast(frame) },
         )
         val handler = SyncSessionHandler(
             lookup = store,

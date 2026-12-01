@@ -180,4 +180,23 @@ class RetryScheduledClientBranchTest {
         assertThat(scheduler.scheduledAt).hasSize(1)
         assertThat(repo.deleted).isEmpty()
     }
+
+    /**
+     * Round 72 — retrying a mirrored phone schedule is refused:
+     * the schedule lives on the hub, and re-scheduling it would
+     * create a second, client-owned schedule for the same text.
+     * The row is kept, and no frame goes out.
+     */
+    @Test
+    fun `client retry of a mirrored row fails and keeps the row`() = runBlocking {
+        val repo = FakeRepo(listOf(failedRow(5L, "hub:4242")))
+        val gateway = FakeClientSendGateway(clientMode = true)
+
+        val res = useCases(repo, FakeScheduler(), gateway).invoke(5L)
+
+        assertThat(res).isInstanceOf(Outcome.Failure::class.java)
+        assertThat(gateway.scheduleCalls).isEmpty()
+        assertThat(repo.deleted).isEmpty()
+        assertThat(repo.row(5L)).isNotNull()
+    }
 }

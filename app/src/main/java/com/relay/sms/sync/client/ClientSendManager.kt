@@ -144,6 +144,14 @@ class ClientSendManager @Inject constructor(
     private val confirmedSchedules = mutableMapOf<String, TrackedSchedule>()
     private val pendingCancels = mutableMapOf<String, PendingCancel>()
 
+    /**
+     * Round 72 — a cancel by row id awaiting its `schedule_cancelled`
+     * ack, keyed by the phone's row id (as a decimal string) — the
+     * mirror of [pendingCancels], which is keyed by client key. The
+     * row id + fire time restore the mirrored row on failure.
+     */
+    private val pendingCancelsById = mutableMapOf<String, PendingCancel>()
+
     /** Round 36 phase 2 — note saves awaiting their ack, keyed by `client_message_id`. */
     private val pendingNoteSaves = mutableMapOf<String, NoteSavePending>()
 
@@ -389,6 +397,31 @@ class ClientSendManager @Inject constructor(
         return sent
     }
 
+    /**
+     * Round 72 — cancels a phone-created schedule by the phone's
+     * row id, the mirror of [cancelScheduled] for a mirrored row
+     * (which has no client key to cancel by). The `hub:<id>` key
+     * resolves the local row, so a `message_failed` answer restores
+     * it, exactly like a failed cancel by key.
+     */
+    override suspend fun cancelScheduledById(messageId: String): Boolean {
+        val sent = channel.send(
+            ClientFrames.encodeCancelScheduledById(SyncProtocol.CancelScheduledById(messageId)),
+        )
+        if (sent) {
+            // The row is still PENDING here (the caller cancels it
+            // locally only after this returns) — its id + fire time
+            // restore it if the hub answers `message_failed`.
+            val row = scheduledRepo.findByClientMessageId(ScheduledMessage.hubKey(messageId))
+            if (row != null) {
+                mutex.withLock {
+                    pendingCancelsById[messageId] = PendingCancel(row.id, row.scheduledAt)
+                }
+            }
+        }
+        return sent
+    }
+
     /** The `message_sent` ack: the optimistic row gets its hub id + the hub's status. */
     suspend fun onMessageSent(value: SyncProtocol.MessageSent) {
         val row = messageDao.findByClientMessageId(value.clientMessageId) ?: return
@@ -413,6 +446,23 @@ class ClientSendManager @Inject constructor(
      * optimistic row with the hub's reason.
      */
     suspend fun onMessageFailed(value: SyncProtocol.MessageFailed) {
+        // Round 72 — a by-id cancel failure carries the phone's row
+        // id in `message_id` and an empty client key: restore the
+        // mirrored row (the hub still holds the schedule), like a
+        // failed cancel by key.
+        val byId = value.messageId?.takeIf { it.isNotEmpty() }
+        if (byId != null && value.clientMessageId.isEmpty()) {
+            val cancel = mutex.withLock { pendingCancelsById.remove(byId) }
+            if (cancel != null) {
+                runCatching { scheduledRepo.rearmPending(cancel.localRowId, cancel.scheduledAt) }
+                Timber.w(
+                    "ClientSendManager: cancel of %s failed (%s) — schedule restored",
+                    byId,
+                    value.code,
+                )
+                return
+            }
+        }
         val key = value.clientMessageId
         if (handleFailedCancelOrSchedule(key, value)) return
         // Client mode C5 — `upload_expired`: the staged upload is
@@ -880,10 +930,16 @@ class ClientSendManager @Inject constructor(
 
     /** The `schedule_cancelled` ack: all tracking for the key is dropped. */
     suspend fun onScheduleCancelled(value: SyncProtocol.ScheduleCancelled) {
-        // Round 71 — a by-id ack carries no client key (a
-        // phone-created schedule the desktop cancelled): client mode
-        // never sends a by-id cancel, so there is nothing tracked
-        // under it here.
+        // Round 72 — a by-id ack carries the phone's row id and no
+        // client key: a mirrored row the tablet cancelled by id.
+        // Drop its tracking; the mirrored row itself was already
+        // cancelled locally, and the `scheduled_message_cancelled`
+        // broadcast deletes it.
+        val byId = value.messageId
+        if (byId != null && value.clientMessageId == null) {
+            mutex.withLock { pendingCancelsById.remove(byId) }
+            return
+        }
         val key = value.clientMessageId ?: return
         mutex.withLock {
             pendingSchedules.remove(key)

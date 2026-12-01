@@ -13,8 +13,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The 1:1 media-key request / recovery pair (round 67), the
- * mirror of the group sender-key request
+ * The media-key request / recovery pair (round 67 for 1:1,
+ * extended to group sends in round 72), the mirror of the
+ * group sender-key request
  * ([E2eGroupSessionManager.requestSenderKey] /
  * `onKeyRequestReceived`).
  *
@@ -49,14 +50,20 @@ import javax.inject.Singleton
  * - **Responder** ([onMediaKeyRequestReceived]): the sender
  *   looks the retained key up by file id
  *   ([E2eMediaKeyStore.get] — retained at send time by
- *   [E2eMediaGateImpl]) and re-sends the SAME key (same id) via
+ *   [E2eMediaGateImpl] for 1:1 sends, by
+ *   [E2eGroupSessionManager] for group sends since round 72)
+ *   and re-sends the SAME key (same id) via
  *   [E2eSendManager.sendMediaKey]. An unknown file id — we never
  *   sent that file — or a malformed request is ignored silently.
  *   Rate-limited the same way (one re-send per (requester, file)
  *   per hour, in memory): the requester already limits itself,
  *   so this is the backstop against a buggy or hostile peer.
  *   Fire-and-forget — a failed re-send just means the part stays
- *   pending until the next request.
+ *   pending until the next request. A group member asks the same
+ *   way (the request names the file id, not the group — fired at
+ *   MMS ingest and on thread render for group parts exactly as
+ *   for 1:1), and the answer is the same 1:1 MEDIA_KEY: the
+ *   receiver stores it by file id whatever path the key took.
  *
  * Both sides are best-effort and never throw: a recovery trigger
  * must not crash the thread render or the fragment path.

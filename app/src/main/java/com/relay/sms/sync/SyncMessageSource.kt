@@ -228,6 +228,43 @@ interface SyncMessageSource {
      */
     suspend fun setChatColor(conversationId: Long, color: String?, gradient: String? = null): ActionResult
 
+    /**
+     * Round 72 — applies a `set_chat_background` write-back: sets
+     * the conversation's chat background from the frame. Exactly
+     * one of [imageBytes] / [colorArgb] is set at a time (the
+     * engine upholds this — see [ChatBackgroundUpdate]); both
+     * null clears back to the default background. [imageBytes]
+     * are the already-downscaled JPEG bytes, stored verbatim
+     * through the background store; [brightness] is the local
+     * 0.0–1.0 dimming (null = the per-theme default) and rides
+     * only on an image. A non-JPEG or oversized image answers
+     * `ok: false` code `invalid_request`; an unknown or vault
+     * conversation answers `unknown_conversation`. The image file
+     * is deleted when a colour or a clear replaces it, so no
+     * orphaned file lingers.
+     */
+    suspend fun setChatBackground(
+        conversationId: Long,
+        imageBytes: ByteArray?,
+        colorArgb: Int?,
+        brightness: Float?,
+    ): ActionResult
+
+    /**
+     * Round 72 — the hub's current chat backgrounds, as the
+     * `set_chat_background` snapshot entries (one per
+     * conversation with a non-default background, most recent
+     * first). The read is vault-masked exactly like the
+     * conversation snapshot (a vault conversation's background
+     * never crosses), and it THROWS on a read failure — the
+     * engine skips the frames then, never sending a partial
+     * snapshot. A conversation whose image row names a file
+     * that can no longer be read is skipped, not advertised as
+     * an image. An empty list is a real state (nothing set) and
+     * still sends — as zero frames.
+     */
+    suspend fun chatBackgrounds(): List<ChatBackgroundEntry>
+
     // -- Phase 2: scheduled sends --------------------------------------
 
     /**
@@ -739,6 +776,22 @@ internal fun String?.parseChatColorArgb(): Int? {
 }
 
 private val CHAT_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
+
+/**
+ * Round 72 — one entry of the chat-background snapshot
+ * ([SyncMessageSource.chatBackgrounds]): one conversation's
+ * current background. Exactly one of [imageBytes] (the stored
+ * JPEG, already downscaled) / [colorArgb] (the solid colour) is
+ * set; [brightness] is the local 0.0–1.0 dimming and rides only
+ * on an image (null = the per-theme default). The engine turns
+ * each entry into one `set_chat_background` frame.
+ */
+data class ChatBackgroundEntry(
+    val conversationId: Long,
+    val imageBytes: ByteArray?,
+    val colorArgb: Int?,
+    val brightness: Float?,
+)
 
 /**
  * One message on the wire (§3.3 MESSAGE). [type] is `"sms"` | `"mms"`,

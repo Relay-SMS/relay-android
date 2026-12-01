@@ -150,7 +150,7 @@ class E2eHandshakeHandler @Inject constructor(
     /**
      * Handles one received data SMS. Returns `true` when the packet was
      * one of ours (probe, bundle, capability, typing, presence,
-     * read receipt, group read receipt, boot status request,
+     * group presence, read receipt, group read receipt, boot status request,
      * group boot status request, or group name)
      * and was processed; `false` when it was dropped
      * (not our packet, blocked sender, or a failed bundle build).
@@ -198,14 +198,27 @@ class E2eHandshakeHandler @Inject constructor(
         // [GroupNamePacket]). Variable length (31..140 bytes),
         // disjoint from every fixed-size frame by its type byte,
         // so at most one decode matches.
+        // Round 72 — group presence next, same reason: the `0x0C`
+        // type is unknown to the handshake codec, and a group
+        // presence packet is data-SMS-only by design (see
+        // [GroupPresencePacket]). 23 bytes — the same size as the
+        // group boot status request, but a different type byte,
+        // so at most one decode matches.
         val presence = PresencePacket.decode(data)
         val receipt = ReadReceiptPacket.decode(data)
         val groupReceipt = GroupReadReceiptPacket.decode(data)
         val statusRequest = BootStatusRequestPacket.decode(data)
         val groupStatusRequest = GroupBootStatusRequestPacket.decode(data)
         val groupName = GroupNamePacket.decode(data)
+        val groupPresence = GroupPresencePacket.decode(data)
         return when {
             presence != null -> handlePresence(address, presence, now)
+            groupPresence != null -> handleGroupPresence(
+                address,
+                groupPresence.groupIdHex,
+                groupPresence.viewing,
+                now,
+            )
             receipt != null -> handleReadReceipt(address, receipt)
             groupReceipt != null -> handleGroupReadReceipt(
                 address,
@@ -480,6 +493,63 @@ class E2eHandshakeHandler @Inject constructor(
     ) {
         val sink = peerActivity.presenceSyncSink ?: return
         runCatching { sink.forwardPresence(conversationId, senderAddress, viewing, now) }
+    }
+
+    /**
+     * Round 72 — group presence (Relay-to-Relay): resolve the
+     * group conversation from the packet's group id and hand
+     * the viewing state to the presence store, keyed by the
+     * sender (the data-SMS origin address), so the thread can
+     * show WHO is viewing the group. The mirror of the 1:1
+     * [handlePresence], with the group resolution the group
+     * typing branch uses — and the same best-effort rules: no
+     * message, no notification, no notice, and a sender whose
+     * group has no conversation here is dropped silently, not
+     * an error. The PEER's state is forwarded to linked
+     * devices too ([forwardPresence]): the sync `presence`
+     * frame already carries the sender, so the tablet and the
+     * desktop learn the group member's state from the same
+     * frame the 1:1 state rides — no new sync frame. A null
+     * manager (a hand-constructed handler in a test) drops the
+     * same way. Blocked senders are dropped like every other
+     * handshake packet (the blocked check lives here, not in
+     * [handlePacket], because the packet is decoded before the
+     * handshake dispatch). Returns `true` — the packet was
+     * ours — even when dropped for lack of a conversation, like
+     * the presence branch.
+     */
+    private suspend fun handleGroupPresence(
+        address: String,
+        groupIdHex: String,
+        viewing: Boolean,
+        now: Long,
+    ): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return false
+        }
+        val manager = peerActivity.presenceManager
+        if (manager != null) {
+            val conversationId = runCatching {
+                groupSessions.conversationIdForGroup(groupIdHex, members = null)
+            }.getOrNull()
+            if (conversationId != null) {
+                manager.onGroupPresenceReceived(conversationId, address, viewing, now)
+                // Round 72 — forward the PEER's group presence
+                // to linked devices (best-effort, like the 1:1
+                // branch above).
+                forwardPresence(conversationId, address, viewing, now)
+            } else {
+                Timber.i(
+                    "E2E: group presence packet from %s has no group conversation",
+                    address,
+                )
+            }
+        }
+        return true
     }
 
     /**

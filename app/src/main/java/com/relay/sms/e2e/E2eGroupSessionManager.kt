@@ -105,6 +105,12 @@ class E2eGroupSessionManager @Inject constructor(
     private val stateProvider: E2eGroupStateProvider,
     private val mirror: ConversationMirror,
     private val preparer: E2eMediaFilePreparer,
+    // Round 72 — the sent-key store: a group media key is
+    // retained after its fan-out (see [fanOutMediaKeys]) so a
+    // member's MEDIA_KEY_REQUEST can be answered with the same
+    // key instead of leaving their photo stuck on "Waiting to
+    // decrypt…".
+    private val mediaKeys: E2eMediaKeyStore,
 ) : E2eGroupSendGate {
 
     // In-memory key-request clock: (group id, sender) → last
@@ -499,6 +505,18 @@ class E2eGroupSessionManager @Inject constructor(
      * when every radio accepted, the [Refuse] to return otherwise.
      * Keys go FIRST: every key message accepted by every member's
      * radio before the caller dispatches any part.
+     *
+     * Round 72 — each key is retained after its fan-out
+     * ([E2eMediaKeyStore.storeSent]), so a member's later
+     * MEDIA_KEY_REQUEST for the file can be answered with the
+     * SAME key: a member whose fragment set was lost — or whose
+     * sender key was missing, so the envelope dropped
+     * undecryptable — asks for the media key by file id (fired
+     * at MMS ingest and on thread render for group parts
+     * exactly as for 1:1), and the responder answers from the
+     * retained row. Without the retention the request found
+     * nothing, and the photo stayed stuck on "Waiting to
+     * decrypt…".
      */
     private suspend fun fanOutMediaKeys(
         prepared: List<PreparedMediaFile>,
@@ -521,6 +539,12 @@ class E2eGroupSessionManager @Inject constructor(
                     )
                 }
             }
+            // Round 72 — retain the key we just sent, like the
+            // 1:1 gate ([E2eMediaGateImpl]): only after every
+            // member's radio accepted the key message. A refused
+            // send has no encrypted part to ask about, and the
+            // first-wins store makes a duplicate retain a no-op.
+            mediaKeys.storeSent(item.key)
         }
         return null
     }

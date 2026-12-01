@@ -16,6 +16,8 @@ import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
+import com.relay.sms.domain.sync.NoOpScheduledSyncSink
+import com.relay.sms.domain.sync.ScheduledSyncSink
 import java.util.UUID
 import javax.inject.Inject
 
@@ -28,6 +30,15 @@ class ScheduleMessageUseCase @Inject constructor(
      * hub tests compiling untouched; Hilt always provides the real one.
      */
     private val clientSend: ClientSendGateway = NoOpClientSendGateway,
+    /**
+     * Round 72 — the live scheduled-message sink. Default NoOp
+     * keeps the hub tests compiling untouched; Hilt always provides
+     * the real one. A phone-created schedule is broadcast to
+     * linked devices as `scheduled_message_new` as soon as it
+     * exists, so they learn it without waiting for the next
+     * (re)connect.
+     */
+    private val sink: ScheduledSyncSink = NoOpScheduledSyncSink,
 ) {
     /**
      * v1.26.0 — [attachments] non vide programme un **MMS** au lieu d'un SMS.
@@ -103,6 +114,22 @@ class ScheduleMessageUseCase @Inject constructor(
         return when (scheduled) {
             is Outcome.Success -> {
                 scheduler.scheduleAt(scheduled.value, whenEpochMillis)
+                // Round 72 — a phone-created schedule (no client
+                // key, in a conversation — the same set the
+                // `scheduled_messages` snapshot lists) is broadcast
+                // live: linked devices learn it now, not on the
+                // next (re)connect. A linked device's own schedule
+                // carries its key and is already tracked by that
+                // device, and a conversation-less row has nothing
+                // to display under — neither crosses the sink.
+                if (clientMessageId == null && conversationId != null) {
+                    sink.onScheduledCreated(
+                        scheduled.value,
+                        conversationId,
+                        body,
+                        whenEpochMillis,
+                    )
+                }
                 scheduled
             }
             is Outcome.Failure -> scheduled

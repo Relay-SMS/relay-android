@@ -574,25 +574,25 @@ data class EncryptionSettings(
     val autoDiscoverRelayContacts: Boolean = false,
     /**
      * Round 62 — typing indicators (Relay-to-Relay, data SMS),
-     * ON by default. One toggle gates BOTH directions: when OFF
-     * this phone neither sends its own typing state nor shows
-     * incoming typing — participating in typing means both
-     * broadcasting and displaying, and a half-off state would
-     * surprise either side. Toggled on the Encryption settings
-     * screen, next to automatic discovery; read by the typing
-     * sender ([com.relay.sms.e2e.TypingIndicatorSender], via the
-     * thread ViewModel) and the typing manager
-     * ([com.relay.sms.e2e.TypingIndicatorManager]).
+     * ON by default. A SENDING-ONLY toggle (round 72): when OFF
+     * this phone does not send its own typing state — but it
+     * still SHOWS incoming typing, like read receipts: turning
+     * this off is about not broadcasting your own typing, not
+     * about refusing to see theirs. Toggled on the Encryption
+     * settings screen, next to automatic discovery; read by the
+     * thread ViewModel's typing send gate (and by the typing
+     * sender, via the thread ViewModel).
      */
     val typingIndicators: Boolean = true,
     /**
      * Round 67 — presence / last-active (Relay-to-Relay, data
-     * SMS), ON by default. One toggle gates BOTH directions,
-     * like [typingIndicators]: when OFF this phone neither
-     * broadcasts its own activity nor shows the other person's
-     * presence or last-seen time. Toggled on the Encryption
-     * settings screen, right below typing indicators; read by
-     * [com.relay.sms.e2e.PresenceManager].
+     * SMS), ON by default. A SENDING-ONLY toggle (round 72),
+     * like [typingIndicators]: when OFF this phone does not
+     * broadcast its own activity — but it still SHOWS the
+     * other person's presence and last-seen time. Toggled on
+     * the Encryption settings screen, right below typing
+     * indicators; read by the thread ViewModel's presence send
+     * gate.
      *
      * Round 68 — read receipts are deliberately NOT covered by
      * this toggle: they have their own ([readReceipts]), per

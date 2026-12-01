@@ -38,6 +38,15 @@ interface CustomCategoryRepository {
     fun observeCategoryIdsForConversation(conversationId: Long): Flow<List<Long>>
 
     /**
+     * Round 72 — the conversation ids assigned to one custom category,
+     * read from the cross-ref table at call time (one suspend query).
+     * The management screen's delete-all resolves its ids through
+     * this instead of a UI-state map, so it cannot silently no-op
+     * on a never-collected flow (round 71 diagnosis).
+     */
+    suspend fun conversationIdsForCategory(categoryId: Long): List<Long>
+
+    /**
      * Round 67 — every EXPLICIT built-in assignment, as a map from
      * conversation id to the built-in categories the user assigned
      * it to. The twin of [observeAllAssignments] for the enum side:

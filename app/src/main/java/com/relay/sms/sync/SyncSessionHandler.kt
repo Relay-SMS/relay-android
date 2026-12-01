@@ -43,6 +43,9 @@ import java.util.Base64
  * the same way. Round 57 adds the maps-provider frame
  * (`set_maps_provider`); the two settings frames share one
  * dispatch arm (`SettingsCommand`, see [dispatchSettings]).
+ * Round 62 adds the chat-color frame (`set_chat_color`) to the
+ * same arm. Round 72 adds the chat-background frame
+ * (`set_chat_background`) to the same arm.
  * Round 36 phase 2 adds the note frames
  * (`create_note`, `save_note_message`, `edit_note_message`,
  * `rename_note`, `delete_note`, `delete_note_message`,
@@ -56,7 +59,9 @@ import java.util.Base64
  * silently; see [SyncEngine.onSendReadReceipt]). Round 70 adds
  * the typing frame (`send_typing`) to the E2E group, dispatched
  * the same way — answered with nothing too (see
- * [SyncEngine.onSendTyping]).
+ * [SyncEngine.onSendTyping]). Round 72 adds the presence frame
+ * (`send_presence`) to the E2E group, dispatched the same way
+ * — answered with nothing too (see [SyncEngine.onSendPresence]).
  *
  * @param send carries one outbound text frame to the client.
  * @param close closes the socket; [reason] is a short human-readable
@@ -142,6 +147,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.RetryE2eProbe -> onRetryE2eProbe(parsed.value)
             is SyncProtocol.Parsed.SendReadReceipt -> onSendReadReceipt(parsed.value)
             is SyncProtocol.Parsed.SendTyping -> onSendTyping(parsed.value)
+            is SyncProtocol.Parsed.SendPresence -> onSendPresence(parsed.value)
             is SyncProtocol.Parsed.RenameConversation -> onRenameConversation(parsed.value)
         }
     }
@@ -168,6 +174,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetCategoryMuted -> onSetCategoryMuted(parsed.value)
             is SyncProtocol.Parsed.SetMapsProvider -> onSetMapsProvider(parsed.value)
             is SyncProtocol.Parsed.SetChatColor -> onSetChatColor(parsed.value)
+            is SyncProtocol.Parsed.SetChatBackground -> onSetChatBackground(parsed.value)
         }
     }
 
@@ -334,6 +341,18 @@ class SyncSessionHandler(
      */
     private suspend fun onSetChatColor(request: SyncProtocol.SetChatColor) {
         withEngine { it.onSetChatColor(request) }
+    }
+
+    /**
+     * Round 72 — chat background: the write frame needs auth
+     * too: an unauthenticated frame is a protocol violation, like
+     * an unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop — and answers with `action_result`,
+     * then forwards the applied frame to every session (see
+     * [SyncEngine.onSetChatBackground]).
+     */
+    private suspend fun onSetChatBackground(request: SyncProtocol.SetChatBackground) {
+        withEngine { it.onSetChatBackground(request) }
     }
 
     private suspend fun onSetBlocked(request: SyncProtocol.SetBlocked) {
@@ -532,6 +551,18 @@ class SyncSessionHandler(
      */
     private suspend fun onSendTyping(request: SyncProtocol.SendTyping) {
         withEngine { it.onSendTyping(request) }
+    }
+
+    /**
+     * Round 72 — the presence frame needs auth too: an
+     * unauthenticated presence frame is a protocol violation, like
+     * an unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop — and answers nothing, either way
+     * (a gated frame is dropped silently; a sent presence packet
+     * needs no ack — see [SyncEngine.onSendPresence]).
+     */
+    private suspend fun onSendPresence(request: SyncProtocol.SendPresence) {
+        withEngine { it.onSendPresence(request) }
     }
 
     /**

@@ -86,6 +86,16 @@ interface ClientSendGateway {
     suspend fun cancelScheduled(clientMessageId: String): Boolean
 
     /**
+     * Round 72 — sends the `cancel_scheduled_by_id` frame for a
+     * schedule the HUB phone created, identified by the phone's row
+     * id (a mirrored row's `hub:<id>` key — it has no client key
+     * to cancel by). Returns false when the frame could not be sent
+     * (offline) — the caller keeps the row PENDING. The hub acks
+     * with `schedule_cancelled` carrying `message_id`.
+     */
+    suspend fun cancelScheduledById(messageId: String): Boolean
+
+    /**
      * Phase 2 — saves a note entry via the `save_note_message`
      * frame: inserts the optimistic row + attachment rows, uploads
      * each file in turn (`kind: "note"`), sends the frame, and
@@ -148,6 +158,8 @@ object NoOpClientSendGateway : ClientSendGateway {
     ): Boolean = false
 
     override suspend fun cancelScheduled(clientMessageId: String): Boolean = false
+
+    override suspend fun cancelScheduledById(messageId: String): Boolean = false
 
     override suspend fun saveNoteMessage(
         localNoteId: Long,
