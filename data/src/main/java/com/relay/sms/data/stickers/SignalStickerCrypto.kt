@@ -226,7 +226,15 @@ object SignalStickerCrypto {
     private fun readBytes(input: ByteArrayInputStream): ByteArray? {
         val length = readVarint(input)?.toInt() ?: return null
         if (length < 0 || length > input.available()) return null
-        return input.readNBytes(length)
+        // InputStream.readNBytes is API 33+ (minSdk is 26); read manually instead.
+        val buffer = ByteArray(length)
+        var offset = 0
+        while (offset < length) {
+            val read = input.read(buffer, offset, length - offset)
+            if (read < 0) break
+            offset += read
+        }
+        return buffer.copyOf(offset)
     }
 
     private fun readString(input: ByteArrayInputStream): String? =
