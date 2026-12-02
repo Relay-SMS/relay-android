@@ -104,11 +104,17 @@ class NoteAttachmentStaging(
         }
     }
 
-    /** Round A — a custom-pack sticker failed to resolve for sending/saving. */
-    fun showStickerFailed() {
+    /**
+     * Round A — a custom-pack sticker failed to resolve for sending/saving.
+     * The message arrives already resolved (the screen hoists it with
+     * `stringResource`): a `context.getString` here fails the build
+     * (LocalContextGetResourceValueCall) because this is reached from a
+     * directly-passed picker lambda.
+     */
+    fun showStickerFailed(message: String) {
         emitEvent(
             NoteThreadViewModel.Event.ShowSnackbar(
-                context.getString(R.string.sticker_send_failed),
+                message,
                 isError = true,
             ),
         )

@@ -991,6 +991,12 @@ private fun NoteThreadBottomBar(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Round 74 CI lint fix — the custom-sticker failure label, hoisted at
+    // composition like the labels in NoteThreadScreen: `onCustomStickerFailed`
+    // below is passed directly to the picker composable, so the
+    // `context.getString` it reached (through the ViewModel delegate) fails
+    // the build (LocalContextGetResourceValueCall).
+    val stickerSendFailed = stringResource(R.string.sticker_send_failed)
     var abovePanelHeightPx by remember { mutableStateOf(0) }
     val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
     val onEmojiSelected: (String) -> Unit = { emoji ->
@@ -1101,7 +1107,7 @@ private fun NoteThreadBottomBar(
                     viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
                 },
                 onCustomStickerTooLarge = {},
-                onCustomStickerFailed = { viewModel.showStickerFailed() },
+                onCustomStickerFailed = { viewModel.showStickerFailed(stickerSendFailed) },
                 isE2eEncrypted = false,
                 enforceMmsCap = false,
                 reservedTopPx = abovePanelHeightPx.toFloat(),

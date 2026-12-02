@@ -1036,6 +1036,12 @@ fun ThreadScreen(
     // (LocalContextGetResourceValueCall). The val-assigned `onSmartAction`
     // lambda above is NOT flagged — only direct-argument lambdas are.
     val noAppLabel = stringResource(R.string.smart_action_no_app)
+    // Round 74 CI lint fix — the custom-sticker failure labels, hoisted like the
+    // send-error labels above: the picker lambdas below are passed directly to a
+    // composable, so a `context.getString` inside them fails the build
+    // (LocalContextGetResourceValueCall).
+    val stickerTooLarge = stringResource(R.string.sticker_too_large)
+    val stickerSendFailed = stringResource(R.string.sticker_send_failed)
 
     // Round 57 — WRITE_CONTACTS for a locally picked avatar: the
     // ViewModel asks via Event.RequestContactsWritePhoto (the
@@ -2374,16 +2380,12 @@ fun ThreadScreen(
                             },
                             onCustomStickerTooLarge = {
                                 scope.launch {
-                                    snackbarHost.showError(
-                                        context.getString(R.string.sticker_too_large),
-                                    )
+                                    snackbarHost.showError(stickerTooLarge)
                                 }
                             },
                             onCustomStickerFailed = {
                                 scope.launch {
-                                    snackbarHost.showError(
-                                        context.getString(R.string.sticker_send_failed),
-                                    )
+                                    snackbarHost.showError(stickerSendFailed)
                                 }
                             },
                             isE2eEncrypted = isThreadEncrypted,

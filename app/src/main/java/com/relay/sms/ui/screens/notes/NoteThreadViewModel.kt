@@ -557,7 +557,7 @@ class NoteThreadViewModel @Inject constructor(
 
     fun onAttachmentPicked(uri: Uri, kind: AttachmentKind) = staging.onAttachmentPicked(uri, kind)
 
-    fun showStickerFailed() = staging.showStickerFailed()
+    fun showStickerFailed(message: String) = staging.showStickerFailed(message)
 
     fun removePendingAttachment(path: String) = staging.removePendingAttachment(path)
 
