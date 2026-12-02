@@ -34,19 +34,21 @@ import javax.crypto.spec.SecretKeySpec
  * HTTP fetch lives in the app module
  * ([com.relay.sms.stickers.SignalStickerPackDownloader]).
  *
- * UNVERIFIED CONSTANT (flagged, not hidden): the HKDF `info` string
- * "Signal_Stickers" is the value the public clients use; it was not
- * re-verified against a live CDN response in this build (no harness
- * run). If a real pack fails to decrypt, the installer reports
- * "couldn't open this Signal pack" ([InstallRejection.DECRYPT_FAILED])
- * — it never crashes and never installs a half-decrypted pack.
+ * VERIFIED: the HKDF `info` string is "Sticker Pack" (with a space),
+ * matching signalstickers-client's `derive_key`
+ * (`info = b"Sticker Pack"`, salt 32 zero bytes, 512 bytes derived,
+ * first 64 used — identical to a 64-byte derive). The previous value
+ * "Signal_Stickers" was wrong and derived completely different keys,
+ * so every real pack failed the HMAC check and the installer reported
+ * "couldn't open this Signal pack" ([InstallRejection.DECRYPT_FAILED]).
+ * The pinned-keys test below locks the value so it cannot regress.
  * The link parser, the endpoints and the attachment-cipher layout
  * above ARE verified against the public clients.
  */
 object SignalStickerCrypto {
 
     /** HKDF info string for Signal sticker packs. See the KDoc above. */
-    const val HKDF_INFO = "Signal_Stickers"
+    const val HKDF_INFO = "Sticker Pack"
 
     /** Salt for the HKDF extract step: 32 zero bytes. */
     private val HKDF_SALT = ByteArray(32)

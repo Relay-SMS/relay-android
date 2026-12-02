@@ -90,6 +90,36 @@ class StickerPackImporterTest {
     }
 
     @Test
+    fun `an image over 300 KB is rejected as too large`() {
+        // On plain JVM Bitmap is stubbed, so normalization cannot run
+        // and the original rejection stands; a real image this size
+        // would be re-encoded under the cap on a device instead.
+        val oversized = png512() + ByteArray(300 * 1024 + 1)
+        val result = importer.assembleFromImages(
+            images = mapOf("big.png" to oversized),
+            title = "Big",
+            author = null,
+        )
+        assertThat(result).isEqualTo(
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.STICKER_TOO_LARGE),
+        )
+    }
+
+    @Test
+    fun `a 1024 px image is rejected as bad dimensions`() {
+        // Same JVM caveat as above: a real image this size would be
+        // scaled down to 512px on a device instead.
+        val result = importer.assembleFromImages(
+            images = mapOf("huge.png" to png512(width = 1024, height = 1024)),
+            title = "Huge",
+            author = null,
+        )
+        assertThat(result).isEqualTo(
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.BAD_DIMENSIONS),
+        )
+    }
+
+    @Test
     fun `a Relay zip installs from its manifest`() {
         val manifest = """{"format":"relay-sticker-pack","version":1,""" +
             """"id":"123e4567-e89b-12d3-a456-426614174000","title":"Cats","author":"Kristin",""" +
@@ -172,14 +202,14 @@ class StickerPackImporterTest {
         return out.toByteArray()
     }
 
-    /** Minimal 512x512 RGBA PNG header (no pixel data — header-only validation). */
-    private fun png512(colourType: Int = 6): ByteArray {
+    /** Minimal RGBA PNG header (no pixel data — header-only validation). */
+    private fun png512(colourType: Int = 6, width: Int = 512, height: Int = 512): ByteArray {
         val out = mutableListOf<Byte>()
         out += byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A).toList()
         out += int32Be(13).toList()
         out += "IHDR".toByteArray(Charsets.US_ASCII).toList()
-        out += int32Be(512).toList()
-        out += int32Be(512).toList()
+        out += int32Be(width).toList()
+        out += int32Be(height).toList()
         out += listOf(8.toByte(), colourType.toByte(), 0, 0, 0)
         out += int32Be(0).toList()
         return out.toByteArray()

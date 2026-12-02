@@ -46,6 +46,22 @@ class SignalStickerCryptoTest {
     }
 
     @Test
+    fun `deriveKeys pins the Signal keys for a known pack key`() {
+        // HKDF-SHA256, salt 32 zero bytes, info "Sticker Pack", 64
+        // bytes out, pack_key 0x01..0x20 — independently computed with
+        // a manual RFC 5869 HKDF. The wrong info ("Signal_Stickers")
+        // derives a different AES key (424bb050…), so this test is
+        // the lock against that regression.
+        val keys = SignalStickerCrypto.deriveKeys(ByteArray(32) { (it + 1).toByte() })
+        assertThat(keys.aesKey.toHex()).isEqualTo(
+            "2540faf1834cea9a8b450b67bce7bd6e85bdeb3b680719b15834db4ba845a527",
+        )
+        assertThat(keys.hmacKey.toHex()).isEqualTo(
+            "34d41ecebadf1921fe349efceb0fa97bab876fca9f44686929aa248ff12c0d01",
+        )
+    }
+
+    @Test
     fun `deriveKeys rejects a short pack key`() {
         assertThrows<IllegalArgumentException> {
             SignalStickerCrypto.deriveKeys(ByteArray(16))

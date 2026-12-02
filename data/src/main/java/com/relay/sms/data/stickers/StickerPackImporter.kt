@@ -40,7 +40,11 @@ import java.util.zip.ZipOutputStream
  * Every sticker is validated before ANY file is written: format,
  * ≤300 KB, one side exactly 512px, transparent background (header
  * check here + the device pixel scan via [imageInspector] when the
- * caller supplies one). A pack with zero valid stickers is rejected,
+ * caller supplies one). A sticker that fails only on size or
+ * dimensions is first normalized to the spec ([StickerImageNormalizer.normalize]:
+ * scaled to 512px on its longest side, re-encoded as WebP under the
+ * cap) and re-validated — only a sticker that still cannot meet the
+ * spec is rejected. A pack with zero valid stickers is rejected,
  * never installed half-empty.
  *
  * A `t.me/addstickers` link is NOT an import path (see
@@ -181,34 +185,141 @@ class StickerPackImporter(
         manifest: RelayPackManifest,
         stickerBytes: Map<String, ByteArray>,
     ): AssembleResult {
-        for ((file, bytes) in stickerBytes) {
-            when (val checked = validateStickerImage(bytes)) {
-                is Result.Failure -> return AssembleResult.Rejected(checked.error.toRejection())
-                is Result.Success -> {
-                    val inspector = imageInspector
-                    if (inspector != null && !runCatching { inspector(bytes) }.getOrDefault(true)) {
-                        return AssembleResult.Rejected(InstallRejection.NOT_TRANSPARENT)
-                    }
-                }
-            }
-            if (file.contains('/') || file.contains('\\')) {
-                return AssembleResult.Rejected(InstallRejection.INVALID_MANIFEST)
-            }
+        val outcome = normalizeStickers(stickerBytes)
+        val normalizedBytes = when (outcome) {
+            is NormalizeOutcome.Rejected -> return AssembleResult.Rejected(outcome.reason)
+            is NormalizeOutcome.Ready -> outcome.bytes
         }
-        val packId = manifest.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+        val updatedManifest = manifest.copy(
+            cover = manifest.cover?.let { outcome.renames[it] ?: it },
+            stickers = manifest.stickers.map { it.copy(file = outcome.renames[it.file] ?: it.file) },
+        )
+        val packId = updatedManifest.id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val pack = StickerPack(
             id = packId,
-            title = manifest.title.trim(),
-            author = manifest.author?.trim()?.takeIf { it.isNotEmpty() },
-            coverFile = manifest.effectiveCoverFile(),
+            title = updatedManifest.title.trim(),
+            author = updatedManifest.author?.trim()?.takeIf { it.isNotEmpty() },
+            coverFile = updatedManifest.effectiveCoverFile(),
             source = StickerPackSource.IMPORTED,
             createdAt = System.currentTimeMillis(),
-            stickerCount = manifest.stickers.size,
-            items = manifest.stickers.mapIndexed { index, sticker ->
+            stickerCount = updatedManifest.stickers.size,
+            items = updatedManifest.stickers.mapIndexed { index, sticker ->
                 StickerPackItem(file = sticker.file, emoji = sticker.emoji, sortOrder = index)
             },
         )
-        return AssembleResult.Ready(ParsedPack(manifest.copy(id = packId), stickerBytes, pack))
+        return AssembleResult.Ready(ParsedPack(updatedManifest.copy(id = packId), normalizedBytes, pack))
+    }
+
+    /** Outcome of validating (and normalizing where needed) every sticker in a pack. */
+    private sealed interface NormalizeOutcome {
+        data class Ready(
+            val bytes: Map<String, ByteArray>,
+            val renames: Map<String, String>,
+        ) : NormalizeOutcome
+
+        data class Rejected(val reason: InstallRejection) : NormalizeOutcome
+    }
+
+    /**
+     * Validates every sticker, normalizing the ones that fail only on
+     * size or dimensions (a wrong-sized image is scaled + re-encoded
+     * to the spec; a normalized PNG becomes a `.webp` file, tracked in
+     * [NormalizeOutcome.Ready.renames] so the manifest follows). The
+     * first sticker that cannot be made valid rejects the whole pack.
+     */
+    private fun normalizeStickers(stickerBytes: Map<String, ByteArray>): NormalizeOutcome {
+        val normalizedBytes = mutableMapOf<String, ByteArray>()
+        val renames = mutableMapOf<String, String>()
+        val takenNames = stickerBytes.keys.toMutableSet()
+        for ((file, bytes) in stickerBytes) {
+            if (file.contains('/') || file.contains('\\')) {
+                return NormalizeOutcome.Rejected(InstallRejection.INVALID_MANIFEST)
+            }
+            val rejection = normalizeOne(file, bytes, takenNames, normalizedBytes, renames)
+            if (rejection != null) return NormalizeOutcome.Rejected(rejection)
+        }
+        return NormalizeOutcome.Ready(normalizedBytes, renames)
+    }
+
+    /**
+     * Validates one sticker, normalizing it when it fails only on size
+     * or dimensions. Returns the rejection, or null when the sticker
+     * is installable — its bytes (original or normalized) land in [out]
+     * under its final file name, recorded in [renames].
+     */
+    private fun normalizeOne(
+        file: String,
+        bytes: ByteArray,
+        takenNames: MutableSet<String>,
+        out: MutableMap<String, ByteArray>,
+        renames: MutableMap<String, String>,
+    ): InstallRejection? {
+        return when (val checked = validateStickerImage(bytes)) {
+            is Result.Success -> {
+                if (failsTransparencyScan(bytes)) {
+                    InstallRejection.NOT_TRANSPARENT
+                } else {
+                    out[file] = bytes
+                    null
+                }
+            }
+            is Result.Failure -> {
+                val normalized = tryNormalize(bytes, checked.error)
+                    ?: return checked.error.toRejection()
+                when (val rechecked = validateStickerImage(normalized.bytes)) {
+                    is Result.Failure -> rechecked.error.toRejection()
+                    is Result.Success -> {
+                        if (failsTransparencyScan(normalized.bytes)) {
+                            InstallRejection.NOT_TRANSPARENT
+                        } else {
+                            val newFile = renamedFile(file, normalized.format, takenNames)
+                            renames[file] = newFile
+                            out[newFile] = normalized.bytes
+                            null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Attempts to normalize a sticker that failed validation for size
+     * or dimensions. Other failures (unsupported format, unreadable,
+     * not transparent) cannot be fixed by resizing and are rejected
+     * as-is. Returns null when normalization is not applicable or
+     * fails — on plain JVM the Bitmap stubs always fail, so callers
+     * keep the original rejection there.
+     */
+    private fun tryNormalize(
+        bytes: ByteArray,
+        error: StickerImageError,
+    ): StickerImageNormalizer.NormalizedSticker? = when (error) {
+        StickerImageError.TooLarge, StickerImageError.BadDimensions -> StickerImageNormalizer.normalize(bytes)
+        else -> null
+    }
+
+    /** True when the device pixel scan finds no transparent pixel. Null inspector = header-only. */
+    private fun failsTransparencyScan(bytes: ByteArray): Boolean {
+        val inspector = imageInspector ?: return false
+        return !runCatching { inspector(bytes) }.getOrDefault(true)
+    }
+
+    /**
+     * The file name for normalized bytes: the normalized format's
+     * extension (a PNG re-encoded as WebP becomes `.webp`). Falls back
+     * to the original name when the new name is already taken.
+     */
+    private fun renamedFile(
+        file: String,
+        format: StickerImageFormat,
+        takenNames: MutableSet<String>,
+    ): String {
+        val base = file.substringBeforeLast('.', file)
+        val candidate = "$base.${format.extension}"
+        val renamed = if (candidate == file || candidate !in takenNames) candidate else file
+        takenNames += renamed
+        return renamed
     }
 
     /** Reads a zip fully into memory (packs are small: ≤120 × 300 KB). */

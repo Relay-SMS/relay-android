@@ -79,7 +79,9 @@ import kotlinx.coroutines.launch
  * edit icon at the right of the name opens a popup to enter a
  * name; saving there is the ONLY path that writes (and pushes)
  * a name — an empty save clears it. The number is US-formatted,
- * and the gap below it matches the Details panel (24dp).
+ * and the gap below it matches the Details panel with an
+ * encryption row (32dp: DetailsAvatarBlock bottom 8dp +
+ * DetailsActionRows top 24dp).
  *
  * The avatar file comes from [OwnProfileRepository] (filesDir,
  * resized to at most 512 px); the name and hash come from
@@ -138,7 +140,7 @@ internal fun ProfileSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp, bottom = 24.dp),
+            .padding(top = 24.dp, bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
@@ -207,12 +209,14 @@ internal fun ProfileSection(
         }
         Spacer(Modifier.height(12.dp))
         // Name row: the name centered, the edit icon at the
-        // right end. A Box keeps the name truly centered — the
-        // icon is an overlay at the end, not part of the row.
+        // right end. A full-width Box keeps the name truly
+        // centered — the icon is an overlay at the end, not part
+        // of the row. The icon's center sits 28dp from the right
+        // edge (4dp end padding + a 24dp half-button), exactly on
+        // the Settings row chevrons' center line; the name's own
+        // 64dp side padding keeps a long name clear of it.
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 32.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
                 text = displayName?.takeIf { it.isNotBlank() }
@@ -222,14 +226,18 @@ internal fun ProfileSection(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 64.dp),
             )
             IconButton(
                 onClick = {
                     nameDraft = profile.displayName ?: ""
                     editNameOpen = true
                 },
-                modifier = Modifier.align(Alignment.CenterEnd),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp),
             ) {
                 Icon(
                     Icons.Outlined.Edit,
@@ -247,7 +255,7 @@ internal fun ProfileSection(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 8.dp, start = 32.dp, end = 32.dp),
+                modifier = Modifier.padding(top = 4.dp, start = 32.dp, end = 32.dp),
             )
         }
     }
