@@ -7,8 +7,14 @@
 
 package com.relay.sms.ui.components
 
+import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +78,7 @@ import com.relay.sms.ui.theme.textFieldCursorColor
  * caller can move focus into the field — e.g. the conversations search pill, which
  * requests focus the moment it slides open.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RelayTextField(
     value: String,
@@ -91,6 +98,14 @@ fun RelayTextField(
     trailingIcon: (@Composable () -> Unit)? = null,
     textStyle: TextStyle = RelayText.MessageBody,
     focusRequester: FocusRequester? = null,
+    /**
+     * Rich-content paste (tablet/phone composer): when set, a
+     * pasted image is handed here as content URIs to stage as
+     * attachments instead of being dropped by the text field.
+     * Text paste is untouched — non-image content returns to
+     * the field as usual.
+     */
+    onPasteImages: ((List<Uri>) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
@@ -112,6 +127,26 @@ fun RelayTextField(
             onValueChange = onValueChange,
             modifier = Modifier.fillMaxWidth().then(
                 focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier,
+            ).then(
+                onPasteImages?.let { pasteImages ->
+                    Modifier.contentReceiver(
+                        ReceiveContentListener { content ->
+                            if (!content.hasMediaType(MediaType.Image)) {
+                                content
+                            } else {
+                                val clipData = content.clipEntry.clipData
+                                val uris = (0 until clipData.itemCount)
+                                    .mapNotNull { clipData.getItemAt(it).uri }
+                                if (uris.isEmpty()) {
+                                    content
+                                } else {
+                                    pasteImages(uris)
+                                    null
+                                }
+                            }
+                        },
+                    )
+                } ?: Modifier,
             ),
             enabled = enabled,
             readOnly = readOnly,

@@ -24,6 +24,7 @@ import com.relay.sms.sync.AttachmentData
 import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.CreateNoteResult
 import com.relay.sms.sync.EditedNoteMessage
+import com.relay.sms.sync.NoteMessageRef
 import com.relay.sms.sync.NoteSyncSource
 import com.relay.sms.sync.SaveNoteMessageResult
 import com.relay.sms.sync.SyncProtocol
@@ -126,6 +127,11 @@ class RepositoryNoteSyncSource @Inject constructor(
     override fun observeEditedMessages(): Flow<List<EditedNoteMessage>> =
         noteMessageDao.observeEditedMessages().map { rows ->
             rows.map { EditedNoteMessage(it.id, it.noteId, it.body) }
+        }
+
+    override fun observeNoteMessageIds(): Flow<List<NoteMessageRef>> =
+        noteMessageDao.observeEntryIds().map { rows ->
+            rows.map { NoteMessageRef(it.id, it.noteId) }
         }
 
     override suspend fun createNote(

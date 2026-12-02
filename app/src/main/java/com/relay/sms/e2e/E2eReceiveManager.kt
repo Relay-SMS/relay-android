@@ -839,8 +839,7 @@ class E2eReceiveManager @Inject constructor(
         )
         // Last-seen on receipt, group half: the sender is a group
         // member — stamp that member's last-seen with the message
-        // time (in-memory only; the persisted store cannot hold a
-        // per-member timestamp — see
+        // time (persisted per member — see
         // [PresenceManager.onGroupMessageReceived]).
         activityDeps.presenceManager?.onGroupMessageReceived(
             conversationId,

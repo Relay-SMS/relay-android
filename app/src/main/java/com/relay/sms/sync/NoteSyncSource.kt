@@ -31,6 +31,9 @@ import kotlinx.coroutines.flow.Flow
  * from the hub's AES-256-GCM envelope here, re-encrypted by the
  * receiving device — inside the existing TLS device link.
  */
+// Morning bundle — observeNoteMessageIds (entry-delete diff) is the
+// 20th function, exactly at the interface threshold.
+@Suppress("TooManyFunctions")
 interface NoteSyncSource {
 
     /** Every note, newest activity first — the snapshot source. */
@@ -74,6 +77,14 @@ interface NoteSyncSource {
      * `note_message_updated` on change.
      */
     fun observeEditedMessages(): Flow<List<EditedNoteMessage>>
+
+    /**
+     * Every entry's id and its note — the entry-deletion
+     * collector diffs the ids against its last sighting and
+     * pushes `note_message_deleted` for each id that
+     * disappeared while its note still exists.
+     */
+    fun observeNoteMessageIds(): Flow<List<NoteMessageRef>>
 
     /**
      * Creates a note for a `create_note` frame. [clientNoteId] is
@@ -147,6 +158,12 @@ data class EditedNoteMessage(
     val id: Long,
     val noteId: Long,
     val body: String,
+)
+
+/** One row of [NoteSyncSource.observeNoteMessageIds]. */
+data class NoteMessageRef(
+    val id: Long,
+    val noteId: Long,
 )
 
 /** What [NoteSyncSource.createNote] did. */

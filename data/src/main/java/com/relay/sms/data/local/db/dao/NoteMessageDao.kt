@@ -91,6 +91,16 @@ interface NoteMessageDao {
     fun observeEditedMessages(): Flow<List<EditedNoteMessageRow>>
 
     /**
+     * The hub's entry-deletion collector: every entry's id and
+     * its note. The collector diffs the ids against its last
+     * sighting and pushes `note_message_deleted` for each id
+     * that disappeared while its note still exists (a whole
+     * note's cascade is covered by `note_deleted`).
+     */
+    @Query("SELECT id, note_id FROM note_messages ORDER BY id ASC")
+    fun observeEntryIds(): Flow<List<NoteMessageIdRow>>
+
+    /**
      * The newest entry of a note (by date, then id) — the preview source. Null when the
      * note is empty.
      */

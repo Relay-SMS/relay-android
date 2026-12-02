@@ -1020,7 +1020,7 @@ class ClientSyncEngineTest {
         ServerFrame.PresenceSnapshot(SyncProtocol.PresenceSnapshot(entries))
 
     @Test fun `a presence VIEWING marks the 1-1 conversation active and STOP clears it`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1043,7 +1043,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence frame for an unknown conversation is dropped`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(999L) } returns null
         runCurrent()
@@ -1057,7 +1057,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence frame with a non-numeric conversation id is dropped`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         runCurrent()
         h.channel.connect()
@@ -1073,7 +1073,7 @@ class ClientSyncEngineTest {
     // the sender is recorded on the group, and the 1:1 maps
     // never see it.
     @Test fun `a presence frame in a group records that member`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
@@ -1094,7 +1094,7 @@ class ClientSyncEngineTest {
     // whether or not this device's own toggle is on. The send
     // side is what the toggle closes.
     @Test fun `a presence frame lands regardless of the client toggle`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1125,7 +1125,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence snapshot replaces the map wholesale`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1160,7 +1160,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `a presence snapshot marks stale entries last-seen only`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1188,7 +1188,7 @@ class ClientSyncEngineTest {
     }
 
     @Test fun `an empty presence snapshot clears the map`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")
@@ -1210,7 +1210,7 @@ class ClientSyncEngineTest {
     // (it takes the 1:1 path, which drops groups), while a
     // sender-bearing entry lands per-member.
     @Test fun `a presence snapshot drops sender-less group entries`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
@@ -1231,7 +1231,7 @@ class ClientSyncEngineTest {
     // per-member on its group row, most-recent-first: the
     // reconnect backfill for group presence.
     @Test fun `a presence snapshot with a sender backfills group presence`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234,+15557654321")
@@ -1261,7 +1261,7 @@ class ClientSyncEngineTest {
     // or not this device's own toggle is on. The send side is
     // what the toggle closes.
     @Test fun `a presence snapshot lands regardless of the client toggle`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val h = harness(presenceManager = manager)
         coEvery { h.conversationDao.findByHubConversationId(123L) } returns
             typingRow(localId = 11L, hubId = 123L, addressesCsv = "+14845551234")

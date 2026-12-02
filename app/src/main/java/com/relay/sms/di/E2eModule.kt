@@ -8,12 +8,14 @@
 package com.relay.sms.di
 
 import com.relay.sms.data.local.datastore.DataStoreGroupNameStore
+import com.relay.sms.data.local.datastore.DataStoreGroupPresenceLastSeenStore
 import com.relay.sms.data.local.datastore.DataStoreGroupReadReceiptStore
 import com.relay.sms.data.local.datastore.DataStoreLastViewedStore
 import com.relay.sms.data.local.datastore.DataStoreOwnProfileStore
 import com.relay.sms.data.local.datastore.DataStorePeerProfileStore
 import com.relay.sms.data.local.datastore.DataStorePresenceLastSeenStore
 import com.relay.sms.data.local.datastore.GroupNameStore
+import com.relay.sms.data.local.datastore.GroupPresenceLastSeenStore
 import com.relay.sms.data.local.datastore.GroupReadReceiptStore
 import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.datastore.OwnProfileStore
@@ -98,6 +100,21 @@ abstract class E2eModule {
     @Binds
     @Singleton
     abstract fun bindPresenceLastSeenStore(impl: DataStorePresenceLastSeenStore): PresenceLastSeenStore
+
+    /**
+     * The per-member group last-seen timestamps: the presence
+     * manager's group store, bound to the small DataStore file
+     * so each member's "Last seen …" survives restarts and
+     * install-overs, like the 1:1 timestamps above. Lives
+     * here, next to the last-seen binding (same reason:
+     * `RepositoryModule` is at Detekt's `TooManyFunctions`
+     * ceiling).
+     */
+    @Binds
+    @Singleton
+    abstract fun bindGroupPresenceLastSeenStore(
+        impl: DataStoreGroupPresenceLastSeenStore,
+    ): GroupPresenceLastSeenStore
 
     /**
      * Round 73 — the "last viewed this thread" timestamps: the

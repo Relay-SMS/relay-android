@@ -242,9 +242,9 @@ persisted store (round 69 `PresenceLastSeenStore`, capped at 200
 conversations). Group entries (round 72) carry an optional `sender`
 — the CANONICAL member address — one entry per group member, merged
 most-recent-first with the 1:1 entries; an absent or null `sender`
-means a 1:1 entry. Group last-seen is in-memory only on the hub, so
-after a hub restart the snapshot carries no group entries until
-members' next heartbeats refill it. The phone is the source
+means a 1:1 entry. Group last-seen is persisted per member on the
+hub (capped at 200 entries), so after a hub restart the snapshot
+still carries the restored group entries. The phone is the source
 of truth: the receiver replaces its presence map with the snapshot
 WHOLESALE — an empty `entries` is a real state (no conversation
 has a last-seen yet) and clears the receiver's map — and uses the
@@ -306,7 +306,8 @@ the full member list. Sent by the boot responder right after the
 group STOP, to every member, carrying the persisted last time the
 sender viewed that group thread. The receiver records the
 REPORTED time as that member's group last-seen (forward-only,
-in-memory only like all group last-seen), never the arrival time.
+persisted per member like all group last-seen), never the arrival
+time.
 Same old-build degradation as `0x0D`, and the same "don't stamp"
 protection for the group STOP (10-minute window per member).
 
@@ -2014,6 +2015,16 @@ absent `message_id` unpins. Failure codes: `unknown_note`,
 `unknown_message`, `internal`. `note_messages_request`
 fetches one page of one note's entries (the server caps `limit`
 at 200); the answer is a `note_messages_batch`.
+
+Live entry deletions: when an entry is deleted on the phone
+(or by a linked device's `delete_note_message`) while a session
+is connected, the hub pushes `note_message_deleted` to every
+session. Deleting a whole note sends only `note_deleted` — its
+entries cascade with it, so no per-entry frames follow. There
+is no tombstone feed: an entry deleted while a device was away
+is NOT reconciled on reconnect (the delta carries only entries
+above the client's cursor, and the hub cannot enumerate ids it
+no longer holds).
 
 ### Note attachments
 

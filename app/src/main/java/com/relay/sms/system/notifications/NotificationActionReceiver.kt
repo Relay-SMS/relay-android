@@ -19,6 +19,7 @@ import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.usecase.SendSmsUseCase
+import com.relay.sms.e2e.NotificationReadReceiptSender
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.ui.security.copyToClipboardSensitive
 import dagger.hilt.android.AndroidEntryPoint
@@ -60,6 +61,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
     /** v1.28.3 — action « Renvoyer » de la notification d'echec d'envoi. `Lazy` : cf. ci-dessus. */
     @Inject lateinit var retrySendLazy: dagger.Lazy<com.relay.sms.domain.usecase.RetrySendUseCase>
+
+    /**
+     * Quick-reply read receipt — the 0x07 / 0x08 send for a
+     * notification reply or mark-read (see
+     * [NotificationReadReceiptSender]). `Lazy` like the rest:
+     * it reaches the conversation repository, hence a DAO.
+     */
+    @Inject lateinit var readReceiptLazy: dagger.Lazy<NotificationReadReceiptSender>
 
     @Inject lateinit var appLock: AppLockManager
 
@@ -115,14 +124,24 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         // Sur un MMS de groupe : la reponse partait au SEUL expediteur, la ligne
                         // miroir s'ecrivait dans un fil 1-a-1, et les deux autres membres ne
                         // recevaient rien. L'utilisateur croyait avoir repondu au groupe.
-                        val destinataires = conversationIdOuNull
-                            ?.let { conversationRepoLazy.get().findById(it)?.addresses }
+                        // The conversation is kept whole, not just its addresses:
+                        // its last-message date BEFORE the reply is the read
+                        // receipt's watermark floor (after the send, the reply
+                        // itself is the last message — see
+                        // [NotificationReadReceiptSender.sendForConversation]).
+                        val conversation = conversationIdOuNull
+                            ?.let { conversationRepoLazy.get().findById(it) }
+                        val destinataires = conversation?.addresses
                             ?.takeIf { it.isNotEmpty() }
                             ?: listOf(PhoneAddress.of(adresse))
                         envoyerLazy.get().invoke(recipients = destinataires, body = text)
                         // Marquer comme lu (et donc clear notifs via le notifier câblé
                         // dans markRead). Cohérent : répondre = avoir vu le message.
-                        markReadAndCancelNotifs(adresse, conversationIdOuNull)
+                        markReadAndCancelNotifs(
+                            adresse,
+                            conversationIdOuNull,
+                            conversation?.lastMessageAt ?: 0L,
+                        )
                     }
                     ACTION_MARK_READ -> {
                         markReadAndCancelNotifs(address ?: return@launch, conversationIdOuNull)
@@ -195,12 +214,31 @@ class NotificationActionReceiver : BroadcastReceiver() {
      * L'adresse reste le repli pour les notifications posees avant cette version, dont le
      * `PendingIntent` ne porte pas encore l'identifiant.
      */
-    private suspend fun markReadAndCancelNotifs(address: String, conversationId: Long?) {
+    private suspend fun markReadAndCancelNotifs(
+        address: String,
+        conversationId: Long?,
+        knownNewestMessageAtMs: Long = 0L,
+    ) {
         val depot = conversationRepoLazy.get()
         val id = conversationId?.takeIf { it > 0L && depot.findById(it) != null }
             ?: (depot.findOrCreate(listOf(PhoneAddress.of(address))) as? Outcome.Success)?.value?.id
             ?: return
         depot.markRead(id)
+        // Quick-reply read receipt: the local mark-read above is
+        // only half the read — the peer's 0x07 (1:1) / 0x08
+        // (group) receipt goes out too, gated exactly as the
+        // thread screen gates it (toggle + live encrypted
+        // session; see [NotificationReadReceiptSender]).
+        // Best-effort like the thread path: a refused or failed
+        // receipt never undoes the mark-read, and no presence
+        // packet is sent — a shade action is not viewing.
+        runCatching {
+            readReceiptLazy.get().sendForConversation(
+                conversationId = id,
+                knownNewestMessageAtMs = knownNewestMessageAtMs,
+                nowMs = System.currentTimeMillis(),
+            )
+        }
     }
 
     companion object {

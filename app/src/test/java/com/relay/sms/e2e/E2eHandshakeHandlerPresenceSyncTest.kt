@@ -65,7 +65,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a VIEWING packet forwards the peer state to the sink`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -85,7 +85,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a STOP packet forwards the stop to the sink`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -112,7 +112,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a heartbeat VIEWING forwards again`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -139,7 +139,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a presence packet with no conversation forwards nothing`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, conversationId = null)
 
@@ -157,7 +157,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a throwing sink never throws into the receive path`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink().apply { throwOnForward = true }
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
 
@@ -176,7 +176,7 @@ class E2eHandshakeHandlerPresenceSyncTest {
 
     @Test
     fun `a presence packet without a sink still displays on the hub`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val noSinkHarness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
             conversationRepo = mockk<ConversationRepository>().also {

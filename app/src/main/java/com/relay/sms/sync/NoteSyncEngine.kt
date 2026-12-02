@@ -25,8 +25,9 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * The stream phase runs inside the message engine's `runStream`
  * (contacts → conversations → notes → note messages →
- * `sync_complete`); the live collectors run in this engine's own
- * scope and start with the session.
+ * `sync_complete`); the live collectors (note diff, entry
+ * edits, entry deletions) run in this engine's own scope and
+ * start with the session.
  *
  * Live push dedups by upsert-by-id on the client, so a message that
  * arrives both in the stream and in a live push is stored once.
@@ -61,6 +62,9 @@ class NoteSyncEngine(
     /** Last edited bodies the edits collector saw, by entry id. */
     private var lastEditedBodies: Map<Long, String> = emptyMap()
 
+    /** Last entry ids the deletions collector saw: entry id → its note id. */
+    private var lastEntryNotes: Map<Long, Long> = emptyMap()
+
     /**
      * Hub ids created by THIS session's `create_note` frames: the
      * collector's `note_new` arm skips them — the requester already
@@ -80,6 +84,7 @@ class NoteSyncEngine(
         started = true
         scope.launch { collectNotes() }
         scope.launch { collectNoteMessageEdits() }
+        scope.launch { collectNoteMessageDeletions() }
     }
 
     /** Cancels the collectors. Called when the session ends (via [SyncEngine.stop]). */
@@ -643,6 +648,68 @@ class NoteSyncEngine(
                 }
             }
             lastEditedBodies = rows.associate { it.id to it.body }
+        }
+    }
+
+    /**
+     * Deletions collector: watches every entry id and pushes
+     * `note_message_deleted` for each id that disappears. The
+     * first emission is the baseline — recorded, not pushed
+     * (the initial stream sends the snapshot itself, and an
+     * entry deleted before this session connected is not this
+     * collector's to report: there is no tombstone feed, so a
+     * deletion that happened while a device was away cannot
+     * be reconciled on reconnect — the delta only carries
+     * entries above the client's cursor, and the hub cannot
+     * enumerate ids it no longer holds).
+     *
+     * A disappeared entry whose NOTE is also gone sends
+     * nothing: deleting a whole note cascades its entries,
+     * and the notes collector's `note_deleted` already covers
+     * them (the client deletes the mirrored note with its
+     * entries) — one frame per cascaded entry would be pure
+     * spam. The note-existence check reads the source at diff
+     * time, not the notes collector's last snapshot, so the
+     * suppression does not depend on which collector's
+     * emission lands first. An entry deleted from a note that
+     * still exists — on the phone, or by a linked device's
+     * `delete_note_message` — is pushed to every session,
+     * including the requester (whose delete handler is
+     * idempotent), the same broadcast shape as edits.
+     */
+    private suspend fun collectNoteMessageDeletions() {
+        var firstEmission = true
+        source.observeNoteMessageIds().collect { rows ->
+            val snapshot = rows.associate { it.id to it.noteId }
+            if (firstEmission) {
+                firstEmission = false
+            } else {
+                pushNoteMessageDeletions(lastEntryNotes, snapshot)
+            }
+            lastEntryNotes = snapshot
+        }
+    }
+
+    /** Pushes one `note_message_deleted` per entry in [previous] absent from [snapshot]. */
+    private suspend fun pushNoteMessageDeletions(
+        previous: Map<Long, Long>,
+        snapshot: Map<Long, Long>,
+    ) {
+        val disappeared = previous.filterKeys { it !in snapshot }
+        if (disappeared.isEmpty()) return
+        val existingNotes = source.notes()
+            .mapNotNull { it.id.toLongOrNull() }
+            .toSet()
+        for ((messageId, noteId) in disappeared.entries.sortedBy { it.key }) {
+            if (noteId !in existingNotes) continue
+            send(
+                SyncProtocol.encodeNoteMessageDeleted(
+                    SyncProtocol.NoteMessageDeleted(
+                        noteId = noteId.toString(),
+                        messageId = messageId.toString(),
+                    ),
+                ),
+            )
         }
     }
 

@@ -47,6 +47,7 @@ import com.relay.sms.domain.usecase.CancelScheduledMessageUseCase
 import com.relay.sms.domain.usecase.DeleteScheduledMessageUseCase
 import com.relay.sms.domain.usecase.RetryScheduledMessageUseCase
 import com.relay.sms.ui.components.BottomMenuDestination
+import com.relay.sms.ui.components.MainOverflowMenuButton
 import com.relay.sms.ui.components.RelayBottomMenu
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
@@ -56,6 +57,7 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.TopSearchPill
 import com.relay.sms.ui.components.bottomMenuSelectAction
 import com.relay.sms.ui.components.bottomMenuVisible
+import com.relay.sms.ui.screens.conversations.MainMenuViewModel
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.util.rememberChatFormatters
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -264,8 +266,15 @@ fun ScheduledMessagesScreen(
     // ViewModel.
     onOpenMessages: () -> Unit,
     onOpenVault: () -> Unit,
+    // Morning bundle — the search pill's 3-dot menu (same menu as
+    // the main screen): navigation callbacks for its items.
+    onComposeGroup: () -> Unit = {},
+    onNewNote: () -> Unit = {},
+    onOpenArchived: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     isPanicDecoy: Boolean = false,
     viewModel: ScheduledMessagesViewModel = hiltViewModel(),
+    mainMenuViewModel: MainMenuViewModel = hiltViewModel(),
 ) {
     val pending by viewModel.pending.collectAsStateWithLifecycle()
     val failed by viewModel.failed.collectAsStateWithLifecycle()
@@ -341,6 +350,23 @@ fun ScheduledMessagesScreen(
             TopSearchPill(
                 query = scheduledQuery,
                 onQueryChange = { scheduledQuery = it },
+                trailingMenu = {
+                    val sortMode by mainMenuViewModel.sortMode.collectAsStateWithLifecycle()
+                    val menuClientMode by mainMenuViewModel.isClientMode
+                        .collectAsStateWithLifecycle()
+                    MainOverflowMenuButton(
+                        sortMode = sortMode,
+                        isClientMode = menuClientMode,
+                        archived = false,
+                        snackbarHost = snackbarHost,
+                        onMarkAllRead = mainMenuViewModel::markAllAsRead,
+                        onNewGroup = onComposeGroup,
+                        onNewNote = onNewNote,
+                        onOpenArchived = onOpenArchived,
+                        onOpenSettings = onOpenSettings,
+                        onSortModeChange = mainMenuViewModel::setSortMode,
+                    )
+                },
             )
         },
         // Round 17 — the shared host: rounded bar + red for errors, like

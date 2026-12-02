@@ -25,6 +25,7 @@ import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.clientmode.ClientActionGateway
 import com.relay.sms.domain.clientmode.NoOpClientActionGateway
 import com.relay.sms.domain.model.Contact
+import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.NOTE_TITLE_MAX_LENGTH
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.PhoneAddress
@@ -115,6 +116,17 @@ class ComposeViewModel @Inject constructor(
      * shortcut to open a note. Archived notes are not destinations
      * — the main list hides them the same way.
      */
+    /**
+     * Morning bundle — the existing group conversations, for the
+     * compose search: while typing, matching group names show as
+     * results (Kristin 2026-12-02). Archived and vault groups are
+     * not destinations here, like archived notes above.
+     */
+    val groups: StateFlow<List<Conversation>> = conversationRepo.observeAll()
+        .map { list -> list.filter { it.isGroup && !it.archived && !it.inVault } }
+        .flowOn(io)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     val notes: StateFlow<List<Note>> = noteRepo.observeAllNotes()
         .map { list -> list.filterNot { it.archived } }
         .flowOn(io)

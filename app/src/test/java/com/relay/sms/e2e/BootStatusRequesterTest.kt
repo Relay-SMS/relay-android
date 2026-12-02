@@ -88,6 +88,8 @@ class BootStatusRequesterTest {
         // not needed here.
         val presenceManager = PresenceManager(
             CoroutineScope(Dispatchers.Unconfined),
+            null,
+            null,
         )
 
         val requester = BootStatusRequester(

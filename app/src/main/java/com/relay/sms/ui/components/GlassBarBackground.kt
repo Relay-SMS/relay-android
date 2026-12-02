@@ -12,7 +12,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -125,47 +127,74 @@ fun GlassBarBackground(
     // background would be a visible tint for nothing.
     val hasImage = background?.hasImage == true && imageFile != null && imageFile.exists()
     val veilColor = glassVeilColor(background, hasImage, isDark, cs.background)
-    // Round 73 — the feather is an absolute distance ([GLASS_FEATHER_DP]),
-    // so its fraction of the bar depends on the bar's height: the
-    // header (~status bar + 64dp) and the composer (pill + reply chip /
-    // attachments / delayed banner + nav bar) are different heights,
-    // and the feather must read as 12dp on both. Clamped so a very
-    // short bar never feathers more than half its height.
-    BoxWithConstraints(modifier = modifier.clipToBounds()) {
+    val blurAvailable = hasImage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // The veil strength follows what is under it: over the frosted
+    // blur it stays light so the frost actually shows (the old
+    // 0.7 veil buried it under a dark band); over a sharp image
+    // (no blur below API 31) it is stronger for readability; over
+    // a flat background the veil IS that colour, so a strong peak
+    // only veils the bubbles scrolling under the bar.
+    val peakAlpha = when {
+        blurAvailable -> GLASS_SCRIM_PEAK_ALPHA
+        hasImage -> GLASS_IMAGE_NO_BLUR_PEAK_ALPHA
+        else -> GLASS_FLAT_PEAK_ALPHA
+    }
+    // The feather is an absolute distance ([GLASS_FEATHER_DP])
+    // extending PAST the bar's inner edge into the list: the
+    // glass layer is taller than the bar by the feather, offset
+    // so the extra strip lies over the scrolling content, and
+    // clipped to that extended layer. The bar's measured height
+    // is unchanged (the layer overflows its parent), the bar's
+    // content is drawn above it and never fades, and the layer
+    // carries no pointer handlers, so touches pass through to
+    // the list underneath.
+    BoxWithConstraints(modifier = modifier) {
         val density = LocalDensity.current
         val barHeightPx = with(density) { maxHeight.toPx() }
-        val featherFraction = if (barHeightPx > 0f) {
-            (with(density) { GLASS_FEATHER_DP.dp.toPx() } / barHeightPx).coerceIn(0f, 0.5f)
+        val featherPx = with(density) { GLASS_FEATHER_DP.dp.toPx() }
+        val extendedHeightPx = barHeightPx + featherPx
+        val featherFraction = if (extendedHeightPx > 0f) {
+            (featherPx / extendedHeightPx).coerceIn(0f, 0.5f)
         } else {
             0.15f
         }
-        val stops = glassScrimStops(edge, featherFraction)
-        // `hasImage` already proved both non-null, but the
-        // smart cast does not survive the boolean — re-check
-        // the locals instead of forcing with `!!`.
-        if (hasImage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val file = imageFile
-            val bg = background
-            if (file != null && bg != null) {
-                FeatheredBlur(
-                    edge = edge,
-                    featherFraction = featherFraction,
-                ) {
-                    BlurredBackgroundCopy(imageFile = file, background = bg, isDark = isDark)
-                }
-            }
-        }
+        val stops = glassScrimStops(edge, featherFraction, peakAlpha)
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        *stops.map { (fraction, alpha) ->
-                            fraction to veilColor.copy(alpha = alpha)
-                        }.toTypedArray(),
+                .fillMaxWidth()
+                .requiredHeight(maxHeight + GLASS_FEATHER_DP.dp)
+                .offset(
+                    y = if (edge == GlassBarEdge.TOP) 0.dp else (-GLASS_FEATHER_DP).dp,
+                )
+                .clipToBounds(),
+        ) {
+            // `hasImage` already proved both non-null, but the
+            // smart cast does not survive the boolean — re-check
+            // the locals instead of forcing with `!!`.
+            if (blurAvailable) {
+                val file = imageFile
+                val bg = background
+                if (file != null && bg != null) {
+                    FeatheredBlur(
+                        edge = edge,
+                        featherFraction = featherFraction,
+                    ) {
+                        BlurredBackgroundCopy(imageFile = file, background = bg, isDark = isDark)
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            *stops.map { (fraction, alpha) ->
+                                fraction to veilColor.copy(alpha = alpha)
+                            }.toTypedArray(),
+                        ),
                     ),
-                ),
-        )
+            )
+        }
     }
 }
 
@@ -309,46 +338,52 @@ internal fun glassVeilColor(
 internal fun glassScrimStops(
     edge: GlassBarEdge,
     featherFraction: Float,
+    peakAlpha: Float = GLASS_SCRIM_PEAK_ALPHA,
 ): List<Pair<Float, Float>> {
     val f = featherFraction.coerceIn(0f, 0.5f)
     return when (edge) {
         GlassBarEdge.TOP -> listOf(
-            0f to GLASS_SCRIM_PEAK_ALPHA,
-            (1f - f) to GLASS_SCRIM_PEAK_ALPHA,
-            (1f - f / 2f) to GLASS_SCRIM_PEAK_ALPHA * 0.5f,
+            0f to peakAlpha,
+            (1f - f) to peakAlpha,
+            (1f - f / 2f) to peakAlpha * 0.5f,
             1f to 0f,
         )
 
         GlassBarEdge.BOTTOM -> listOf(
             0f to 0f,
-            (f / 2f) to GLASS_SCRIM_PEAK_ALPHA * 0.5f,
-            f to GLASS_SCRIM_PEAK_ALPHA,
-            1f to GLASS_SCRIM_PEAK_ALPHA,
+            (f / 2f) to peakAlpha * 0.5f,
+            f to peakAlpha,
+            1f to peakAlpha,
         )
     }
 }
 
 /**
- * The scrim's strongest alpha, at the bar's outer edge and
- * through the bar (over an image background). Round 73 — 0.55
- * → 0.7: the round-72 veil was too thin over a busy photo
- * (Kristin's screenshot: "Last seen 5 hours ago" unreadable
- * against the mountain photo), and the desktop's proven glass
- * tint is 0.72. Over a solid colour or the default background
- * the veil IS that colour, so the stronger peak is invisible
- * there — it only bites over images, where the text needs it.
+ * The scrim's strongest alpha over the frosted blur (image
+ * background, API 31+). The old 0.7 veil buried the frost
+ * under a dark band with a hard edge; 0.42 lets the blur show
+ * while the blurred copy's own dimming overlay keeps the
+ * title / composer text readable over a busy photo. The
+ * no-blur and flat-background peaks are stronger (see
+ * [GLASS_IMAGE_NO_BLUR_PEAK_ALPHA] / [GLASS_FLAT_PEAK_ALPHA]).
  */
-internal const val GLASS_SCRIM_PEAK_ALPHA: Float = 0.7f
+internal const val GLASS_SCRIM_PEAK_ALPHA: Float = 0.42f
+
+/** The scrim peak over a sharp image with no blur (below API 31): stronger, for text readability. */
+internal const val GLASS_IMAGE_NO_BLUR_PEAK_ALPHA: Float = 0.58f
+
+/** The scrim peak over a flat background, where the veil is that colour itself. */
+internal const val GLASS_FLAT_PEAK_ALPHA: Float = 0.72f
 
 /** The frosted-blur radius over an image background (API 31+ only). */
-private const val GLASS_BLUR_RADIUS_DP: Float = 16f
+private const val GLASS_BLUR_RADIUS_DP: Float = 24f
 
 /**
- * Round 73 — the feather at the bar's content-facing edge:
- * the glass (blur + scrim) ramps from full to transparent over
- * this distance, like a drop shadow's falloff, so the bar
- * dissolves into the scrolling list instead of cutting off
- * with a hard line. The bar's content sits above the glass
- * and is never in the fade.
+ * The feather at the bar's content-facing edge: the glass
+ * (blur + scrim) ramps from full to transparent over this
+ * distance, extending past the bar into the scrolling list,
+ * like a drop shadow's falloff, so the bar dissolves instead
+ * of cutting off with a hard line. The bar's content sits
+ * above the glass and is never in the fade.
  */
-internal const val GLASS_FEATHER_DP: Float = 12f
+internal const val GLASS_FEATHER_DP: Float = 56f

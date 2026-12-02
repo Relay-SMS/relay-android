@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.GroupPresenceLastSeenStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.di.ApplicationScope
 import kotlinx.coroutines.CoroutineScope
@@ -74,13 +75,15 @@ import javax.inject.Singleton
  * [onGroupPresenceReceived]) — a group has no single peer, so
  * each member's activity is tracked on their own clock, like
  * group typing ([TypingIndicatorManager]). Group last-seen is
- * IN-MEMORY ONLY: the persisted store ([PresenceLastSeenStore])
- * is keyed by conversation id alone, so it cannot hold a
- * per-member timestamp — a restart drops group last-seen until
- * the member's next VIEWING or STOP (at most one heartbeat
- * interval while they view, and every leave re-stamps it). The
- * `presence_snapshot` backfill carries the group half too:
- * entries with a `sender` are per-member ([applyGroupSnapshot]),
+ * PERSISTED too, in its own per-member store
+ * ([GroupPresenceLastSeenStore]) — the 1:1 store
+ * ([PresenceLastSeenStore]) is keyed by conversation id alone
+ * and cannot hold a per-member timestamp — so a restart keeps
+ * each member's "Last seen …" the same way it keeps a 1:1
+ * peer's. The group "Active now" set stays in-memory only,
+ * like the 1:1 one. The `presence_snapshot` backfill carries
+ * the group half too: entries with a `sender` are per-member
+ * ([applyGroupSnapshot]),
  * entries without one stay 1:1 ([applySnapshot]) — so a linked
  * device that missed the live frames still learns the group's
  * last-seen on (re)connect.
@@ -90,45 +93,27 @@ import javax.inject.Singleton
  * for 1:1, [onGroupMessageReceived] per member for groups) —
  * sending a text proves the peer was active when they sent it.
  * The stamp uses the message's own time (clamped to the receipt
- * time, forward-only), never marks the peer active, and follows
- * the same persistence split as presence: 1:1 persists, group
- * stays in-memory only.
+ * time, forward-only), never marks the peer active, and
+ * persists like presence does (1:1 in [PresenceLastSeenStore],
+ * group per member in [GroupPresenceLastSeenStore]).
  */
 @Singleton
 class PresenceManager @Inject constructor(
     @ApplicationScope private val appScope: CoroutineScope,
-    // Round 69 — the persisted last-seen timestamps. Nullable
-    // with a null default so the existing hand-constructed
-    // managers in tests keep compiling (they pass no store and
-    // stay in-memory only); Hilt always provides the real store
-    // in production. Only this parameter has a default — the
-    // other one does not — so no second parameterless @Inject
-    // constructor is generated (the round-67 Hilt trap).
-    private val lastSeenStore: PresenceLastSeenStore? = null,
+    // Round 69 — the persisted 1:1 last-seen timestamps, and
+    // the persisted per-member group ones
+    // ([GroupPresenceLastSeenStore]). Both nullable so a
+    // hand-constructed manager in a test can pass null and
+    // stay in-memory only; Hilt always provides the real
+    // stores in production. NEITHER parameter has a default:
+    // with two store parameters, a default on either would
+    // risk the round-67 Hilt trap (a second parameterless
+    // @Inject constructor), so the hand-constructed call sites
+    // pass their nulls explicitly.
+    private val lastSeenStore: PresenceLastSeenStore?,
+    private val groupLastSeenStore: GroupPresenceLastSeenStore?,
 ) {
     private val lock = Any()
-
-    init {
-        // Round 69 — hydrate the last-seen map from the store
-        // once, at startup: the timestamps survived the restart
-        // (or install-over) and the header can show "Last seen
-        // …" before the peer's next VIEWING. In-memory wins on
-        // conflict: a presence that landed between construction
-        // and this load is newer than anything persisted, so the
-        // merge keeps it. The active set is NOT hydrated — it
-        // stays in-memory only, by design (see the class KDoc).
-        lastSeenStore?.let { store ->
-            appScope.launch {
-                runCatching { store.flow.first() }.onSuccess { persisted ->
-                    if (persisted.isNotEmpty()) {
-                        synchronized(lock) {
-                            _lastSeenMs.value = persisted + _lastSeenMs.value
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     /**
      * The last activity timestamp per conversation: the last
@@ -278,29 +263,62 @@ class PresenceManager @Inject constructor(
      * of [nowMs] counts as viewing right now (its expiry is
      * re-armed for a full window, like a fresh heartbeat),
      * everything else drops out of the active set at once. The
-     * mirror of [applySnapshot], on the per-member maps — and
-     * in-memory only, like every other group write here: no
-     * persistence, and the 1:1 snapshot never touches these
-     * maps (a 1:1-only snapshot leaves group presence alone).
+     * mirror of [applySnapshot], on the per-member maps —
+     * persisted wholesale too
+     * ([GroupPresenceLastSeenStore.replaceAll]), so a linked
+     * device keeps the group's last-seen across its own
+     * restart and a member the snapshot dropped cannot be
+     * resurrected from the persisted copy. The 1:1 snapshot
+     * never touches these maps (a 1:1-only snapshot leaves
+     * group presence alone). Sender keys are canonicalised, so
+     * a snapshot entry in +1 form lands on the same member a
+     * live receipt would.
      */
-    fun applyGroupSnapshot(
+    suspend fun applyGroupSnapshot(
         entries: Map<Pair<Long, String>, Long>,
         nowMs: Long = System.currentTimeMillis(),
     ) {
-        val active = entries
+        val canonical = entries.mapKeys { (key, _) ->
+            key.first to key.second.canonicalPhone()
+        }
+        val active = canonical
             .filter { (_, seenAtMs) -> PresencePolicy.isActive(seenAtMs, nowMs) }
             .keys
         synchronized(lock) {
             groupExpiryJobs.values.forEach { it.cancel() }
             groupExpiryJobs.clear()
-            _groupLastSeenMs.value = entries
+            _groupLastSeenMs.value = canonical
             _groupActiveSenders.value = active
                 .groupBy({ it.first }, { it.second })
                 .mapValues { it.value.toSet() }
         }
         for ((conversationId, sender) in active) {
-            armGroupExpiry(conversationId, sender, entries.getValue(conversationId to sender))
+            armGroupExpiry(conversationId, sender, canonical.getValue(conversationId to sender))
         }
+        groupLastSeenStore?.replaceAll(canonical)
+    }
+
+    /**
+     * The group last-seen map for the `presence_snapshot`
+     * backfill: the persisted per-member timestamps merged
+     * with the in-memory map, in-memory winning on conflict
+     * (a receipt that landed after the last persisted write —
+     * or before hydration finished — is the newer value).
+     * Reading the store here, not just the in-memory map, is
+     * what carries restored entries into a snapshot requested
+     * in the window between a hub restart and hydration
+     * completing: without it that snapshot would carry no
+     * group entries and the receiver would clear its group
+     * state wholesale. A store read failure THROWS (the
+     * store's throwing [GroupPresenceLastSeenStore.snapshot]),
+     * so the caller skips the frame instead of sending a
+     * group-empty snapshot — the same rule the 1:1 half
+     * follows. With no store (a hand-constructed manager),
+     * the in-memory map alone is the snapshot.
+     */
+    suspend fun groupLastSeenSnapshot(): Map<Pair<Long, String>, Long> {
+        val persisted = groupLastSeenStore?.snapshot() ?: emptyMap()
+        return persisted + _groupLastSeenMs.value
     }
 
     /** For tests: whether [conversationId]'s peer is viewing right now. */
@@ -314,8 +332,9 @@ class PresenceManager @Inject constructor(
      * Round 72 — the last activity timestamp per GROUP member:
      * (conversation id, canonical sender address) → the last
      * VIEWING (or STOP) received from that member in that
-     * group. In-memory only (see the class KDoc): never
-     * persisted, never backfilled by a snapshot.
+     * group. Persisted per member
+     * ([GroupPresenceLastSeenStore]) and hydrated at startup,
+     * like the 1:1 map (see the class KDoc).
      */
     private val _groupLastSeenMs = MutableStateFlow<Map<Pair<Long, String>, Long>>(emptyMap())
     val groupLastSeenMs: StateFlow<Map<Pair<Long, String>, Long>> = _groupLastSeenMs.asStateFlow()
@@ -333,6 +352,44 @@ class PresenceManager @Inject constructor(
     /** The group active-expiry job per (conversation, sender). Guarded by [lock]. */
     private val groupExpiryJobs = mutableMapOf<Pair<Long, String>, Job>()
 
+    init {
+        // Round 69 — hydrate the last-seen maps from the stores
+        // once, at startup: the timestamps survived the restart
+        // (or install-over) and the header can show "Last seen
+        // …" before the peer's next VIEWING — per member for
+        // groups, from [GroupPresenceLastSeenStore]. In-memory
+        // wins on conflict: a presence that landed between
+        // construction and this load is newer than anything
+        // persisted, so the merge keeps it. The active sets are
+        // NOT hydrated — they stay in-memory only, by design
+        // (see the class KDoc). The block sits after every
+        // state property above, so a load that completes on
+        // another thread the instant it is launched can never
+        // touch an uninitialised map.
+        lastSeenStore?.let { store ->
+            appScope.launch {
+                runCatching { store.flow.first() }.onSuccess { persisted ->
+                    if (persisted.isNotEmpty()) {
+                        synchronized(lock) {
+                            _lastSeenMs.value = persisted + _lastSeenMs.value
+                        }
+                    }
+                }
+            }
+        }
+        groupLastSeenStore?.let { store ->
+            appScope.launch {
+                runCatching { store.flow.first() }.onSuccess { persisted ->
+                    if (persisted.isNotEmpty()) {
+                        synchronized(lock) {
+                            _groupLastSeenMs.value = persisted + _groupLastSeenMs.value
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Round 72 — records a group presence packet for
      * [conversationId] from [senderAddress] (the data-SMS
@@ -343,17 +400,18 @@ class PresenceManager @Inject constructor(
      * — and clears their active mark at once. The address is
      * canonicalised, so the same number in +1 / no-+1 form is
      * one member. Never gated on the toggle, like the 1:1 path.
-     * Not suspend: nothing here reads settings or persists —
-     * group last-seen is in-memory only (see the class KDoc).
+     * Suspends only to persist the timestamp
+     * ([GroupPresenceLastSeenStore.record]), like the 1:1 path.
      *
      * Round 73 — [stampLastSeen] is `false` for a STOP that
      * answers OUR boot request (see [isGroupBootAnswer]): the
      * member was NOT viewing, so the arrival time is not their
      * group last-seen — the active mark is still cleared, but
-     * the timestamp is left exactly where it was. A VIEWING
-     * always stamps (a boot answer is never VIEWING).
+     * the timestamp is left exactly where it was, and nothing
+     * is persisted. A VIEWING always stamps (a boot answer is
+     * never VIEWING).
      */
-    fun onGroupPresenceReceived(
+    suspend fun onGroupPresenceReceived(
         conversationId: Long,
         senderAddress: String,
         viewing: Boolean,
@@ -382,6 +440,16 @@ class PresenceManager @Inject constructor(
                     _groupActiveSenders.value + (conversationId to remaining)
                 }
             }
+        }
+        // Persist the timestamp so it survives a restart or an
+        // install-over, like the 1:1 path. Best-effort: the
+        // store is fail-soft internally, and the in-memory
+        // value is already set above, so a failed write only
+        // loses the cross-restart copy (the next receipt
+        // retries it). A boot-answer STOP persists nothing:
+        // there is no timestamp to keep.
+        if (viewing || stampLastSeen) {
+            groupLastSeenStore?.record(conversationId, sender, nowMs)
         }
     }
 
@@ -490,20 +558,22 @@ class PresenceManager @Inject constructor(
      * The group half of [recordReportedLastSeen]: records the
      * member's reported last-viewed time for [conversationId]
      * ([senderAddress] is canonicalised). Same forward-only
-     * rule, and never marks the member active. In-memory only,
-     * like every other group last-seen write.
+     * rule, never marks the member active, and the winner is
+     * persisted, like every other group last-seen write.
      */
-    fun recordReportedGroupLastSeen(
+    suspend fun recordReportedGroupLastSeen(
         conversationId: Long,
         senderAddress: String,
         reportedAtMs: Long,
     ) {
-        val key = conversationId to senderAddress.canonicalPhone()
+        val sender = senderAddress.canonicalPhone()
+        val key = conversationId to sender
         val current = synchronized(lock) { _groupLastSeenMs.value[key] }
         if (current != null && current >= reportedAtMs) return
         synchronized(lock) {
             _groupLastSeenMs.value = _groupLastSeenMs.value + (key to reportedAtMs)
         }
+        groupLastSeenStore?.record(conversationId, sender, reportedAtMs)
     }
 
     /**
@@ -542,11 +612,10 @@ class PresenceManager @Inject constructor(
      * [sentAtMs] (clamped to [nowMs], forward-only, never
      * active — same rules). The address is canonicalised, so
      * the same number in +1 / no-+1 form is one member.
-     * In-memory only, like every other group last-seen write:
-     * the persisted store is keyed by conversation id alone
-     * and cannot hold a per-member timestamp.
+     * Persisted per member, like every other group last-seen
+     * write.
      */
-    fun onGroupMessageReceived(
+    suspend fun onGroupMessageReceived(
         conversationId: Long,
         senderAddress: String,
         sentAtMs: Long,
@@ -560,6 +629,7 @@ class PresenceManager @Inject constructor(
         synchronized(lock) {
             _groupLastSeenMs.value = _groupLastSeenMs.value + (key to seenAtMs)
         }
+        groupLastSeenStore?.record(conversationId, sender, seenAtMs)
     }
 
     private fun armGroupExpiry(conversationId: Long, sender: String, seenAtMs: Long) {

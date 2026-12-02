@@ -128,10 +128,11 @@ class RepositoryE2eSyncSource @Inject constructor(
     // map at 200 conversations.
     private val lastSeenStore: PresenceLastSeenStore,
     // Round 72 — the group half of `presence_snapshot`: the
-    // presence manager's in-memory per-member map (see
-    // [com.relay.sms.e2e.PresenceManager.groupLastSeenMs]) —
-    // the persisted store above is keyed by conversation id
-    // alone, so it cannot hold a per-member timestamp. Nullable
+    // presence manager's per-member map, merged with its
+    // persisted group store (see
+    // [com.relay.sms.e2e.PresenceManager.groupLastSeenSnapshot])
+    // — the 1:1 store above is keyed by conversation id alone,
+    // so it cannot hold a per-member timestamp. Nullable
     // with a null default so the existing hand-constructed
     // sources in tests keep compiling (they pass no manager
     // and send 1:1-only snapshots); Hilt always provides the
@@ -188,9 +189,14 @@ class RepositoryE2eSyncSource @Inject constructor(
      * applied here.
      *
      * Round 72 — the group half: the presence manager's
-     * in-memory per-member map joins the entries, each with
-     * its sender ([SyncedPresenceEntry.sender]) — the persisted
-     * store cannot hold a per-member timestamp. The two halves
+     * per-member map joins the entries, each with its sender
+     * ([SyncedPresenceEntry.sender]). The manager merges its
+     * persisted group store into that map
+     * ([com.relay.sms.e2e.PresenceManager
+     * .groupLastSeenSnapshot]), so restored entries ride a
+     * snapshot requested before hydration finished, and a
+     * group-store read failure throws here too — the caller
+     * skips the whole frame, like the 1:1 half. The two halves
      * merge into one most-recent-first list, so the receiver
      * sees one ordering. A null manager (a hand-constructed
      * source in a test) sends the 1:1 half only.
@@ -201,7 +207,7 @@ class RepositoryE2eSyncSource @Inject constructor(
             .map { (conversationId, seenAtMs) ->
                 SyncedPresenceEntry(conversationId.toString(), seenAtMs)
             }
-        val groups = presenceManager?.groupLastSeenMs?.value
+        val groups = presenceManager?.groupLastSeenSnapshot()
             ?.entries
             ?.map { (key, seenAtMs) ->
                 SyncedPresenceEntry(key.first.toString(), seenAtMs, sender = key.second)

@@ -413,6 +413,7 @@ fun AppRoot() {
                 onOpenNote = { id -> nav.navigate(NoteThread(id)) { launchSingleTop = true } },
                 onCompose = { nav.navigate(Compose()) },
                 onComposeGroup = { nav.navigate(Compose(groupe = true)) },
+                onNewNote = { nav.navigate(Compose(note = true)) },
                 onOpenSettings = { nav.navigate(Settings) },
                 // Client mode — direct route to Linked devices for the
                 // no-SIM nudge card on the empty conversation list.
@@ -433,33 +434,7 @@ fun AppRoot() {
                 onBack = if (args.archived) ({ nav.popBackStack() }) else null,
             )
         }
-        // Round 72 — the Vault is a top-level tab now, a peer of the
-        // conversation list (no back button, no title bar — search
-        // pill at the top, bottom menu with all three tabs). It no
-        // longer slides in from the right: tab switches fade like
-        // the list (the NavHost-level 80 ms fade). The pop-enter
-        // slide mirror stays: returning to the Vault from a thread
-        // opened inside it still slides back in from the left,
-        // mirroring the thread's slide out — the same mirror the
-        // conversation list uses.
-        composable<Vault>(
-            popEnterTransition = {
-                slideBackInTransition(initialState, glissementRetourEntrant, fonduEntrant)
-            },
-        ) {
-            VaultScreen(
-                onBack = { nav.popBackStack() },
-                // v1.23.2 — aligné sur la liste principale : le Coffre partage le même
-                // composant `ConversationRow` (`combinedClickable`, qui ne débounce pas
-                // un double-tap rapide avant que la destination ne soit committée). Pas
-                // de swipe ici, donc risque plus faible, mais la garde doit être la même
-                // des deux côtés — un doublon `Thread(id)` en backstack coûte à l'user un
-                // appui « retour » supplémentaire.
-                onOpenThread = { id -> nav.navigate(Thread(id)) { launchSingleTop = true } },
-                onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
-                onOpenScheduledMessages = { nav.navigateToTopLevel(ScheduledMessages) },
-            )
-        }
+        vaultDestination(nav)
         composable<Blocked> { BlockedNumbersScreen(onBack = { nav.popBackStack() }) }
         customCategoriesDestination(nav)
         // Feedback round 8 — Settings slides in from the right like the
@@ -502,19 +477,7 @@ fun AppRoot() {
         ) {
             LinkedDevicesScreen(onBack = { nav.popBackStack() })
         }
-        // v1.15.1 — Liste + annulation des messages programmés.
-        // Round 72 — Scheduled is a top-level tab now, a peer of the
-        // conversation list (no back button, no title bar — search
-        // pill at the top, bottom menu with all three tabs). It no
-        // longer slides in from the right: tab switches fade like
-        // the list (the NavHost-level 80 ms fade).
-        composable<ScheduledMessages> {
-            com.relay.sms.ui.screens.scheduled.ScheduledMessagesScreen(
-                onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
-                onOpenVault = { nav.navigateToTopLevel(Vault) },
-                isPanicDecoy = isPanicDecoy,
-            )
-        }
+        scheduledDestination(nav, isPanicDecoy)
         composable<SafetyCallSetup> {
             // 🔴 v1.27.3 (relecture Codex du 2026-08-06, SC-1273-03) — GARDE SYNCHRONE, EN PLUS DU
             // DÉPILAGE.
@@ -756,6 +719,7 @@ private fun NavGraphBuilder.composeAndNoteThreadDestinations(
         ComposeScreen(
             initialAddress = args.initialAddress,
             groupe = args.groupe,
+            note = args.note,
             onBack = { nav.popBackStack() },
             onConversationCreated = { id ->
                 nav.popBackStack()
@@ -1070,5 +1034,71 @@ private fun NavGraphBuilder.customCategoriesDestination(
         popExitTransition = { glissementSortant },
     ) {
         CustomCategoriesScreen(onBack = { nav.popBackStack() })
+    }
+}
+
+/**
+ * Morning bundle — the Vault tab destination, extracted from
+ * [AppRoot] (Detekt LongMethod, like [customCategoriesDestination]).
+ */
+private fun NavGraphBuilder.vaultDestination(nav: NavController) {
+    // Round 72 — the Vault is a top-level tab now, a peer of the
+    // conversation list (no back button, no title bar — search
+    // pill at the top, bottom menu with all three tabs). It no
+    // longer slides in from the right: tab switches fade like
+    // the list (the NavHost-level 80 ms fade). The pop-enter
+    // slide mirror stays: returning to the Vault from a thread
+    // opened inside it still slides back in from the left,
+    // mirroring the thread's slide out — the same mirror the
+    // conversation list uses.
+    composable<Vault>(
+        popEnterTransition = {
+            slideBackInTransition(
+                initialState,
+                glissementRetourEntrant,
+                fadeIn(animationSpec = tween(NAV_TRANSITION_MS)),
+            )
+        },
+    ) {
+        VaultScreen(
+            onBack = { nav.popBackStack() },
+            // v1.23.2 — aligné sur la liste principale : le Coffre partage le même
+            // composant `ConversationRow` (`combinedClickable`, qui ne débounce pas
+            // un double-tap rapide avant que la destination ne soit committée). Pas
+            // de swipe ici, donc risque plus faible, mais la garde doit être la même
+            // des deux côtés — un doublon `Thread(id)` en backstack coûte à l'user un
+            // appui « retour » supplémentaire.
+            onOpenThread = { id -> nav.navigate(Thread(id)) { launchSingleTop = true } },
+            onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
+            onOpenScheduledMessages = { nav.navigateToTopLevel(ScheduledMessages) },
+            onComposeGroup = { nav.navigate(Compose(groupe = true)) },
+            onNewNote = { nav.navigate(Compose(note = true)) },
+            onOpenArchived = { nav.navigate(Conversations(archived = true)) },
+            onOpenSettings = { nav.navigate(Settings) },
+        )
+    }
+}
+
+/**
+ * Morning bundle — the Scheduled tab destination, extracted from
+ * [AppRoot] (Detekt LongMethod, like [customCategoriesDestination]).
+ */
+private fun NavGraphBuilder.scheduledDestination(nav: NavController, isPanicDecoy: Boolean) {
+    // v1.15.1 — Liste + annulation des messages programmés.
+    // Round 72 — Scheduled is a top-level tab now, a peer of the
+    // conversation list (no back button, no title bar — search
+    // pill at the top, bottom menu with all three tabs). It no
+    // longer slides in from the right: tab switches fade like
+    // the list (the NavHost-level 80 ms fade).
+    composable<ScheduledMessages> {
+        com.relay.sms.ui.screens.scheduled.ScheduledMessagesScreen(
+            onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
+            onOpenVault = { nav.navigateToTopLevel(Vault) },
+            onComposeGroup = { nav.navigate(Compose(groupe = true)) },
+            onNewNote = { nav.navigate(Compose(note = true)) },
+            onOpenArchived = { nav.navigate(Conversations(archived = true)) },
+            onOpenSettings = { nav.navigate(Settings) },
+            isPanicDecoy = isPanicDecoy,
+        )
     }
 }

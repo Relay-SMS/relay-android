@@ -515,6 +515,103 @@ class SyncEngineTest {
         }
     }
 
+    @Test fun `states watch pushes a status flip that landed before its first sighting`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 1))
+        // The push frame carries "pending"; the radio flips the row
+        // to "sent" before the states flow's first emission for the
+        // id — the race that left the desktop on "Sending…".
+        source.store(sampleMessage(id = 11, conversationId = 1, status = "pending"))
+        val sentState = MessageState(
+            id = 11,
+            conversationId = 1,
+            status = "sent",
+            reaction = null,
+            read = false,
+            starred = false,
+        )
+        source.statesFlow.value = mapOf(11L to sentState)
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+
+            val updates = sent.filter { it.frameType() == "message_updated" }
+            assertThat(updates).hasSize(1)
+            val update = updates.first().asObject()
+            assertThat(update["message_id"]?.jsonPrimitive?.content).isEqualTo("11")
+            assertThat(update["conversation_id"]?.jsonPrimitive?.content).isEqualTo("1")
+            assertThat(update["status"]?.jsonPrimitive?.content).isEqualTo("sent")
+            assertThat(update.containsKey("read_at")).isFalse()
+
+            // The pushed baseline is consumed at the first sighting:
+            // the id vanishing and reappearing with the same state
+            // is a plain baseline again, not a second update.
+            source.statesFlow.value = emptyMap()
+            advanceUntilIdle()
+            source.statesFlow.value = mapOf(11L to sentState)
+            advanceUntilIdle()
+            assertThat(sent.filter { it.frameType() == "message_updated" }).hasSize(1)
+        }
+    }
+
+    @Test fun `states watch pushes a read_at stamp that landed before its first sighting`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 1))
+        // The push frame carries no read_at; the peer's receipt
+        // stamps it before the states flow's first emission.
+        source.store(sampleMessage(id = 11, conversationId = 1, status = "sent"))
+        source.statesFlow.value = mapOf(
+            11L to MessageState(
+                id = 11,
+                conversationId = 1,
+                status = "sent",
+                reaction = null,
+                read = false,
+                starred = false,
+                readAt = 1_700_000_100_000L,
+            ),
+        )
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+
+            val updates = sent.filter { it.frameType() == "message_updated" }
+            assertThat(updates).hasSize(1)
+            val update = updates.first().asObject()
+            assertThat(update["message_id"]?.jsonPrimitive?.content).isEqualTo("11")
+            assertThat(update["read_at"]?.jsonPrimitive?.content).isEqualTo("1700000100000")
+            assertThat(update.containsKey("status")).isFalse()
+        }
+    }
+
+    @Test fun `states watch stays silent when the first sighting matches the pushed state`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 1))
+        source.store(sampleMessage(id = 11, conversationId = 1, status = "pending"))
+        source.statesFlow.value = mapOf(
+            11L to MessageState(
+                id = 11,
+                conversationId = 1,
+                status = "pending",
+                reaction = null,
+                read = false,
+                starred = false,
+            ),
+        )
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+
+            assertThat(sent.filter { it.frameType() == "message_updated" }).isEmpty()
+        }
+    }
+
     @Test fun `states watch reports a removed reaction`() = runTest {
         val source = FakeSyncMessageSource()
         source.snapshot = listOf(sampleConversation(id = 1, messageCount = 1))

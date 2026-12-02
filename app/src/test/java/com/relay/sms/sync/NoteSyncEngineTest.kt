@@ -24,13 +24,14 @@ import org.junit.jupiter.api.Test
  * harness records every outbound frame. Pinned here: the stream
  * phase (snapshot → per-note pages, the `since_note_message_id`
  * delta, `new_only` list-only), the write-back answers, and the
- * live collectors (note diff + edits).
+ * live collectors (note diff + edits + entry deletions).
  */
 class NoteSyncEngineTest {
 
     private class FakeNoteSyncSource : NoteSyncSource {
         val notesFlow = MutableStateFlow<List<SyncedNote>>(emptyList())
         val editedFlow = MutableStateFlow<List<EditedNoteMessage>>(emptyList())
+        val entryIdsFlow = MutableStateFlow<List<NoteMessageRef>>(emptyList())
         val messagesByNote = mutableMapOf<Long, MutableList<SyncedNoteMessage>>()
         var maxMessageId = 0L
         var createResult: (String, String) -> CreateNoteResult =
@@ -49,6 +50,28 @@ class NoteSyncEngineTest {
             list.removeAll { it.id == message.id }
             list.add(message)
             maxMessageId = maxOf(maxMessageId, message.id.toLong())
+            publishEntryIds()
+        }
+
+        /** Deletes one entry from a note that stays — the phone-local delete. */
+        fun deleteEntry(noteId: Long, messageId: Long) {
+            messagesByNote[noteId]?.removeAll { it.id.toLong() == messageId }
+            publishEntryIds()
+        }
+
+        /** Deletes a whole note: its entries cascade, then the note row goes. */
+        fun deleteWholeNote(noteId: Long) {
+            messagesByNote.remove(noteId)
+            publishEntryIds()
+            notesFlow.value = notesFlow.value.filter { it.id.toLong() != noteId }
+        }
+
+        private fun publishEntryIds() {
+            entryIdsFlow.value = messagesByNote.entries
+                .flatMap { (noteId, messages) ->
+                    messages.map { NoteMessageRef(it.id.toLong(), noteId) }
+                }
+                .sortedBy { it.id }
         }
 
         override suspend fun notes(): List<SyncedNote> = notesFlow.value
@@ -87,6 +110,8 @@ class NoteSyncEngineTest {
             messagesByNote.values.flatten().firstOrNull { it.id.toLong() == messageId }
 
         override fun observeEditedMessages(): Flow<List<EditedNoteMessage>> = editedFlow
+
+        override fun observeNoteMessageIds(): Flow<List<NoteMessageRef>> = entryIdsFlow
 
         override suspend fun createNote(clientNoteId: String, title: String): CreateNoteResult {
             calls += "createNote:$title"
@@ -612,6 +637,90 @@ class NoteSyncEngineTest {
                 .isEqualTo("Fixed again")
         }
     }
+
+    @Test fun `the deletions collector pushes note_message_deleted for a deleted entry`() = runTest {
+        val source = FakeNoteSyncSource()
+        source.notesFlow.value = listOf(sampleNote(7))
+        source.store(sampleNoteMessage(41, 7))
+        source.store(sampleNoteMessage(42, 7))
+        runNoteEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            // The first emission is the baseline — silent, even
+            // though it already holds entries.
+            assertThat(sent).isEmpty()
+
+            source.deleteEntry(7, 42)
+            advanceUntilIdle()
+
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("note_message_deleted")
+            val frame = sent.single().asObject()
+            assertThat(frame["note_id"]?.jsonPrimitive?.content).isEqualTo("7")
+            assertThat(frame["message_id"]?.jsonPrimitive?.content).isEqualTo("42")
+
+            // The surviving entry is untouched, and a later
+            // deletion of it pushes its own frame.
+            sent.clear()
+            source.deleteEntry(7, 41)
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("note_message_deleted")
+            assertThat(sent.single().asObject()["message_id"]?.jsonPrimitive?.content)
+                .isEqualTo("41")
+        }
+    }
+
+    @Test fun `deleting a whole note sends note_deleted only, no per-entry frames`() = runTest {
+        val source = FakeNoteSyncSource()
+        source.notesFlow.value = listOf(sampleNote(7), sampleNote(8))
+        source.store(sampleNoteMessage(41, 7))
+        source.store(sampleNoteMessage(42, 7))
+        source.store(sampleNoteMessage(50, 8))
+        runNoteEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            assertThat(sent).isEmpty()
+
+            // The entries cascade with the note: `note_deleted`
+            // covers them, so no `note_message_deleted` spam.
+            source.deleteWholeNote(7)
+            advanceUntilIdle()
+
+            assertThat(sent.map { it.frameType() }).containsExactly("note_deleted")
+            assertThat(sent.single().asObject()["note_id"]?.jsonPrimitive?.content)
+                .isEqualTo("7")
+        }
+    }
+
+    @Test fun `an entry deleted from a surviving note still pushes beside a note deletion`() =
+        runTest {
+            val source = FakeNoteSyncSource()
+            source.notesFlow.value = listOf(sampleNote(7), sampleNote(8))
+            source.store(sampleNoteMessage(41, 7))
+            source.store(sampleNoteMessage(50, 8))
+            runNoteEngine(source) { engine, sent ->
+                engine.start()
+                advanceUntilIdle()
+                assertThat(sent).isEmpty()
+
+                // Note 8 goes whole (cascade suppressed); entry
+                // 41 is deleted from note 7, which survives.
+                source.deleteEntry(7, 41)
+                source.deleteWholeNote(8)
+                advanceUntilIdle()
+
+                assertThat(sent.map { it.frameType() }).containsExactly(
+                    "note_message_deleted",
+                    "note_deleted",
+                )
+                val deleted = sent.first { it.frameType() == "note_message_deleted" }
+                assertThat(deleted.asObject()["note_id"]?.jsonPrimitive?.content)
+                    .isEqualTo("7")
+                assertThat(deleted.asObject()["message_id"]?.jsonPrimitive?.content)
+                    .isEqualTo("41")
+            }
+        }
 }
 private fun sampleNote(id: Long, title: String = "Groceries") = SyncedNote(
     id = id.toString(),

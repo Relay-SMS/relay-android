@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.GroupPresenceLastSeenStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -47,11 +48,33 @@ class PresenceManagerTest {
         }
     }
 
+    private class FakeGroupPresenceLastSeenStore(
+        initial: Map<Pair<Long, String>, Long> = emptyMap(),
+    ) : GroupPresenceLastSeenStore {
+        // Fixed at the initial map, like the 1:1 fake: `record`
+        // logs the write but does not feed it back, so a test
+        // can hold the persisted map stale while the in-memory
+        // value moves.
+        override val flow: Flow<Map<Pair<Long, String>, Long>> = flowOf(initial)
+        val recorded = mutableListOf<Triple<Long, String, Long>>()
+        override suspend fun record(
+            conversationId: Long,
+            memberAddress: String,
+            seenAtMs: Long,
+        ) {
+            recorded += Triple(conversationId, memberAddress, seenAtMs)
+        }
+        val replaced = mutableListOf<Map<Pair<Long, String>, Long>>()
+        override suspend fun replaceAll(entries: Map<Pair<Long, String>, Long>) {
+            replaced += entries
+        }
+    }
+
     private val conversationId = 7L
 
     @Test
     fun `VIEWING marks the peer active and stamps the time`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         assertThat(manager.isActive(conversationId)).isFalse()
         assertThat(manager.lastSeenMsFor(conversationId)).isNull()
 
@@ -64,7 +87,7 @@ class PresenceManagerTest {
 
     @Test
     fun `STOP clears the active mark but keeps the timestamp`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
@@ -77,7 +100,7 @@ class PresenceManagerTest {
 
     @Test
     fun `a repeated STOP is a no-op and never errors`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = false, nowMs = 1_000L)
         assertThat(manager.isActive(conversationId)).isFalse()
         // Even a bare STOP stamps the activity: the peer was here.
@@ -86,7 +109,7 @@ class PresenceManagerTest {
 
     @Test
     fun `a lost STOP expires the active mark after 45 seconds but keeps last seen`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
@@ -106,7 +129,7 @@ class PresenceManagerTest {
 
     @Test
     fun `a heartbeat re-arms the expiry`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         advanceTimeBy(20_000L)
         // The 20 s heartbeat lands: the peer must stay active
@@ -128,7 +151,7 @@ class PresenceManagerTest {
     // the toggle closes — see the thread ViewModel's gate.
     @Test
     fun `incoming presence is recorded regardless of the toggle`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(1_000L)
@@ -138,7 +161,7 @@ class PresenceManagerTest {
 
     @Test
     fun `two conversations are tracked independently`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val otherId = 8L
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         manager.onPresenceReceived(otherId, viewing = true, nowMs = 1_000L)
@@ -151,7 +174,7 @@ class PresenceManagerTest {
 
     @Test
     fun `a STOP after expiry does not resurrect the active mark`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         advanceTimeBy(45_000L)
         runCurrent()
@@ -166,7 +189,7 @@ class PresenceManagerTest {
     @Test
     fun `VIEWING persists the timestamp`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val manager = PresenceManager(this, store)
+        val manager = PresenceManager(this, store, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         assertThat(store.recorded).containsExactly(conversationId to 1_000L)
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(1_000L)
@@ -177,7 +200,7 @@ class PresenceManagerTest {
     @Test
     fun `STOP persists the timestamp as well`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val manager = PresenceManager(this, store)
+        val manager = PresenceManager(this, store, null)
         manager.onPresenceReceived(conversationId, viewing = false, nowMs = 2_000L)
         assertThat(store.recorded).containsExactly(conversationId to 2_000L)
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(2_000L)
@@ -189,7 +212,7 @@ class PresenceManagerTest {
     @Test
     fun `hydration restores the persisted last-seen timestamp`() = runTest {
         val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L))
-        val manager = PresenceManager(this, store)
+        val manager = PresenceManager(this, store, null)
         runCurrent()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(1_000L)
     }
@@ -200,7 +223,7 @@ class PresenceManagerTest {
     @Test
     fun `hydration does not restore the active set`() = runTest {
         val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L))
-        val manager = PresenceManager(this, store)
+        val manager = PresenceManager(this, store, null)
         runCurrent()
         assertThat(manager.isActive(conversationId)).isFalse()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(1_000L)
@@ -212,7 +235,7 @@ class PresenceManagerTest {
     @Test
     fun `a newer in-memory value wins over a stale persisted value`() = runTest {
         val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L))
-        val manager = PresenceManager(this, store)
+        val manager = PresenceManager(this, store, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 2_000L)
         runCurrent()
         assertThat(manager.lastSeenMsFor(conversationId)).isEqualTo(2_000L)
@@ -225,7 +248,7 @@ class PresenceManagerTest {
     @Test
     fun `a snapshot lands regardless of the toggle`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val manager = PresenceManager(this, store)
+        val manager = PresenceManager(this, store, null)
         manager.applySnapshot(mapOf(conversationId to 5_000L), nowMs = 100_000L)
         assertThat(manager.lastSeenMs.value).containsExactly(conversationId, 5_000L)
         assertThat(manager.activeConversationIds.value).isEmpty()
@@ -242,7 +265,7 @@ class PresenceManagerTest {
     // timestamp — the per-member mirror of the 1:1 path.
     @Test
     fun `a group VIEWING marks that member active and a STOP clears only them`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
         assertThat(manager.isGroupMemberActive(conversationId, alice)).isTrue()
         assertThat(manager.groupLastSeenMsFor(conversationId, alice)).isEqualTo(1_000L)
@@ -261,7 +284,7 @@ class PresenceManagerTest {
     // see a group receipt.
     @Test
     fun `two members in one group are tracked independently`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
         manager.onGroupPresenceReceived(conversationId, bob, viewing = true, nowMs = 1_000L)
         assertThat(manager.groupActiveSendersFor(conversationId)).containsExactly(alice, bob)
@@ -281,7 +304,7 @@ class PresenceManagerTest {
     // clock, like group typing.
     @Test
     fun `a lost group STOP expires that member after 45 seconds`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
         manager.onGroupPresenceReceived(conversationId, bob, viewing = true, nowMs = 1_000L)
         advanceTimeBy(20_000L)
@@ -299,7 +322,7 @@ class PresenceManagerTest {
     // in +1 / no-+1 form is one member.
     @Test
     fun `the same number in plus-1 and no-plus-1 form is one group member`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val usNumber = "+15551234567"
         manager.onGroupPresenceReceived(conversationId, usNumber, viewing = true, nowMs = 1_000L)
         manager.onGroupPresenceReceived(conversationId, "5551234567", viewing = false, nowMs = 2_000L)
@@ -308,18 +331,135 @@ class PresenceManagerTest {
         assertThat(manager.groupActiveSendersFor(conversationId)).isEmpty()
     }
 
-    // Group last-seen is in-memory only: the persisted store
-    // never sees a group receipt, so a restart drops it until
-    // the member's next signal.
+    // Group last-seen persists per member: VIEWING and STOP
+    // both record into the group store (never the 1:1 store),
+    // so a restart keeps the member's "Last seen …".
     @Test
-    fun `group presence never persists`() = runTest {
+    fun `group presence persists per member`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val manager = PresenceManager(this, store)
+        val groupStore = FakeGroupPresenceLastSeenStore()
+        val manager = PresenceManager(this, store, groupStore)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = false, nowMs = 2_000L)
+        assertThat(groupStore.recorded).containsExactly(
+            Triple(conversationId, alice, 1_000L),
+            Triple(conversationId, alice, 2_000L),
+        ).inOrder()
         assertThat(store.recorded).isEmpty()
         assertThat(store.replaced).isEmpty()
         assertThat(manager.groupLastSeenMsFor(conversationId, alice)).isEqualTo(2_000L)
+    }
+
+    // A group boot-answer STOP stamps nothing and persists
+    // nothing: the arrival time is not the member's last-seen.
+    @Test
+    fun `a group boot-answer STOP persists nothing`() = runTest {
+        val groupStore = FakeGroupPresenceLastSeenStore()
+        val manager = PresenceManager(this, null, groupStore)
+        manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
+        manager.onGroupPresenceReceived(
+            conversationId,
+            alice,
+            viewing = false,
+            nowMs = 2_000L,
+            stampLastSeen = false,
+        )
+        assertThat(manager.isGroupMemberActive(conversationId, alice)).isFalse()
+        assertThat(manager.groupLastSeenMsFor(conversationId, alice)).isEqualTo(1_000L)
+        assertThat(groupStore.recorded).containsExactly(
+            Triple(conversationId, alice, 1_000L),
+        )
+    }
+
+    // Hydration: a fresh manager restores the persisted
+    // per-member timestamps, so the header shows each member's
+    // "Last seen …" after a restart — without resurrecting
+    // anyone as active.
+    @Test
+    fun `hydration restores group last-seen without the active set`() = runTest {
+        val groupStore = FakeGroupPresenceLastSeenStore(
+            initial = mapOf((conversationId to alice) to 1_000L),
+        )
+        val manager = PresenceManager(this, null, groupStore)
+        runCurrent()
+        assertThat(manager.groupLastSeenMsFor(conversationId, alice)).isEqualTo(1_000L)
+        assertThat(manager.isGroupMemberActive(conversationId, alice)).isFalse()
+        assertThat(manager.groupActiveSenders.value).isEmpty()
+    }
+
+    // In-memory wins on conflict, per member: a group presence
+    // that landed between construction and the hydration load
+    // is newer than anything persisted, so the merge keeps it.
+    @Test
+    fun `a newer in-memory group value wins over a stale persisted one`() = runTest {
+        val groupStore = FakeGroupPresenceLastSeenStore(
+            initial = mapOf((conversationId to alice) to 1_000L),
+        )
+        val manager = PresenceManager(this, null, groupStore)
+        manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 2_000L)
+        runCurrent()
+        assertThat(manager.groupLastSeenMsFor(conversationId, alice)).isEqualTo(2_000L)
+    }
+
+    // The group snapshot persists wholesale: a member it drops
+    // leaves the store too, so a restart cannot resurrect them
+    // from the persisted copy.
+    @Test
+    fun `a group snapshot persists wholesale via replaceAll`() = runTest {
+        val groupStore = FakeGroupPresenceLastSeenStore(
+            initial = mapOf(
+                (conversationId to alice) to 1_000L,
+                (conversationId to bob) to 1_000L,
+            ),
+        )
+        val manager = PresenceManager(this, null, groupStore)
+        runCurrent()
+        manager.applyGroupSnapshot(
+            mapOf((conversationId to alice) to 5_000L),
+            nowMs = 100_000L,
+        )
+        assertThat(groupStore.replaced).containsExactly(
+            mapOf((conversationId to alice) to 5_000L),
+        )
+        assertThat(groupStore.recorded).isEmpty()
+    }
+
+    // The backfill snapshot merges the persisted group map
+    // with the in-memory one (in-memory wins), so restored
+    // entries ride a snapshot requested before hydration
+    // finished.
+    @Test
+    fun `groupLastSeenSnapshot merges persisted and in-memory`() = runTest {
+        val groupStore = FakeGroupPresenceLastSeenStore(
+            initial = mapOf(
+                (conversationId to alice) to 1_000L,
+                (conversationId to bob) to 1_500L,
+            ),
+        )
+        val manager = PresenceManager(this, null, groupStore)
+        // No runCurrent: hydration has not landed yet, but the
+        // snapshot still carries the persisted entries. Alice's
+        // live receipt is newer and wins over her persisted one.
+        manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 2_000L)
+        assertThat(manager.groupLastSeenSnapshot()).containsExactly(
+            conversationId to alice,
+            2_000L,
+            conversationId to bob,
+            1_500L,
+        )
+    }
+
+    // A reported group last-viewed time persists per member,
+    // like a presence receipt.
+    @Test
+    fun `a reported group last-seen persists`() = runTest {
+        val groupStore = FakeGroupPresenceLastSeenStore()
+        val manager = PresenceManager(this, null, groupStore)
+        manager.recordReportedGroupLastSeen(conversationId, alice, 3_000L)
+        assertThat(manager.groupLastSeenMsFor(conversationId, alice)).isEqualTo(3_000L)
+        assertThat(groupStore.recorded).containsExactly(
+            Triple(conversationId, alice, 3_000L),
+        )
     }
 
     // The group snapshot replaces the per-member maps wholesale:
@@ -327,7 +467,7 @@ class PresenceManagerTest {
     // used verbatim (never re-stamped with the receipt time).
     @Test
     fun `a group snapshot replaces the per-member maps wholesale`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
         manager.onGroupPresenceReceived(conversationId, bob, viewing = true, nowMs = 1_000L)
 
@@ -346,7 +486,7 @@ class PresenceManagerTest {
     // reads as last-seen only — and the 1:1 maps are untouched.
     @Test
     fun `a group snapshot marks recent members active and leaves 1-1 alone`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 99_000L)
         manager.applyGroupSnapshot(
             mapOf(
@@ -368,7 +508,7 @@ class PresenceManagerTest {
     // per-member maps.
     @Test
     fun `an empty group snapshot clears the per-member maps`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onGroupPresenceReceived(conversationId, alice, viewing = true, nowMs = 1_000L)
         assertThat(manager.isGroupMemberActive(conversationId, alice)).isTrue()
 
@@ -381,7 +521,7 @@ class PresenceManagerTest {
     // live receipt, while their timestamp survives.
     @Test
     fun `a group snapshot-active member expires after 45 seconds`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.applyGroupSnapshot(
             mapOf((conversationId to alice) to 99_000L),
             nowMs = 100_000L,
@@ -399,7 +539,7 @@ class PresenceManagerTest {
     // are used verbatim (never re-stamped with the receipt time).
     @Test
     fun `a snapshot replaces the last-seen map wholesale`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val otherId = 8L
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         manager.onPresenceReceived(otherId, viewing = true, nowMs = 1_000L)
@@ -415,7 +555,7 @@ class PresenceManagerTest {
     // stale one reads as last-seen only.
     @Test
     fun `a snapshot marks recent entries active and stale ones last-seen only`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val otherId = 8L
         manager.applySnapshot(
             mapOf(conversationId to 99_000L, otherId to 50_000L),
@@ -432,7 +572,7 @@ class PresenceManagerTest {
     // map, so no mark outlives its timestamp.
     @Test
     fun `a snapshot with a stale timestamp clears a live active mark`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 99_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
@@ -445,7 +585,7 @@ class PresenceManagerTest {
     // the map and the active set.
     @Test
     fun `an empty snapshot clears the map and the active set`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(conversationId, viewing = true, nowMs = 1_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
@@ -459,7 +599,7 @@ class PresenceManagerTest {
     // "Last seen …".
     @Test
     fun `a snapshot-active entry expires after 45 seconds`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.applySnapshot(mapOf(conversationId to 99_000L), nowMs = 100_000L)
         assertThat(manager.isActive(conversationId)).isTrue()
 
@@ -475,7 +615,7 @@ class PresenceManagerTest {
     @Test
     fun `a snapshot persists wholesale via replaceAll`() = runTest {
         val store = FakePresenceLastSeenStore(initial = mapOf(conversationId to 1_000L, 8L to 1_000L))
-        val manager = PresenceManager(this, store)
+        val manager = PresenceManager(this, store, null)
         runCurrent()
         manager.applySnapshot(mapOf(conversationId to 5_000L), nowMs = 100_000L)
         assertThat(store.replaced).containsExactly(mapOf(conversationId to 5_000L))

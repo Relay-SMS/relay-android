@@ -910,8 +910,13 @@ private fun NoteDetailsAvatarBlock(note: Note) {
  * Notes — the note action rows: Rename note, Export to PDF, Chat
  * colors, Delete note. EXCLUDED, per design §5.4: Schedule (notes
  * have no send), Mute/Unmute (a note never notifies), Block, Add to
- * contacts, and Move to Vault. Same row component
- * ([DetailsActionRow]) and icons as the conversation rows.
+ * contacts, and Move to Vault. Morning bundle — restyled into the
+ * same [RelaySettingsGroup] / [RelaySettingRow] grouped treatment
+ * as the conversation panel's [DetailsMenuGroup] (Kristin
+ * 2026-12-02: the note group still used the old menu style). Same
+ * items, same order, same icons, same actions; a disabled Export
+ * keeps the greyed [DISABLED_ALPHA] look and registers no click,
+ * like the conversation rows.
  */
 @Composable
 private fun NoteDetailsActionRows(
@@ -922,57 +927,35 @@ private fun NoteDetailsActionRows(
     onChatColors: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val canExportNow = canExport && !isExporting
     Column(modifier = Modifier.padding(top = 16.dp)) {
-        DetailsActionRow(
-            label = stringResource(R.string.note_rename_title),
-            icon = {
-                Icon(
-                    Icons.Outlined.Edit,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+        RelaySettingsGroup {
+            item(onClick = onRename) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Edit,
+                    title = stringResource(R.string.note_rename_title),
                 )
-            },
-            onClick = onRename,
-        )
-        DetailsActionRow(
-            label = stringResource(R.string.action_export_pdf),
-            icon = {
-                Icon(
-                    painter = painterResource(R.drawable.ic_export_pdf),
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+            }
+            item(onClick = if (canExportNow) onExportPdf else null) {
+                RelaySettingRow(
+                    iconPainter = painterResource(R.drawable.ic_export_pdf),
+                    title = stringResource(R.string.action_export_pdf),
+                    modifier = Modifier.alpha(if (canExportNow) 1f else DISABLED_ALPHA),
                 )
-            },
-            enabled = canExport && !isExporting,
-            onClick = onExportPdf,
-        )
-        DetailsActionRow(
-            label = stringResource(R.string.appearance_dialog_title),
-            icon = {
-                Icon(
-                    Icons.Outlined.Palette,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+            }
+            item(onClick = onChatColors) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Palette,
+                    title = stringResource(R.string.appearance_dialog_title),
                 )
-            },
-            onClick = onChatColors,
-        )
-        DetailsActionRow(
-            label = stringResource(R.string.action_delete),
-            icon = {
-                Icon(
-                    painter = painterResource(R.drawable.ic_trash),
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+            }
+            item(onClick = onDelete) {
+                RelaySettingRow(
+                    iconPainter = painterResource(R.drawable.ic_trash),
+                    title = stringResource(R.string.action_delete),
                 )
-            },
-            onClick = onDelete,
-        )
+            }
+        }
     }
 }
 
@@ -1850,76 +1833,6 @@ private fun DetailsAddContactMenu(
     }
 }
 
-/**
- * One action row. Round 33 — every row is rounded (16dp, the tiles'
- * and file cards' corner) with the ripple clipped to it: the mute
- * row used to be the only rounded one, and only because it was a
- * blue pill. The pill is gone; the rounding stays, on all rows.
- * The 8dp outer + 8dp inner padding keeps the text aligned exactly
- * where the old full-width rows put it (16dp from the panel edge).
- */
-@Composable
-private fun DetailsActionRow(
-    label: String,
-    icon: @Composable () -> Unit,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    /** E2E — a second line under the label (the encryption row's status). */
-    subtitle: String? = null,
-    /**
-     * E2E — `false` renders the row as plain status: full alpha, no
-     * ripple, no tap. Unlike [enabled] = false, the row does not look
-     * greyed out — it is information, not an unavailable action.
-     */
-    isClickable: Boolean = true,
-) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(ACTION_ROW_CORNER))
-            .alpha(if (enabled) 1f else DISABLED_ALPHA)
-            .then(
-                if (isClickable) {
-                    Modifier.clickable(enabled = enabled, onClick = onClick)
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 8.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier.size(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            icon()
-        }
-        Spacer(Modifier.width(16.dp))
-        if (subtitle != null) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = cs.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                )
-            }
-        } else {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = cs.onSurface,
-            )
-        }
-    }
-}
-
 @Composable
 private fun DetailsMembersSection(
     conversation: Conversation,
@@ -2378,9 +2291,6 @@ private const val PANEL_WIDTH_DP = 315
 
 /** Gallery tiles per row, like the gallery screen. */
 private const val MEDIA_COLUMNS = 3
-
-/** Action-row corner — 16dp, the tiles' and file cards' corner. */
-private val ACTION_ROW_CORNER = 16.dp
 
 /** Header avatar diameter — 96dp (the mockup measures ~99px). */
 private val HEADER_AVATAR_SIZE = 96.dp

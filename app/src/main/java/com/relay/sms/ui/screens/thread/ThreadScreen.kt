@@ -1543,10 +1543,14 @@ fun ThreadScreen(
         // full-screen under the floating bars now, so the padding also
         // reserves the header above and the composer below (see the
         // measured heights above); without them the first/last messages
-        // would hide under the glass.
+        // would hide under the glass. NOTE the swap: with
+        // reverseLayout the PaddingValues top/bottom apply to the
+        // layout's start/end, which are the screen's bottom/top —
+        // so the composer reserve goes in `top` and the header
+        // reserve in `bottom`.
         contentPadding = PaddingValues(
-            top = topBarHeightDp,
-            bottom = bottomBarHeightDp + 24.dp,
+            top = bottomBarHeightDp + 24.dp,
+            bottom = topBarHeightDp,
         ),
     ) {
         // Round 67 — the typing row: the FIRST item of the
@@ -2328,6 +2332,11 @@ fun ThreadScreen(
                                     // v1.3.7 — refus de permission = erreur utilisateur visible → rouge.
                                     scope.launch {
                                         snackbarHost.showError(voicePermissionDenied)
+                                    }
+                                },
+                                onPasteImages = { uris ->
+                                    uris.forEach { uri ->
+                                        viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
                                     }
                                 },
                             )
@@ -3202,14 +3211,14 @@ private fun ThreadHeader(
     // Round 72 — floating header: no solid surface — the glass
     // (blur + fading scrim) sits behind the row, over the
     // thread's full-screen background.
-    Box(modifier = Modifier.statusBarsPadding()) {
+    Box {
         GlassBarBackground(
             background = background,
             imageFile = backgroundImageFile,
             edge = GlassBarEdge.TOP,
             modifier = Modifier.matchParentSize(),
         )
-        Column {
+        Column(modifier = Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3429,14 +3438,14 @@ private fun ThreadSearchHeader(
     // Round 72 — floating header: no solid surface — the glass
     // (blur + fading scrim) sits behind the row, over the
     // thread's full-screen background.
-    Box(modifier = Modifier.statusBarsPadding()) {
+    Box {
         GlassBarBackground(
             background = background,
             imageFile = backgroundImageFile,
             edge = GlassBarEdge.TOP,
             modifier = Modifier.matchParentSize(),
         )
-        Column {
+        Column(modifier = Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3667,6 +3676,8 @@ private fun ComposerBar(
     pickerOpen: Boolean,
     onTextFieldFocused: () -> Unit,
     onMicPermissionDenied: () -> Unit,
+    /** Pasted clipboard images stage as attachments (tablet/phone parity with desktop paste). */
+    onPasteImages: (List<Uri>) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -3719,6 +3730,7 @@ private fun ComposerBar(
                 onEmojiButtonClick = emojiPickerButton.onClick,
                 pickerOpen = pickerOpen,
                 onTextFieldFocused = onTextFieldFocused,
+                onPasteImages = onPasteImages,
             )
 
             is ThreadViewModel.VoiceState.Reviewing -> ReviewingMode(
@@ -3860,6 +3872,7 @@ private fun ComposingRow(
     /** Round 14 — the text field gained focus (keyboard coming up): the caller
      * closes the picker so the two never stack. */
     onTextFieldFocused: () -> Unit,
+    onPasteImages: (List<Uri>) -> Unit,
 ) {
     // v1.3.4 M1 — afficher le Mic seulement si pas de PJ stagées ; sinon l'utilisateur
     // doit pouvoir envoyer les PJ via le bouton Send même sans texte.
@@ -3936,6 +3949,7 @@ private fun ComposingRow(
                             // `composerFocus.requestFocus()` (smiley tap) was a silent
                             // no-op — no focus, no keyboard, no cursor.
                             focusRequester = composerFocus,
+                            onPasteImages = onPasteImages,
                             leadingIcon = {
                                 // Round 13 — opens the emoji/GIF/sticker picker panel
                                 // to the last-used tab. Round 15 — when the panel is

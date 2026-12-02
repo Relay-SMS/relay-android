@@ -8,7 +8,10 @@
 package com.relay.sms.system.sync
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.GroupPresenceLastSeenStore
 import io.mockk.coEvery
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -24,6 +27,18 @@ import org.junit.jupiter.api.Test
  * receiver's map.
  */
 class RepositoryE2eSyncSourcePresenceTest {
+
+    private class FakeGroupPresenceLastSeenStore(
+        initial: Map<Pair<Long, String>, Long>,
+    ) : GroupPresenceLastSeenStore {
+        override val flow: Flow<Map<Pair<Long, String>, Long>> = flowOf(initial)
+        override suspend fun record(
+            conversationId: Long,
+            memberAddress: String,
+            seenAtMs: Long,
+        ) = Unit
+        override suspend fun replaceAll(entries: Map<Pair<Long, String>, Long>) = Unit
+    }
 
     @Test fun `presenceSnapshot maps the stored map to entries most recent first`() = runTest {
         val harness = RepositoryE2eSyncSourceHarness()
@@ -66,11 +81,11 @@ class RepositoryE2eSyncSourcePresenceTest {
         assertThat(thrown?.message).isEqualTo("store unreadable")
     }
 
-    // Round 72 — the group half: the manager's in-memory
-    // per-member map joins the entries, each with its sender,
-    // merged most-recently-seen first with the 1:1 half.
+    // Round 72 — the group half: the manager's per-member map
+    // joins the entries, each with its sender, merged
+    // most-recently-seen first with the 1:1 half.
     @Test fun `presenceSnapshot carries group members with their sender`() = runTest {
-        val manager = com.relay.sms.e2e.PresenceManager(this)
+        val manager = com.relay.sms.e2e.PresenceManager(this, null, null)
         val harness = RepositoryE2eSyncSourceHarness(presenceManager = manager)
         coEvery { harness.lastSeen.snapshot() } returns mapOf(
             12L to 1_793_000_000_000L,
@@ -89,6 +104,25 @@ class RepositoryE2eSyncSourcePresenceTest {
         assertThat(entries.map { it.lastSeen })
             .containsExactly(1_793_000_000_100L, 1_793_000_000_050L, 1_793_000_000_000L)
             .inOrder()
+    }
+
+    // The group half is persisted: entries restored from the
+    // group store ride the snapshot even when no live group
+    // receipt has landed since the restart (hydration may not
+    // have completed when the snapshot is requested).
+    @Test fun `presenceSnapshot carries restored group entries`() = runTest {
+        val groupStore = FakeGroupPresenceLastSeenStore(
+            initial = mapOf((34L to "+33611111111") to 1_793_000_000_100L),
+        )
+        val manager = com.relay.sms.e2e.PresenceManager(this, null, groupStore)
+        val harness = RepositoryE2eSyncSourceHarness(presenceManager = manager)
+        coEvery { harness.lastSeen.snapshot() } returns emptyMap()
+
+        val entries = harness.source.presenceSnapshot()
+
+        assertThat(entries.map { it.conversationId to it.sender })
+            .containsExactly("34" to "+33611111111")
+        assertThat(entries.single().lastSeen).isEqualTo(1_793_000_000_100L)
     }
 
     // Round 72 — without a manager the snapshot stays 1:1-only

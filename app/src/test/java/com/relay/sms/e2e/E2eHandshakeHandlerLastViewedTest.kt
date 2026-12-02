@@ -65,7 +65,7 @@ class E2eHandshakeHandlerLastViewedTest {
 
     @Test
     fun `a boot answer records the reported time not the arrival time`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
         // The peer viewed at HANDLER_NOW, then we booted and asked.
@@ -99,7 +99,7 @@ class E2eHandshakeHandlerLastViewedTest {
 
     @Test
     fun `an old-build boot answer without the frame does not move last-seen`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
         manager.onPresenceReceived(HANDLER_CONV_ID, viewing = true, HANDLER_NOW)
@@ -120,7 +120,7 @@ class E2eHandshakeHandlerLastViewedTest {
 
     @Test
     fun `a live STOP still stamps the arrival time and forwards`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
         manager.onPresenceReceived(HANDLER_CONV_ID, viewing = true, HANDLER_NOW)
@@ -142,7 +142,7 @@ class E2eHandshakeHandlerLastViewedTest {
 
     @Test
     fun `a STOP after the boot window is live again`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
         manager.onPresenceReceived(HANDLER_CONV_ID, viewing = true, HANDLER_NOW)
@@ -162,7 +162,7 @@ class E2eHandshakeHandlerLastViewedTest {
 
     @Test
     fun `a group frame records the member's reported time not the arrival time`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
@@ -188,7 +188,7 @@ class E2eHandshakeHandlerLastViewedTest {
 
     @Test
     fun `an old-build group boot answer does not move group last-seen`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
@@ -220,7 +220,7 @@ class E2eHandshakeHandlerLastViewedTest {
 
     @Test
     fun `a frame with an older reported time does not regress last-seen`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = oneToOneHarness(manager, sink, HANDLER_CONV_ID)
         manager.onPresenceReceived(HANDLER_CONV_ID, viewing = true, HANDLER_NOW)

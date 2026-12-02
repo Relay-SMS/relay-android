@@ -51,14 +51,10 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
@@ -77,7 +73,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,13 +106,12 @@ import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.settings.DeviceMode
-import com.relay.sms.invite.InviteFriends
 import com.relay.sms.sync.client.NoSimNudgeCard
 import com.relay.sms.sync.client.isSimLess
 import com.relay.sms.system.settings.ouvrirLaFicheDeLApplication
 import com.relay.sms.ui.components.BottomMenuDestination
-import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.ConversationRow
+import com.relay.sms.ui.components.MainOverflowMenuButton
 import com.relay.sms.ui.components.RelayBottomMenu
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
@@ -128,7 +122,6 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.bottomMenuSelectAction
 import com.relay.sms.ui.components.bottomMenuVisible
-import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.screens.notes.SwipeableNoteRow
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
@@ -262,6 +255,8 @@ fun ConversationsScreen(
     onOpenNote: (Long) -> Unit = {},
     onCompose: () -> Unit,
     onComposeGroup: () -> Unit = {},
+    /** Morning bundle — 3-dot menu "New note" (naming step). */
+    onNewNote: () -> Unit = {},
     onOpenSettings: () -> Unit,
     // Client mode — direct route to Linked devices for the no-SIM
     // nudge card (the link flow lives there, not on the Settings
@@ -335,10 +330,6 @@ fun ConversationsScreen(
     // once we become default; the running TelephonySyncManager picks up new permissions on its
     // next observer fire (or via the periodic worker, whichever comes first).
     val context = androidx.compose.ui.platform.LocalContext.current
-    // Round 36 — "Invite friends" (3-dot menu): the Android
-    // share sheet with the invite text.
-    val inviteChooserTitle = stringResource(R.string.invite_friends)
-    val inviteFriends = { InviteFriends.share(context, inviteChooserTitle) }
     // Contacts-permission fix — whether READ_CONTACTS is granted,
     // read on first composition and refreshed on every resume (the
     // observer below), so the contacts banner disappears right after
@@ -432,7 +423,6 @@ fun ConversationsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var overflowOpen by remember { mutableStateOf(false) }
     // Round 4 — search opens on demand from the magnifier in the top bar instead of
     // living permanently under it. While it is open the list is a flat filtered list:
     // the Pinned/Chats section headers are hidden (see the LazyColumn below).
@@ -463,8 +453,6 @@ fun ConversationsScreen(
     // Back closes the search pill before it leaves the screen. Registered before the
     // selection-mode handler below, so exiting selection still wins when both apply.
     androidx.activity.compose.BackHandler(enabled = searchOpen) { closeSearch() }
-    // v1.8.0 — dialog de confirmation pour "Tout marquer comme lu".
-    var showMarkAllReadConfirm by remember { mutableStateOf(false) }
     // Round 62 — the category long-press bottom sheet (Mute /
     // Delete all / Mark all as read / 24h auto-delete) and the
     // Delete-all confirmation dialog it opens.
@@ -492,7 +480,6 @@ fun ConversationsScreen(
     // RelaySnackbarHost (bleu marque succès / rouge erreur).
     val snackbarHost = remember { androidx.compose.material3.SnackbarHostState() }
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
 
     // v1.25.3 (audit H16) — résolue ici plutôt que via `ctx.getString` dans le collecteur :
     // `LocalContextGetResourceValueCall` rate les changements de configuration (langue, thème)
@@ -567,18 +554,6 @@ fun ConversationsScreen(
                 return@topBar
             }
             val sortMode = state.settings.conversations.sortMode
-            // Hoisted: the "create contact" action is shared by the main
-            // pill menu and the archived title-bar menu, so it is defined
-            // once (keeps the function complexity under the limit).
-            val createContactAction: () -> Unit = {
-                if (!ContactIntents.createContact(ctx)) {
-                    scope.launch {
-                        snackbarHost.showError(
-                            ctx.getString(R.string.phone_action_no_contacts),
-                        )
-                    }
-                }
-            }
             if (archived) {
                 // Archived keeps its old header (Kristin: only the MAIN
                 // screen's header changes). Title bar with back arrow and
@@ -629,40 +604,19 @@ fun ConversationsScreen(
                                             modifier = Modifier.size(24.dp),
                                         )
                                     }
-                                    Box(
-                                        modifier = Modifier.size(36.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(CircleShape)
-                                                .clickable(onClick = { overflowOpen = true })
-                                                .semantics { role = Role.Button },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_more_vert_tall),
-                                                contentDescription = stringResource(R.string.action_more),
-                                                tint = cs.onSurfaceVariant,
-                                                modifier = Modifier.size(24.dp),
-                                            )
-                                        }
-                                        ConversationsOverflowMenu(
-                                            expanded = overflowOpen,
-                                            onDismiss = { overflowOpen = false },
-                                            archived = archived,
-                                            isClientMode = isClientMode,
-                                            sortMode = sortMode,
-                                            onMarkAllRead = { showMarkAllReadConfirm = true },
-                                            onCreateContact = createContactAction,
-                                            onNewGroup = onComposeGroup,
-                                            onOpenArchived = onOpenArchived,
-                                            onOpenSettings = onOpenSettings,
-                                            onInviteFriends = inviteFriends,
-                                            onSortModeChange = viewModel::setSortMode,
-                                        )
-                                    }
+                                    MainOverflowMenuButton(
+                                        sortMode = sortMode,
+                                        isClientMode = isClientMode,
+                                        archived = archived,
+                                        snackbarHost = snackbarHost,
+                                        onMarkAllRead = viewModel::markAllAsRead,
+                                        onNewGroup = onComposeGroup,
+                                        onNewNote = onNewNote,
+                                        onOpenArchived = onOpenArchived,
+                                        onOpenSettings = onOpenSettings,
+                                        onSortModeChange = viewModel::setSortMode,
+                                        offsetX = 0.dp,
+                                    )
                                 }
                             },
                         )
@@ -758,40 +712,18 @@ fun ConversationsScreen(
                             // 6dp to 9dp: 15dp overshot and sat too close to
                             // the edge. The offset moves the button and its
                             // menu anchor together.
-                            Box(
-                                modifier = Modifier.size(36.dp).offset(x = 9.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = { overflowOpen = true })
-                                        .semantics { role = Role.Button },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_more_vert_tall),
-                                        contentDescription = stringResource(R.string.action_more),
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
-                                ConversationsOverflowMenu(
-                                    expanded = overflowOpen,
-                                    onDismiss = { overflowOpen = false },
-                                    archived = archived,
-                                    isClientMode = isClientMode,
-                                    sortMode = sortMode,
-                                    onMarkAllRead = { showMarkAllReadConfirm = true },
-                                    onCreateContact = createContactAction,
-                                    onNewGroup = onComposeGroup,
-                                    onOpenArchived = onOpenArchived,
-                                    onOpenSettings = onOpenSettings,
-                                    onInviteFriends = inviteFriends,
-                                    onSortModeChange = viewModel::setSortMode,
-                                )
-                            }
+                            MainOverflowMenuButton(
+                                sortMode = sortMode,
+                                isClientMode = isClientMode,
+                                archived = archived,
+                                snackbarHost = snackbarHost,
+                                onMarkAllRead = viewModel::markAllAsRead,
+                                onNewGroup = onComposeGroup,
+                                onNewNote = onNewNote,
+                                onOpenArchived = onOpenArchived,
+                                onOpenSettings = onOpenSettings,
+                                onSortModeChange = viewModel::setSortMode,
+                            )
                         }
                     },
                 )
@@ -1239,18 +1171,6 @@ fun ConversationsScreen(
         onConfirmDelete = { id -> pendingDeleteBlocked = null; viewModel.delete(id) },
         onUnblock = { conv -> blockedActionsFor = null; viewModel.unblock(conv) },
         onRequestDelete = { conv -> blockedActionsFor = null; pendingDeleteBlocked = conv },
-    )
-
-    // v1.8.0 — Dialog de confirmation pour "Tout marquer comme lu".
-    // Action non destructive, dialog simple (pas d'autofocus complexe — c'est
-    // de l'UX, pas une action irreversible).
-    MarkAllReadConfirmDialog(
-        visible = showMarkAllReadConfirm,
-        onDismiss = { showMarkAllReadConfirm = false },
-        onConfirm = {
-            viewModel.markAllAsRead()
-            showMarkAllReadConfirm = false
-        },
     )
 
     // Round 62 — category menu overlays, extracted into
@@ -1835,161 +1755,6 @@ private fun SearchTopBar(
                         modifier = Modifier.size(24.dp),
                     )
                 }
-            },
-        )
-    }
-}
-
-/**
- * Feedback round 10 — the home overflow menu, extracted from the old top bar so
- * the new search-pill header can anchor it to the ⋮ inside the pill. Same items,
- * same behaviour — just reached from the menu in the pill instead of the title
- * bar. The 3-dot button and this menu live in the same anchor Box, so the menu
- * opens below-right, under the ⋮.
- */
-@Composable
-private fun ConversationsOverflowMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    archived: Boolean,
-    isClientMode: Boolean = false,
-    sortMode: com.relay.sms.domain.settings.SortMode,
-    onMarkAllRead: () -> Unit,
-    onCreateContact: () -> Unit,
-    onNewGroup: () -> Unit,
-    onOpenArchived: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onInviteFriends: () -> Unit,
-    onSortModeChange: (com.relay.sms.domain.settings.SortMode) -> Unit,
-) {
-    // Round 4 — rounded menu like the rest of the refreshed UI: 18dp, the same
-    // radius as the bubble long-press menu (BubbleMenuTrigger) and the theme's
-    // large shape.
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(18.dp),
-        // Feedback round 6 — 10dp more breathing room on each side than the
-        // Material default, like the bubble menu and the thread overflow menu.
-        modifier = Modifier.padding(horizontal = 10.dp),
-    ) {
-        // v1.8.0 — action "Tout marquer comme lu". Utile quand l'user a lu ses
-        // messages dans une autre app SMS et que les badges Relay persistent
-        // (cache `messages.read` désynchronisé du système).
-        // Client mode C3 — wired: the `mark_all_read` frame clears the
-        // hub's unread too.
-        DropdownMenuItem(
-            leadingIcon = { Icon(painterResource(R.drawable.ic_checkmark), contentDescription = null) },
-            text = { Text(stringResource(R.string.action_mark_all_read)) },
-            onClick = {
-                onDismiss()
-                onMarkAllRead()
-            },
-        )
-        // Ouvre l'éditeur de contacts du système sur un formulaire vierge
-        // (aucun numéro de contexte à ce niveau). Feedback snackbar si aucune
-        // app Contacts n'est installée. Partage le helper ContactIntents avec
-        // l'écran de composition.
-        // Client mode C3 — contact creation stays hidden on a linked
-        // device (no contact frames until C4).
-        if (!isClientMode) {
-            DropdownMenuItem(
-                leadingIcon = { Icon(painterResource(R.drawable.ic_add_contact), contentDescription = null) },
-                text = { Text(stringResource(R.string.action_create_contact)) },
-                onClick = {
-                    onDismiss()
-                    onCreateContact()
-                },
-            )
-        }
-        // v1.28.3 — créer un groupe ouvre le composeur en mode groupe : toucher
-        // un contact y ajoute une puce au lieu d'ouvrir le fil.
-        // Client mode C3 — wired: the compose flow sends
-        // `create_conversation`.
-        DropdownMenuItem(
-            leadingIcon = { Icon(painterResource(R.drawable.ic_new_group), contentDescription = null) },
-            text = { Text(stringResource(R.string.action_new_group)) },
-            onClick = {
-                onDismiss()
-                onNewGroup()
-            },
-        )
-        // Archived chats used to live as an icon on the top bar; it now
-        // lives here, so the bar stays a title plus the overflow. Same
-        // destination, same behaviour — just reached from the menu.
-        // Round 64 — the Vault left this menu: it now lives in the
-        // bottom menu (Messages / Vault), which shows only when the
-        // Vault has content. The panic-decoy hiding that used to live
-        // here moved with it (the whole menu is suppressed in decoy).
-        // Round 71 — Scheduled left this menu too: it is now the
-        // "Scheduled" item of the bottom menu, shown only while a
-        // scheduled message exists. (Client mode C3 — schedules still
-        // go via the `schedule_message` frame, and the scheduler is
-        // gated so local rows never fire on a linked device; only
-        // this entry point moved.)
-        if (!archived) {
-            DropdownMenuItem(
-                leadingIcon = {
-                    Icon(painterResource(R.drawable.ic_archive_outline), contentDescription = null)
-                },
-                text = { Text(stringResource(R.string.tab_archived)) },
-                onClick = {
-                    onDismiss()
-                    onOpenArchived()
-                },
-            )
-        }
-        DropdownMenuItem(
-            leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-            text = { Text(stringResource(R.string.settings_title)) },
-            onClick = {
-                onDismiss()
-                onOpenSettings()
-            },
-        )
-        // Round 36 — "Invite friends", right below Settings:
-        // opens the Android share sheet with the invite text.
-        // Visible in every mode (a public share, nothing to hide).
-        DropdownMenuItem(
-            leadingIcon = { Icon(Icons.Outlined.PersonAdd, contentDescription = null) },
-            text = { Text(stringResource(R.string.invite_friends)) },
-            onClick = {
-                onDismiss()
-                onInviteFriends()
-            },
-        )
-        // Sort section. Header is a non-interactive label rendered with
-        // `enabled = false` so the user can read it without it looking like
-        // an action item. The 3 sort options follow with a trailing check on
-        // the active mode.
-        androidx.compose.material3.HorizontalDivider(
-            modifier = Modifier.padding(vertical = 4.dp),
-        )
-        DropdownMenuItem(
-            text = {
-                Text(
-                    stringResource(R.string.sort_section),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            onClick = { },
-            enabled = false,
-        )
-        SortMenuItem(
-            label = stringResource(R.string.sort_date),
-            selected = sortMode == com.relay.sms.domain.settings.SortMode.DATE,
-            onClick = {
-                onDismiss()
-                onSortModeChange(com.relay.sms.domain.settings.SortMode.DATE)
-            },
-        )
-        SortMenuItem(
-            label = stringResource(R.string.sort_unread),
-            selected = sortMode == com.relay.sms.domain.settings.SortMode.UNREAD_FIRST,
-            onClick = {
-                onDismiss()
-                onSortModeChange(com.relay.sms.domain.settings.SortMode.UNREAD_FIRST)
             },
         )
     }
@@ -2988,79 +2753,6 @@ private fun ConversationsEmptyState(archived: Boolean, filtered: Boolean, onComp
                 onButtonClick = if (filtered) null else onCompose,
             )
         }
-    }
-}
-
-/**
- * Sort-picker entry inside the overflow menu. Renders a leading check mark on the currently
- * active mode so the user sees the current state at a glance — no separate dialog, no extra tap.
- */
-@Composable
-private fun SortMenuItem(label: String, selected: Boolean, onClick: () -> Unit) {
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    // v1.2.3 audit U22: Semantics expose the radio-button role + selected state so TalkBack
-    // reads "Date, sélectionné" instead of just "Date". U14: short haptic when the user
-    // changes the sort mode (Material guideline for state-change feedback).
-    DropdownMenuItem(
-        leadingIcon = {
-            if (selected) {
-                Icon(painterResource(R.drawable.ic_checkmark), contentDescription = null)
-            } else {
-                Spacer(Modifier.size(24.dp))
-            }
-        },
-        text = { Text(label) },
-        onClick = {
-            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        modifier = Modifier.semantics {
-            this.selected = selected
-            role = Role.RadioButton
-            contentDescription = label
-        },
-    )
-}
-
-/**
- * v1.8.0 — the "Tout marquer comme lu" confirmation dialog. Action
- * non destructive, dialog simple (pas d'autofocus complexe — c'est
- * de l'UX, pas une action irreversible).
- *
- * Extracted from [ConversationsScreen] to keep it under the Detekt
- * complexity ceiling.
- */
-@Composable
-private fun MarkAllReadConfirmDialog(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    if (visible) {
-        RelayDialog(
-            onDismissRequest = onDismiss,
-            title = stringResource(R.string.action_mark_all_read),
-            content = {
-                Text(
-                    text = stringResource(R.string.mark_all_read_confirm_body),
-                    style = RelayText.MessageBody,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            },
-            confirmButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_confirm),
-                    onClick = onConfirm,
-                    confirm = true,
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = onDismiss,
-                )
-            },
-        )
     }
 }
 

@@ -786,9 +786,9 @@ class ThreadViewModel @Inject constructor(
          * when no member has signalled yet. Observed live from
          * [PresenceManager] (see [refreshGroupPresence]); the
          * header shows WHO is active (or was last seen) from
-         * this list. Group last-seen is in-memory only on the
-         * hub (see [PresenceManager]), so a restart clears this
-         * until the members' next signals.
+         * this list. Group last-seen is persisted per member
+         * (see [PresenceManager]), so a restart keeps the
+         * last-seen half; only "Active now" is live-only.
          */
         val groupPresence: List<GroupMemberPresence> = emptyList(),
         /**

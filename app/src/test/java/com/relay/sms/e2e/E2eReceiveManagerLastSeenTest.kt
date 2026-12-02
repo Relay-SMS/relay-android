@@ -81,7 +81,7 @@ class E2eReceiveManagerLastSeenTest {
     @Test
     fun `an encrypted 1-1 text stamps the sender's last-seen`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val presence = PresenceManager(this, store)
+        val presence = PresenceManager(this, store, null)
         val harness = E2eReceiveManagerHarness(presenceManager = presence)
 
         harness.feed(harness.bobFragments("hello"))
@@ -97,7 +97,7 @@ class E2eReceiveManagerLastSeenTest {
     @Test
     fun `a delayed encrypted text never regresses a newer last-seen`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val presence = PresenceManager(this, store)
+        val presence = PresenceManager(this, store, null)
         val harness = E2eReceiveManagerHarness(presenceManager = presence)
         harness.feed(harness.bobFragments("first"))
         assertThat(presence.lastSeenMsFor(RECV_CONV_ID)).isEqualTo(RECV_NOW)
@@ -124,7 +124,7 @@ class E2eReceiveManagerLastSeenTest {
     @Test
     fun `an encrypted text with no resolvable conversation stamps nothing`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val presence = PresenceManager(this, store)
+        val presence = PresenceManager(this, store, null)
         val harness = E2eReceiveManagerHarness(presenceManager = presence)
         coEvery { harness.conversationRepo.findMessageForResend(any()) } returns null
 
@@ -143,7 +143,7 @@ class E2eReceiveManagerLastSeenTest {
     @Test
     fun `a plain SMS stamps last-seen even for a peer with no E2E row`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val presence = PresenceManager(this, store)
+        val presence = PresenceManager(this, store, null)
         val harness = E2eReceiveManagerHarness(presenceManager = presence)
 
         harness.manager.onPlainSmsReceived(
@@ -168,7 +168,7 @@ class E2eReceiveManagerLastSeenTest {
     @Test
     fun `a plain SMS with no message date stamps the receipt time`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val presence = PresenceManager(this, store)
+        val presence = PresenceManager(this, store, null)
         val harness = E2eReceiveManagerHarness(presenceManager = presence)
 
         harness.manager.onPlainSmsReceived(RECV_BOB, RECV_CONV_ID, 3, RECV_NOW)
@@ -182,7 +182,7 @@ class E2eReceiveManagerLastSeenTest {
     @Test
     fun `a group text stamps the sender member's last-seen, not the 1-1 map`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val presence = PresenceManager(this, store)
+        val presence = PresenceManager(this, store, null)
         val harness = E2eReceiveManagerHarness(presenceManager = presence)
         coEvery {
             harness.groupSessions.decryptGroupMessage(any(), any())
@@ -207,7 +207,7 @@ class E2eReceiveManagerLastSeenTest {
     @Test
     fun `a group text with no resolvable conversation stamps nothing`() = runTest {
         val store = FakePresenceLastSeenStore()
-        val presence = PresenceManager(this, store)
+        val presence = PresenceManager(this, store, null)
         val harness = E2eReceiveManagerHarness(presenceManager = presence)
         coEvery {
             harness.groupSessions.decryptGroupMessage(any(), any())

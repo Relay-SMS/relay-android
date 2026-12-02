@@ -26,7 +26,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `a STOP inside the boot window is a boot answer`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
 
         assertThat(manager.isBootAnswer(convId, now)).isFalse()
         manager.noteBootRequested(convId, now)
@@ -41,7 +41,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `a boot-answer STOP clears active but keeps last-seen`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(convId, viewing = true, now)
         assertThat(manager.isActive(convId)).isTrue()
 
@@ -53,7 +53,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `a live STOP still stamps`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(convId, viewing = true, now)
 
         manager.onPresenceReceived(convId, viewing = false, now + 60_000L)
@@ -64,7 +64,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `a reported time sets last-seen from empty`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
 
         manager.recordReportedLastSeen(convId, now)
 
@@ -74,7 +74,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `a reported time only ever moves last-seen forward`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onPresenceReceived(convId, viewing = true, now)
 
         manager.recordReportedLastSeen(convId, now - 60_000L)
@@ -86,7 +86,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `a group boot-answer STOP clears the member but keeps group last-seen`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         manager.onGroupPresenceReceived(convId, bob, viewing = true, now)
         assertThat(manager.isGroupMemberActive(convId, bob)).isTrue()
 
@@ -104,7 +104,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `a group reported time is per-member and forward-only`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val carol = "+33687654321"
 
         manager.recordReportedGroupLastSeen(convId, bob, now)
@@ -119,7 +119,7 @@ class PresenceManagerBootAnswerTest {
 
     @Test
     fun `the group boot window is per-member`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val carol = "+33687654321"
 
         manager.noteGroupBootRequested(convId, bob, now)

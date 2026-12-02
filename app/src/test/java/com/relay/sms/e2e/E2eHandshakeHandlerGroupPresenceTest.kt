@@ -54,7 +54,7 @@ class E2eHandshakeHandlerGroupPresenceTest {
 
     @Test
     fun `a group VIEWING marks that member active and forwards it`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
@@ -80,7 +80,7 @@ class E2eHandshakeHandlerGroupPresenceTest {
 
     @Test
     fun `a group STOP clears that member and forwards the stop`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
@@ -110,7 +110,7 @@ class E2eHandshakeHandlerGroupPresenceTest {
 
     @Test
     fun `two members viewing the same group are both recorded`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val harness = E2eHandshakeHandlerHarness(presenceManager = manager)
         coEvery { harness.groupSessions.conversationIdForGroup(groupIdHex, null) } returns HANDLER_CONV_ID
         val carol = "+33698765432"
@@ -124,7 +124,7 @@ class E2eHandshakeHandlerGroupPresenceTest {
 
     @Test
     fun `a group presence packet for an unknown group is dropped silently`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
@@ -166,7 +166,7 @@ class E2eHandshakeHandlerGroupPresenceTest {
 
     @Test
     fun `a group presence packet from a blocked sender is dropped`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val sink = RecordingSink()
         val harness = E2eHandshakeHandlerHarness(
             blocked = setOf(HANDLER_BOB),

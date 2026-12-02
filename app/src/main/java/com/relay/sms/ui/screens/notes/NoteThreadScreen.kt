@@ -1196,12 +1196,12 @@ private fun NoteThreadHeader(
     // surface — the glass (fading scrim; notes have no custom
     // background image, so there is nothing to blur) sits behind
     // the row, over the theme background.
-    Box(modifier = Modifier.statusBarsPadding()) {
+    Box {
         GlassBarBackground(
             edge = GlassBarEdge.TOP,
             modifier = Modifier.matchParentSize(),
         )
-        Column {
+        Column(modifier = Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

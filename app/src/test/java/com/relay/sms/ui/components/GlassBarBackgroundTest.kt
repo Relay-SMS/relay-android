@@ -71,9 +71,9 @@ class GlassBarBackgroundTest {
 
     @Test
     fun `top scrim holds full strength then feathers to transparent at the inner edge`() {
-        // Round 73 — the feather: full strength through the bar,
-        // then a soft falloff over the last 15% (12dp of a ~80dp
-        // bar) instead of a fade across the whole bar.
+        // The feather: full strength through the bar, then a
+        // soft falloff over the feather strip instead of a fade
+        // across the whole bar.
         val feather = 0.15f
         val stops = glassScrimStops(GlassBarEdge.TOP, feather)
         assertThat(stops.first().first).isEqualTo(0f)
@@ -128,5 +128,17 @@ class GlassBarBackgroundTest {
         val bottomMid = bottom.first { it.second == GLASS_SCRIM_PEAK_ALPHA * 0.5f }.first
         assertThat(topMid).isEqualTo(1f - feather / 2f)
         assertThat(bottomMid).isEqualTo(feather / 2f)
+    }
+
+    @Test
+    fun `explicit peak alpha drives every stop`() {
+        // Flat backgrounds veil stronger than the frosted-blur
+        // peak; the stops must follow the caller's peak, never
+        // exceed it, and still feather to transparent.
+        val stops = glassScrimStops(GlassBarEdge.TOP, 0.4f, GLASS_FLAT_PEAK_ALPHA)
+        assertThat(stops.first().second).isEqualTo(GLASS_FLAT_PEAK_ALPHA)
+        assertThat(stops.map { it.second }.all { it <= GLASS_FLAT_PEAK_ALPHA }).isTrue()
+        assertThat(stops.last().second).isEqualTo(0f)
+        assertThat(GLASS_SCRIM_PEAK_ALPHA).isLessThan(GLASS_FLAT_PEAK_ALPHA)
     }
 }

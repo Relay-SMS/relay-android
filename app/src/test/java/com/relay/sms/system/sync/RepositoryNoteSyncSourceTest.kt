@@ -15,6 +15,7 @@ import com.relay.sms.data.local.db.dao.NoteAttachmentDao
 import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageCount
 import com.relay.sms.data.local.db.dao.NoteMessageDao
+import com.relay.sms.data.local.db.dao.NoteMessageIdRow
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.NoteMessage
@@ -22,6 +23,7 @@ import com.relay.sms.domain.notes.NoteAttachmentResolver
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.sync.ActionResult
 import com.relay.sms.sync.CreateNoteResult
+import com.relay.sms.sync.NoteMessageRef
 import com.relay.sms.sync.SaveNoteMessageResult
 import com.relay.sms.sync.SyncProtocol
 import io.mockk.coEvery
@@ -29,6 +31,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -441,6 +445,18 @@ class RepositoryNoteSyncSourceTest {
         assertThat(result).isEqualTo(
             ActionResult(ok = false, code = SyncProtocol.MessageFailed.INVALID_REQUEST),
         )
+    }
+
+    @Test fun `observeNoteMessageIds maps DAO rows to refs`() = runTest {
+        val f = Fixture()
+        every { f.noteMessageDao.observeEntryIds() } returns flowOf(
+            listOf(NoteMessageIdRow(41L, 7L), NoteMessageIdRow(50L, 8L)),
+        )
+
+        assertThat(f.source.observeNoteMessageIds().first()).containsExactly(
+            NoteMessageRef(41L, 7L),
+            NoteMessageRef(50L, 8L),
+        ).inOrder()
     }
 
     @Test fun `deleteNote on an unknown note fails unknown_note`() = runTest {

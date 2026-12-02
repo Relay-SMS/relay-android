@@ -2048,11 +2048,11 @@ class ClientSyncEngine @Inject constructor(
      * each resolves to its group row and lands per-member
      * ([collectGroupSnapshotEntry], [PresenceManager
      * .applyGroupSnapshot]) — the same wholesale rule, on the
-     * per-member maps. One caveat: the hub's group map is
-     * in-memory only, so after a hub restart the snapshot
-     * carries no group entries and the tablet's group state
-     * clears until the members' next heartbeats (at most 20 s
-     * of viewing) refill it.
+     * per-member maps. The hub's group map is persisted per
+     * member, so a hub restart no longer empties it: the
+     * snapshot carries the restored entries, and applying it
+     * persists them wholesale here too, so this device keeps
+     * the group's last-seen across its own restart.
      */
     private suspend fun onPresenceSnapshot(value: SyncProtocol.PresenceSnapshot) {
         val manager = displaySeams.presenceManager ?: return

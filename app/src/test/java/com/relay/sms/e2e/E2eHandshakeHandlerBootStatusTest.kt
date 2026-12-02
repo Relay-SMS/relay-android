@@ -139,7 +139,7 @@ class E2eHandshakeHandlerBootStatusTest {
         val harness = E2eHandshakeHandlerHarness(bootStatusResponder = responderFor(sender))
         harness.handler.handleDataSms(HANDLER_BOB, REQUEST_BOTH, 3, HANDLER_NOW)
 
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val requesterHarness = E2eHandshakeHandlerHarness(
             presenceManager = manager,
             conversationRepo = oneToOneRepo(),

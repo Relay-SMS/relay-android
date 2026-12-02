@@ -59,7 +59,12 @@ import kotlinx.serialization.Serializable
 @Serializable data class MediaGallery(val conversationId: Long) : Route
 
 /** v1.28.3 — `groupe` : le composeur s'ouvre en mode groupe, toucher un contact ajoute une puce. */
-@Serializable data class Compose(val initialAddress: String? = null, val groupe: Boolean = false) : Route
+@Serializable data class Compose(
+    val initialAddress: String? = null,
+    val groupe: Boolean = false,
+    /** Morning bundle — open straight on the "Name your note" step (3-dot menu "New note"). */
+    val note: Boolean = false,
+) : Route
 
 // v1.15.1 — Écran liste des messages programmés (accessible depuis Settings).
 @Serializable data object ScheduledMessages : Route

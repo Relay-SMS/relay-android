@@ -306,6 +306,7 @@
     <string name="compose_add_contact">Kontakt hinzufügen</string>
     <string name="compose_select_contact">Kontakt auswählen</string>
     <string name="compose_select_note">Notiz auswählen</string>
+    <string name="compose_select_group">Gruppe auswählen</string>
     <string name="compose_name_your_group">Gruppe benennen</string>
     <string name="compose_group_name_placeholder">Gruppenname</string>
     <string name="compose_group_members">Mitglieder</string>

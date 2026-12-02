@@ -9,6 +9,8 @@ package com.relay.sms.e2e
 
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.profile.OwnProfileRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -48,8 +50,11 @@ import javax.inject.Singleton
  *   callers pass the member list through [sendToGroupMembers]
  *   when the group is encrypted.
  *
- * The send is best-effort and synchronous, returning the
- * radio's verdict like a probe send: the local profile
+ * The send is best-effort, returning the radio's verdict
+ * like a probe send. The radio calls run on IO: a profile
+ * save happens on the main thread, and ~30 chunk sends there
+ * froze the UI (ANR) — chunk order is preserved by sending
+ * sequentially inside the one IO block: the local profile
  * already landed before this runs, so a refused send only
  * loses the sync (the next change retries it — there is no
  * heartbeat to re-send, unlike typing). One data SMS per
@@ -70,7 +75,7 @@ class ProfileSender @Inject constructor(
      * caller checks the ENCRYPTED gate — see
      * [sendToAllEncrypted] / [sendToGroupMembers].
      */
-    fun sendProfile(
+    suspend fun sendProfile(
         address: String,
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
@@ -78,19 +83,23 @@ class ProfileSender @Inject constructor(
         val packet = runCatching {
             ProfilePacket.encode(snapshot.displayName, snapshot.updatedAtMs, snapshot.avatarHashHex)
         }.getOrNull() ?: return false
-        val sent = dataSmsSender.sendDataMessage(
-            address = address,
-            subId = subId,
-            port = E2eHandshake.E2E_DATA_SMS_PORT,
-            data = packet,
-            kind = DataSmsKind.PROFILE,
-        )
-        if (!sent) return false
-        val thumbnail = snapshot.thumbnailBytes
-        if (thumbnail != null && snapshot.avatarHashHex != null && thumbnail.isNotEmpty()) {
-            sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail)
+        // Off the main thread: SmsManager.sendDataMessage can
+        // block, and the avatar chunks multiply that by ~30.
+        return withContext(Dispatchers.IO) {
+            val sent = dataSmsSender.sendDataMessage(
+                address = address,
+                subId = subId,
+                port = E2eHandshake.E2E_DATA_SMS_PORT,
+                data = packet,
+                kind = DataSmsKind.PROFILE,
+            )
+            if (!sent) return@withContext false
+            val thumbnail = snapshot.thumbnailBytes
+            if (thumbnail != null && snapshot.avatarHashHex != null && thumbnail.isNotEmpty()) {
+                sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail)
+            }
+            true
         }
-        return true
     }
 
     /**

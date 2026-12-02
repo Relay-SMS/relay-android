@@ -265,6 +265,18 @@ class SyncEngine(
     private var lastStates: Map<Long, MessageState> = emptyMap()
 
     /**
+     * The state each message carried in the frame that first
+     * pushed it this session (`message_new` / `messages_batch`),
+     * by message id — the baseline a newly-watched id's first
+     * sighting is compared against (see [collectMessageStates]).
+     * An entry is consumed at that first sighting and pruned
+     * when its id slides out of the watch (see [notePushed]),
+     * so the map stays bounded by the watch. Written by the
+     * push paths, read by the states collector — concurrent.
+     */
+    private val pushedStates = ConcurrentHashMap<Long, MessageState>()
+
+    /**
      * Starts the live collectors. Called once, when the session
      * authenticates. Idempotent — a second call is a no-op.
      */
@@ -1560,7 +1572,12 @@ class SyncEngine(
      * Records pushed messages: advances the live path's
      * per-conversation max id (so the conversation collector never
      * re-pushes them) and slides the states watch over the most
-     * recent ids.
+     * recent ids. The state each message carried in its push
+     * frame is recorded in [pushedStates] BEFORE the id joins
+     * the watch, so the states collector's first sighting of the
+     * id can be compared against what the client was actually
+     * told (see [collectMessageStates]); entries whose ids slid
+     * out of the watch are pruned, keeping the map bounded.
      */
     private fun notePushed(conversationId: Long, messages: List<SyncedMessage>) {
         if (messages.isEmpty()) return
@@ -1569,7 +1586,22 @@ class SyncEngine(
         maxSentByConversation.compute(conversationId) { _, previous ->
             maxOf(previous ?: liveBaselineId, maxId)
         }
+        for (message in messages) {
+            val id = message.id.toLongOrNull() ?: continue
+            pushedStates[id] = MessageState(
+                id = id,
+                conversationId = message.conversationId.toLongOrNull() ?: conversationId,
+                status = message.status,
+                reaction = message.reaction,
+                reactionBy = message.reactionBy,
+                reactionIsOwn = message.reactionIsOwn,
+                read = message.read,
+                starred = message.starred,
+                readAt = message.readAt,
+            )
+        }
         watchedIds.update { current -> (current + ids).distinct().takeLast(WATCHED_STATES_LIMIT) }
+        pushedStates.keys.retainAll(watchedIds.value.toSet())
     }
 
     /**
@@ -1672,15 +1704,27 @@ class SyncEngine(
      * messages pushed this session, re-subscribed via `flatMapLatest`
      * as the id set slides. Any emission differing from the last-sent
      * states (status, reaction, read, starred, read_at) pushes a
-     * `message_updated` with only the changed fields. A first sighting
-     * of an id is the baseline — recorded, not pushed.
+     * `message_updated` with only the changed fields.
+     *
+     * A first sighting of an id is compared against the state its
+     * push frame carried ([pushedStates]), not silently taken as
+     * the baseline: a status flip (pending → sent) or a read_at
+     * stamp landing between the `message_new` push and this
+     * flow's first emission for the id would otherwise be
+     * swallowed, and the client would stick on the pushed state
+     * ("Sending…") until some later change happened to re-emit.
+     * The pushed entry is consumed at that first sighting, so a
+     * later reappearance after an absence is a plain baseline
+     * again, as before; an id with no pushed entry (never pushed
+     * this session) is likewise recorded, not pushed.
      */
     private suspend fun collectMessageStates() {
         watchedIds.flatMapLatest { ids ->
             if (ids.isEmpty()) flowOf(emptyList()) else source.observeMessageStates(ids)
         }.collect { states ->
             for (state in states) {
-                val old = lastStates[state.id]
+                val pushed = pushedStates.remove(state.id)
+                val old = lastStates[state.id] ?: pushed
                 if (old != null && old != state) {
                     send(buildMessageUpdated(old, state))
                 }

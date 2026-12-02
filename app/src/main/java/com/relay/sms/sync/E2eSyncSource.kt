@@ -190,10 +190,12 @@ interface E2eSyncSource : DisplaySettingsSyncSource, ProfileSyncSource {
      * store ([com.relay.sms.data.local.datastore.PresenceLastSeenStore]),
      * which the phone already keeps capped at 200 conversations,
      * so the list is bounded without a second cap here. Round 72 —
-     * group entries ride along too, merged in from the in-memory
-     * group map ([com.relay.sms.e2e.PresenceManager.groupLastSeenMs]):
-     * one entry per (group, member), each carrying its member as
-     * `sender`, so a receiver can backfill per-member group
+     * group entries ride along too, merged in from the presence
+     * manager's per-member map and its persisted group store
+     * ([com.relay.sms.e2e.PresenceManager.groupLastSeenSnapshot],
+     * capped at 200 entries in the store): one entry per
+     * (group, member), each carrying its member as `sender`,
+     * so a receiver can backfill per-member group
      * last-seen the same way. The receiver replaces its presence
      * maps with this list wholesale on every sync, which backfills
      * the heartbeats a linked device missed while it was away

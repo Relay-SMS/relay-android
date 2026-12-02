@@ -43,7 +43,7 @@ class E2eHandshakeHandlerPresenceTest {
 
     @Test
     fun `a VIEWING packet marks the peer active`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val harness = oneToOneHarness(manager, HANDLER_CONV_ID)
 
         val handled = harness.handler.handleDataSms(
@@ -60,7 +60,7 @@ class E2eHandshakeHandlerPresenceTest {
 
     @Test
     fun `a STOP packet clears the active mark but keeps last seen`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val harness = oneToOneHarness(manager, HANDLER_CONV_ID)
 
         harness.handler.handleDataSms(
@@ -83,7 +83,7 @@ class E2eHandshakeHandlerPresenceTest {
 
     @Test
     fun `a presence packet with no conversation is handled and records nothing`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val harness = oneToOneHarness(manager, conversationId = null)
 
         val handled = harness.handler.handleDataSms(
@@ -104,7 +104,7 @@ class E2eHandshakeHandlerPresenceTest {
     // ViewModel's gate.
     @Test
     fun `a presence packet lands regardless of the toggle`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val harness = oneToOneHarness(manager, HANDLER_CONV_ID)
 
         val handled = harness.handler.handleDataSms(
@@ -121,7 +121,7 @@ class E2eHandshakeHandlerPresenceTest {
 
     @Test
     fun `a presence packet writes nothing to the error log`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val harness = oneToOneHarness(manager, HANDLER_CONV_ID)
 
         harness.handler.handleDataSms(
@@ -144,7 +144,7 @@ class E2eHandshakeHandlerPresenceTest {
 
     @Test
     fun `a presence packet expires to last seen without a heartbeat`() = runTest {
-        val manager = PresenceManager(this)
+        val manager = PresenceManager(this, null, null)
         val harness = oneToOneHarness(manager, HANDLER_CONV_ID)
 
         harness.handler.handleDataSms(

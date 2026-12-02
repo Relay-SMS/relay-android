@@ -43,8 +43,11 @@ import com.relay.sms.R
  * screen's list live; the X clears the query.
  *
  * The Conversations screen keeps its own pill (it also carries
- * the 3-dot menu and the search-open expansion) — this one is the
- * plain search-only shape the two other tabs need.
+ * the search-open expansion). Morning bundle — the Vault and
+ * Scheduled pills now carry the main screen's 3-dot menu too
+ * (Kristin 2026-12-02): [trailingMenu] renders at the right end
+ * while the query is empty; typing swaps it for the clear X,
+ * like the main pill swaps its menu for the close X.
  */
 @Composable
 fun TopSearchPill(
@@ -52,6 +55,7 @@ fun TopSearchPill(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = stringResource(R.string.conversations_search_short),
+    trailingMenu: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val closeLabel = stringResource(R.string.action_close)
@@ -103,6 +107,8 @@ fun TopSearchPill(
                             modifier = Modifier.size(24.dp),
                         )
                     }
+                } else {
+                    trailingMenu?.invoke()
                 }
             },
         )

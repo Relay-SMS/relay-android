@@ -98,6 +98,8 @@ fun ComposeScreen(
     initialAddress: String?,
     /** v1.28.3 — mode groupe : chaque ligne ajoute une puce, rien n'ouvre de fil avant « Continuer ». */
     groupe: Boolean = false,
+    /** Morning bundle — start on the "Name your note" step (menu "New note"). */
+    note: Boolean = false,
     onBack: () -> Unit,
     onConversationCreated: (Long) -> Unit,
     /** Notes — a created note opens its thread (AppRoot pops compose first). */
@@ -109,6 +111,7 @@ fun ComposeScreen(
     // Round 57 — the existing notes for the "Select note" section
     // (share destinations, and a shortcut to open a note).
     val notes by viewModel.notes.collectAsStateWithLifecycle()
+    val groups by viewModel.groups.collectAsStateWithLifecycle()
     // Client mode C3 — the create-contact row is hidden on a linked
     // device (no contact frames until C4).
     val isClientMode by viewModel.isClientMode.collectAsStateWithLifecycle()
@@ -137,7 +140,7 @@ fun ComposeScreen(
     // Notes — the "Name your note" step, mirroring the group naming
     // step above: its own header, the name pill, the explainer text,
     // and Continue creates the note. Back returns to compose.
-    var namingNote by rememberSaveable { mutableStateOf(false) }
+    var namingNote by rememberSaveable { mutableStateOf(note) }
     var noteName by rememberSaveable { mutableStateOf("") }
     // Normalized numbers already picked, for the circles' filled state.
     val selectedNumbers = remember(state.recipients) {
@@ -275,6 +278,15 @@ fun ComposeScreen(
                         }
                     }
                 }
+                // Morning bundle — while searching, the static rows
+                // (Create a group / New note / Add contact) hide
+                // entirely and only matches show: filtered contacts,
+                // matching notes, matching group names (Kristin
+                // 2026-12-02). Clearing the query restores the full
+                // static layout.
+                val searching = viewModel.searchInput.isNotBlank()
+                val visibleNotes = visibleComposeNotes(notes, viewModel.searchInput)
+                val visibleGroups = visibleComposeGroups(groups, viewModel.searchInput)
                 LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     // "Create a group" sits above "Create contact": tapping it
                     // enters group-picking mode (a selection circle appears on
@@ -282,7 +294,7 @@ fun ComposeScreen(
                     // leaves the mode. Same [ContactActionRow] as "Create
                     // contact" so both lines restyle together later. Hidden in
                     // the navigation group mode, which already is group picking.
-                    if (!groupe) {
+                    if (!groupe && !searching) {
                         item(key = "create-group") {
                             ContactActionRow(
                                 title = stringResource(R.string.action_create_group),
@@ -300,7 +312,7 @@ fun ComposeScreen(
                     // Round 36 phase 2 — no longer hidden in client
                     // mode: creation goes through the `create_note`
                     // frame now ([ComposeViewModel.createNote]).
-                    if (!groupe) {
+                    if (!groupe && !searching) {
                         item(key = "new-note") {
                             ContactActionRow(
                                 title = stringResource(R.string.action_new_note),
@@ -316,7 +328,7 @@ fun ComposeScreen(
                     // pour rester atteignable même quand la liste est longue.
                     // Client mode C3 — hidden on a linked device (no
                     // contact frames until C4).
-                    if (!isClientMode) {
+                    if (!isClientMode && !searching) {
                         item(key = "create-contact") {
                             // Lint (LocalContextGetResourceValueCall) — the
                             // message is read with stringResource in
@@ -350,16 +362,34 @@ fun ComposeScreen(
                     // does not pick a recipient. The `note-` key
                     // prefix keeps note ids from colliding with
                     // contact ids in this list.
-                    if (!picking && notes.isNotEmpty()) {
+                    if (!picking && visibleNotes.isNotEmpty()) {
                         item(key = "select-note-label") {
                             ComposeSectionLabel(stringResource(R.string.compose_select_note))
                         }
-                        items(notes, key = { "note-${it.id}" }) { note ->
+                        items(visibleNotes, key = { "note-${it.id}" }) { note ->
                             ContactActionRow(
                                 title = note.title,
                                 subtitle = note.lastMessagePreview,
                                 icon = painterResource(R.drawable.ic_note),
                                 onClick = { onNoteCreated(note.id) },
+                            )
+                        }
+                    }
+                    // Morning bundle — matching group names while
+                    // searching; the header hides with no matches,
+                    // and the section never shows unsearched (the
+                    // static layout is unchanged). A tap opens the
+                    // group thread, like a note row opens its note.
+                    if (!picking && visibleGroups.isNotEmpty()) {
+                        item(key = "select-group-label") {
+                            ComposeSectionLabel(stringResource(R.string.compose_select_group))
+                        }
+                        items(visibleGroups, key = { "group-${it.id}" }) { group ->
+                            ContactActionRow(
+                                title = group.title,
+                                subtitle = group.lastMessagePreview,
+                                icon = painterResource(R.drawable.ic_new_group),
+                                onClick = { onConversationCreated(group.id) },
                             )
                         }
                     }
@@ -969,3 +999,33 @@ private fun ContactActionRow(
         }
     }
 }
+
+/**
+ * Morning bundle — the notes shown in the compose picker: all of
+ * them unsearched, title matches while searching (the section
+ * header hides itself when this is empty).
+ */
+private fun visibleComposeNotes(
+    notes: List<com.relay.sms.domain.model.Note>,
+    query: String,
+): List<com.relay.sms.domain.model.Note> =
+    if (query.isBlank()) {
+        notes
+    } else {
+        notes.filter { it.title.contains(query.trim(), ignoreCase = true) }
+    }
+
+/**
+ * Morning bundle — matching group names while searching the
+ * compose picker; never shown unsearched (the static layout is
+ * unchanged).
+ */
+private fun visibleComposeGroups(
+    groups: List<com.relay.sms.domain.model.Conversation>,
+    query: String,
+): List<com.relay.sms.domain.model.Conversation> =
+    if (query.isBlank()) {
+        emptyList()
+    } else {
+        groups.filter { it.title.contains(query.trim(), ignoreCase = true) }
+    }

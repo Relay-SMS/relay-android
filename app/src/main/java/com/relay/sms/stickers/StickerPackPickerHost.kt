@@ -426,7 +426,7 @@ private fun StickerPackInstallSheet(
                             emojis = pickedImages.associate { it.name to it.emoji },
                         )
                     },
-                    enabled = packTitle.isNotBlank() && installState != InstallUiState.Working,
+                    enabled = installState != InstallUiState.Working,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.sticker_pack_install_title))
