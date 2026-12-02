@@ -44,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -209,41 +211,58 @@ internal fun ProfileSection(
         }
         Spacer(Modifier.height(12.dp))
         // Name row: the name centered, the edit icon at the
-        // right end. A full-width Box keeps the name truly
-        // centered — the icon is an overlay at the end, not part
-        // of the row. The icon's center sits 28dp from the right
-        // edge (4dp end padding + a 24dp half-button), exactly on
-        // the Settings row chevrons' center line; the name's own
-        // 64dp side padding keeps a long name clear of it.
-        Box(
+        // right end. A custom Layout keeps the row exactly as
+        // tall as the name text (ThreadTitle, 21dp line height):
+        // in a plain Box the 48dp IconButton set the height and
+        // the centered name left 13.5dp of empty space below it,
+        // so the rendered name-to-number gap was 17.5dp against
+        // the Details panel's 4dp (same styles, number padded
+        // 4dp under a 21dp name line). Here the pen overlays the
+        // name line without adding height, so the gap matches
+        // Details exactly. The pen's center sits 30dp from the
+        // right edge (6dp end padding + a 24dp half-button) —
+        // shifted 2dp left of the chevron line per Kristin's
+        // device check. The name's 64dp side padding keeps a
+        // long name clear of the pen.
+        Layout(
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = displayName?.takeIf { it.isNotBlank() }
-                    ?: stringResource(R.string.profile_display_name_placeholder),
-                style = RelayText.ThreadTitle,
-                color = if (displayName.isNullOrBlank()) cs.onSurfaceVariant else cs.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 64.dp),
-            )
-            IconButton(
-                onClick = {
-                    nameDraft = profile.displayName ?: ""
-                    editNameOpen = true
-                },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.Edit,
-                    contentDescription = stringResource(R.string.action_edit),
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+            content = {
+                Text(
+                    text = displayName?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.profile_display_name_placeholder),
+                    style = RelayText.ThreadTitle,
+                    color = if (displayName.isNullOrBlank()) cs.onSurfaceVariant else cs.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .layoutId("name")
+                        .padding(horizontal = 64.dp),
+                )
+                IconButton(
+                    onClick = {
+                        nameDraft = profile.displayName ?: ""
+                        editNameOpen = true
+                    },
+                    modifier = Modifier.layoutId("pen"),
+                ) {
+                    Icon(
+                        Icons.Outlined.Edit,
+                        contentDescription = stringResource(R.string.action_edit),
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            },
+        ) { measurables, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val name = measurables.first { it.layoutId == "name" }.measure(loose)
+            val pen = measurables.first { it.layoutId == "pen" }.measure(loose)
+            layout(constraints.maxWidth, name.height) {
+                name.placeRelative((constraints.maxWidth - name.width) / 2, 0)
+                pen.placeRelative(
+                    constraints.maxWidth - 6.dp.roundToPx() - pen.width,
+                    (name.height - pen.height) / 2,
                 )
             }
         }

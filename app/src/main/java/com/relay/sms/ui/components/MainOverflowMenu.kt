@@ -78,6 +78,7 @@ fun MainOverflowMenuButton(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val inviteChooserTitle = stringResource(R.string.invite_friends)
+    val noContactsMessage = stringResource(R.string.phone_action_no_contacts)
     var overflowOpen by remember { mutableStateOf(false) }
     var showMarkAllReadConfirm by remember { mutableStateOf(false) }
     Box(
@@ -110,7 +111,7 @@ fun MainOverflowMenuButton(
                 if (!ContactIntents.createContact(ctx)) {
                     scope.launch {
                         snackbarHost.showError(
-                            ctx.getString(R.string.phone_action_no_contacts),
+                            noContactsMessage,
                         )
                     }
                 }

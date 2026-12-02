@@ -84,9 +84,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
@@ -1317,8 +1315,8 @@ fun ThreadScreen(
     // Round 72 — floating composer + glass fade: the custom
     // background covers the WHOLE thread (header and composer
     // included), not just the message list, so the bars float
-    // over it instead of cutting it off. The Scaffold itself is
-    // transparent; the bars draw their own glass over the
+    // over it instead of cutting it off. The bars draw their own
+    // glass over the
     // background (see [GlassBarBackground]). The base colour is
     // the theme background, so a thread with no custom
     // background looks exactly as before.
@@ -1334,14 +1332,14 @@ fun ThreadScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Round 73 — the list lives OUTSIDE the Scaffold now: the
-        // Scaffold's topBar/bottomBar reserve space, so a list inside
-        // its content can never scroll UNDER the bars. Out here the
-        // list fills the whole screen (see the contentPadding below)
-        // and the header + composer overlay it as floating glass
-        // bars. The Scaffold below only hosts the bars + snackbar.
-        // Audit P-Q8 (v1.2.0): `formatters` is already declared at function scope (above the
-        // Scaffold). Re-declaring it here forced a fresh allocation on every Scaffold-body
+        // Round 73 — the list fills the whole screen (see the
+        // contentPadding below) and the header + composer overlay
+        // it as floating glass bars, so messages scroll UNDER the
+        // bars. The bars are plain overlay Boxes at the end of this
+        // root Box (see the dead-touches note there — a Scaffold
+        // over the list blocks its touches).
+        // Audit P-Q8 (v1.2.0): `formatters` is already declared at function scope (above
+        // this Box). Re-declaring it here forced a fresh allocation on every body
         // recomposition — wasted work given the formatters are stateless cached singletons.
         val todayLabel = stringResource(R.string.date_today)
         val yesterdayLabel = stringResource(R.string.date_yesterday)
@@ -1524,7 +1522,7 @@ fun ThreadScreen(
         val bottomBarHeightDp = with(LocalDensity.current) { bottomBarHeightPx.toDp() }
         Box(modifier = Modifier.fillMaxSize()) {
             // Round 72 — the background lives behind the
-            // whole Scaffold now (see above), so the list
+            // whole thread now (see above), so the list
             // no longer draws its own copy here.
             LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -2049,373 +2047,376 @@ fun ThreadScreen(
                         }
                     }
         }
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = Color.Transparent,
-            topBar = {
-                // Feedback round 5 — the top bar swaps between the thread header
-                // and the search pill, like the conversations list search (round 4):
-                // the pill slides in from the right over the header and slides back
-                // out when it closes; the header just fades.
-                // Round 17 — measured so the picker panel can stop at its bottom.
-                Box(modifier = Modifier.onSizeChanged { topBarHeightPx = it.height }) {
-                    AnimatedVisibility(
-                        visible = !threadSearchOpen,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                ThreadHeader(
-                    title = title,
-                    subtitleNumber = headerSubtitleNumber,
-                    // Round 71 — the members line under a named group's
-                    // title (null everywhere else — see [groupMembersLine]).
-                    groupMembersLine = groupMembersLine,
-                    // Round 67 — presence replaces the number under the
-                    // name on a Relay-to-Relay conversation (null
-                    // elsewhere). The whole name/number/status area
-                    // stays tappable for the Details panel (item 7).
-                    presenceStatus = presenceStatus,
-                    isGroup = state.conversation?.isGroup == true,
-                    // Feedback round 7 — contact photo fallback: the custom
-                    // avatar still wins; the contact photo is resolved in
-                    // [ThreadViewModel] like the main list does.
-                    avatarUri = state.conversation?.avatarUri ?: state.contactPhotoUri,
-                    // Feedback round 10 — grey person avatar for a non-contact.
-                    // Round 74 — a peer with a pushed display name
-                    // is not "unknown" even without a contact entry.
-                    isUnknownContact = state.conversation?.let {
-                        !it.isGroup && it.displayName == null && state.peerDisplayName == null
-                    } == true,
-                    canCall = canCall,
-                    onBack = onBack,
-                    // Client mode — tablet calls: the header call button
-                    // dials through the hub (the phone places the call,
-                    // the audio stays there) instead of opening this
-                    // device's dialer, which has no SIM to call with.
-                    // Hub mode keeps the system dialer.
-                    onCall = {
-                        if (state.isClientMode) {
-                            state.conversation?.addresses?.firstOrNull()?.raw?.let {
-                                clientCallViewModel.dial(it)
-                            }
-                        } else {
-                            viewModel.requestCall()
-                        }
+        // Dead-touches fix (2026-12-02) — the bars are plain overlay
+        // Boxes in this root Box, NOT a Scaffold: Material3 Scaffold
+        // wraps its slots in a full-screen Surface that blocks touch
+        // propagation behind it, so with the list as a sibling under
+        // the Scaffold every scroll / long-press / tap on a message
+        // died on that Surface (only the bars, its children, worked).
+        // The overlay Boxes are only as tall as the bars themselves,
+        // so touches between them reach the list underneath.
+        // Feedback round 5 — the top bar swaps between the thread header
+        // and the search pill, like the conversations list search (round 4):
+        // the pill slides in from the right over the header and slides back
+        // out when it closes; the header just fades.
+        // Round 17 — measured so the picker panel can stop at its bottom.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { topBarHeightPx = it.height },
+        ) {
+            AnimatedVisibility(
+                visible = !threadSearchOpen,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+        ThreadHeader(
+            title = title,
+            subtitleNumber = headerSubtitleNumber,
+            // Round 71 — the members line under a named group's
+            // title (null everywhere else — see [groupMembersLine]).
+            groupMembersLine = groupMembersLine,
+            // Round 67 — presence replaces the number under the
+            // name on a Relay-to-Relay conversation (null
+            // elsewhere). The whole name/number/status area
+            // stays tappable for the Details panel (item 7).
+            presenceStatus = presenceStatus,
+            isGroup = state.conversation?.isGroup == true,
+            // Feedback round 7 — contact photo fallback: the custom
+            // avatar still wins; the contact photo is resolved in
+            // [ThreadViewModel] like the main list does.
+            avatarUri = state.conversation?.avatarUri ?: state.contactPhotoUri,
+            // Feedback round 10 — grey person avatar for a non-contact.
+            // Round 74 — a peer with a pushed display name
+            // is not "unknown" even without a contact entry.
+            isUnknownContact = state.conversation?.let {
+                !it.isGroup && it.displayName == null && state.peerDisplayName == null
+            } == true,
+            canCall = canCall,
+            onBack = onBack,
+            // Client mode — tablet calls: the header call button
+            // dials through the hub (the phone places the call,
+            // the audio stays there) instead of opening this
+            // device's dialer, which has no SIM to call with.
+            // Hub mode keeps the system dialer.
+            onCall = {
+                if (state.isClientMode) {
+                    state.conversation?.addresses?.firstOrNull()?.raw?.let {
+                        clientCallViewModel.dial(it)
+                    }
+                } else {
+                    viewModel.requestCall()
+                }
+            },
+            // The ⋮ opens the details side panel directly (no
+            // overflow menu any more) — same as tapping the name.
+            onDetails = { detailsPanelOpen = true },
+            // Round 71 — item 12: in a group thread, tapping
+            // the NAME renames the group (the avatar still
+            // opens Details, like the ⋮). Round 72 — linked
+            // devices too: the rename rides the
+            // `rename_conversation` frame to the hub now.
+            onTitleClick = if (state.conversation?.isGroup == true) {
+                { renameOpen = true }
+            } else {
+                null
+            },
+            onSearchClick = { threadSearchOpen = true },
+            onMoreClick = { detailsPanelOpen = true },
+            // Round 72 — the header floats: it draws its
+            // glass over this background (see
+            // [GlassBarBackground]), no solid surface.
+            background = threadBackground,
+            backgroundImageFile = backgroundImageFile,
+        )
+            }
+            AnimatedVisibility(
+                visible = threadSearchOpen,
+                enter = slideInHorizontally { it } + fadeIn(),
+                exit = slideOutHorizontally { it } + fadeOut(),
+            ) {
+                ThreadSearchHeader(
+                    query = threadSearchQuery,
+                    onQueryChange = {
+                        threadSearchQuery = it
+                        threadSearchIndex = 0
+                        viewModel.setThreadSearchQuery(it)
                     },
-                    // The ⋮ opens the details side panel directly (no
-                    // overflow menu any more) — same as tapping the name.
-                    onDetails = { detailsPanelOpen = true },
-                    // Round 71 — item 12: in a group thread, tapping
-                    // the NAME renames the group (the avatar still
-                    // opens Details, like the ⋮). Round 72 — linked
-                    // devices too: the rename rides the
-                    // `rename_conversation` frame to the hub now.
-                    onTitleClick = if (state.conversation?.isGroup == true) {
-                        { renameOpen = true }
-                    } else {
-                        null
+                    matchLabel = when {
+                        threadSearchQuery.isBlank() -> null
+                        threadSearchMatches.isEmpty() ->
+                            stringResource(R.string.thread_search_no_results)
+                        else -> stringResource(
+                            R.string.thread_search_match_count,
+                            threadSearchCurrentIndex + 1,
+                            threadSearchMatches.size,
+                        )
                     },
-                    onSearchClick = { threadSearchOpen = true },
-                    onMoreClick = { detailsPanelOpen = true },
-                    // Round 72 — the header floats: it draws its
-                    // glass over this background (see
-                    // [GlassBarBackground]), no solid surface.
+                    canNavigate = threadSearchMatches.isNotEmpty(),
+                    onPrevious = {
+                        threadSearchIndex = previousThreadSearchIndex(
+                            threadSearchCurrentIndex,
+                            threadSearchMatches.size,
+                        )
+                    },
+                    onNext = {
+                        threadSearchIndex = nextThreadSearchIndex(
+                            threadSearchCurrentIndex,
+                            threadSearchMatches.size,
+                        )
+                    },
+                    onClose = closeThreadSearch,
+                    focusRequester = threadSearchFocusRequester,
+                    // Round 72 — the search header floats
+                    // like the thread header (same glass).
                     background = threadBackground,
                     backgroundImageFile = backgroundImageFile,
                 )
-                    }
-                    AnimatedVisibility(
-                        visible = threadSearchOpen,
-                        enter = slideInHorizontally { it } + fadeIn(),
-                        exit = slideOutHorizontally { it } + fadeOut(),
-                    ) {
-                        ThreadSearchHeader(
-                            query = threadSearchQuery,
-                            onQueryChange = {
-                                threadSearchQuery = it
-                                threadSearchIndex = 0
-                                viewModel.setThreadSearchQuery(it)
-                            },
-                            matchLabel = when {
-                                threadSearchQuery.isBlank() -> null
-                                threadSearchMatches.isEmpty() ->
-                                    stringResource(R.string.thread_search_no_results)
-                                else -> stringResource(
-                                    R.string.thread_search_match_count,
-                                    threadSearchCurrentIndex + 1,
-                                    threadSearchMatches.size,
-                                )
-                            },
-                            canNavigate = threadSearchMatches.isNotEmpty(),
-                            onPrevious = {
-                                threadSearchIndex = previousThreadSearchIndex(
-                                    threadSearchCurrentIndex,
-                                    threadSearchMatches.size,
-                                )
-                            },
-                            onNext = {
-                                threadSearchIndex = nextThreadSearchIndex(
-                                    threadSearchCurrentIndex,
-                                    threadSearchMatches.size,
-                                )
-                            },
-                            onClose = closeThreadSearch,
-                            focusRequester = threadSearchFocusRequester,
-                            // Round 72 — the search header floats
-                            // like the thread header (same glass).
-                            background = threadBackground,
-                            backgroundImageFile = backgroundImageFile,
-                        )
-                    }
-                }
-            },
-            snackbarHost = {
-                // v1.3.7 — branchement bi-couleur cohérent avec le système de marque :
-                //   - confirmations positives (`isError = false`, défaut) → fond slate-blue
-                //     `inverseSurface` (override de marque, cf. `Color.kt:SnackbarBg = BrandBlue`).
-                //   - notifications d'échec (`isError = true`, posé par les call sites
-                //     d'erreur via `showError` ou `Event.ShowSnackbar(isError = true)`) →
-                //     fond [BrandDanger] (`#C62828`), le rouge fort utilisé partout dans
-                //     l'app pour les destructives. Volontairement PAS `errorContainer`
-                //     Material 3 qui est pâle en light mode. v1.9.0 — extrait dans
-                //     `ui.components.RelaySnackbarHost` pour partage cross-écrans.
-                RelaySnackbarHost(snackbarHost)
-            },
-            bottomBar = {
-                // Client mode C3 — the composer is live on a linked
-                // device: sends go via the hub phone (the router's wire
-                // branch). Media sends fail cleanly there until C5.
-                // Round 20 — the keyboard padding lives on the WHOLE bottom bar
-                // (composer + picker), not on the composer alone: with it on the
-                // composer, tapping the picker search field shoved the composer
-                // to the top of the screen, left a keyboard-sized dead gap, and
-                // pushed the panel down behind the keyboard. As one unit, the
-                // composer stays glued above the picker and the picker above the
-                // keyboard. The window does not resize for the IME (edge-to-edge),
-                // so this padding is what lifts the bar at all — load-bearing.
-                // Round 73 — measured live (see [bottomBarHeightPx]):
-                // the floating bottom bar overlays the list, so the
-                // list's bottom content padding is this height. The
-                // measurement is the whole Column — content + IME
-                // padding + picker — so the padding adapts when the
-                // keyboard opens or the picker appears above the
-                // composer, and no message hides under either.
+            }
+        }
+        // Client mode C3 — the composer is live on a linked
+        // device: sends go via the hub phone (the router's wire
+        // branch). Media sends fail cleanly there until C5.
+        // Round 20 — the keyboard padding lives on the WHOLE bottom bar
+        // (composer + picker), not on the composer alone: with it on the
+        // composer, tapping the picker search field shoved the composer
+        // to the top of the screen, left a keyboard-sized dead gap, and
+        // pushed the panel down behind the keyboard. As one unit, the
+        // composer stays glued above the picker and the picker above the
+        // keyboard. The window does not resize for the IME (edge-to-edge),
+        // so this padding is what lifts the bar at all — load-bearing.
+        // Round 73 — measured live (see [bottomBarHeightPx]):
+        // the floating bottom bar overlays the list, so the
+        // list's bottom content padding is this height. The
+        // measurement is the whole Column — content + IME
+        // padding + picker — so the padding adapts when the
+        // keyboard opens or the picker appears above the
+        // composer, and no message hides under either.
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .imePadding()
+                .onSizeChanged { bottomBarHeightPx = it.height },
+        ) {
+            // Round 14 — the composer stays visible ABOVE the picker
+            // (Kristin's screenshot): picked emojis land in the draft box
+            // the user can see, instead of a hidden draft. The reply chip,
+            // attachments bar and composer are measured together — the
+            // panel takes its resting heights from the space below them.
+            // Round 72 — floating composer: no solid panel
+            // behind the reply chip / attachments / composer —
+            // the glass (blur + fading scrim) sits behind
+            // them, over the thread's full-screen background.
+            // The pill and the send/mic circle keep their own
+            // solid backgrounds. The picker panel below keeps
+            // its own surface (it is not part of the bar).
+            Box {
+                GlassBarBackground(
+                    background = threadBackground,
+                    imageFile = backgroundImageFile,
+                    edge = GlassBarEdge.BOTTOM,
+                    modifier = Modifier.matchParentSize(),
+                )
                 Column(
-                    modifier = Modifier
-                        .imePadding()
-                        .onSizeChanged { bottomBarHeightPx = it.height },
+                    modifier = Modifier.onSizeChanged { abovePanelHeightPx = it.height },
                 ) {
-                    // Round 14 — the composer stays visible ABOVE the picker
-                    // (Kristin's screenshot): picked emojis land in the draft box
-                    // the user can see, instead of a hidden draft. The reply chip,
-                    // attachments bar and composer are measured together — the
-                    // panel takes its resting heights from the space below them.
-                    // Round 72 — floating composer: no solid panel
-                    // behind the reply chip / attachments / composer —
-                    // the glass (blur + fading scrim) sits behind
-                    // them, over the thread's full-screen background.
-                    // The pill and the send/mic circle keep their own
-                    // solid backgrounds. The picker panel below keeps
-                    // its own surface (it is not part of the bar).
-                    Box {
-                        GlassBarBackground(
-                            background = threadBackground,
-                            imageFile = backgroundImageFile,
-                            edge = GlassBarEdge.BOTTOM,
-                            modifier = Modifier.matchParentSize(),
+                    // #8 contextual reply chip — renders above the composer when a reply is armed.
+                    // Cancelling drops the target without sending; sending the message clears it
+                    // automatically through `ThreadViewModel.doSend`.
+                    state.replyingTo?.let { target ->
+                        ComposerReplyChip(
+                            preview = previewOf(target),
+                            onCancel = viewModel::cancelReply,
                         )
-                        Column(
-                            modifier = Modifier.onSizeChanged { abovePanelHeightPx = it.height },
-                        ) {
-                            // #8 contextual reply chip — renders above the composer when a reply is armed.
-                            // Cancelling drops the target without sending; sending the message clears it
-                            // automatically through `ThreadViewModel.doSend`.
-                            state.replyingTo?.let { target ->
-                                ComposerReplyChip(
-                                    preview = previewOf(target),
-                                    onCancel = viewModel::cancelReply,
-                                )
-                            }
-                            // v1.3.4 — bande staging des pièces jointes empilées (image / vidéo /
-                            // fichier). Affichée si non vide. Chaque chip a un X pour retirer la
-                            // PJ + supprimer son fichier cache. Tap sur Envoyer dans le composer
-                            // ci-dessous = 1 MMS multipart (texte + toutes les PJ).
-                            if (state.pendingAttachments.isNotEmpty()) {
-                                com.relay.sms.ui.components.PendingAttachmentsBar(
-                                    pending = state.pendingAttachments.map { p ->
-                                        com.relay.sms.ui.components.PendingAttachmentChipData(
-                                            id = p.file.absolutePath, // String stable (M4)
-                                            file = p.file,
-                                            mimeType = p.mimeType,
-                                            displayName = p.displayName,
-                                        )
-                                    },
-                                    onRemove = { id -> viewModel.removePendingAttachment(id) },
-                                )
-                            }
-                            // Round 62 — delayed sending: while a send waits out
-                            // its delay window, the banner above the composer
-                            // counts it down and offers Cancel (which restores
-                            // the text to the composer).
-                            state.delayedSend?.let { delayed ->
-                                DelayedSendBanner(
-                                    delayed = delayed,
-                                    onCancel = { viewModel.cancelDelayedSend() },
-                                )
-                            }
-                            // Round 67 — the typing row moved INTO the list
-                            // (the first LazyColumn item, below the newest
-                            // message — see [ThreadTypingRow]): it scrolls
-                            // away with the thread instead of staying
-                            // pinned above the composer. Nothing renders
-                            // here any more.
-                            ComposerBar(
-                                voice = state.voice,
-                                playback = playbackState,
-                                draft = state.draft,
-                                isSendingVoice = state.isSendingVoice,
-                                isSending = state.isSending,
-                                hasPendingAttachments = state.pendingAttachments.isNotEmpty(),
-                                // E2E — an encrypted 1:1 thread: "Relay message"
-                                // placeholder + the encrypted-send glyph.
-                                isEncrypted = isThreadEncrypted,
-                                onDraftChanged = viewModel::updateDraft,
-                                onSendText = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.send()
-                                    // v1.3.11 (F1) — drop focus + hide IME so the freshly-sent
-                                    // message becomes visible at the bottom of the thread.
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                },
-                                // Round 13 — long-press the send button to schedule: the
-                                // preset time goes through the existing `scheduleSend` path,
-                                // "Pick date and time" opens the DatePicker → TimePicker flow.
-                                scheduleMenuActions = ScheduleMenuActions(
-                                    onPresetSelected = { epoch -> viewModel.scheduleSend(epoch) },
-                                    onPickDateTime = { scheduleStep = "date" },
-                                ),
-                                onStartRecording = viewModel::startVoiceRecording,
-                                onStopRecording = viewModel::stopVoiceRecording,
-                                onCancelRecording = viewModel::discardVoiceDraft,
-                                onTogglePreview = viewModel::togglePreviewPlayback,
-                                onSeekPreview = viewModel::seekPreviewTo,
-                                onDiscardDraft = viewModel::discardVoiceDraft,
-                                onSendVoice = {
-                                    viewModel.sendVoiceMms()
-                                    // v1.3.11 (F1) — symmetrical retract for voice MMS dispatch.
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                },
-                                attachmentActions = ComposerAttachmentActions(
-                                    onAttachClick = { attachmentSheetOpen = true },
-                                    onCameraClick = onCameraClick,
-                                ),
-                                // Round 13 — the composer icon shows the last-used picker tab
-                                // and opens the panel to it. Round 14 — it toggles now that
-                                // the composer stays visible above the panel.
-                                emojiPickerButton = EmojiPickerButton(
-                                    iconRes = when (lastPickerTab) {
-                                        EmojiPickerTab.EMOJI -> R.drawable.ic_emoji_happy_outline
-                                        EmojiPickerTab.GIF -> R.drawable.ic_gif
-                                        EmojiPickerTab.STICKER -> R.drawable.ic_sticker
-                                    },
-                                    onClick = toggleEmojiPicker,
-                                ),
-                                // Round 14 — the panel is below the composer now: tapping
-                                // the text field (keyboard coming up) closes it, and the
-                                // composer drops its own navigation-bar padding while the
-                                // panel is open — the panel carries it.
-                                pickerOpen = emojiPickerOpen,
-                                onTextFieldFocused = { if (emojiPickerOpen) emojiPickerOpen = false },
-                                onMicPermissionDenied = {
-                                    // v1.3.7 — refus de permission = erreur utilisateur visible → rouge.
-                                    scope.launch {
-                                        snackbarHost.showError(voicePermissionDenied)
-                                    }
-                                },
-                                onPasteImages = { uris ->
-                                    uris.forEach { uri ->
-                                        viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
-                                    }
-                                },
-                            )
-                        }
                     }
-                    // Round 13 — emoji/GIF/sticker picker: it sits BELOW the composer
-                    // while open, so the message list shrinks above it instead of
-                    // being covered. An emoji tap appends to the draft (visible in
-                    // the box above — the draft is a plain String, no cursor is
-                    // tracked, so insert-at-cursor is not available) and leaves the
-                    // panel open for more picks. A sticker or GIF tap stages the file
-                    // through the existing attachment path (`onAttachmentPicked`, the
-                    // same one the attach button uses) and closes the panel — the
-                    // staged chip sits in the composer bar above, and Send dispatches
-                    // it as one MMS. The sticker URI comes from `stickerSendUri`, not
-                    // `stickerAssetUri`: the latter is a `file:///android_asset/`
-                    // URI the send path cannot read, while the former copies the PNG
-                    // into the outgoing-MMS cache and returns a FileProvider
-                    // `content://` URI (correct `image/png` MIME, too).
-                    if (emojiPickerOpen) {
-                        StickerPackPickerHost(
-                            selectedTab = emojiPickerTab,
-                            onTabSelected = onPickerTabSelected,
-                            onClose = { emojiPickerOpen = false },
-                            onEmojiSelected = { emoji ->
-                                onPickerTabSelected(EmojiPickerTab.EMOJI)
-                                viewModel.updateDraft(state.draft + emoji)
+                    // v1.3.4 — bande staging des pièces jointes empilées (image / vidéo /
+                    // fichier). Affichée si non vide. Chaque chip a un X pour retirer la
+                    // PJ + supprimer son fichier cache. Tap sur Envoyer dans le composer
+                    // ci-dessous = 1 MMS multipart (texte + toutes les PJ).
+                    if (state.pendingAttachments.isNotEmpty()) {
+                        com.relay.sms.ui.components.PendingAttachmentsBar(
+                            pending = state.pendingAttachments.map { p ->
+                                com.relay.sms.ui.components.PendingAttachmentChipData(
+                                    id = p.file.absolutePath, // String stable (M4)
+                                    file = p.file,
+                                    mimeType = p.mimeType,
+                                    displayName = p.displayName,
+                                )
                             },
-                            onStickerSelected = { unicode ->
-                                onPickerTabSelected(EmojiPickerTab.STICKER)
-                                scope.launch {
-                                    stickerSendUri(context, unicode)?.let { uri ->
-                                        viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
-                                    }
-                                }
-                                emojiPickerOpen = false
+                            onRemove = { id -> viewModel.removePendingAttachment(id) },
+                        )
+                    }
+                    // Round 62 — delayed sending: while a send waits out
+                    // its delay window, the banner above the composer
+                    // counts it down and offers Cancel (which restores
+                    // the text to the composer).
+                    state.delayedSend?.let { delayed ->
+                        DelayedSendBanner(
+                            delayed = delayed,
+                            onCancel = { viewModel.cancelDelayedSend() },
+                        )
+                    }
+                    // Round 67 — the typing row moved INTO the list
+                    // (the first LazyColumn item, below the newest
+                    // message — see [ThreadTypingRow]): it scrolls
+                    // away with the thread instead of staying
+                    // pinned above the composer. Nothing renders
+                    // here any more.
+                    ComposerBar(
+                        voice = state.voice,
+                        playback = playbackState,
+                        draft = state.draft,
+                        isSendingVoice = state.isSendingVoice,
+                        isSending = state.isSending,
+                        hasPendingAttachments = state.pendingAttachments.isNotEmpty(),
+                        // E2E — an encrypted 1:1 thread: "Relay message"
+                        // placeholder + the encrypted-send glyph.
+                        isEncrypted = isThreadEncrypted,
+                        onDraftChanged = viewModel::updateDraft,
+                        onSendText = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.send()
+                            // v1.3.11 (F1) — drop focus + hide IME so the freshly-sent
+                            // message becomes visible at the bottom of the thread.
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        },
+                        // Round 13 — long-press the send button to schedule: the
+                        // preset time goes through the existing `scheduleSend` path,
+                        // "Pick date and time" opens the DatePicker → TimePicker flow.
+                        scheduleMenuActions = ScheduleMenuActions(
+                            onPresetSelected = { epoch -> viewModel.scheduleSend(epoch) },
+                            onPickDateTime = { scheduleStep = "date" },
+                        ),
+                        onStartRecording = viewModel::startVoiceRecording,
+                        onStopRecording = viewModel::stopVoiceRecording,
+                        onCancelRecording = viewModel::discardVoiceDraft,
+                        onTogglePreview = viewModel::togglePreviewPlayback,
+                        onSeekPreview = viewModel::seekPreviewTo,
+                        onDiscardDraft = viewModel::discardVoiceDraft,
+                        onSendVoice = {
+                            viewModel.sendVoiceMms()
+                            // v1.3.11 (F1) — symmetrical retract for voice MMS dispatch.
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        },
+                        attachmentActions = ComposerAttachmentActions(
+                            onAttachClick = { attachmentSheetOpen = true },
+                            onCameraClick = onCameraClick,
+                        ),
+                        // Round 13 — the composer icon shows the last-used picker tab
+                        // and opens the panel to it. Round 14 — it toggles now that
+                        // the composer stays visible above the panel.
+                        emojiPickerButton = EmojiPickerButton(
+                            iconRes = when (lastPickerTab) {
+                                EmojiPickerTab.EMOJI -> R.drawable.ic_emoji_happy_outline
+                                EmojiPickerTab.GIF -> R.drawable.ic_gif
+                                EmojiPickerTab.STICKER -> R.drawable.ic_sticker
                             },
-                            onGifSelected = { uri ->
-                                onPickerTabSelected(EmojiPickerTab.GIF)
-                                viewModel.onAttachmentPicked(Uri.parse(uri), AttachmentKind.PHOTO)
-                                emojiPickerOpen = false
-                            },
-                            // Round A — a custom-pack sticker stages through
-                            // the same attachment path; the host already
-                            // resolved the send URI (plain: WebP → PNG,
-                            // E2E: the original) and closes the panel.
-                            onCustomStickerReady = { uri ->
-                                onPickerTabSelected(EmojiPickerTab.STICKER)
+                            onClick = toggleEmojiPicker,
+                        ),
+                        // Round 14 — the panel is below the composer now: tapping
+                        // the text field (keyboard coming up) closes it, and the
+                        // composer drops its own navigation-bar padding while the
+                        // panel is open — the panel carries it.
+                        pickerOpen = emojiPickerOpen,
+                        onTextFieldFocused = { if (emojiPickerOpen) emojiPickerOpen = false },
+                        onMicPermissionDenied = {
+                            // v1.3.7 — refus de permission = erreur utilisateur visible → rouge.
+                            scope.launch {
+                                snackbarHost.showError(voicePermissionDenied)
+                            }
+                        },
+                        onPasteImages = { uris ->
+                            uris.forEach { uri ->
                                 viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
-                            },
-                            onCustomStickerTooLarge = {
-                                scope.launch {
-                                    snackbarHost.showError(stickerTooLarge)
-                                }
-                            },
-                            onCustomStickerFailed = {
-                                scope.launch {
-                                    snackbarHost.showError(stickerSendFailed)
-                                }
-                            },
-                            isE2eEncrypted = isThreadEncrypted,
-                            reservedTopPx = abovePanelHeightPx.toFloat(),
-                            reservedHeaderPx = topBarHeightPx.toFloat(),
-                            reservedBottomPx = imeBottomPx.toFloat(),
-                        )
-                    }
+                            }
+                        },
+                    )
                 }
-            },
-        ) { paddingValues ->
-            // Round 74 CI lint fix — the thread list is a sibling above (it
-            // reserves the header/composer space via its own measured heights,
-            // see the LazyColumn contentPadding), so the Scaffold hosts only
-            // the floating top/bottom bars and its content is empty. The
-            // padding is still applied to the content root so it is not
-            // ignored (UnusedMaterial3ScaffoldPaddingParameter). The Box is
-            // intentionally NOT fillMaxSize: a full-screen Box here would sit
-            // over the sibling message list and block its touches, so
-            // scrolling in threads would stop working.
-            Box(Modifier.padding(paddingValues))
+            }
+            // Round 13 — emoji/GIF/sticker picker: it sits BELOW the composer
+            // while open, so the message list shrinks above it instead of
+            // being covered. An emoji tap appends to the draft (visible in
+            // the box above — the draft is a plain String, no cursor is
+            // tracked, so insert-at-cursor is not available) and leaves the
+            // panel open for more picks. A sticker or GIF tap stages the file
+            // through the existing attachment path (`onAttachmentPicked`, the
+            // same one the attach button uses) and closes the panel — the
+            // staged chip sits in the composer bar above, and Send dispatches
+            // it as one MMS. The sticker URI comes from `stickerSendUri`, not
+            // `stickerAssetUri`: the latter is a `file:///android_asset/`
+            // URI the send path cannot read, while the former copies the PNG
+            // into the outgoing-MMS cache and returns a FileProvider
+            // `content://` URI (correct `image/png` MIME, too).
+            if (emojiPickerOpen) {
+                StickerPackPickerHost(
+                    selectedTab = emojiPickerTab,
+                    onTabSelected = onPickerTabSelected,
+                    onClose = { emojiPickerOpen = false },
+                    onEmojiSelected = { emoji ->
+                        onPickerTabSelected(EmojiPickerTab.EMOJI)
+                        viewModel.updateDraft(state.draft + emoji)
+                    },
+                    onStickerSelected = { unicode ->
+                        onPickerTabSelected(EmojiPickerTab.STICKER)
+                        scope.launch {
+                            stickerSendUri(context, unicode)?.let { uri ->
+                                viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                            }
+                        }
+                        emojiPickerOpen = false
+                    },
+                    onGifSelected = { uri ->
+                        onPickerTabSelected(EmojiPickerTab.GIF)
+                        viewModel.onAttachmentPicked(Uri.parse(uri), AttachmentKind.PHOTO)
+                        emojiPickerOpen = false
+                    },
+                    // Round A — a custom-pack sticker stages through
+                    // the same attachment path; the host already
+                    // resolved the send URI (plain: WebP → PNG,
+                    // E2E: the original) and closes the panel.
+                    onCustomStickerReady = { uri ->
+                        onPickerTabSelected(EmojiPickerTab.STICKER)
+                        viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                    },
+                    onCustomStickerTooLarge = {
+                        scope.launch {
+                            snackbarHost.showError(stickerTooLarge)
+                        }
+                    },
+                    onCustomStickerFailed = {
+                        scope.launch {
+                            snackbarHost.showError(stickerSendFailed)
+                        }
+                    },
+                    isE2eEncrypted = isThreadEncrypted,
+                    reservedTopPx = abovePanelHeightPx.toFloat(),
+                    reservedHeaderPx = topBarHeightPx.toFloat(),
+                    reservedBottomPx = imeBottomPx.toFloat(),
+                )
+            }
+        }
+        // The snackbar floats above the composer (where the Scaffold
+        // used to place it): bottom-aligned, lifted by the measured
+        // bottom-bar height (composer + picker + IME padding).
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomBarHeightDp),
+        ) {
+            // v1.3.7 — branchement bi-couleur cohérent avec le système de marque :
+            //   - confirmations positives (`isError = false`, défaut) → fond slate-blue
+            //     `inverseSurface` (override de marque, cf. `Color.kt:SnackbarBg = BrandBlue`).
+            //   - notifications d'échec (`isError = true`, posé par les call sites
+            //     d'erreur via `showError` ou `Event.ShowSnackbar(isError = true)`) →
+            //     fond [BrandDanger] (`#C62828`), le rouge fort utilisé partout dans
+            //     l'app pour les destructives. Volontairement PAS `errorContainer`
+            //     Material 3 qui est pâle en light mode. v1.9.0 — extrait dans
+            //     `ui.components.RelaySnackbarHost` pour partage cross-écrans.
+            RelaySnackbarHost(snackbarHost)
         }
     }
 
