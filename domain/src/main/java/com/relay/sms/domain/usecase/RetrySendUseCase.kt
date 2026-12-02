@@ -11,6 +11,7 @@ package com.relay.sms.domain.usecase
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.e2e.E2eMediaGate
+import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.e2e.MediaFileInput
 import com.relay.sms.domain.mms.MmsAttachment
@@ -22,6 +23,9 @@ import com.relay.sms.domain.model.SendErrorCode
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
+import com.relay.sms.domain.reply.E2eReplyEnvelope
+import com.relay.sms.domain.reply.PlainSmsReplyCodec
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.sender.SmsSender
 import timber.log.Timber
 import java.io.File
@@ -179,17 +183,42 @@ class RetrySendUseCase @Inject constructor(
         // set, same id) and never falls back to plain. A plain message
         // keeps the historical path byte-identically.
         val result = if (msg.encrypted) {
+            // Item 7 — a retry of an encrypted reply re-encrypts
+            // the ENVELOPE (not the bare body) when the stored
+            // bytes are gone: the fresh encrypt must stay a
+            // TEXT_REPLY, or the peer would receive the reply text
+            // with no quote. The normal path re-sends the stored
+            // bytes, which carry their own type — this only covers
+            // the corrupt-row fallback. Scoped to non-blank bodies:
+            // an encrypted GROUP send's per-member sentinel rows
+            // carry an empty body, and their fallback keeps today's
+            // behaviour (a 1:1 TEXT re-encrypt — group retries are
+            // refused for the echo row already).
+            val envelope = if (msg.body.isNotBlank()) {
+                msg.replyToMessageId?.let { targetId ->
+                    runCatching { conversationRepo.findMessageById(targetId) }.getOrNull()?.let {
+                        E2eReplyEnvelope.encode(ReplyQuote(it.address, it.body), msg.body)
+                    }
+                }
+            } else {
+                null
+            }
             e2eGate.sendEncrypted(
                 localMessageId = messageId,
                 address = msg.address,
-                body = msg.body,
+                body = envelope ?: msg.body,
                 date = msg.date,
                 subId = msg.subId,
                 requestDeliveryReport = false,
                 attempt = attempt,
+                payloadType = if (envelope != null) {
+                    E2ePayloadType.TEXT_REPLY
+                } else {
+                    E2ePayloadType.TEXT
+                },
             )
         } else {
-            sender.send(messageId, msg.address, msg.body, msg.subId, attempt = attempt)
+            sender.send(messageId, msg.address, retryReplyBlock(msg, msg.body), msg.subId, attempt = attempt)
         }
         return when (result) {
             is Outcome.Success -> Outcome.Success(Unit)
@@ -237,7 +266,7 @@ class RetrySendUseCase @Inject constructor(
                 localMessageId = messageId,
                 recipients = listOf(msg.address),
                 attachments = rebuild.attachments,
-                textBody = rebuild.textBody,
+                textBody = rebuild.textBody?.let { retryReplyBlock(msg, it) },
                 subId = msg.subId,
                 requestDeliveryReport = false,
             )
@@ -246,6 +275,25 @@ class RetrySendUseCase @Inject constructor(
             is Outcome.Success -> Outcome.Success(Unit)
             is Outcome.Failure -> echecApresRemise(messageId, attempt, result)
         }
+    }
+
+    /**
+     * Item 7 — a plain retry re-sends the reply block, not the
+     * bare text: the mirror row holds the reply text without the
+     * scaffolding, so the block is rebuilt from the quoted target
+     * (looked up by the row's [Message.replyToMessageId]). An
+     * encrypted message never reaches here — it re-sends its
+     * stored ciphertext bytes (see [dispatcher]). A missing
+     * target (or a lookup failure) falls back to the stored body:
+     * the retry still goes out, just without the quote. The
+     * signature, when the stored body carries one, lands inside
+     * the block — the peer reads it as part of the reply text.
+     */
+    private suspend fun retryReplyBlock(msg: Message, body: String): String {
+        val targetId = msg.replyToMessageId ?: return body
+        val target = runCatching { conversationRepo.findMessageById(targetId) }.getOrNull()
+            ?: return body
+        return PlainSmsReplyCodec.encode(ReplyQuote(target.address, target.body), body)
     }
 
     /**

@@ -112,6 +112,11 @@ fun MessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Message
     scheduledAt = scheduledAt,
     attachments = attachments,
     replyToMessageId = replyToMessageId,
+    // Item 7 — the quote snapshot rides the same mapping as the
+    // reply id: the thread renders the fallback quote from the
+    // domain model when the target is missing or deleted.
+    replyQuoteSender = replyQuoteSender,
+    replyQuoteText = replyQuoteText,
     reactionEmoji = reactionEmoji,
     // Round 54 — the reaction's author rides the same mapping as the
     // emoji: the thread renders from the domain model, so the toggle

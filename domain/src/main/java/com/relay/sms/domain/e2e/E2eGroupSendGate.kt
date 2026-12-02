@@ -106,7 +106,10 @@ interface E2eGroupSendGate {
      * [E2ePayloadType.TEXT] for an ordinary message,
      * [E2ePayloadType.REACTION] for a group reaction (the
      * formatted tapback body, encrypted — the receiver folds it
-     * onto its target in the group thread). MEDIA_KEY is refused:
+     * onto its target in the group thread), [E2ePayloadType
+     * .TEXT_REPLY] for a group reply (the reply-envelope JSON,
+     * encrypted — the receiver renders the quote from the
+     * snapshot). MEDIA_KEY is refused:
      * group media keys go through [encryptGroupMediaKey], not
      * this method (round 54, design §13.7).
      */

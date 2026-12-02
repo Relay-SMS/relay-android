@@ -73,6 +73,15 @@ data class SyncedMessageData(
     val errorCode: Int?,
     /** Reply target (hub message id), or null. */
     val replyToHubMessageId: Long?,
+    /**
+     * Item 7 — the quote snapshot (quoted sender address and
+     * first ~140 chars), or null on rows that are not replies.
+     * Stored on the client's Room mirror like the hub's own
+     * rows, so the client's thread renders the fallback quote
+     * from it when the target is missing or deleted.
+     */
+    val replyQuoteSender: String? = null,
+    val replyQuoteText: String? = null,
     /** Emoji reaction on this message, or null. */
     val reaction: String?,
     /**

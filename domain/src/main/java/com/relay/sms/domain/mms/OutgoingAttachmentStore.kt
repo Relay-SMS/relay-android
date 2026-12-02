@@ -18,6 +18,13 @@ interface OutgoingAttachmentStore {
      * Déplace [staged] vers le stockage durable et renvoie le [File] durable. Idempotent si le
      * fichier est déjà durable (renvoyé inchangé). Fail-open : renvoie [staged] tel quel en cas
      * d'échec IO, pour que l'envoi puisse tout de même se poursuivre.
+     *
+     * Item 9 — [displayName] is the user-facing original name (the
+     * picked file's display name, or the wire `file_name` for a
+     * linked-device upload). The durable copy keeps it instead of
+     * the generated `out-…` name, so the sender's bubble, the
+     * receiver's copy and the E2E media key all carry the original
+     * name. `null` keeps the historical generated name.
      */
-    fun promoteToDurable(staged: File): File
+    fun promoteToDurable(staged: File, displayName: String? = null): File
 }

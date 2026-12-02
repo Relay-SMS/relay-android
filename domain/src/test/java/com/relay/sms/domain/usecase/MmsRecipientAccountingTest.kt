@@ -59,7 +59,7 @@ class MmsRecipientAccountingTest {
 
     /** Le stockage durable est une identité ici : ce n'est pas ce qu'on mesure. */
     private class PassthroughStore : OutgoingAttachmentStore {
-        override fun promoteToDurable(staged: File): File = staged
+        override fun promoteToDurable(staged: File, displayName: String?): File = staged
     }
 
     private class RecordingDispatcher(

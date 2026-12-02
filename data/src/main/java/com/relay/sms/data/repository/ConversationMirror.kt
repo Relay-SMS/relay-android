@@ -33,6 +33,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.PhoneAddress.Companion.toCsv
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.reaction.IncomingReactionDecoder.DecodedReaction.Kind
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import kotlinx.coroutines.CoroutineDispatcher
@@ -66,6 +67,11 @@ class ConversationMirror @Inject constructor(
     // unit tests constructing the mirror without it (it builds from the
     // mirror's own DAOs, so a test's fake DAOs still back it).
     private val stickyCategories: StickyCategoryStore = StickyCategoryStore(conversationDao, messageDao),
+    // Item 7 — the reply-target resolver (body-text matching for an
+    // incoming quote). Same default pattern as [stickyCategories]:
+    // built from the mirror's own DAO, so existing tests keep
+    // compiling untouched.
+    private val replyResolver: ReplyTargetResolver = ReplyTargetResolver(messageDao),
 ) : OutgoingMessageMirror {
 
     /**
@@ -144,14 +150,28 @@ class ConversationMirror @Inject constructor(
          * Default `false` = a real message waiting to be read.
          */
         read: Boolean = false,
+        /**
+         * Item 7 — the explicit reply snapshot (the decrypted E2E
+         * envelope, already stripped of its body): `null` for a
+         * plain SMS, whose visible block (if any) is parsed out
+         * of [body] instead. Either way the row stores the reply
+         * text without scaffolding, the resolved target id, and
+         * the snapshot — see [resolveIncomingReply].
+         */
+        replyQuote: ReplyQuote? = null,
     ): Long = withContext(io) {
         database.withTransaction {
             val convId = ensureConversation(listOf(PhoneAddress.of(address)))
+            // Item 7 — parse the incoming reply (visible block or
+            // explicit snapshot) BEFORE the insert: the stored body
+            // is the reply text alone, and the quote rides the row
+            // as a resolved id + snapshot.
+            val reply = replyResolver.resolveIncomingReply(convId, body, date, replyQuote)
             val msg = MessageEntity(
                 conversationId = convId,
                 telephonyUri = telephonyUri,
                 address = address,
-                body = body,
+                body = reply.body,
                 type = MessageType.SMS,
                 direction = MessageDirection.INCOMING,
                 date = date,
@@ -164,6 +184,9 @@ class ConversationMirror @Inject constructor(
                 scheduledAt = null,
                 attachmentsCount = 0,
                 encrypted = encrypted,
+                replyToMessageId = reply.replyToMessageId,
+                replyQuoteSender = reply.replyQuoteSender,
+                replyQuoteText = reply.replyQuoteText,
             )
             // v1.26.1 (audit M11) — on distingue une INSERTION RÉELLE d'un conflit ignoré.
             //
@@ -180,18 +203,22 @@ class ConversationMirror @Inject constructor(
             if (insertedId > 0L) {
                 // Round 35 — sticky filing from the FULL body, BEFORE the
                 // touch: the store's newest-wins guard compares against
-                // the pre-touch `lastMessageAt`.
-                stickyCategories.onIncomingMessage(convId, body, PhoneAddress.of(address), date)
+                // the pre-touch `lastMessageAt`. Item 7 — the filed body
+                // is the STRIPPED reply text: the quote scaffolding
+                // ("Replying to …") must never classify the thread.
+                stickyCategories.onIncomingMessage(convId, reply.body, PhoneAddress.of(address), date)
                 // Round 62 — a new incoming message un-archives the
                 // conversation: an archived thread that receives a
                 // message returns to the list (an archive must never
                 // read as a message blocker).
                 // Round 68 — a row inserted already-read (`read`)
                 // bumps nothing: only a real unread message counts.
+                // Item 7 — the preview is the STRIPPED reply text,
+                // never the quote scaffolding.
                 touchConversation(
                     convId,
                     date,
-                    body,
+                    reply.body,
                     deltaUnread = if (read) 0 else +1,
                     unarchive = true,
                 )
@@ -261,13 +288,24 @@ class ConversationMirror @Inject constructor(
          * undecryptable group placeholders.
          */
         read: Boolean = false,
+        /**
+         * Item 7 — the explicit reply snapshot (the decrypted E2E
+         * group envelope), like [upsertIncomingSms]: `null` for a
+         * plain group text, whose visible block (if any) is parsed
+         * out of [body] instead.
+         */
+        replyQuote: ReplyQuote? = null,
     ): Long = withContext(io) {
         database.withTransaction {
+            // Item 7 — same ingest step as the 1:1 path: the stored
+            // body is the reply text alone, the quote rides the row
+            // as a resolved id + snapshot.
+            val reply = replyResolver.resolveIncomingReply(conversationId, body, date, replyQuote)
             val msg = MessageEntity(
                 conversationId = conversationId,
                 telephonyUri = telephonyUri,
                 address = senderAddress,
-                body = body,
+                body = reply.body,
                 type = MessageType.SMS,
                 direction = MessageDirection.INCOMING,
                 date = date,
@@ -280,12 +318,15 @@ class ConversationMirror @Inject constructor(
                 scheduledAt = null,
                 attachmentsCount = 0,
                 encrypted = encrypted,
+                replyToMessageId = reply.replyToMessageId,
+                replyQuoteSender = reply.replyQuoteSender,
+                replyQuoteText = reply.replyQuoteText,
             )
             val insertedId = messageDao.insert(msg)
             if (insertedId > 0L) {
                 stickyCategories.onIncomingMessage(
                     conversationId,
-                    body,
+                    reply.body,
                     PhoneAddress.of(senderAddress),
                     date,
                 )
@@ -293,10 +334,11 @@ class ConversationMirror @Inject constructor(
                 // the thread, like a 1:1 one (see [upsertIncomingSms]).
                 // Round 68 — a row inserted already-read (`read`)
                 // bumps nothing: only a real unread message counts.
+                // Item 7 — the preview is the STRIPPED reply text.
                 touchConversation(
                     conversationId,
                     date,
-                    body,
+                    reply.body,
                     deltaUnread = if (read) 0 else +1,
                     unarchive = true,
                 )
@@ -1123,6 +1165,11 @@ class ConversationMirror @Inject constructor(
         subId: Int?,
         clientMessageId: String?,
         encrypted: Boolean,
+        // Item 7 — the reply target, so the sender's own row
+        // renders the quote (the wire text part carries the
+        // visible block; the row needs only the id — the target
+        // is local by construction).
+        replyToMessageId: Long?,
     ): Long = withContext(io) {
         require(attachments.isNotEmpty()) { "upsertOutgoingMediaMms requires at least one attachment" }
         // v1.3.10 — `messages.body` stores the **user caption verbatim** (possibly empty), so
@@ -1151,6 +1198,7 @@ class ConversationMirror @Inject constructor(
                 attachmentsCount = attachments.size,
                 clientMessageId = clientMessageId,
                 encrypted = encrypted,
+                replyToMessageId = replyToMessageId,
             )
             val msgId = messageDao.insert(msg)
             for (a in attachments) {
@@ -1181,6 +1229,8 @@ class ConversationMirror @Inject constructor(
         subId: Int?,
         clientMessageId: String?,
         encrypted: Boolean,
+        // Item 7 — the reply target, like [upsertOutgoingMediaMms].
+        replyToMessageId: Long?,
     ): Long = withContext(io) {
         val corps = textBody.trim()
         require(attachments.isNotEmpty() || corps.isNotEmpty()) { "un MMS de groupe sans contenu" }
@@ -1206,6 +1256,7 @@ class ConversationMirror @Inject constructor(
                     attachmentsCount = attachments.size,
                     clientMessageId = clientMessageId,
                     encrypted = encrypted,
+                    replyToMessageId = replyToMessageId,
                 ),
             )
             for (a in attachments) {
@@ -1380,11 +1431,16 @@ class ConversationMirror @Inject constructor(
                 inclutSoi = inclutSoi && groupMembers != null,
                 systemThreadId = systemThreadId,
             )
+            // Item 7 — a reply block on the MMS text part parses
+            // like a plain-SMS block: the stored body is the reply
+            // text alone, the quote rides the row as a resolved id
+            // + snapshot. A plain caption passes through untouched.
+            val reply = replyResolver.resolveIncomingReply(convId, storedBody, date, null)
             val msg = MessageEntity(
                 conversationId = convId,
                 telephonyUri = telephonyUri,
                 address = address,
-                body = storedBody,
+                body = reply.body,
                 type = MessageType.MMS,
                 direction = MessageDirection.INCOMING,
                 date = date,
@@ -1398,6 +1454,9 @@ class ConversationMirror @Inject constructor(
                 attachmentsCount = pieces.size,
                 mmsTransactionKey = transactionKey,
                 encrypted = encrypted,
+                replyToMessageId = reply.replyToMessageId,
+                replyQuoteSender = reply.replyQuoteSender,
+                replyQuoteText = reply.replyQuoteText,
             )
             val msgId = messageDao.insert(msg)
             if (msgId == -1L) {
@@ -1445,7 +1504,8 @@ class ConversationMirror @Inject constructor(
             // not the preview label: an MMS caption can carry the promo
             // signal ("Reply STOP to opt out") the label never shows.
             // BEFORE the touch, for the store's newest-wins guard.
-            stickyCategories.onIncomingMessage(convId, storedBody, PhoneAddress.of(address), date)
+            // Item 7 — the filed caption is the STRIPPED reply text.
+            stickyCategories.onIncomingMessage(convId, reply.body, PhoneAddress.of(address), date)
             // Round 62 — a new incoming MMS un-archives the thread,
             // like an incoming SMS (see [upsertIncomingSms]).
             touchConversation(convId, date, previewLabel, deltaUnread = +1, unarchive = true)
@@ -2665,6 +2725,11 @@ class ConversationMirror @Inject constructor(
                             reactionIsOwn = data.reactionIsOwn,
                             errorCode = data.errorCode,
                             replyToMessageId = replyLocalId ?: existing.replyToMessageId,
+                            // Item 7 — the snapshot rides the update
+                            // like the reply id: a frame without it
+                            // never clears a stored snapshot.
+                            replyQuoteSender = data.replyQuoteSender ?: existing.replyQuoteSender,
+                            replyQuoteText = data.replyQuoteText ?: existing.replyQuoteText,
                             clientMessageId = data.clientMessageId ?: existing.clientMessageId,
                             encrypted = data.encrypted,
                             decryptFailed = data.decryptFailed,
@@ -2717,6 +2782,10 @@ class ConversationMirror @Inject constructor(
                                 reactionIsOwn = data.reactionIsOwn,
                                 errorCode = data.errorCode,
                                 replyToMessageId = keyReplyLocalId ?: optimistic.replyToMessageId,
+                                // Item 7 — the snapshot rides the
+                                // echo like the reply id (see above).
+                                replyQuoteSender = data.replyQuoteSender ?: optimistic.replyQuoteSender,
+                                replyQuoteText = data.replyQuoteText ?: optimistic.replyQuoteText,
                                 address = data.address,
                                 attachmentsCount = data.attachments.size,
                                 // The hub encrypted our send (the
@@ -2781,6 +2850,10 @@ class ConversationMirror @Inject constructor(
                         errorCode = data.errorCode,
                         attachmentsCount = data.attachments.size,
                         replyToMessageId = replyLocalId,
+                        // Item 7 — the snapshot lands on the fresh
+                        // row with the reply id.
+                        replyQuoteSender = data.replyQuoteSender,
+                        replyQuoteText = data.replyQuoteText,
                         reactionEmoji = data.reaction,
                         reactionByAddress = data.reactionByAddress,
                         reactionIsOwn = data.reactionIsOwn,

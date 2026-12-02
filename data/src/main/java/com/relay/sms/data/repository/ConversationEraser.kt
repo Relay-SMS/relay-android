@@ -465,9 +465,16 @@ class ConversationEraser @Inject constructor(
      * Contrat de la suppression ordinaire : la ligne locale part quoi qu'il arrive ; un fichier
      * qui résiste est journalisé, pas retenu — il n'y a ici aucune décision de sécurité qui
      * dépende de la propagation (cf. [purgeHistory]).
+     *
+     * @return `true` quand la ligne locale a réellement été effacée, `false` quand la
+     * suppression s'est arrêtée avant (message déjà parti, lecture des pièces jointes
+     * impossible, PDU gardé qui résiste). Un échec de la copie système ne rend PAS `false` :
+     * la ligne locale part quand même — c'est le compteur de
+     * [ConversationRepositoryImpl.deleteAllMessagesInConversations] qui en dépend, pas une
+     * preuve de propagation.
      */
-    suspend fun eraseMessage(messageId: Long) {
-        val msg = messageDao.findById(messageId) ?: return
+    suspend fun eraseMessage(messageId: Long): Boolean {
+        val msg = messageDao.findById(messageId) ?: return false
         // v1.28.9 (septième note d'Andrew, point mineur 3) — les pièces jointes sont lues AVANT de
         // toucher à quoi que ce soit, et une lecture qui échoue ARRÊTE la suppression. Elle rendait
         // une liste vide : le message partait, ses lignes `attachments` en cascade, et ses fichiers
@@ -476,14 +483,14 @@ class ConversationEraser @Inject constructor(
         // n'est pas touchée : une copie partie sous une ligne restée serait l'état incohérent.
         val pieces = runCatchingCancellable { attachmentDao.findForMessage(messageId) }
             .onFailure { Timber.w(it, "deleteMessage: lecture des pieces jointes de %d echouee, abandon", messageId) }
-            .getOrNull() ?: return
+            .getOrNull() ?: return false
         // v1.28.9 (F17) — le PDU gardé de ce MMS part AVANT lui : rejoué après la suppression, il le
         // ressusciterait. S'il résiste, la suppression s'arrête, comme pour une lecture ratée — le message
         // reste à l'écran et le geste peut être refait.
         val cle = msg.mmsTransactionKey
         if (cle != null && fichiers.effacerPdusGardes(listOf(cle)) > 0) {
             Timber.w("deleteMessage: PDU garde de %d non efface, abandon", messageId)
-            return
+            return false
         }
         runCatching { systemCopy.erase(msg) }
             .onFailure { Timber.w(it, "deleteMessage: system copy of %d not erased", messageId) }
@@ -511,6 +518,7 @@ class ConversationEraser @Inject constructor(
         }
         // v1.28.6 — et sa notification, qui portait son texte.
         notifications.cancelForMessage(msg.conversationId, messageId)
+        return true
     }
 
     /**

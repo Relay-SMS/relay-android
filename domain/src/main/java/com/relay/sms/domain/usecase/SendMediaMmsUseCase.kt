@@ -19,12 +19,13 @@ import com.relay.sms.domain.mms.MmsDispatcher
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
+import com.relay.sms.domain.reply.PlainSmsReplyCodec
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
-import kotlinx.coroutines.flow.first
 import java.io.File
 import javax.inject.Inject
 
@@ -104,6 +105,17 @@ class SendMediaMmsUseCase @Inject constructor(
          * de groupe, ou la ligne du destinataire unique.
          */
         clientMessageId: String? = null,
+        /**
+         * Item 7 — the reply target + snapshot. The wire text part
+         * carries the visible block ([PlainSmsReplyCodec.encode])
+         * on a PLAIN dispatch; an encrypted dispatch carries no
+         * plain text part (the caption rides the first file's key
+         * message), so the quote does not reach the peer there —
+         * the sender's own row still renders it from the id. The
+         * mirror rows keep the plain caption + the id.
+         */
+        replyToMessageId: Long? = null,
+        replyQuote: ReplyQuote? = null,
     ): Outcome<SendReport> {
         refusPrealable(recipients, attachments, textBody)?.let { return Outcome.Failure(it) }
 
@@ -111,7 +123,11 @@ class SendMediaMmsUseCase @Inject constructor(
         // `AttachmentEntity.localUri` we persist survives the outbound-cache pruners (otherwise the
         // sent image shows an empty tile when the thread is reopened days later). Done once, up
         // front, so every recipient row references the same durable file. Cf. [OutgoingAttachmentStore].
-        val durableAttachments = attachments.map { it.copy(file = attachmentStore.promoteToDurable(it.file)) }
+        // Item 9 — the display name rides along, so the durable copy
+        // keeps the original filename instead of `out-…`.
+        val durableAttachments = attachments.map {
+            it.copy(file = attachmentStore.promoteToDurable(it.file, it.displayName))
+        }
 
         // Audit H3 (v1.14.8) — on évite `flow.first()` (ouverture DataStore) sur chaque envoi.
         //
@@ -125,6 +141,14 @@ class SendMediaMmsUseCase @Inject constructor(
         val deliveryReports = s.sending.deliveryReports
         val now = System.currentTimeMillis()
 
+        // Item 7 — the wire text part carries the visible block on
+        // a plain dispatch (even a caption-less photo reply: the
+        // block IS the text part then). The mirror rows keep the
+        // plain caption; an encrypted dispatch drops the text part
+        // entirely (the caption rides the key message), so the
+        // block never applies there.
+        val wireTextBody = replyQuote?.let { PlainSmsReplyCodec.encode(it, textBody) } ?: textBody
+
         // Hisses hors de la boucle : ni l'un ni l'autre ne depend du destinataire, et la voie
         // du destinataire bloque a besoin des specs avant le reste.
         val mirrorSpecs = durableAttachments.map {
@@ -134,6 +158,7 @@ class SendMediaMmsUseCase @Inject constructor(
                 width = it.width,
                 height = it.height,
                 durationMs = it.durationMs,
+                displayName = it.displayName,
             )
         }
         val pduAttachments = durableAttachments.map {
@@ -155,9 +180,11 @@ class SendMediaMmsUseCase @Inject constructor(
                 mirrorSpecs,
                 pduAttachments,
                 textBody,
+                wireTextBody,
                 effectiveSubId,
                 deliveryReports,
                 clientMessageId,
+                replyToMessageId,
             )
         }
 
@@ -232,6 +259,7 @@ class SendMediaMmsUseCase @Inject constructor(
                         subId = effectiveSubId,
                         clientMessageId = cleSurLigne,
                         encrypted = prepared.containsKey(r.raw),
+                        replyToMessageId = replyToMessageId,
                     )
                 },
                 envoi = { localId, r ->
@@ -246,11 +274,12 @@ class SendMediaMmsUseCase @Inject constructor(
                             // the first file's key message. The
                             // mirror row above keeps the plaintext
                             // sender copy. A plain dispatch keeps
-                            // the caption as today.
+                            // the caption as today — with the reply
+                            // block when this send is a reply.
                             textBody = if (prepared.containsKey(r.raw)) {
                                 null
                             } else {
-                                textBody.ifBlank { null }
+                                wireTextBody.ifBlank { null }
                             },
                             subId = effectiveSubId,
                             requestDeliveryReport = deliveryReports,
@@ -272,6 +301,7 @@ class SendMediaMmsUseCase @Inject constructor(
                             date = now,
                             subId = effectiveSubId,
                             status = statut,
+                            replyToMessageId = replyToMessageId,
                             attachments = mirrorSpecs,
                             clientMessageId = cleSurEcho,
                         )
@@ -321,9 +351,16 @@ class SendMediaMmsUseCase @Inject constructor(
         mirrorSpecs: List<MediaAttachmentSpec>,
         pduAttachments: List<MmsAttachment>,
         textBody: String,
+        /**
+         * Item 7 — the text part the radio carries (the visible
+         * block when this send is a reply, [textBody] otherwise).
+         * The mirror row keeps the plain [textBody].
+         */
+        wireTextBody: String,
         subId: Int?,
         deliveryReports: Boolean,
         clientMessageId: String? = null,
+        replyToMessageId: Long? = null,
     ): Outcome<SendReport> {
         val prepared = groupGate.prepareGroupMediaSend(
             memberAddresses = recipients.map { it.raw },
@@ -353,6 +390,7 @@ class SendMediaMmsUseCase @Inject constructor(
                     subId = subId,
                     clientMessageId = clientMessageId,
                     encrypted = encrypted != null,
+                    replyToMessageId = replyToMessageId,
                 )
             },
             envoi = { localId, cibles ->
@@ -363,8 +401,10 @@ class SendMediaMmsUseCase @Inject constructor(
                     // Round 69 — an encrypted group dispatch
                     // carries NO plain caption: it rides the
                     // first file's key message. The mirror row
-                    // above keeps the plaintext sender copy.
-                    textBody = if (encrypted != null) null else textBody.ifBlank { null },
+                    // above keeps the plaintext sender copy. A
+                    // plain dispatch keeps the caption — with the
+                    // reply block when this send is a reply.
+                    textBody = if (encrypted != null) null else wireTextBody.ifBlank { null },
                     subId = subId,
                     requestDeliveryReport = deliveryReports,
                 )
@@ -401,6 +441,14 @@ class SendMediaMmsUseCase @Inject constructor(
         val width: Int? = null,
         val height: Int? = null,
         val durationMs: Long? = null,
+        /**
+         * Item 9 — the user-facing original name: the picked file's
+         * display name on mobile, the wire `file_name` for a
+         * linked-device upload. The promotion keeps it as the
+         * durable filename; `null` keeps the generated `out-…` name
+         * (voice clips, scheduled replays of already-durable files).
+         */
+        val displayName: String? = null,
     )
 
     companion object {

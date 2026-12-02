@@ -1,0 +1,97 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.data.local.datastore
+
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Round 74 — the PEER profiles pushed by other Relay users
+ * (Settings → Profile / My Avatar, peer side): per peer, the
+ * display name they chose, when they wrote it, and the hash of
+ * their avatar thumbnail. The avatar IMAGE bytes are not in
+ * DataStore — they live in filesDir under
+ * `peer_avatars/<canonical>.jpg` (see
+ * [DataStorePeerProfileStore]); only the hash lives here, so
+ * the receiver can tell a stale thumbnail from a current one.
+ *
+ * Keys are the peer's canonical address
+ * ([com.relay.sms.core.ext.canonicalPhone]) — the wire
+ * identity, not the conversation id: the packet carries the
+ * sender's address, and the conversation lookup can fail (no
+ * thread yet) while the profile is still worth keeping for
+ * the next thread that appears.
+ *
+ * The implementation is a small Preferences DataStore
+ * ([DataStorePeerProfileStore]); this seam exists so the
+ * handler's and the resolver's tests can substitute an
+ * in-memory fake. No Room change: the Room schema stays v38.
+ */
+interface PeerProfileStore {
+
+    /** One peer's winning pushed profile. */
+    data class Record(
+        /** The display name the peer chose, or null when they cleared it. */
+        val displayName: String?,
+        /** The sender's wall-clock time for this profile (epoch ms) — the LWW key. */
+        val updatedAtMs: Long,
+        /**
+         * First 8 bytes of the SHA-256 of the peer's avatar
+         * thumbnail, as 16 lowercase hex chars — or null when
+         * the peer has no avatar. The thumbnail file is named
+         * after the hash, so a stale file is never mistaken for
+         * the current avatar.
+         */
+        val avatarHashHex: String?,
+    )
+
+    /** The persisted map: canonical peer address → winning record. */
+    val flow: Flow<Map<String, Record>>
+
+    /**
+     * Records ([displayName], [updatedAtMs], [avatarHashHex])
+     * as this peer's profile when it wins last-writer-wins
+     * against the stored record — later timestamp wins, and
+     * on an equal timestamp the lexicographically greater
+     * avatar hash wins (so every device converges on the same
+     * profile whatever order the packets arrived in; the
+     * sender is the same peer on both sides, so the address
+     * cannot break the tie). Returns `true` when the update
+     * won, `false` when an already-stored profile is newer.
+     * Fail-soft by contract: an implementation must never
+     * throw (a failed write only loses the ordering copy —
+     * the next profile push retries it).
+     */
+    suspend fun applyIfNewer(
+        peerAddress: String,
+        displayName: String?,
+        updatedAtMs: Long,
+        avatarHashHex: String?,
+    ): Boolean
+
+    /**
+     * Stores the peer's avatar thumbnail bytes (a validated
+     * JPEG, already resized — see
+     * [com.relay.sms.e2e.ProfileAvatarCodec]) under
+     * `peer_avatars/<canonical>.jpg`, replacing any previous
+     * thumbnail for this peer. Returns the stored file, or
+     * null when the bytes fail validation or the write fails.
+     * Fail-soft by contract: never throws.
+     */
+    suspend fun saveAvatar(peerAddress: String, bytes: ByteArray): java.io.File?
+
+    /**
+     * The stored thumbnail file for [peerAddress], or null
+     * when the peer has no stored avatar. The caller checks
+     * the file exists — a thumbnail is deleted when its
+     * profile is superseded by a no-avatar profile.
+     */
+    fun avatarFile(peerAddress: String): java.io.File?
+
+    /** Deletes the stored thumbnail for [peerAddress], if any. Fail-soft: never throws. */
+    suspend fun deleteAvatar(peerAddress: String)
+}

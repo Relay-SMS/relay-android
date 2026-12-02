@@ -1202,6 +1202,57 @@ object Migrations {
         }
     }
 
+    /**
+     * Item 7 (incoming replies as quotes) — two nullable columns
+     * on `messages`, `reply_quote_sender` (TEXT, the quoted
+     * message's sender address) and `reply_quote_text` (TEXT,
+     * its first ~140 characters): the quote snapshot as carried
+     * on the wire (plain-SMS visible block, or encrypted reply
+     * envelope). Strictly additive: existing rows keep NULL =
+     * not a reply, and the thread renders from
+     * `reply_to_message_id` exactly as before.
+     */
+    val MIGRATION_36_37: Migration = object : Migration(36, 37) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `messages` ADD COLUMN `reply_quote_sender` TEXT")
+            db.execSQL("ALTER TABLE `messages` ADD COLUMN `reply_quote_text` TEXT")
+        }
+    }
+
+    /**
+     * Round A (custom sticker packs) — two tables neuves:
+     * `sticker_packs` (id TEXT PK, title TEXT NOT NULL, author TEXT
+     * nullable, cover_file TEXT NOT NULL, source TEXT NOT NULL,
+     * created_at INTEGER NOT NULL, sticker_count INTEGER NOT NULL)
+     * and `sticker_pack_items` (pack_id TEXT + file TEXT composite
+     * PK, emoji TEXT NOT NULL, sort_order INTEGER NOT NULL, FK to
+     * `sticker_packs(id)` CASCADE, index on (pack_id, sort_order)).
+     * Strictly additive: both tables are born empty.
+     */
+    val MIGRATION_37_38: Migration = object : Migration(37, 38) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `sticker_packs` (" +
+                    "`id` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                    "`author` TEXT, `cover_file` TEXT NOT NULL, " +
+                    "`source` TEXT NOT NULL, `created_at` INTEGER NOT NULL, " +
+                    "`sticker_count` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `sticker_pack_items` (" +
+                    "`pack_id` TEXT NOT NULL, `file` TEXT NOT NULL, " +
+                    "`emoji` TEXT NOT NULL, `sort_order` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`pack_id`, `file`), " +
+                    "FOREIGN KEY(`pack_id`) REFERENCES `sticker_packs`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_sticker_pack_items_pack_id_sort_order` " +
+                    "ON `sticker_pack_items` (`pack_id`, `sort_order`)",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1239,5 +1290,7 @@ object Migrations {
         MIGRATION_33_34,
         MIGRATION_34_35,
         MIGRATION_35_36,
+        MIGRATION_36_37,
+        MIGRATION_37_38,
     )
 }

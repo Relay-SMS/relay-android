@@ -31,6 +31,16 @@ package com.relay.sms.domain.e2e
  * - [MEDIA_KEY_REQUEST] — round 67: a 1:1 media-key request (one
  *   file id, as JSON), sent 1:1 over the pairwise session when a
  *   relay-media part has no key. Never a message row.
+ * - [TEXT_REPLY] — item 7 (incoming replies as quotes): an
+ *   ordinary 1:1 text that replies to another message. The
+ *   plaintext is the [com.relay.sms.domain.reply.E2eReplyEnvelope]
+ *   JSON (snapshot + reply body), never the raw body: the receiver
+ *   renders the quote from the snapshot and resolves it to a local
+ *   row when the target is found. A group reply maps to the
+ *   `GROUP_TEXT_REPLY` wire type instead (see the group send
+ *   gate) — there is no `GROUP_TEXT_REPLY` value here because the
+ *   domain type names the CONTENT, and the group/1:1 split is a
+ *   wire concern.
  */
 enum class E2ePayloadType {
     TEXT,
@@ -39,4 +49,5 @@ enum class E2ePayloadType {
     SENDER_KEY,
     GROUP_KEY_REQUEST,
     MEDIA_KEY_REQUEST,
+    TEXT_REPLY,
 }

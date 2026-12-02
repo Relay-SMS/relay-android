@@ -33,6 +33,7 @@ import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.data.local.db.dao.NotePinDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
+import com.relay.sms.data.local.db.dao.StickerPackDao
 import com.relay.sms.data.local.db.dao.SyncedContactDao
 import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.BlockedNumberEntity
@@ -57,6 +58,8 @@ import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
 import com.relay.sms.data.local.db.entity.QuickReplyEntity
 import com.relay.sms.data.local.db.entity.ScheduledMessageEntity
+import com.relay.sms.data.local.db.entity.StickerPackEntity
+import com.relay.sms.data.local.db.entity.StickerPackItemEntity
 import com.relay.sms.data.local.db.entity.SyncedContactEntity
 
 @Database(
@@ -87,6 +90,8 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         CustomCategoryEntity::class,
         ConversationCategoryCrossRef::class,
         ConversationBuiltinCategoryCrossRef::class,
+        StickerPackEntity::class,
+        StickerPackItemEntity::class,
     ],
 )
 // v1.16.0 — TypeConverters pour les 3 enums MessageStatus/Type/Direction ↔ Int.
@@ -116,6 +121,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun e2eGroupDistributionDao(): E2eGroupDistributionDao
     abstract fun customCategoryDao(): CustomCategoryDao
     abstract fun customCategorySyncDao(): CustomCategorySyncDao
+    abstract fun stickerPackDao(): StickerPackDao
 
     companion object {
         const val DATABASE_NAME = "relay.db"
@@ -301,6 +307,20 @@ abstract class AppDatabase : RoomDatabase() {
         //   `e2e_peers.safety_number` (the peer's FORMATTED safety
         //   number as sent by the hub, NULL while the peer holds no
         //   keys yet). Strictly additive: existing rows keep NULL.
-        const val SCHEMA_VERSION = 36
+        // v37 (2026-12-01, item 7 — incoming replies as quotes):
+        //   two nullable columns on `messages` —
+        //   `reply_quote_sender` and `reply_quote_text` (the quote
+        //   snapshot: quoted sender + first ~140 chars, as carried
+        //   on the wire). Strictly additive: existing rows keep
+        //   NULL = not a reply.
+        // v38 (2026-12-01, Round A — custom sticker packs): two
+        //   tables neuves — `sticker_packs` (id UUID, title, author
+        //   nullable, cover file, source, created_at, sticker_count)
+        //   and `sticker_pack_items` (pack_id FK CASCADE, file,
+        //   emoji, sort_order) — plus the pack files in
+        //   `filesDir/sticker_packs/<id>/`. Strictly additive: both
+        //   tables are born empty; the built-in "Relay" pack stays a
+        //   hardcoded list, never a row.
+        const val SCHEMA_VERSION = 38
     }
 }

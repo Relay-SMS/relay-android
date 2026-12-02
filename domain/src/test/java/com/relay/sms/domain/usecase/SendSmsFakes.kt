@@ -103,6 +103,9 @@ internal class NoopMirror : OutgoingMessageMirror {
         // mirror stores them as hidden tracking sentinels, never
         // as visible 1:1 messages.
         val corpsMiroir: String? = null,
+        // Item 7 — the body and reply target the mirror row keeps.
+        val body: String = "",
+        val replyToMessageId: Long? = null,
     )
 
     val lignes = mutableListOf<LigneEcrite>()
@@ -121,7 +124,15 @@ internal class NoopMirror : OutgoingMessageMirror {
         clientMessageId: String?,
         encrypted: Boolean,
     ): Long {
-        lignes += LigneEcrite(address, telephonyUri, initialStatus, encrypted, localMirrorBody)
+        lignes += LigneEcrite(
+            adresse = address,
+            telephonyUri = telephonyUri,
+            statut = initialStatus,
+            encrypted = encrypted,
+            corpsMiroir = localMirrorBody,
+            body = body,
+            replyToMessageId = replyToMessageId,
+        )
         cles += clientMessageId
         return prochainId++
     }
@@ -184,6 +195,7 @@ internal class NoopMirror : OutgoingMessageMirror {
         subId: Int?,
         clientMessageId: String?,
         encrypted: Boolean,
+        replyToMessageId: Long?,
     ): Long {
         lignes += LigneEcrite(address, telephonyUri = null, statut = MessageStatus.PENDING, encrypted = encrypted)
         lignesMms += LigneMms(address, attachments.size, encrypted, textBody)
@@ -212,6 +224,7 @@ internal class NoopMirror : OutgoingMessageMirror {
         subId: Int?,
         clientMessageId: String?,
         encrypted: Boolean,
+        replyToMessageId: Long?,
     ): Long {
         lignes += LigneEcrite(
             addresses.joinToString(";") { it.raw },
@@ -303,7 +316,7 @@ internal class DefaultSettingsSource : AppSettingsSource {
 }
 
 internal class PassthroughAttachmentStore : com.relay.sms.domain.mms.OutgoingAttachmentStore {
-    override fun promoteToDurable(staged: File): File = staged
+    override fun promoteToDurable(staged: File, displayName: String?): File = staged
 }
 
 internal fun alwaysDefaultSmsApp() = object : DefaultSmsAppChecker {

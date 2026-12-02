@@ -100,7 +100,9 @@ class ScheduleMessageUseCase @Inject constructor(
             return Outcome.Failure(AppError.Validation("payload exceeds cap ($totalBytes B)"))
         }
 
-        val durable = attachments.map { a -> a.copy(file = attachmentStore.promoteToDurable(a.file)) }
+        val durable = attachments.map { a ->
+            a.copy(file = attachmentStore.promoteToDurable(a.file, a.displayName))
+        }
 
         val scheduled = repo.schedule(
             conversationId,

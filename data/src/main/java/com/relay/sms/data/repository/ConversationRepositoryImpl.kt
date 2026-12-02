@@ -1163,9 +1163,13 @@ class ConversationRepositoryImpl @Inject constructor(
             var deleted = 0
             for (conversationId in conversationIds) {
                 for (message in messageDao.findByConversation(conversationId)) {
-                    eraser.eraseMessage(message.id)
+                    // Item 8 — count only the messages actually
+                    // erased: eraseMessage stops before the Room
+                    // delete when the attachment read fails or a
+                    // kept PDU resists, and the old unconditional
+                    // increment counted those as deleted.
+                    if (eraser.eraseMessage(message.id)) deleted++
                     conversationDao.clearPinnedMessageIfMessage(message.id)
-                    deleted++
                 }
             }
             deleted

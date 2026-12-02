@@ -32,6 +32,17 @@ data class Message(
      */
     val replyToMessageId: Long? = null,
     /**
+     * Item 7 — the quote snapshot: the quoted message's sender
+     * address ([replyQuoteSender]) and its first ~140 characters
+     * ([replyQuoteText]), as carried on the wire. The UI renders
+     * the quote from [replyToMessageId] when it resolves, and
+     * falls back to this snapshot when the target is missing (or
+     * was deleted after resolving). Null on rows that are not
+     * replies. Synced to linked devices like [replyToMessageId].
+     */
+    val replyQuoteSender: String? = null,
+    val replyQuoteText: String? = null,
+    /**
      * v1.3.0 — réaction emoji locale posée par l'utilisateur. `null` = pas de réaction.
      * Une seule réaction par message (la mienne), pas standardisée en SMS donc pas envoyée
      * — purement local pour annoter son propre fil.

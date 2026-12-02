@@ -116,6 +116,8 @@ Slice 2 — no bytes cross the channel yet.
 | Client → server | `rename_conversation` | `{"type":"rename_conversation","conversation_id":"123","custom_name":"Family"}` |
 | Server → client | `encryption_settings` | `{"type":"encryption_settings","auto_discover_relay_contacts":false,"typing_indicators":true,"presence_indicators":true,"read_receipts":true}` |
 | Client → server | `set_encryption_setting` | `{"type":"set_encryption_setting","setting":"read_receipts","value":false}` |
+| Server → client | `display_settings` | `{"type":"display_settings","show_avatars":true,"show_categories":true,"preview_lines":2}` |
+| Client → server | `set_display_setting` | `{"type":"set_display_setting","setting":"preview_lines","value":1}` |
 | Client → server | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 | Server → client | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 
@@ -270,16 +272,58 @@ refreshed by the sender's 20 s heartbeat while viewing) and forward
 it to linked devices through the existing `presence` sync frame.
 Old builds drop an unknown `0x0C` silently.
 
+**Last viewed (`0x0D` data SMS, round 73) — the boot-ping fix.**
+The 1:1 presence packet (`0x06`) carries no timestamp, so a peer
+answering a boot request could not report its real last-active
+time — and the hub stamped the answer's ARRIVAL time as last-seen,
+overwriting the peer's real last-seen with the time of the answer.
+The boot answer now carries the persisted last time the sender
+viewed the 1:1 thread in a NEW frame, sent right after the STOP:
+15 bytes,
+`[RLYH:4][version:1=0x01][type:1=0x0D][viewed at:8, big-endian epoch ms]`.
+The receiver records the REPORTED time as last-seen (forward-only:
+an older report never regresses a newer live signal), never the
+arrival time. A thread the sender never viewed sends no frame —
+there is nothing to report. The frame is NOT forwarded to linked
+devices: the live `presence` sync frame carries a receipt-time
+`t` that receivers stamp with their own clock, so forwarding
+would re-stamp the arrival time on the tablet and the desktop.
+Linked devices learn the corrected value from the next
+`presence_snapshot` backfill, which reads the hub's map verbatim.
+Old builds drop an unknown `0x0D` silently — the boot answer
+still works as "reachable" for them (the STOP still goes out),
+and the hub then falls back to the "don't stamp" protection: a
+STOP arriving within 10 minutes of OUR boot request to that peer
+clears "Active now" but stamps NOTHING, keeping the existing
+last-seen.
+
+**Group last viewed (`0x0E` data SMS, round 73).** The group
+variant of `0x0D`: 31 bytes,
+`[RLYH:4][version:1=0x01][type:1=0x0E][group id:16][viewed at:8, big-endian epoch ms]`.
+The group id is the same id as group presence (`0x0C`) / group
+boot status request (`0x0A`) / group read receipt, derived from
+the full member list. Sent by the boot responder right after the
+group STOP, to every member, carrying the persisted last time the
+sender viewed that group thread. The receiver records the
+REPORTED time as that member's group last-seen (forward-only,
+in-memory only like all group last-seen), never the arrival time.
+Same old-build degradation as `0x0D`, and the same "don't stamp"
+protection for the group STOP (10-minute window per member).
+
 Group boot status check (round 71) needs NO new sync frame: on
 boot the hub sends a group status request (a `0x0A` data SMS,
 phone-to-phone — not a sync frame) to each member of each
 encrypted group, asking for the group's current presence and
 read state. The answers arrive through the existing paths: the
-member's STOP presence rides the `presence` forward above, and
-the group read receipt (`0x08`) lands through the existing
-group-receipt handling and the normal conversation/message sync
-— so a linked device sees the refreshed state with no new frame
-to parse.
+member's STOP clears "Active now" on the hub and is NOT forwarded
+to linked devices (round 73 — a boot-answer STOP stamps nothing,
+and forwarding it would stamp the arrival time there; the
+corrected value rides the next `presence_snapshot`), the
+last-viewed frame (`0x0E`) records the member's reported
+last-viewed time as group last-seen, and the group read receipt
+(`0x08`) lands through the existing group-receipt handling and
+the normal conversation/message sync — so a linked device sees
+the refreshed state with no new frame to parse.
 
 `send_read_receipt` (round 69) is the read-receipt request frame,
 client → server only: a linked device that just marked a 1:1
@@ -337,6 +381,37 @@ DataStore the mobile Encryption screen writes) and answers
 `unknown_setting` for a key it does not know — the sender reverts
 its optimistic toggle on refusal. One setting, one in-flight
 write at most.
+
+`display_settings` (display-settings sync) is the
+Display-settings snapshot, hub → client only — the mirror of
+`encryption_settings`: the phone's three conversation-list
+display choices after every `sync_request` (right after
+`encryption_settings`, before `custom_categories`) and whenever
+any of the three changes on the phone. The phone is the source
+of truth: the receiver replaces its copy wholesale. Fields, all
+required: `show_avatars` (the list-row avatar, default `true`),
+`show_categories` (the category tab row, default `true`),
+`preview_lines` (the list-row preview line count, `1` or `2`,
+default `2` — the conversation-list preview, NOT the
+notification preview and NOT the link preview). A linked device
+writes one value back with `set_display_setting` (below); the
+re-send of this frame is the confirmation the other linked
+devices apply. A null read on the phone skips the frame (the
+defaults would wrongly overwrite a linked device's newer state).
+
+`set_display_setting` (display-settings sync) is the
+Display-settings write-back, client → server only — the mirror
+of `set_encryption_setting`: `setting` is one of the three
+snapshot field names (`show_avatars`, `show_categories`,
+`preview_lines`), `value` is the new state — a boolean for the
+two toggles, `1` or `2` for `preview_lines` (REQUIRED — a
+missing flag is malformed, and a known key with a value of the
+wrong shape is malformed too). The phone applies it to its own
+settings (the same DataStore the mobile Appearance screen
+writes) and answers `action_result`: `ok: true` when applied,
+`ok: false` with code `unknown_setting` for a key it does not
+know — the sender reverts its optimistic change on refusal. One
+setting, one in-flight write at most.
 
 `send_typing` (round 70) is the typing request frame, client →
 server only: a linked device whose user is typing in a thread
@@ -535,7 +610,12 @@ group), `body`, `type` (`sms` | `mms`), `direction` (`incoming` |
 `scheduled`), `error_code`, `reply_to_message_id` (a phone Room id),
 `reaction`, `read_at`, `attachments` (ATTACHMENT metadata: `id`,
 `mime_type`, `file_name`, `size_bytes`, `width`, `height`,
-`duration_ms`).
+`duration_ms`). Item 7 adds the optional reply snapshot
+`reply_quote_sender` (the quoted sender's address, or null) and
+`reply_quote_text` (the quoted excerpt, ≤140 chars) — the render
+falls back to them when `reply_to_message_id` is absent or the
+target row is gone; a frame from an older hub omits both and the
+client renders from the id alone.
 Slice 3 adds the optional `client_message_id` (see below) — present
 only on messages the desktop itself sent, omitted otherwise.
 

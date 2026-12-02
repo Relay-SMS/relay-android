@@ -14,4 +14,12 @@ data class MediaAttachmentSpec(
     val width: Int? = null,
     val height: Int? = null,
     val durationMs: Long? = null,
+    /**
+     * Item 9 — the user-facing original name (the picked file's
+     * display name, or the wire `file_name` for a linked-device
+     * upload). The mirror row already stores `file.name`, which
+     * the promotion now sets to this name, so the field is carried
+     * for completeness — the durable file IS the display name.
+     */
+    val displayName: String? = null,
 )

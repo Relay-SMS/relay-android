@@ -17,6 +17,7 @@ import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
 import com.relay.sms.domain.ownnumber.OwnNumberEnsurer
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
@@ -97,8 +98,19 @@ class EnvoyerMessageUseCase @Inject constructor(
         body: String,
         attachments: List<SendMediaMmsUseCase.AttachmentPayload> = emptyList(),
         subId: Int? = null,
-        /** Cible d'une réponse citée — portée par le SMS seulement, comme avant. */
+        /** Cible d'une réponse citée — portée par le SMS et le MMS (item 7). */
         replyToMessageId: Long? = null,
+        /**
+         * Item 7 — the reply snapshot (quoted sender + text), from
+         * the composer's armed reply target. Carried to the SMS
+         * branch (visible block / encrypted envelope) and to the
+         * MMS branch (visible block on the text part). The client
+         * branch does not take it: the hub resolves the snapshot
+         * from [replyToMessageId] on its own rows (see
+         * [com.relay.sms.system.sync.RepositorySyncMessageSource
+         * .sendMessage]).
+         */
+        replyQuote: ReplyQuote? = null,
         /**
          * Slice 3 — clé d'idempotence d'un envoi fait depuis un appareil lié. Transmise telle
          * quelle aux deux branches : une seule ligne la porte — celle que l'appareil affiche
@@ -189,6 +201,8 @@ class EnvoyerMessageUseCase @Inject constructor(
                 subId,
                 groupMms = true,
                 clientMessageId = clientMessageId,
+                replyToMessageId = replyToMessageId,
+                replyQuote = replyQuote,
             )
             attachments.isNotEmpty() -> sendMediaMms.invoke(
                 recipients,
@@ -197,12 +211,15 @@ class EnvoyerMessageUseCase @Inject constructor(
                 subId,
                 echoInGroup = groupe,
                 clientMessageId = clientMessageId,
+                replyToMessageId = replyToMessageId,
+                replyQuote = replyQuote,
             )
             else -> sendSms.invoke(
                 recipients,
                 body,
                 subId,
                 replyToMessageId = replyToMessageId,
+                replyQuote = replyQuote,
                 echoInGroup = groupe,
                 clientMessageId = clientMessageId,
             )

@@ -103,6 +103,31 @@ data class MessageEntity(
      */
     @ColumnInfo(name = "reply_to_message_id") val replyToMessageId: Long? = null,
     /**
+     * Item 7 (incoming replies as quotes) — **the quote snapshot**:
+     * the quoted message's sender address ([replyQuoteSender]) and
+     * its first ~140 characters ([replyQuoteText]), as carried on
+     * the wire — the visible block of a plain SMS / MMS text part,
+     * or the encrypted reply envelope. NULL on rows that are not
+     * replies, and on legacy rows.
+     *
+     * The snapshot is what renders when the target cannot be
+     * resolved to a local row ([replyToMessageId] is null because
+     * the quoted message is not in this thread's history) or when
+     * it was resolved and later deleted: the thread falls back to
+     * the snapshot instead of showing "message deleted". When the
+     * target IS resolved, the snapshot sender is filled from the
+     * target row (the plain-SMS block carries no sender), so the
+     * fallback label stays right even after the target is gone.
+     *
+     * `@Transient` for the backup, like `reactionByAddress`: a
+     * restored row simply has no snapshot, and the quote renders
+     * from the (backed-up) `replyToMessageId` as before.
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "reply_quote_sender") val replyQuoteSender: String? = null,
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "reply_quote_text") val replyQuoteText: String? = null,
+    /**
      * Schema v3 — `_id` of the row we inserted into `content://mms` for this outgoing MMS
      * (v1.2.6 audit F2 idempotence retry). NULL for SMS rows, for incoming MMS, and for
      * outgoing MMS where the system writeback never succeeded (e.g. we were not default SMS

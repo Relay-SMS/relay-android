@@ -125,6 +125,8 @@ interface OutgoingMessageMirror {
      * Miroite un MMS multimédia sortant ([attachments] + [textBody]). Renvoie l'id Room local.
      * @param clientMessageId Slice 3 — cf. [upsertOutgoingSms].
      * @param encrypted round 48 — cf. [upsertOutgoingMms].
+     * @param replyToMessageId item 7 — the reply target, so the sender's own row renders the
+     * quote (the wire text part carries the visible block; the row needs only the id).
      */
     suspend fun upsertOutgoingMediaMms(
         address: String,
@@ -134,6 +136,7 @@ interface OutgoingMessageMirror {
         subId: Int? = null,
         clientMessageId: String? = null,
         encrypted: Boolean = false,
+        replyToMessageId: Long? = null,
     ): Long
 
     /**
@@ -168,6 +171,8 @@ interface OutgoingMessageMirror {
         subId: Int? = null,
         clientMessageId: String? = null,
         encrypted: Boolean = false,
+        // Item 7 — the reply target, like [upsertOutgoingMediaMms].
+        replyToMessageId: Long? = null,
     ): Long
 
     /**

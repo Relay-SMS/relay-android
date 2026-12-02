@@ -16,6 +16,9 @@ import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
+import com.relay.sms.domain.reply.E2eReplyEnvelope
+import com.relay.sms.domain.reply.PlainSmsReplyCodec
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
@@ -118,6 +121,16 @@ class SendSmsUseCase @Inject constructor(
          */
         replyToMessageId: Long? = null,
         /**
+         * Item 7 — the reply snapshot (quoted sender + text), from
+         * the composer's armed reply target. The mirror row needs
+         * only [replyToMessageId] (the target is local); the wire
+         * needs the snapshot: a plain send carries the visible
+         * block ([PlainSmsReplyCodec.encode]), an encrypted send
+         * carries the envelope ([E2eReplyEnvelope.encode]) under
+         * the `TEXT_REPLY` payload type. Null = not a reply.
+         */
+        replyQuote: ReplyQuote? = null,
+        /**
          * v1.3.1 — quand `false`, on n'ajoute PAS la signature utilisateur au corps. Default
          * `true` pour la compatibilité ascendante (envois texte/médias standards). Mis à
          * `false` par [SendReactionUseCase] : un emoji de réaction doit rester un emoji seul,
@@ -183,7 +196,25 @@ class SendSmsUseCase @Inject constructor(
         // Refuser l'envoi coûterait le message lui-même — y compris un message d'urgence.
         val s = settings.hydratedOrNull() ?: AppSettings()
         val signature = s.conversations.signature?.takeIf { it.isNotBlank() }
-        val finalBody = if (appendSignature && signature != null) "$body\n--\n$signature" else body
+        val signatureSuffix = if (appendSignature && signature != null) "\n--\n$signature" else ""
+        val finalBody = "$body$signatureSuffix"
+        // Item 7 — the wire forms of a reply. A plain send carries
+        // the visible block around the UNSIGNED body, the signature
+        // going after the closing separator (so the block stays
+        // parseable and the signature stays visible); an encrypted
+        // send carries the envelope around the FINAL body (the peer
+        // stores the same text the sender's mirror row holds). The
+        // mirror row itself always keeps [finalBody] + the id.
+        val plainWireBody = replyQuote?.let {
+            PlainSmsReplyCodec.encode(it, body) + signatureSuffix
+        } ?: finalBody
+        val e2eBody = replyQuote?.let { E2eReplyEnvelope.encode(it, finalBody) } ?: finalBody
+        val effectivePayloadType =
+            if (replyQuote != null && e2ePayloadType == E2ePayloadType.TEXT) {
+                E2ePayloadType.TEXT_REPLY
+            } else {
+                e2ePayloadType
+            }
         val deliveryReports = s.sending.deliveryReports
         val effectiveSubId = subId ?: s.sending.defaultSubId
 
@@ -205,7 +236,9 @@ class SendSmsUseCase @Inject constructor(
             if (singleRecipient != null &&
                 (localMirrorBody == null || e2ePayloadType == E2ePayloadType.REACTION)
             ) {
-                e2eGate.decideSend(singleRecipient.raw, finalBody)
+                // Item 7 — the decision sees the ENVELOPE body, so
+                // the 8,000-character cap covers the snapshot too.
+                e2eGate.decideSend(singleRecipient.raw, e2eBody)
             } else {
                 null
             }
@@ -272,13 +305,14 @@ class SendSmsUseCase @Inject constructor(
             val plan = groupSendPlan(
                 recipients = recipients,
                 finalBody = finalBody,
+                wireBody = e2eBody,
                 effectiveSubId = effectiveSubId,
                 now = now,
                 echoInGroup = echoInGroup,
                 localMirrorBody = localMirrorBody,
                 clientMessageId = cleSurEcho,
                 replyToMessageId = replyToMessageId,
-                payloadType = e2ePayloadType,
+                payloadType = effectivePayloadType,
             )
         ) {
             is Outcome.Success -> plan.value
@@ -373,14 +407,14 @@ class SendSmsUseCase @Inject constructor(
                     e2eGate.sendEncrypted(
                         localMessageId = localId,
                         address = r.raw,
-                        body = finalBody,
+                        body = e2eBody,
                         date = now,
                         subId = effectiveSubId,
                         requestDeliveryReport = deliveryReports,
-                        payloadType = e2ePayloadType,
+                        payloadType = effectivePayloadType,
                     )
                 } else {
-                    sender.send(localId, r.raw, finalBody, effectiveSubId, deliveryReports)
+                    sender.send(localId, r.raw, plainWireBody, effectiveSubId, deliveryReports)
                 }
             },
             // v1.28.3 (groupes) — la copie dans le fil du groupe. Pas pour une réaction (corps
@@ -456,6 +490,13 @@ class SendSmsUseCase @Inject constructor(
     private suspend fun groupSendPlan(
         recipients: List<PhoneAddress>,
         finalBody: String,
+        /**
+         * Item 7 — the body the radio actually carries: the
+         * envelope for an encrypted group reply, [finalBody]
+         * otherwise. [finalBody] stays the plaintext the FAILED
+         * echo (and the mirror rows) hold.
+         */
+        wireBody: String,
         effectiveSubId: Int?,
         now: Long,
         echoInGroup: Boolean,
@@ -472,12 +513,12 @@ class SendSmsUseCase @Inject constructor(
             return Outcome.Success(null)
         }
         val memberAddresses = recipients.map { it.raw }
-        return when (groupGate.decideGroupSend(memberAddresses, finalBody)) {
+        return when (groupGate.decideGroupSend(memberAddresses, wireBody)) {
             E2eGroupSendGate.Decision.Encrypted -> {
                 when (
                     val encrypted = groupGate.encryptGroupMessage(
                         memberAddresses,
-                        finalBody,
+                        wireBody,
                         effectiveSubId,
                         now,
                         payloadType,

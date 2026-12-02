@@ -73,7 +73,9 @@ interface E2eSendGate {
      * [E2ePayloadType.TEXT] for an ordinary message,
      * [E2ePayloadType.REACTION] for a 1:1 reaction (the formatted
      * tapback body, encrypted — the receiver folds it onto its target
-     * instead of showing a bubble).
+     * instead of showing a bubble), [E2ePayloadType.TEXT_REPLY] for
+     * a 1:1 reply (the reply-envelope JSON, encrypted — the receiver
+     * renders the quote from the snapshot).
      */
     suspend fun sendEncrypted(
         localMessageId: Long,

@@ -57,8 +57,17 @@ class OutgoingAttachmentStoreImpl @Inject constructor(
      * Moves [staged] into `filesDir/mms_attachments/` and returns the durable [File]. Idempotent
      * for files already inside the durable root (returned unchanged). Returns [staged] untouched on
      * any failure so the caller can still dispatch the MMS.
+     *
+     * Item 9 — when [displayName] carries a usable original name,
+     * the durable copy keeps it (sanitized by
+     * [durableAttachmentFileName]) instead of the generated
+     * `out-…` name. A name already present in the dir gets
+     * `" (2)"`, `" (3)"`, … before the extension (see
+     * [resolveDurableTarget]) — exactly as Kristin asked. A file
+     * already inside the durable root is returned unchanged, so a
+     * retry never becomes `" (2)"`.
      */
-    override fun promoteToDurable(staged: File): File {
+    override fun promoteToDurable(staged: File, displayName: String?): File {
         val dir = File(context.filesDir, ATTACHMENTS_DIR)
         // Already durable (e.g. re-entrancy) — nothing to do.
         val canonicalDir = runCatching { dir.canonicalPath }.getOrNull()
@@ -71,7 +80,7 @@ class OutgoingAttachmentStoreImpl @Inject constructor(
         return try {
             if (!dir.exists()) dir.mkdirs()
             val ext = staged.extension.ifBlank { "bin" }
-            val target = File(dir, durableAttachmentFileName(staged.name, ext))
+            val target = resolveDurableTarget(dir, durableAttachmentFileName(staged.name, ext, displayName))
             // Same partition (both under /data/data/<pkg>/), so rename normally succeeds; fall back
             // to copy + delete for the rare cross-volume / locked-file case.
             if (staged.renameTo(target)) {
@@ -99,26 +108,39 @@ class OutgoingAttachmentStoreImpl @Inject constructor(
 }
 
 /**
- * Round 33 follow-up — the durable filename for a promoted outgoing
- * attachment. Same shape as before (`out-<timestamp>-<uuid>.<ext>`), with
- * one addition: a staged name carrying the sticker marker keeps it —
- * `sticker-out-<timestamp>-<uuid>.<ext>`.
+ * Item 9 — the durable filename for a promoted outgoing
+ * attachment.
  *
- * The promotion used to rename EVERYTHING to `out-…`, which stripped the
- * marker a second time: even with the staged copy named `sticker-…`, the
- * mirror would still have stored `out-…` and the Photos tab's filename
- * arm would never fire. The marker must survive both renames — staging
- * (`outgoingCacheFileName`) and promotion (here) — for the stored row to
- * say "sticker". Desktop-sent stickers benefit too: their staged name is
- * already `sticker-<position>.png`, so they now get the filename arm as
- * well as the 512×512 dimensions arm that caught them until now.
+ * With a usable [displayName] (the picked file's original name,
+ * or the wire `file_name` for a linked-device upload) the durable
+ * copy KEEPS it: sanitized the way the sync uploader's
+ * [stagedFileName] already sanitizes a client-supplied name —
+ * path separators stripped, control chars dropped, trimmed, stem
+ * capped, extension kept — with the staged file's own extension
+ * as the authoritative one (a display name without one gains it).
+ * The `sticker-` prefix rule survives: a name already starting
+ * with it keeps it, and a staged sticker name still earns it when
+ * no display name is given.
+ *
+ * Without a usable display name (`null`, blank, `.` / `..`) the
+ * historical shape stays: `out-<timestamp>-<uuid>.<ext>`, with
+ * the `sticker-` prefix when the staged name carries it (round
+ * 33 follow-up — the Photos tab's filename arm depends on it).
+ *
+ * The name is unique only per call: two promotions of the same
+ * display name return the same candidate — the caller
+ * ([OutgoingAttachmentStoreImpl.promoteToDurable],
+ * [resolveDurableTarget]) owns the dir and appends `" (2)"`,
+ * `" (3)"`, … on collision.
  *
  * Extracted from [OutgoingAttachmentStoreImpl.promoteToDurable] to be
  * testable without a `Context`, like `selecteurOutboxPossedee`.
+ * Public (not `internal`): the linked-device send path
+ * ([com.relay.sms.sync.client.ClientSendManager]) names its durable
+ * copy the same way.
  */
-internal fun durableAttachmentFileName(stagedName: String, extension: String): String {
+fun durableAttachmentFileName(stagedName: String, extension: String, displayName: String? = null): String {
     val ext = extension.ifBlank { "bin" }
-    val unique = "out-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}"
     val stickerPrefix = if (
         stagedName.startsWith(MmsConstants.STICKER_FILENAME_PREFIX, ignoreCase = true)
     ) {
@@ -126,5 +148,80 @@ internal fun durableAttachmentFileName(stagedName: String, extension: String): S
     } else {
         ""
     }
+    val sanitized = sanitizeDurableStem(displayName)
+    if (sanitized != null) {
+        // A sticker display name already carries its prefix — never
+        // double it; a staged sticker name earns it here too.
+        val prefix = if (sanitized.startsWith(MmsConstants.STICKER_FILENAME_PREFIX, ignoreCase = true)) {
+            ""
+        } else {
+            stickerPrefix
+        }
+        return "$prefix$sanitized.$ext"
+    }
+    val unique = "out-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}"
     return "$stickerPrefix$unique.$ext"
 }
+
+/**
+ * Item 9 — the stem of a client-supplied display name, reduced
+ * to a bare basename the way the sync uploader's `stagedFileName`
+ * does it: path separators stripped (a malicious or sloppy name
+ * must never pick the path), control chars dropped, trimmed, stem
+ * capped at [MAX_DURABLE_STEM_CHARS]. `null` when nothing usable
+ * remains (blank, `.`, `..`) — the caller falls back to the
+ * generated `out-…` name.
+ */
+internal fun sanitizeDurableStem(displayName: String?): String? {
+    val base = displayName
+        ?.substringAfterLast('/')
+        ?.substringAfterLast('\\')
+        ?.filter { it.code >= 0x20 }
+        ?.trim()
+        .orEmpty()
+    if (base.isEmpty() || base == "." || base == "..") return null
+    // The extension is the staged file's own (see
+    // [durableAttachmentFileName]) — a display-name extension longer
+    // than a real one is part of the stem, not an extension.
+    val ownExt = base.substringAfterLast('.', "")
+        .takeIf { it.isNotEmpty() && it.length <= MAX_EXTENSION_CHARS }
+        ?.let { ".$it" }
+        .orEmpty()
+    val stem = if (ownExt.isNotEmpty()) base.dropLast(ownExt.length) else base
+    // A trailing dot (e.g. "report.") would double with the
+    // staged extension ("report..pdf") — drop it; a stem of only
+    // dots falls through to the generated fallback below.
+    return stem.trimEnd('.').take(MAX_DURABLE_STEM_CHARS).takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Item 9 — the collision rule for a durable name, shared by the
+ * promotion and the linked-device copy: the candidate as-is when
+ * free, else `" (2)"`, `" (3)"`, … before the extension, exactly
+ * as Kristin asked. Pure filesystem (no `Context`), so the
+ * plain-JVM tests drive it against a temp dir. The check-then-use
+ * is best-effort — a concurrent creation still fails the move /
+ * copy itself, which fails open to the staged file.
+ *
+ * Public (not `internal`): the linked-device send path
+ * ([com.relay.sms.sync.client.ClientSendManager]) resolves its
+ * durable copy the same way.
+ */
+fun resolveDurableTarget(dir: File, candidateName: String): File {
+    val candidate = File(dir, candidateName)
+    if (!candidate.exists()) return candidate
+    val stem = candidateName.substringBeforeLast('.', candidateName)
+    val ext = candidateName.substringAfterLast('.', "").takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
+    var n = 2
+    while (true) {
+        val next = File(dir, "$stem ($n)$ext")
+        if (!next.exists()) return next
+        n++
+    }
+}
+
+/** A durable stem longer than this is capped (the extension is kept). */
+private const val MAX_DURABLE_STEM_CHARS = 100
+
+/** An extension longer than this is treated as part of the stem, not an extension. */
+private const val MAX_EXTENSION_CHARS = 10

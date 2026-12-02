@@ -1,0 +1,39 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.data.stickers
+
+/**
+ * Round A — the pack-format limits, one source for the importer, the
+ * validators and the tests. Static stickers only in v1 (no animated).
+ */
+object StickerPackLimits {
+
+    /** One side exactly 512px, the other at most 512px. */
+    const val STICKER_SIDE_PX = 512
+
+    /** Per-sticker file cap (import AND send staging). */
+    const val MAX_STICKER_BYTES = 300L * 1024L
+
+    /** Max stickers per pack. */
+    const val MAX_STICKERS_PER_PACK = 120
+
+    /** Accepted sticker file extensions (lowercase, without the dot). */
+    val SUPPORTED_EXTENSIONS: Set<String> = setOf("webp", "png")
+
+    /** The pack zip's manifest file name. */
+    const val MANIFEST_FILE_NAME = "manifest.json"
+
+    /** The directory under `filesDir` holding every pack dir. */
+    const val PACKS_DIR_NAME = "sticker_packs"
+
+    /** The Relay manifest format marker (Signal-inspired, our own). */
+    const val MANIFEST_FORMAT = "relay-sticker-pack"
+
+    /** The only manifest version v1 understands. */
+    const val MANIFEST_VERSION = 1
+}
