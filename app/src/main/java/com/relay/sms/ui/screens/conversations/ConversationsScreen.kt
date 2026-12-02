@@ -511,49 +511,7 @@ fun ConversationsScreen(
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
-            when (event) {
-                is ConversationsViewModel.Event.MovedToVault -> {
-                    val msg = if (event.count <= 1) ctx.getString(R.string.vault_move_in_done)
-                    else ctx.resources.getQuantityString(
-                        R.plurals.vault_bulk_move_in_done, event.count, event.count,
-                    )
-                    snackbarHost.showSnackbar(msg)
-                }
-                is ConversationsViewModel.Event.MoveToVaultFailed ->
-                    snackbarHost.showError(ctx.getString(R.string.vault_move_in_failed))
-                is ConversationsViewModel.Event.Erreur ->
-                    snackbarHost.showError(messagesDErreur.pour(event))
-                is ConversationsViewModel.Event.BlockPartial ->
-                    snackbarHost.showError(
-                        String.format(
-                            java.util.Locale.getDefault(),
-                            blockPartialFormat,
-                            event.blocked,
-                            event.total,
-                        ),
-                    )
-                is ConversationsViewModel.Event.IAmOkDoneWithSms -> {
-                    // v1.14.0 audit SEC-2 — différencier succès partiel vs
-                    // échec total. Si sent=0 mais failed>0, le reset a eu
-                    // lieu mais aucun contact n'a reçu le SMS → l'user doit
-                    // savoir pour relancer manuellement.
-                    if (event.sent > 0) {
-                        snackbarHost.showSnackbar(ctx.getString(R.string.emergency_i_am_ok_done))
-                    } else {
-                        snackbarHost.showError(ctx.getString(R.string.emergency_i_am_ok_send_failed))
-                    }
-                }
-                is ConversationsViewModel.Event.IAmOkDoneNoSms ->
-                    snackbarHost.showSnackbar(ctx.getString(R.string.emergency_i_am_ok_reset_only))
-                // Item 8 — the category "Delete all messages" outcomes:
-                // every outcome shows a snackbar now, so a silent
-                // no-op can never again look like "nothing happens".
-                // One branch for all three (see
-                // [ConversationsViewModel.Event.CategoryDeleteAll]):
-                // this screen is at Detekt's complexity ceiling.
-                is ConversationsViewModel.Event.CategoryDeleteAll ->
-                    showCategoryDeleteAllResult(event, snackbarHost, ctx)
-            }
+            handleConversationsEvent(event, snackbarHost, ctx, messagesDErreur, blockPartialFormat)
         }
     }
 

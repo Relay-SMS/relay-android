@@ -31,19 +31,15 @@ import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.MessageSearchHit
 import com.relay.sms.domain.model.Note
-import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
-import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.NoteRepository
-import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.settings.AdvancedSettings
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.SortMode
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2ePeerRepository
-import com.relay.sms.e2e.TypingIndicatorManager
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.sync.client.ClientSyncEngine
 import com.relay.sms.sync.client.ClientSyncUiState
@@ -119,12 +115,13 @@ class ConversationsViewModel @Inject constructor(
     // Round 64 — [BlockNumberUseCase] / [UnblockNumberUseCase] were
     // removed here (Detekt LongParameterList: the constructor sat at
     // the threshold, and the round-64 custom-category repo pushed it
-    // over). Both were trivial wrappers around the
-    // [BlockedNumberRepository] already injected below as
-    // [blockedRepo] (`repo.block` / `repo.unblock`, same `Outcome`),
-    // so [block] / [unblock] call the repo directly. Behaviour in
-    // production is identical (Hilt always provides the repo); a
-    // null repo (tests) simply blocks nothing, like the badge path.
+    // over). Both were trivial wrappers around the blocklist repo
+    // already injected below as
+    // [ConversationsOptionalDeps.blockedRepo] (`repo.block` /
+    // `repo.unblock`, same `Outcome`), so [block] / [unblock] call
+    // the repo directly. Behaviour in production is identical (Hilt
+    // always provides the repo); a null repo (tests) simply blocks
+    // nothing, like the badge path.
     private val iAmOk: com.relay.sms.domain.usecase.IAmOkUseCase,
     // v1.6.1 (audit QUAL-03) — privé : la screen passe désormais par
     // [buildChangeDefaultIntent] au lieu de manipuler le manager directement.
@@ -155,62 +152,18 @@ class ConversationsViewModel @Inject constructor(
      */
     private val e2ePeers: E2ePeerRepository,
     /**
-     * Round 62 — typing indicators: the receive-side store, for
-     * the list's typing rows ([typingConversationIds]). Nullable
-     * with a null default, same precedent as [blockedRepo] above:
-     * Hilt provides it in production; the existing tests keep
-     * compiling untouched (a null manager means no conversation
-     * ever shows as typing — a display-only miss). Client mode:
-     * round 66 has the hub forward PEER typing state over the
-     * link, so a linked device's set fills from the `typing`
-     * frames the engine feeds into this same store.
+     * Round 74 — the five nullable optional dependencies, grouped
+     * in [ConversationsOptionalDeps] so this constructor stays
+     * under Detekt's LongParameterList threshold (the five
+     * optionals pushed it to 21): the typing store (round 62,
+     * [typingConversationIds]), the blocklist (round 49,
+     * [groupEncryptedAddresses]), the custom categories (round
+     * 64), the scheduled-messages repo (round 71,
+     * [hasScheduledMessages]) and the peer-profile store (round
+     * 74, [peerProfiles] / [peerAvatarUris]). All display-only —
+     * a null one reads as "no data" (see the holder's KDoc).
      */
-    private val typingManager: TypingIndicatorManager? = null,
-    /**
-     * Round 49 — the blocklist, for the group lock badge: a group
-     * with a blocked member never encrypts (design §13 — the
-     * provider's MEMBER_BLOCKED reason), so the blocked
-     * addresses are subtracted from the group-encrypted set
-     * ([groupEncryptedAddresses]). Nullable with a null default:
-     * Hilt provides it in production; the existing tests keep
-     * compiling untouched (a null repo subtracts nothing — a
-     * blocked member is then a badge-only miss, never a
-     * plaintext leak: the send gate checks the blocklist itself).
-     */
-    private val blockedRepo: BlockedNumberRepository? = null,
-    /**
-     * Round 64 — the custom categories (user-created) + their
-     * assignments, for the custom tabs, the custom filter and the
-     * assign sheet. Nullable with a null default, same precedent as
-     * [typingManager] / [blockedRepo] above: Hilt provides it in
-     * production; the existing tests keep compiling untouched (a null
-     * repo means no custom categories — no tabs, no filter, no assign
-     * sheet — a display-only miss).
-     */
-    private val customCategoryRepo: CustomCategoryRepository? = null,
-    /**
-     * Round 71 — the scheduled-messages repository, for the bottom
-     * menu's "Scheduled" item ([hasScheduledMessages]). Nullable
-     * with a null default, same precedent as [typingManager] /
-     * [blockedRepo] / [customCategoryRepo] above: Hilt provides it
-     * in production; the existing tests keep compiling untouched (a
-     * null repo means no scheduled messages — the item never shows —
-     * a display-only miss).
-     */
-    private val scheduledRepo: ScheduledMessageRepository? = null,
-    /**
-     * Round 74 — the peer profiles pushed by other Relay users,
-     * for the list's pushed-name / pushed-avatar fallback (see
-     * [peerProfiles] / [peerAvatarUris]). Nullable with a null
-     * default, same precedent as [typingManager] / [blockedRepo]
-     * above: Hilt provides it in production; the existing tests
-     * keep compiling untouched (a null store means no pushed
-     * profile ever shows — a display-only miss). Client mode:
-     * the hub forwards peer profiles over the link, so a linked
-     * device's store fills from the `peer_profiles` frames the
-     * engine feeds into this same store.
-     */
-    private val peerProfileStore: PeerProfileStore? = null,
+    private val optionalDeps: ConversationsOptionalDeps,
 ) : ViewModel() {
 
     private val archivedFlag: Boolean = savedStateHandle.get<Boolean>("archived") ?: false
@@ -252,7 +205,7 @@ class ConversationsViewModel @Inject constructor(
      * manager (tests) yields an empty set.
      */
     val typingConversationIds: StateFlow<Set<Long>> = (
-        typingManager?.typingConversationIds ?: flowOf(emptySet())
+        optionalDeps.typingManager?.typingConversationIds ?: flowOf(emptySet())
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     /**
@@ -270,7 +223,7 @@ class ConversationsViewModel @Inject constructor(
      */
     val groupEncryptedAddresses: StateFlow<Set<String>> = combine(
         e2ePeers.observeGroupEncryptedAddresses(),
-        blockedRepo?.observe() ?: flowOf(emptyList()),
+        optionalDeps.blockedRepo?.observe() ?: flowOf(emptyList()),
     ) { groupEncrypted, blocked ->
         val blockedCanonical = blocked.map { it.normalizedNumber.canonicalPhone() }.toSet()
         groupEncrypted - blockedCanonical
@@ -300,13 +253,13 @@ class ConversationsViewModel @Inject constructor(
      * [vaultHasContent], same reason). The bottom menu's "Scheduled"
      * item shows only then; when the last scheduled message is
      * sent, cancelled or deleted the count flow goes to 0 and the
-     * item disappears. The count itself comes from
-     * [ScheduledMessageRepository.observeVisibleCount] — pending +
-     * failed rows, so a failed row keeps its entry point (its retry
-     * / remove actions live on the Scheduled screen).
+     * item disappears. The count itself comes from the scheduled
+     * repo's `observeVisibleCount` — pending + failed rows, so a
+     * failed row keeps its entry point (its retry / remove actions
+     * live on the Scheduled screen).
      */
     val hasScheduledMessages: StateFlow<Boolean> = (
-        scheduledRepo?.observeVisibleCount() ?: flowOf(0)
+        optionalDeps.scheduledRepo?.observeVisibleCount() ?: flowOf(0)
         ).map { it > 0 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -662,10 +615,10 @@ class ConversationsViewModel @Inject constructor(
             selectedCategoryFlow,
             combine(
                 noteRepo.observeAllNotes(),
-                customCategoryRepo?.observeAll() ?: flowOf(emptyList()),
-                customCategoryRepo?.observeAllAssignments() ?: flowOf(emptyMap()),
+                optionalDeps.customCategoryRepo?.observeAll() ?: flowOf(emptyList()),
+                optionalDeps.customCategoryRepo?.observeAllAssignments() ?: flowOf(emptyMap()),
                 selectedCustomCategoryFlow,
-                customCategoryRepo?.observeAllBuiltinAssignments() ?: flowOf(emptyMap()),
+                optionalDeps.customCategoryRepo?.observeAllBuiltinAssignments() ?: flowOf(emptyMap()),
             ) { notes, cats, assigns, customSel, builtinAssigns ->
                 NotesAndCategories(notes, cats, assigns, customSel, builtinAssigns)
             },
@@ -900,7 +853,7 @@ class ConversationsViewModel @Inject constructor(
      * (tests) reads as empty.
      */
     val peerProfiles: StateFlow<Map<String, PeerProfileStore.Record>> =
-        (peerProfileStore?.flow ?: flowOf(emptyMap()))
+        (optionalDeps.peerProfileStore?.flow ?: flowOf(emptyMap()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
     /**
@@ -943,7 +896,7 @@ class ConversationsViewModel @Inject constructor(
                     val canonical = conv.firstAddress?.raw?.canonicalPhone() ?: return@mapNotNull null
                     val record = profiles[canonical] ?: return@mapNotNull null
                     if (record.avatarHashHex == null) return@mapNotNull null
-                    peerProfileStore?.avatarFile(canonical)?.let { file ->
+                    optionalDeps.peerProfileStore?.avatarFile(canonical)?.let { file ->
                         conv.id to android.net.Uri.fromFile(file).toString()
                     }
                 }.toMap()
@@ -1286,7 +1239,7 @@ class ConversationsViewModel @Inject constructor(
         settings = settings,
         scope = viewModelScope,
         categoryConversationIds = { category ->
-            resolveBuiltinCategoryConversationIds(repo, customCategoryRepo, archivedFlag, category)
+            resolveBuiltinCategoryConversationIds(repo, optionalDeps.customCategoryRepo, archivedFlag, category)
         },
         onDeleteAllOutcome = { outcome -> _events.trySend(deleteAllEvent(outcome)) },
     )
@@ -1299,7 +1252,7 @@ class ConversationsViewModel @Inject constructor(
      * reads them here.
      */
     val customCategorySelection = CustomCategorySelectionHandler(
-        repo = customCategoryRepo,
+        repo = optionalDeps.customCategoryRepo,
         settings = settings,
         scope = viewModelScope,
         appScope = appScope,
@@ -1325,7 +1278,7 @@ class ConversationsViewModel @Inject constructor(
         settings = settings,
         scope = viewModelScope,
         customCategoryConversationIds = { categoryId ->
-            resolveCustomCategoryConversationIds(customCategoryRepo, categoryId)
+            resolveCustomCategoryConversationIds(optionalDeps.customCategoryRepo, categoryId)
         },
         onDeleteAllOutcome = { outcome -> _events.trySend(deleteAllEvent(outcome)) },
     )
@@ -1465,7 +1418,7 @@ class ConversationsViewModel @Inject constructor(
         for (addr in conversation.addresses) {
             // Round 64 — the [UnblockNumberUseCase] wrapper is gone
             // (see the constructor): the repo call is direct.
-            runCatching { blockedRepo?.unblock(addr.raw) }
+            runCatching { optionalDeps.blockedRepo?.unblock(addr.raw) }
                 .onFailure { Timber.w(it, "unblock: unblock threw for one address") }
         }
     }
@@ -1480,7 +1433,7 @@ class ConversationsViewModel @Inject constructor(
      *
      * Each address is sent individually to the blocked-number repo
      * (round 64: the [BlockNumberUseCase] wrapper was inlined — the
-     * call is `blockedRepo.block` now) so a group-MMS with one already-
+     * call is `optionalDeps.blockedRepo.block` now) so a group-MMS with one already-
      * blocked party still adds the others without partial-failure noise. Idempotent.
      *
      * v1.25.3 (audit H16) — la conversation était supprimée même quand **aucun** blocage n'avait
@@ -1506,7 +1459,7 @@ class ConversationsViewModel @Inject constructor(
             // Round 64 — the [BlockNumberUseCase] wrapper is gone
             // (see the constructor): the repo call is direct. A null
             // repo (tests) counts as a failure, like a refused block.
-            runCatching { blockedRepo?.block(addr.raw, conversation.displayName) }
+            runCatching { optionalDeps.blockedRepo?.block(addr.raw, conversation.displayName) }
                 .onFailure { Timber.w(it, "block: block threw for one address") }
                 .getOrNull() is Outcome.Success
         }

@@ -159,7 +159,15 @@ class ConversationsScheduledMenuTest {
             // E2E — the relaxed mock never emits an encrypted set, so no
             // row shows a lock badge in these tests.
             e2ePeers = mockk(relaxed = true),
-            scheduledRepo = scheduledRepo,
+            // Round 74 — the optional deps ride in one holder;
+            // only the scheduled-messages repo is wired here.
+            optionalDeps = ConversationsOptionalDeps(
+                typingManager = null,
+                blockedRepo = null,
+                customCategoryRepo = null,
+                scheduledRepo = scheduledRepo,
+                peerProfileStore = null,
+            ),
         )
     }
 }

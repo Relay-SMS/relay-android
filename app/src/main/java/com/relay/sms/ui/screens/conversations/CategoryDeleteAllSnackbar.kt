@@ -39,3 +39,76 @@ internal suspend fun showCategoryDeleteAllResult(
             snackbarHost.showError(ctx.getString(R.string.category_delete_all_failed))
     }
 }
+
+/**
+ * The snackbar for one [ConversationsViewModel.Event], extracted from
+ * [ConversationsScreen] so its `when` (seven branches, plus the two
+ * `if`s inside) does not push that function over Detekt's complexity
+ * threshold. Lives here, not in ConversationsScreen.kt, for the same
+ * reason [showCategoryDeleteAllResult] does: that file already holds
+ * 34 functions against Detekt's 35-per-file threshold, so a new
+ * top-level helper there trades the CyclomaticComplexMethod finding
+ * for a TooManyFunctions one (verified: a top-level version in that
+ * file cleared the complexity but failed at exactly 35 functions,
+ * and a local function inside the screen does not help either —
+ * Detekt still counts its branches toward the screen, 45 → 46).
+ * Pure move: every branch, string and call is unchanged. Suspend
+ * because [androidx.compose.material3.SnackbarHostState.showSnackbar]
+ * is suspend.
+ */
+internal suspend fun handleConversationsEvent(
+    event: ConversationsViewModel.Event,
+    snackbarHost: androidx.compose.material3.SnackbarHostState,
+    ctx: android.content.Context,
+    messagesDErreur: MessagesDErreur,
+    blockPartialFormat: String,
+) {
+    when (event) {
+        is ConversationsViewModel.Event.MovedToVault -> {
+            val msg = if (event.count <= 1) {
+                ctx.getString(R.string.vault_move_in_done)
+            } else {
+                ctx.resources.getQuantityString(
+                    R.plurals.vault_bulk_move_in_done,
+                    event.count,
+                    event.count,
+                )
+            }
+            snackbarHost.showSnackbar(msg)
+        }
+        is ConversationsViewModel.Event.MoveToVaultFailed ->
+            snackbarHost.showError(ctx.getString(R.string.vault_move_in_failed))
+        is ConversationsViewModel.Event.Erreur ->
+            snackbarHost.showError(messagesDErreur.pour(event))
+        is ConversationsViewModel.Event.BlockPartial ->
+            snackbarHost.showError(
+                String.format(
+                    java.util.Locale.getDefault(),
+                    blockPartialFormat,
+                    event.blocked,
+                    event.total,
+                ),
+            )
+        is ConversationsViewModel.Event.IAmOkDoneWithSms -> {
+            // v1.14.0 audit SEC-2 — différencier succès partiel vs
+            // échec total. Si sent=0 mais failed>0, le reset a eu
+            // lieu mais aucun contact n'a reçu le SMS → l'user doit
+            // savoir pour relancer manuellement.
+            if (event.sent > 0) {
+                snackbarHost.showSnackbar(ctx.getString(R.string.emergency_i_am_ok_done))
+            } else {
+                snackbarHost.showError(ctx.getString(R.string.emergency_i_am_ok_send_failed))
+            }
+        }
+        is ConversationsViewModel.Event.IAmOkDoneNoSms ->
+            snackbarHost.showSnackbar(ctx.getString(R.string.emergency_i_am_ok_reset_only))
+        // Item 8 — the category "Delete all messages" outcomes:
+        // every outcome shows a snackbar now, so a silent
+        // no-op can never again look like "nothing happens".
+        // One branch for all three (see
+        // [ConversationsViewModel.Event.CategoryDeleteAll]):
+        // this screen is at Detekt's complexity ceiling.
+        is ConversationsViewModel.Event.CategoryDeleteAll ->
+            showCategoryDeleteAllResult(event, snackbarHost, ctx)
+    }
+}

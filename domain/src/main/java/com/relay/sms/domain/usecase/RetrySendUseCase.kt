@@ -20,12 +20,12 @@ import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.SendErrorCode
-import com.relay.sms.domain.repository.BlockedNumberRepository
-import com.relay.sms.domain.repository.ConversationRepository
-import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.reply.E2eReplyEnvelope
 import com.relay.sms.domain.reply.PlainSmsReplyCodec
 import com.relay.sms.domain.reply.ReplyQuote
+import com.relay.sms.domain.repository.BlockedNumberRepository
+import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.sender.SmsSender
 import timber.log.Timber
 import java.io.File

@@ -547,7 +547,15 @@ class CategoryMenuTest {
             // E2E — the relaxed mock never emits an encrypted set, so no
             // row shows a lock badge in these tests.
             e2ePeers = mockk(relaxed = true),
-            customCategoryRepo = customCategoryRepo,
+            // Round 74 — the optional deps ride in one holder;
+            // only the custom-category repo is wired here.
+            optionalDeps = ConversationsOptionalDeps(
+                typingManager = null,
+                blockedRepo = null,
+                customCategoryRepo = customCategoryRepo,
+                scheduledRepo = null,
+                peerProfileStore = null,
+            ),
         )
         return Harness(vm, repo, settingsFlow)
     }

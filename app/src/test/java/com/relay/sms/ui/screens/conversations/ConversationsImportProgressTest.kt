@@ -289,6 +289,15 @@ class ConversationsImportProgressTest {
             // E2E — the relaxed mock never emits an encrypted set, so no
             // row shows a lock badge in these tests.
             e2ePeers = mockk(relaxed = true),
+            // Round 74 — the optional deps ride in one holder;
+            // these tests need none of them.
+            optionalDeps = ConversationsOptionalDeps(
+                typingManager = null,
+                blockedRepo = null,
+                customCategoryRepo = null,
+                scheduledRepo = null,
+                peerProfileStore = null,
+            ),
         )
     }
 }

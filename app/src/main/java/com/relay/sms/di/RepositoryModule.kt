@@ -9,14 +9,10 @@
 package com.relay.sms.di
 
 import com.relay.sms.data.backup.BackupService
-import com.relay.sms.data.backup.NotesBackupService
-import com.relay.sms.data.categories.CustomCategoryRepositoryImpl
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.location.LocationResolver
 import com.relay.sms.data.mms.MmsSender
 import com.relay.sms.data.mms.OutgoingAttachmentStoreImpl
-import com.relay.sms.data.notes.NoteAttachmentResolverImpl
-import com.relay.sms.data.notes.NoteRepositoryImpl
 import com.relay.sms.data.repository.BlockedNumberRepositoryImpl
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.repository.ConversationRepositoryImpl
@@ -29,15 +25,12 @@ import com.relay.sms.data.sms.SmsSenderImpl
 import com.relay.sms.data.sms.SystemCopyEraser
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.data.sms.TelephonySystemCopyEraser
-import com.relay.sms.data.stickers.StickerPackRepositoryImpl
 import com.relay.sms.domain.backup.BackupRestorer
-import com.relay.sms.domain.backup.NotesBackupRestorer
 import com.relay.sms.domain.clipboard.ClipboardCleaner
 import com.relay.sms.domain.emergency.IAmOkMessageProvider
 import com.relay.sms.domain.location.LocationProvider
 import com.relay.sms.domain.mms.MmsDispatcher
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
-import com.relay.sms.domain.notes.NoteAttachmentResolver
 import com.relay.sms.domain.notification.AllNotificationsCanceller
 import com.relay.sms.domain.notification.ConversationNotificationCanceller
 import com.relay.sms.domain.ownnumber.OwnNumberEnsurer
@@ -45,12 +38,9 @@ import com.relay.sms.domain.pdf.PdfExporter
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
-import com.relay.sms.domain.repository.CustomCategoryRepository
-import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.repository.QuickReplyRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
-import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.safety.SafetyMessageTexts
 import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
 import com.relay.sms.domain.security.PanicStateProvider
@@ -59,12 +49,10 @@ import com.relay.sms.domain.sender.SenderNameProvider
 import com.relay.sms.domain.sender.SentSmsRecorder
 import com.relay.sms.domain.sender.SmsSender
 import com.relay.sms.domain.settings.AppSettingsSource
-import com.relay.sms.domain.stickers.StickerPackGate
 import com.relay.sms.domain.vault.VaultMover
 import com.relay.sms.ownnumber.OwnNumberEnsurerImpl
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.security.VaultManager
-import com.relay.sms.stickers.StickerPackGateImpl
 import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.NoteSyncSource
 import com.relay.sms.sync.SyncMessageSource
@@ -126,32 +114,6 @@ abstract class RepositoryModule {
     @Binds @Singleton
     abstract fun bindScheduledMessageRepository(impl: ScheduledMessageRepositoryImpl): ScheduledMessageRepository
 
-    /** Notes phase 1 — the single write path for notes + the decrypt-on-read seam. */
-    @Binds @Singleton
-    abstract fun bindNoteRepository(impl: NoteRepositoryImpl): NoteRepository
-
-    /** Round 64 — the single write path for user-created categories. */
-    @Binds @Singleton
-    abstract fun bindCustomCategoryRepository(
-        impl: CustomCategoryRepositoryImpl,
-    ): CustomCategoryRepository
-
-    /** Round A — the single write path for custom sticker packs. */
-    @Binds @Singleton
-    abstract fun bindStickerPackRepository(
-        impl: StickerPackRepositoryImpl,
-    ): StickerPackRepository
-
-    /**
-     * Round A — the install gate hook (v1: always open; the Pro tier
-     * replaces [StickerPackGateImpl], nothing else changes).
-     */
-    @Binds @Singleton
-    abstract fun bindStickerPackGate(impl: StickerPackGateImpl): StickerPackGate
-
-    @Binds @Singleton
-    abstract fun bindNoteAttachmentResolver(impl: NoteAttachmentResolverImpl): NoteAttachmentResolver
-
     @Binds @Singleton
     abstract fun bindSmsSender(impl: SmsSenderImpl): SmsSender
 
@@ -188,10 +150,6 @@ abstract class RepositoryModule {
 
     @Binds @Singleton
     abstract fun bindBackupRestorer(impl: BackupService): BackupRestorer
-
-    /** Notes phase 1 — the `.notebk` restore port, mirroring the `.smsbk` one above. */
-    @Binds @Singleton
-    abstract fun bindNotesBackupRestorer(impl: NotesBackupService): NotesBackupRestorer
 
     @Binds @Singleton
     abstract fun bindIAmOkMessageProvider(impl: IAmOkMessageProviderImpl): IAmOkMessageProvider

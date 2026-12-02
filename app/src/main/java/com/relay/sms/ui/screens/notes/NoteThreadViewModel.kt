@@ -7,26 +7,19 @@
 
 package com.relay.sms.ui.screens.notes
 
-import android.content.ContentResolver
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.R
 import com.relay.sms.core.ext.oneShotEvents
-import com.relay.sms.core.io.LectureBornee
-import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.data.voice.VoiceRecorder
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoOpClientSendGateway
-import com.relay.sms.domain.clientmode.NoteSaveAttachment
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.NOTE_TITLE_MAX_LENGTH
 import com.relay.sms.domain.model.Note
@@ -38,18 +31,15 @@ import com.relay.sms.domain.settings.MapsProvider
 import com.relay.sms.domain.usecase.ExportNotePdfUseCase
 import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.components.AttachmentKind
-import com.relay.sms.ui.screens.thread.ContactCardSource
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.io.File
@@ -234,7 +224,7 @@ class NoteThreadViewModel @Inject constructor(
     val events = _events
 
     /** The playback controller's state (the audio bubbles read it via a lambda). */
-    val playbackState: StateFlow<VoicePlaybackController.PlaybackState> = playbackController.state
+    val playbackState: StateFlow<VoicePlaybackController.PlaybackState> get() = voice.playbackState
 
     /** The tail-window limit: 50 first, +200 per "load older" (same as the thread). */
     private val tailLimit = MutableStateFlow(INITIAL_WINDOW_SIZE)
@@ -249,18 +239,73 @@ class NoteThreadViewModel @Inject constructor(
      */
     private var draftRevision = 0
 
-    /** The in-app audio playback file, released when another clip starts or on clear. */
-    private var activePlaybackFile: File? = null
-
     /**
-     * Playback files handed to EXTERNAL viewers (the opener registers
-     * them here): released in [onCleared] — there is no way to know
-     * when an external viewer finishes, so the resolver's 24 h stale
-     * purge is the backstop for a file that outlives the screen.
+     * Extracted helpers — voice recording + playback
+     * ([NoteVoiceController]), attachment staging
+     * ([NoteAttachmentStaging]), the save path ([NoteSaveHandler]),
+     * pin handling ([NotePinController]) and the maps provider
+     * ([NoteMapsProvider]) — so this class stays under Detekt's
+     * LargeClass (600 LOC) threshold. The ViewModel keeps thin
+     * delegates below so callers (the screen, tests) do not change.
      */
-    private val externalPlaybackFiles = mutableListOf<File>()
+    private val voice = NoteVoiceController(
+        scope = viewModelScope,
+        context = context,
+        io = io,
+        voiceRecorder = voiceRecorder,
+        playbackController = playbackController,
+        resolver = resolver,
+        voiceState = { _state.value.voiceState },
+        onVoiceState = { _state.update { state -> state.copy(voiceState = it) } },
+        onVoiceClipStaged = {
+            _state.update { state -> state.copy(pendingAttachments = state.pendingAttachments + it) }
+        },
+        emitEvent = { _events.tryEmit(it) },
+    )
 
-    private var recordingJob: Job? = null
+    private val staging = NoteAttachmentStaging(
+        scope = viewModelScope,
+        context = context,
+        io = io,
+        resolver = resolver,
+        hasNote = { _state.value.note != null },
+        onStaged = { _state.update { state -> state.copy(pendingAttachments = state.pendingAttachments + it) } },
+        onRemoved = { path ->
+            _state.update { state ->
+                state.copy(pendingAttachments = state.pendingAttachments.filterNot { a -> a.path == path })
+            }
+        },
+        emitEvent = { _events.tryEmit(it) },
+    )
+
+    private val saveHandler = NoteSaveHandler(
+        scope = viewModelScope,
+        context = context,
+        io = io,
+        noteId = noteId,
+        noteRepo = noteRepo,
+        sendGateway = sendGateway,
+        reply = reply,
+        state = _state,
+        draftRevision = { draftRevision },
+        emitEvent = { _events.tryEmit(it) },
+    )
+
+    private val pin = NotePinController(
+        scope = viewModelScope,
+        noteId = noteId,
+        noteRepo = noteRepo,
+        state = _state,
+        onWidenWindow = { tailLimit.value = maxOf(tailLimit.value, _state.value.totalCount) },
+    )
+
+    private val maps = NoteMapsProvider(
+        scope = viewModelScope,
+        settings = settings,
+        onMapsState = { provider, asked ->
+            _state.update { it.copy(mapsProvider = provider, mapsProviderAsked = asked) }
+        },
+    )
 
     init {
         viewModelScope.launch {
@@ -293,30 +338,8 @@ class NoteThreadViewModel @Inject constructor(
                     }
                 }
                 // Round 63 — resolve the pinned entry when the pin
-                // changes. A missing entry (deleted by a path the
-                // explicit delete hook did not cover) self-heals: the
-                // pin is cleared so no banner points at a ghost.
-                // Guarded by `pinnedResolveId` so a note re-emission
-                // (draft keystroke, entry save) does not re-run the
-                // lookup (the thread's `resolvePinnedMessage` guard,
-                // inlined here to keep the class under Detekt's
-                // function cap).
-                val pinnedId = note?.pinnedMessageId
-                if (pinnedId == null) {
-                    pinnedResolveId = null
-                } else if (pinnedId != pinnedResolveId) {
-                    pinnedResolveId = pinnedId
-                    viewModelScope.launch {
-                        val resolved = runCatching {
-                            noteRepo.findMessageById(pinnedId)
-                        }.getOrNull()
-                        if (resolved == null) {
-                            noteRepo.setPinnedMessage(noteId, null, null)
-                        } else {
-                            _state.update { it.copy(pinnedOutsideWindow = resolved) }
-                        }
-                    }
-                }
+                // changes (see [NotePinController.onNoteObserved]).
+                pin.onNoteObserved(note)
             }
         }
         viewModelScope.launch {
@@ -367,19 +390,7 @@ class NoteThreadViewModel @Inject constructor(
         // Round 60 (k) — the maps provider, from the same settings
         // snapshot the thread reads (no settings in tests → the
         // defaults above stand).
-        val settingsSource = settings
-        if (settingsSource != null) {
-            viewModelScope.launch {
-                settingsSource.state.collect { snapshot ->
-                    _state.update {
-                        it.copy(
-                            mapsProvider = snapshot.smartActions.mapsProvider,
-                            mapsProviderAsked = snapshot.smartActions.mapsProviderAsked,
-                        )
-                    }
-                }
-            }
-        }
+        maps.observeSettings()
     }
 
     /** Widens the tail window by one page (the "load older" row). */
@@ -459,173 +470,22 @@ class NoteThreadViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Saves the entry: the text (when non-blank) and/or the staged
-     * attachments, as ONE message. The message insert comes first so
-     * an attachment failure still leaves the entry saved (with a
-     * snackbar); the staging files are deleted either way.
-     *
-     * No MMS budget, no image compression: notes store originals.
-     * Image dimensions are probed (bounds-only) for the sticker
-     * filter and the panel; video duration is probed best-effort.
-     *
-     * Round 36 phase 2 — client mode sends via the hub instead
-     * ([saveViaHub]): the save is awaited, and the draft + staged
-     * files stay until it answers.
-     */
-    fun save() {
-        val current = _state.value
-        if (current.isSaving) return
-        val body = current.draft
-        val staged = current.pendingAttachments
-        if (body.isBlank() && staged.isEmpty()) return
-        if (current.isClientMode) {
-            saveViaHub(body, staged)
-            return
-        }
-        val revision = draftRevision
-        viewModelScope.launch {
-            _state.update { it.copy(isSaving = true) }
-            val inserted = runCatching {
-                noteRepo.insertMessage(noteId, body, replyToMessageId = reply.target?.id)
-            }.getOrNull()
-            if (inserted == null) {
-                _state.update { it.copy(isSaving = false) }
-                _events.tryEmit(
-                    Event.ShowSnackbar(context.getString(R.string.note_save_failed), isError = true),
-                )
-                return@launch
-            }
-            var failed = 0
-            for (item in staged) {
-                val file = File(item.path)
-                val bytes = withContext(io) { runCatching { file.readBytes() }.getOrNull() }
-                if (bytes == null) {
-                    failed++
-                    continue
-                }
-                val dims = if (item.mimeType.startsWith("image/", ignoreCase = true)) {
-                    probeImageDimensions(bytes)
-                } else {
-                    null
-                }
-                val duration = item.durationMs
-                    ?: if (item.mimeType.startsWith("video/", ignoreCase = true)) {
-                        probeVideoDuration(file)
-                    } else {
-                        null
-                    }
-                when (
-                    noteRepo.addAttachment(
-                        messageId = inserted.id,
-                        mimeType = item.mimeType,
-                        fileName = item.fileName,
-                        plaintext = bytes,
-                        width = dims?.first,
-                        height = dims?.second,
-                        durationMs = duration,
-                    )
-                ) {
-                    is Outcome.Success -> Unit
-                    is Outcome.Failure -> failed++
-                }
-            }
-            withContext(io) {
-                staged.forEach { runCatching { File(it.path).delete() } }
-            }
-            val draftIntact = draftRevision == revision
-            _state.update {
-                it.copy(
-                    isSaving = false,
-                    pendingAttachments = emptyList(),
-                    draft = if (draftIntact) "" else it.draft,
-                )
-            }
-            // Round 71 item 18 — the reply landed: drop the
-            // armed target (a failed save above keeps it, so the
-            // user can retry with the quote).
-            reply.cancelReply()
-            if (draftIntact) noteRepo.setDraft(noteId, null)
-            if (failed > 0) {
-                _events.tryEmit(
-                    Event.ShowSnackbar(context.getString(R.string.note_attachment_failed), isError = true),
-                )
-            }
-        }
-    }
+    fun save() = saveHandler.save()
 
     /** Deletes one entry (its attachment rows + files cascade in the repository). */
     fun deleteMessage(messageId: Long) {
         viewModelScope.launch { noteRepo.deleteMessage(messageId) }
     }
 
-    /**
-     * Round 60 (h) — toggles this note's pin. The pin lives on
-     * the NOTE ([Note.pinned]), not on the entry — the long-press
-     * menu's Pin flips the note the thread belongs to, exactly
-     * like the list row's Pin. Routes through the repository
-     * (which frames it to the hub in client mode).
-     */
-    fun toggleNotePin() {
-        val note = _state.value.note ?: return
-        viewModelScope.launch { noteRepo.setPinned(noteId, !note.pinned) }
-    }
+    fun toggleNotePin() = pin.toggleNotePin()
 
-    /**
-     * Round 63 — the pinned entry the banner wants the list to
-     * scroll to. Set by [jumpToPinnedMessage]; the screen scrolls
-     * to it once it is in the loaded window, then clears it with
-     * [clearPinJumpTarget]. Mirrors `ThreadViewModel`'s pin jump.
-     */
-    private val _pinJumpTarget = MutableStateFlow<Long?>(null)
-    val pinJumpTarget: StateFlow<Long?> = _pinJumpTarget.asStateFlow()
+    val pinJumpTarget: StateFlow<Long?> get() = pin.pinJumpTarget
 
-    fun clearPinJumpTarget() {
-        _pinJumpTarget.value = null
-    }
+    fun clearPinJumpTarget() = pin.clearPinJumpTarget()
 
-    /**
-     * Round 63 — pins [messageId] in this note, or unpins it when
-     * it is already the pinned entry. One pin per note: pinning
-     * another entry replaces the current pin. The pin date is "now"
-     * — it is what the banner shows ("Pinned · 11/3/26 at 9:41 PM").
-     * Mirrors `ThreadViewModel.togglePin`. The NOTE-level pin
-     * ([toggleNotePin]) is untouched — the list row still pins the
-     * note itself.
-     */
-    fun togglePinnedMessage(messageId: Long) {
-        viewModelScope.launch {
-            if (_state.value.note?.pinnedMessageId == messageId) {
-                noteRepo.setPinnedMessage(noteId, null, null)
-            } else {
-                noteRepo.setPinnedMessage(noteId, messageId, System.currentTimeMillis())
-            }
-        }
-    }
+    fun togglePinnedMessage(messageId: Long) = pin.togglePinnedMessage(messageId)
 
-    /**
-     * Round 63 — jumps to the pinned entry from the banner. When it
-     * is already in the loaded tail window, just scroll to it;
-     * otherwise widen the window to the whole note first (a banner
-     * tap is deliberate) and scroll once it lands. Mirrors
-     * `ThreadViewModel.jumpToPinnedMessage` (the note thread has no
-     * search-style window anchor — the tail window only grows).
-     */
-    fun jumpToPinnedMessage() {
-        val pinnedId = _state.value.note?.pinnedMessageId ?: return
-        if (!_state.value.messages.any { it.id == pinnedId }) {
-            tailLimit.value = maxOf(tailLimit.value, _state.value.totalCount)
-        }
-        _pinJumpTarget.value = pinnedId
-    }
-
-    /**
-     * Round 63 — id of the pinned entry the [UiState.pinnedOutsideWindow]
-     * copy was resolved for (`null` = nothing pinned or not resolved yet).
-     * Guards the pin resolution in `init` so a note re-emission (draft
-     * keystroke, entry save) does not re-run the lookup.
-     */
-    private var pinnedResolveId: Long? = null
+    fun jumpToPinnedMessage() = pin.jumpToPinnedMessage()
 
     /**
      * Round 60 (h) — stages one entry for forwarding to a
@@ -671,44 +531,9 @@ class NoteThreadViewModel @Inject constructor(
         return runCatching { forwardUriForFile(context, outcome.value) }.getOrNull()
     }
 
-    /**
-     * Round 60 (k) — the first-map-tap sheet's choice, mirroring
-     * [ThreadViewModel.setMapsProvider]: save the provider and
-     * mark it explicitly chosen, so the sheet never shows again.
-     * No settings (tests) → no-op.
-     */
-    fun setMapsProvider(provider: MapsProvider) {
-        val settingsSource = settings ?: return
-        viewModelScope.launch {
-            settingsSource.update {
-                it.copy(
-                    smartActions = it.smartActions.copy(
-                        mapsProvider = provider,
-                        mapsProviderAsked = true,
-                        mapsProviderUpdatedAt = System.currentTimeMillis(),
-                    ),
-                )
-            }
-        }
-    }
+    fun setMapsProvider(provider: MapsProvider) = maps.setMapsProvider(provider)
 
-    /**
-     * Round 60 (k) — the first-map-tap sheet dismissed without
-     * choosing, mirroring [ThreadViewModel.markMapsProviderAsked]:
-     * mark the provider as asked (the sheet never re-prompts)
-     * without changing the provider itself. No settings (tests)
-     * → no-op.
-     */
-    fun markMapsProviderAsked() {
-        val settingsSource = settings ?: return
-        viewModelScope.launch {
-            settingsSource.update {
-                it.copy(
-                    smartActions = it.smartActions.copy(mapsProviderAsked = true),
-                )
-            }
-        }
-    }
+    fun markMapsProviderAsked() = maps.markMapsProviderAsked()
 
     /** Round 36 phase 2 — edits a text entry's body (the repository routes client mode). */
     fun editMessage(messageId: Long, newBody: String) {
@@ -730,288 +555,21 @@ class NoteThreadViewModel @Inject constructor(
             com.relay.sms.sync.client.ClientAttachmentDownloaderEntryPoint::class.java,
         ).clientAttachmentDownloader()
 
-    /**
-     * Round 36 phase 2 — the client-mode save: the gateway inserts
-     * the optimistic row + encrypted attachment copies, uploads
-     * each file, sends `save_note_message`, and awaits the ack.
-     * Success clears the draft + staged files (as in hub mode);
-     * failure KEEPS them — the gateway already deleted the
-     * optimistic row + files, so the user retries from the draft
-     * and the staged files. A staged file that vanished before the
-     * send fails the save before anything is sent.
-     */
-    private fun saveViaHub(body: String, staged: List<PendingNoteAttachment>) {
-        val revision = draftRevision
-        viewModelScope.launch {
-            _state.update { it.copy(isSaving = true) }
-            val attachments = staged.mapNotNull { item ->
-                val file = File(item.path)
-                if (!file.exists()) return@mapNotNull null
-                val bytes = withContext(io) { runCatching { file.readBytes() }.getOrNull() }
-                val dims = if (bytes != null && item.mimeType.startsWith("image/", ignoreCase = true)) {
-                    probeImageDimensions(bytes)
-                } else {
-                    null
-                }
-                val duration = item.durationMs
-                    ?: if (item.mimeType.startsWith("video/", ignoreCase = true)) {
-                        probeVideoDuration(file)
-                    } else {
-                        null
-                    }
-                NoteSaveAttachment(
-                    file = file,
-                    mimeType = item.mimeType,
-                    fileName = item.fileName,
-                    width = dims?.first,
-                    height = dims?.second,
-                    durationMs = duration,
-                )
-            }
-            if (attachments.size != staged.size) {
-                _state.update { it.copy(isSaving = false) }
-                _events.tryEmit(
-                    Event.ShowSnackbar(context.getString(R.string.note_attachment_failed), isError = true),
-                )
-                return@launch
-            }
-            when (
-                val result = sendGateway.saveNoteMessage(
-                    noteId,
-                    body,
-                    attachments,
-                    // Round 71 item 18 — the armed reply rides
-                    // the frame as its local target id; the
-                    // gateway resolves it to the hub id.
-                    replyToLocalMessageId = reply.target?.id,
-                )
-            ) {
-                is Outcome.Success -> {
-                    withContext(io) {
-                        staged.forEach { runCatching { File(it.path).delete() } }
-                    }
-                    val draftIntact = draftRevision == revision
-                    _state.update {
-                        it.copy(
-                            isSaving = false,
-                            pendingAttachments = emptyList(),
-                            draft = if (draftIntact) "" else it.draft,
-                        )
-                    }
-                    // Round 71 item 18 — the reply landed: drop
-                    // the armed target (a failed save below keeps
-                    // it for a retry).
-                    reply.cancelReply()
-                    if (draftIntact) noteRepo.setDraft(noteId, null)
-                }
+    fun onAttachmentPicked(uri: Uri, kind: AttachmentKind) = staging.onAttachmentPicked(uri, kind)
 
-                is Outcome.Failure -> {
-                    _state.update { it.copy(isSaving = false) }
-                    val message = when (result.error) {
-                        is AppError.ClientOffline ->
-                            context.getString(R.string.error_send_client_offline)
+    fun showStickerFailed() = staging.showStickerFailed()
 
-                        else -> context.getString(R.string.note_save_failed)
-                    }
-                    _events.tryEmit(Event.ShowSnackbar(message, isError = true))
-                }
-            }
-        }
-    }
+    fun removePendingAttachment(path: String) = staging.removePendingAttachment(path)
 
-    /**
-     * Stages a picked attachment: a contact resolves to its vCard
-     * (see [ContactCardSource]); anything else copies to
-     * `cacheDir/notes_outgoing`, bounded at [STAGING_CAP_BYTES] with
-     * the same two guards as the thread (declared size, then
-     * [LectureBornee]). The copy is the ORIGINAL — no compression,
-     * no MMS budget.
-     */
-    fun onAttachmentPicked(uri: Uri, kind: AttachmentKind) {
-        if (_state.value.note == null) return
-        viewModelScope.launch {
-            val cr = context.contentResolver
-            val carte = if (kind == AttachmentKind.CONTACT) {
-                val resolue = withContext(io) { ContactCardSource(cr).resoudre(uri) }
-                if (resolue == null) {
-                    _events.tryEmit(
-                        Event.ShowSnackbar(context.getString(R.string.note_attachment_failed), isError = true),
-                    )
-                    return@launch
-                }
-                resolue
-            } else {
-                null
-            }
-            val source = carte?.uri ?: uri
-            val mime = carte?.mime ?: cr.getType(uri) ?: when (kind) {
-                AttachmentKind.PHOTO -> "image/jpeg"
-                AttachmentKind.VIDEO -> "video/mp4"
-                else -> "application/octet-stream"
-            }
-            val displayName = carte?.nomDeFichier
-                ?: resolveDisplayName(io, context.contentResolver, uri)
-                ?: context.getString(R.string.attachment_generic_name)
-            val file = copyToStaging(source, mime)
-            if (file == null) {
-                _events.tryEmit(
-                    Event.ShowSnackbar(context.getString(R.string.note_attachment_failed), isError = true),
-                )
-                return@launch
-            }
-            _state.update {
-                it.copy(
-                    pendingAttachments = it.pendingAttachments + PendingNoteAttachment(
-                        path = file.absolutePath,
-                        mimeType = mime,
-                        fileName = displayName,
-                        sizeBytes = file.length(),
-                    ),
-                )
-            }
-        }
-    }
+    fun startRecording() = voice.startRecording()
 
-    /** Round A — a custom-pack sticker failed to resolve for sending/saving. */
-    fun showStickerFailed() {
-        _events.tryEmit(
-            Event.ShowSnackbar(context.getString(R.string.sticker_send_failed), isError = true),
-        )
-    }
+    fun stopRecording() = voice.stopRecording()
 
-    /** Removes a staged attachment and deletes its staging file. */
-    fun removePendingAttachment(path: String) {
-        _state.update { it.copy(pendingAttachments = it.pendingAttachments.filterNot { a -> a.path == path }) }
-        viewModelScope.launch(io) { runCatching { File(path).delete() } }
-    }
+    fun cancelRecording() = voice.cancelRecording()
 
-    // — Voice (the recorder is NOT coupled to MMS sending: the
-    // coupling was only in ThreadViewModel.doSendVoice. A finished
-    // clip stages as a pending audio chip and saves with the entry;
-    // there is no pre-save playback review in v1.)
+    fun togglePlayback(attachment: Attachment) = voice.togglePlayback(attachment)
 
-    /**
-     * Starts a recording (the screen checks RECORD_AUDIO first).
-     * Round 71 — the caps are a switch now: by default a recording
-     * runs until stopped (120 s / 280 KB only when "Limit voice
-     * message length" is ON in Settings → Sending).
-     */
-    fun startRecording() {
-        if (_state.value.voiceState is VoiceState.Recording) return
-        viewModelScope.launch { runCatching { voiceRecorder.pruneOld() } }
-        recordingJob = viewModelScope.launch {
-            voiceRecorder.record().collect { event ->
-                when (event) {
-                    is VoiceRecorder.Event.Tick ->
-                        _state.update { it.copy(voiceState = VoiceState.Recording(event.elapsedMs)) }
-
-                    is VoiceRecorder.Event.Completed -> {
-                        _state.update { it.copy(voiceState = VoiceState.Idle) }
-                        stageVoiceClip(event.result)
-                    }
-
-                    is VoiceRecorder.Event.Failed -> {
-                        _state.update { it.copy(voiceState = VoiceState.Idle) }
-                        _events.tryEmit(
-                            Event.ShowSnackbar(
-                                context.getString(R.string.note_attachment_failed),
-                                isError = true,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /** Stops the recording: the [VoiceRecorder.Event.Completed] flows through the collector. */
-    fun stopRecording() {
-        voiceRecorder.stop()
-    }
-
-    /** Cancels the recording: the recorder deletes its file and the flow closes silently. */
-    fun cancelRecording() {
-        voiceRecorder.cancel()
-        recordingJob?.cancel()
-        recordingJob = null
-        _state.update { it.copy(voiceState = VoiceState.Idle) }
-    }
-
-    /**
-     * Stages a finished voice clip: the recorder's file
-     * copies into `notes_outgoing` and the original is deleted, so no
-     * plaintext clip lingers in the recorder's directory. Notes save
-     * locally, so no MMS cap applies here — the recorder's length
-     * switch still caps the recording itself when it is ON.
-     */
-    private fun stageVoiceClip(result: VoiceRecorder.Result) {
-        viewModelScope.launch(io) {
-            val dir = File(context.cacheDir, STAGING_DIR).apply { mkdirs() }
-            val target = File(dir, "voice-${System.currentTimeMillis()}.3gp")
-            val copied = runCatching {
-                result.file.copyTo(target, overwrite = true)
-                runCatching { result.file.delete() }
-                true
-            }.getOrDefault(false)
-            if (!copied) {
-                _events.tryEmit(
-                    Event.ShowSnackbar(context.getString(R.string.note_attachment_failed), isError = true),
-                )
-                return@launch
-            }
-            _state.update {
-                it.copy(
-                    pendingAttachments = it.pendingAttachments + PendingNoteAttachment(
-                        path = target.absolutePath,
-                        mimeType = result.mimeType,
-                        fileName = context.getString(R.string.thread_pinned_voice),
-                        sizeBytes = target.length(),
-                        durationMs = result.durationMs,
-                    ),
-                )
-            }
-        }
-    }
-
-    // — Audio playback (the controller is shared with the thread; the
-    // key is the attachment's `localUri`, matching the bubble's
-    // `derivedStateOf` key — the URI is an identity here, never a
-    // source: the player gets the decrypted playback file's URI.)
-
-    /**
-     * Toggles playback of an audio attachment. Same clip: the
-     * controller pauses/resumes without touching the file. Another
-     * clip: decrypt to a playback file, release the previous clip's
-     * file, and hand the new file to the controller.
-     */
-    fun togglePlayback(attachment: Attachment) {
-        val key = attachment.localUri
-        if (playbackController.state.value.activeKey == key) {
-            playbackController.toggle(key, Uri.EMPTY)
-            return
-        }
-        viewModelScope.launch {
-            when (val res = resolver.decryptToPlaybackFile(attachment)) {
-                is Outcome.Success -> {
-                    activePlaybackFile?.let { resolver.releasePlaybackFile(it) }
-                    activePlaybackFile = res.value
-                    playbackController.toggle(key, Uri.fromFile(res.value))
-                }
-
-                is Outcome.Failure -> {
-                    Timber.w("NoteThreadViewModel: decrypt for playback failed")
-                    _events.tryEmit(
-                        Event.ShowSnackbar(context.getString(R.string.note_open_failed), isError = true),
-                    )
-                }
-            }
-        }
-    }
-
-    /** Seeks within whichever clip is currently active in the playback controller. */
-    fun seekPlaybackTo(positionMs: Int) {
-        playbackController.seekTo(positionMs)
-    }
+    fun seekPlaybackTo(positionMs: Int) = voice.seekPlaybackTo(positionMs)
 
     // — Note actions (the panel + the list sheet call these)
 
@@ -1050,56 +608,14 @@ class NoteThreadViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Registers a playback file handed to an external viewer (the
-     * note opener calls this): it is released in [onCleared] — there
-     * is no way to know when an external viewer finishes.
-     */
-    fun registerExternalPlaybackFile(file: File) {
-        externalPlaybackFiles.add(file)
-    }
+    fun registerExternalPlaybackFile(file: File) = voice.registerExternalPlaybackFile(file)
 
-    /**
-     * Saves a decrypted copy of an attachment to a user-picked SAF
-     * location (the details panel's save-a-copy). The resolver
-     * flushes but does not close the stream; the `use` closes it.
-     */
     suspend fun saveAttachmentCopy(attachment: Attachment, targetUri: Uri): Boolean =
-        withContext(io) {
-            runCatching {
-                context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                    resolver.decryptToStream(attachment, out) is Outcome.Success
-                } ?: false
-            }.getOrDefault(false)
-        }
+        staging.saveAttachmentCopy(attachment, targetUri)
 
     override fun onCleared() {
         super.onCleared()
-        recordingJob?.cancel()
-        voiceRecorder.cancel()
-        playbackController.stop()
-        activePlaybackFile?.let { resolver.releasePlaybackFile(it) }
-        activePlaybackFile = null
-        externalPlaybackFiles.forEach { resolver.releasePlaybackFile(it) }
-        externalPlaybackFiles.clear()
-    }
-
-    // — Staging helpers (mirroring ThreadViewModel's copy guards)
-
-    private suspend fun copyToStaging(uri: Uri, mime: String): File? = withContext(io) {
-        val ext = mime.substringAfter('/', "bin").take(8).replace(Regex("[^A-Za-z0-9]"), "")
-        val dir = File(context.cacheDir, STAGING_DIR).apply { mkdirs() }
-        val target = File(
-            dir,
-            "${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString().take(8)}.${ext.ifBlank { "bin" }}",
-        )
-        val declaredSize = declaredSizeOf(io, context.contentResolver, uri)
-        if (declaredSize != null && declaredSize > STAGING_CAP_BYTES) return@withContext null
-        runCatching {
-            val input = context.contentResolver.openInputStream(uri) ?: return@runCatching null
-            val kept = LectureBornee.recopier(input, target, STAGING_CAP_BYTES)
-            if (kept) target else null
-        }.getOrNull()
+        voice.clear()
     }
 
     companion object {
@@ -1115,59 +631,4 @@ class NoteThreadViewModel @Inject constructor(
         /** Staging subdirectory of `cacheDir` for pre-encryption picks. */
         const val STAGING_DIR: String = "notes_outgoing"
     }
-}
-
-/**
- * Bounds-only image dimension probe. Fully guarded: `BitmapFactory`
- * throws on plain JVM (unit tests), and a corrupt header yields
- * non-positive dimensions — both read as "unknown", never a crash.
- *
- * File-private top-level (not a ViewModel member): pure helpers, and
- * the class sits at Detekt's function cap.
- */
-private fun probeImageDimensions(bytes: ByteArray): Pair<Int, Int>? = runCatching {
-    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    val w = options.outWidth
-    val h = options.outHeight
-    if (w > 0 && h > 0) w to h else null
-}.getOrNull()
-
-/** Best-effort video duration probe (null when the file is unreadable). */
-private fun probeVideoDuration(file: File): Long? = runCatching {
-    val retriever = MediaMetadataRetriever()
-    try {
-        retriever.setDataSource(file.absolutePath)
-        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-    } finally {
-        runCatching { retriever.release() }
-    }
-}.getOrNull()
-
-/**
- * File-private top-level (not ViewModel members): pure
- * ContentResolver probes, and the class sits at Detekt's function
- * cap. The dispatcher and resolver are passed in so the callers
- * keep their injected `io` — the helpers themselves hold no state.
- */
-private suspend fun declaredSizeOf(
-    io: CoroutineDispatcher,
-    resolver: ContentResolver,
-    uri: Uri,
-): Long? = withContext(io) {
-    runCatching {
-        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-            ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
-    }.getOrNull()
-}
-
-private suspend fun resolveDisplayName(
-    io: CoroutineDispatcher,
-    resolver: ContentResolver,
-    uri: Uri,
-): String? = withContext(io) {
-    runCatching {
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-    }.getOrNull()
 }

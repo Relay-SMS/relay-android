@@ -238,7 +238,15 @@ class ConversationsGroupBadgeTest {
             syncEngine = dagger.Lazy { mockk<ClientSyncEngine>(relaxed = true) },
             noteRepo = noteRepo,
             e2ePeers = peers,
-            blockedRepo = blockedRepo,
+            // Round 74 — the optional deps ride in one holder;
+            // only the blocklist is wired here.
+            optionalDeps = ConversationsOptionalDeps(
+                typingManager = null,
+                blockedRepo = blockedRepo,
+                customCategoryRepo = null,
+                scheduledRepo = null,
+                peerProfileStore = null,
+            ),
         )
     }
 

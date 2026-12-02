@@ -146,6 +146,15 @@ class ConversationsEncryptedBadgeTest {
             syncEngine = dagger.Lazy { mockk<ClientSyncEngine>(relaxed = true) },
             noteRepo = noteRepo,
             e2ePeers = peers,
+            // Round 74 — the optional deps ride in one holder;
+            // these tests need none of them.
+            optionalDeps = ConversationsOptionalDeps(
+                typingManager = null,
+                blockedRepo = null,
+                customCategoryRepo = null,
+                scheduledRepo = null,
+                peerProfileStore = null,
+            ),
         )
     }
 
