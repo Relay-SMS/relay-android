@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import javax.inject.Inject
+import javax.net.ssl.HttpsURLConnection
 
 /**
  * Round A — downloads a Signal sticker pack from Signal's CDN.
@@ -31,6 +32,13 @@ import javax.inject.Inject
  * read-only, indexed by id, encrypted with the key). Downloads are
  * capped ([MAX_PACK_BYTES]) so a hostile link cannot fill the disk.
  * A Telegram link never reaches here (see [classifyPackLink]).
+ *
+ * Certificate pin: `cdn.signal.org` serves a self-signed certificate
+ * issued by "Signal Messenger" itself — it is in no public trust store,
+ * so a plain connection fails TLS validation even though the server is
+ * reachable. The fetches below therefore use [SignalStickerCa]'s pinned
+ * `SSLContext`, which trusts ONLY Signal's root CA (the default hostname
+ * verifier is kept). See [SignalStickerCa] for the full story.
  */
 class SignalStickerPackDownloader @Inject constructor() {
 
@@ -88,6 +96,9 @@ class SignalStickerPackDownloader @Inject constructor() {
     private fun fetchBytes(url: String): ByteArray? = runCatching {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
+            if (connection is HttpsURLConnection) {
+                SignalStickerCa.sslContext?.let { connection.sslSocketFactory = it.socketFactory }
+            }
             connection.connectTimeout = CONNECT_TIMEOUT_MS
             connection.readTimeout = READ_TIMEOUT_MS
             connection.setRequestProperty("User-Agent", USER_AGENT)
