@@ -1121,6 +1121,7 @@
     <string name="profile_avatar_invalid">Cette image n\'a pas pu être utilisée — essayez-en une autre.</string>
     <string name="profile_change_avatar">Changer la photo de profil</string>
     <string name="profile_display_name_hint">Votre nom affiché</string>
+    <string name="profile_display_name_placeholder">Votre nom</string>
     <string name="profile_take_photo">Prendre une photo</string>
 
     <!-- v1.15.1 — Écran messages programmés + flow scheduling depuis ThreadScreen. -->

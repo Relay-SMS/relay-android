@@ -1648,12 +1648,10 @@ private fun DetailsActionRows(
         // E2E — the encryption row, first in the list, under the
         // header: the thread's encryption state at a glance.
         // Round 45 — the box sits just above the grouped menu
-        // items with a MINOR gap (8dp, the panel's minor spacing
-        // — the same 8dp as the row and tab spacing): Part 6
-        // supersedes Part 4's 24dp here. The 24dp matched the
-        // media-tabs gap, but the box and the menu group belong
-        // together, so the gap is minor, not the 24dp section gap.
-        // The 24dp above the media tabs is unchanged.
+        // items. The gap below it is the 16dp Settings group gap
+        // (the same 16dp between Settings landing groups), not the
+        // 24dp section gap. The 24dp above the media tabs is
+        // unchanged.
         val e2eState = e2ePeerState
         if (e2eState != null) {
             E2eDetailsEncryptionRow(
@@ -1664,10 +1662,10 @@ private fun DetailsActionRows(
                 onRetryProbe = onRetryE2eProbe,
                 onRetryProbeViaSms = actions.onRetryE2eProbeViaSms,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(16.dp))
         } else if (groupDisplay != null) {
             E2eDetailsGroupEncryptionRow(display = groupDisplay)
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(16.dp))
         }
         DetailsMenuGroup(
             conversation = conversation,
@@ -1691,7 +1689,8 @@ private fun DetailsActionRows(
  * One group, not split: Settings keeps even its destructive rows
  * (Advanced's Reset all / Erase data) in the same group as the
  * rest, so the panel does the same. The E2E encryption box stays
- * its own group above this one, separated by the minor gap.
+ * its own group above this one, separated by the 16dp Settings
+ * group gap.
  *
  * A disabled row (Schedule, Export) keeps its greyed look
  * ([DISABLED_ALPHA], as before) and registers no click, so it

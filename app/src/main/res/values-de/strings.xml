@@ -1132,6 +1132,7 @@
     <string name="profile_avatar_invalid">Dieses Bild konnte nicht verwendet werden — versuchen Sie es mit einem anderen.</string>
     <string name="profile_change_avatar">Profilbild ändern</string>
     <string name="profile_display_name_hint">Ihr Anzeigename</string>
+    <string name="profile_display_name_placeholder">Ihr Name</string>
     <string name="profile_take_photo">Foto aufnehmen</string>
 
     <!-- v1.15.1 — Scheduled messages screen + Thread schedule flow. -->

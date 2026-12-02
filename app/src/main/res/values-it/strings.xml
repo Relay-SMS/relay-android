@@ -1136,6 +1136,7 @@
     <string name="profile_avatar_invalid">Questa immagine non ha potuto essere utilizzata — provi un\'altra immagine.</string>
     <string name="profile_change_avatar">Cambia la foto del profilo</string>
     <string name="profile_display_name_hint">Il suo nome visualizzato</string>
+    <string name="profile_display_name_placeholder">Il suo nome</string>
     <string name="profile_take_photo">Scatta una foto</string>
 
     <!-- v1.15.1 — Scheduled messages screen + Thread schedule flow. -->

@@ -2402,8 +2402,11 @@ fun ThreadScreen(
             // see the LazyColumn contentPadding), so the Scaffold hosts only
             // the floating top/bottom bars and its content is empty. The
             // padding is still applied to the content root so it is not
-            // ignored (UnusedMaterial3ScaffoldPaddingParameter).
-            Box(Modifier.fillMaxSize().padding(paddingValues))
+            // ignored (UnusedMaterial3ScaffoldPaddingParameter). The Box is
+            // intentionally NOT fillMaxSize: a full-screen Box here would sit
+            // over the sibling message list and block its touches, so
+            // scrolling in threads would stop working.
+            Box(Modifier.padding(paddingValues))
         }
     }
 

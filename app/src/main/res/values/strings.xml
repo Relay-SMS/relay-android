@@ -434,6 +434,7 @@
     <string name="profile_change_avatar">Change profile photo</string>
     <string name="profile_take_photo">Take a photo</string>
     <string name="profile_display_name_hint">Your display name</string>
+    <string name="profile_display_name_placeholder">Your name</string>
     <string name="profile_avatar_invalid">That image couldn\'t be used — try another one.</string>
     <string name="appearance_saved">Appearance updated</string>
     <!-- Round 71 (item 15) — custom background per chat: the new strings use

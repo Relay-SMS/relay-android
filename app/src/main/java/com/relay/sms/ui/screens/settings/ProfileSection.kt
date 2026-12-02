@@ -25,13 +25,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -50,9 +53,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.data.local.datastore.OwnProfileStore
 import com.relay.sms.profile.OwnProfileRepository
 import com.relay.sms.ui.components.RelayAvatar
+import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.launch
@@ -64,9 +70,16 @@ import kotlinx.coroutines.launch
  * screen's header ([DetailsAvatarBlock] in the details panel:
  * 96dp avatar with the camera badge at its bottom-right, the
  * name under it, the number under that), adapted to Settings:
- * the name is EDITABLE here (a text field, saved on Done or
- * when focus leaves), and the badge opens the gallery picker
- * or the camera.
+ * the badge opens the gallery picker or the camera.
+ *
+ * The name is DISPLAY-ONLY here — there is no input box. Until
+ * the user sets a name, the placeholder "Your name" shows (in
+ * the hint colour) and nothing is pushed to contacts: the
+ * placeholder is never sent and never shown as the name. The
+ * edit icon at the right of the name opens a popup to enter a
+ * name; saving there is the ONLY path that writes (and pushes)
+ * a name — an empty save clears it. The number is US-formatted,
+ * and the gap below it matches the Details panel (24dp).
  *
  * The avatar file comes from [OwnProfileRepository] (filesDir,
  * resized to at most 512 px); the name and hash come from
@@ -92,24 +105,15 @@ internal fun ProfileSection(
 ) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
     var badgeMenuOpen by remember { mutableStateOf(false) }
-    // The name field holds its own text until saved: typing
-    // must not write DataStore on every keystroke (each write
-    // would push the profile to every encrypted peer).
-    var nameText by remember(profile.displayName) { mutableStateOf(profile.displayName ?: "") }
-    var nameDirty by remember { mutableStateOf(false) }
-    fun saveNameIfDirty() {
-        if (!nameDirty) return
-        nameDirty = false
-        onSaveName(nameText.ifBlank { null })
-    }
-    // Leaving the screen (back, or a sub-screen) saves a
-    // still-dirty name — typing a name and backing out without
-    // Done must not lose it.
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { saveNameIfDirty() }
-    }
+    // The name popup: opened by the edit icon, pre-filled with
+    // the current name (or empty). Saving there is the only path
+    // that calls [onSaveName] — the "Your name" placeholder
+    // never is.
+    var editNameOpen by remember { mutableStateOf(false) }
+    var nameDraft by remember { mutableStateOf("") }
+    val nameFocusRequester = remember { FocusRequester() }
+    val displayName = profile.displayName
     val galleryPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
@@ -134,7 +138,7 @@ internal fun ProfileSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp, bottom = 8.dp),
+            .padding(top = 24.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
@@ -202,26 +206,42 @@ internal fun ProfileSection(
             }
         }
         Spacer(Modifier.height(12.dp))
-        RelayTextField(
-            value = nameText,
-            onValueChange = { value ->
-                nameText = value
-                nameDirty = true
-            },
-            placeholder = stringResource(R.string.profile_display_name_hint),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = {
-                saveNameIfDirty()
-                focusManager.clearFocus()
-            }),
+        // Name row: the name centered, the edit icon at the
+        // right end. A Box keeps the name truly centered — the
+        // icon is an overlay at the end, not part of the row.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 32.dp),
-        )
+        ) {
+            Text(
+                text = displayName?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.profile_display_name_placeholder),
+                style = RelayText.ThreadTitle,
+                color = if (displayName.isNullOrBlank()) cs.onSurfaceVariant else cs.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.Center),
+            )
+            IconButton(
+                onClick = {
+                    nameDraft = profile.displayName ?: ""
+                    editNameOpen = true
+                },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                Icon(
+                    Icons.Outlined.Edit,
+                    contentDescription = stringResource(R.string.action_edit),
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
         if (ownNumber != null) {
             Text(
-                text = ownNumber,
+                text = ownNumber.formatPhoneNumberForDisplay(),
                 style = RelayText.Timestamp,
                 color = cs.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -230,5 +250,44 @@ internal fun ProfileSection(
                 modifier = Modifier.padding(top = 8.dp, start = 32.dp, end = 32.dp),
             )
         }
+    }
+    if (editNameOpen) {
+        // Autofocus the field when the popup opens (UX standard).
+        LaunchedEffect(Unit) { nameFocusRequester.requestFocus() }
+        RelayDialog(
+            onDismissRequest = { editNameOpen = false },
+            title = stringResource(R.string.profile_display_name_placeholder),
+            content = {
+                RelayTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    placeholder = stringResource(R.string.profile_display_name_hint),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        onSaveName(nameDraft.ifBlank { null })
+                        editNameOpen = false
+                    }),
+                    focusRequester = nameFocusRequester,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_save),
+                    onClick = {
+                        onSaveName(nameDraft.ifBlank { null })
+                        editNameOpen = false
+                    },
+                    confirm = true,
+                )
+            },
+            dismissButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { editNameOpen = false },
+                )
+            },
+        )
     }
 }
