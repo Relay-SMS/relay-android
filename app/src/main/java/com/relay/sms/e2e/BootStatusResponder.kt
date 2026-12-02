@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.repository.ConversationRepository
@@ -25,16 +26,25 @@ import javax.inject.Singleton
  *
  * - Presence: a STOP ([PresencePacket.encode] with
  *   `viewing = false`) via [PresenceSender]. The requester's
- *   [PresenceManager] stamps last-seen from a STOP, so the
- *   requester's stale "Last seen last night" becomes the time of
- *   the confirmed response. STOP (never VIEWING): this handler
- *   has no access to whether our user is viewing the thread
- *   right now — the viewing state lives in the thread ViewModel
- *   — so the honest answer is "reachable now, not viewing".
- *   The timestamp is the last confirmed contact with the peer,
- *   which is the best signal available without a persisted
- *   "last viewed this thread" timestamp on this side; the read
- *   receipt below is the precise half of the answer.
+ *   [PresenceManager] does NOT stamp last-seen from a boot
+ *   answer STOP (round 73 — see [PresenceManager.isBootAnswer]):
+ *   the STOP only clears "Active now", because this phone was
+ *   not viewing — stamping the arrival time would overwrite
+ *   the peer's real last-seen with the time of the answer.
+ *   STOP (never VIEWING): this handler has no access to whether
+ *   our user is viewing the thread right now — the viewing
+ *   state lives in the thread ViewModel — so the honest answer
+ *   is "reachable now, not viewing". The real last-seen rides
+ *   the last-viewed frame below.
+ * - Last viewed: a 0x0D frame ([LastViewedPacket]) via
+ *   [LastViewedSender], right after the STOP, carrying the
+ *   persisted last time our user viewed this thread
+ *   ([LastViewedStore]) — the requester records the REPORTED
+ *   time as last-seen, never the arrival time. A thread our
+ *   user never viewed sends no frame: there is nothing to
+ *   report, and the requester's "don't stamp" protection
+ *   keeps the existing last-seen. Same presence gate as the
+ *   STOP (the frame IS presence information).
  * - Read state: a fresh 0x07 receipt ([ReadReceiptSender]) whose
  *   "read up to" is the newest INCOMING message in the 1:1
  *   thread that has actually been marked read
@@ -85,15 +95,22 @@ import javax.inject.Singleton
  *   member learning the read state is exactly what the live
  *   group receipt does.
  * - Presence: a 1:1 STOP to the requester ([PresenceSender]),
- *   the same packet as the 1:1 answer — it stamps the
- *   requester's 1:1 last-seen for this member when a 1:1 thread
- *   exists, and is dropped silently for a group-only member,
- *   exactly like a 1:1 STOP from a peer with no thread. Round
+ *   the same packet as the 1:1 answer — it clears "Active now"
+ *   on the requester's 1:1 thread for this member when one
+ *   exists (and stamps nothing — round 73), and is dropped
+ *   silently for a group-only member, exactly like a 1:1 STOP
+ *   from a peer with no thread. Round
  *   72 — AND a group STOP ([PresenceSender.sendGroupPresence],
  *   the 0x0C frame) to every member: the requester's GROUP
  *   thread shows this member as last-seen there too. Same
  *   "reachable now, not viewing" honesty as the 1:1 STOP — a
  *   boot answer never claims viewing.
+ *   Round 73 — AND a group last-viewed frame
+ *   ([GroupLastViewedPacket], the 0x0E frame) to every member,
+ *   carrying the persisted last time our user viewed the group
+ *   thread — the same reported-time rule as the 1:1 frame, per
+ *   member. The 1:1 STOP above still goes out too (it stamps
+ *   nothing, but it clears "Active now" on the 1:1 thread).
  *
  * Best-effort: a failed send is swallowed — the requester asked
  * once and will ask again on its next boot, so there is nothing
@@ -115,6 +132,22 @@ class BootStatusResponder @Inject constructor(
     // conversation, and the encryption state that gates the answer.
     private val groupSessions: E2eGroupSessionManager,
     private val groupStateProvider: E2eGroupStateProvider,
+    // Round 73 — the boot-ping fix: the persisted "last viewed
+    // this thread" timestamps ([lastViewedStore]) and the
+    // sender for the 0x0D / 0x0E frames ([lastViewedSender]).
+    private val lastViewedStore: LastViewedStore,
+    private val lastViewedSender: LastViewedSender,
+    // Round 74 — the profile answer: our profile rides every
+    // boot answer (the requester asked what it missed — our
+    // display name and avatar are part of the answer). Nullable
+    // with null defaults so the existing responder tests — which
+    // construct the responder by hand — keep compiling untouched;
+    // Hilt always provides the real sender and repository. The
+    // profile is NOT gated on the request's flags or on any
+    // toggle: it is our own identity, and the requester is
+    // already ENCRYPTED (the gate at the top of [answer]).
+    private val profileSender: ProfileSender? = null,
+    private val ownProfileRepository: com.relay.sms.profile.OwnProfileRepository? = null,
 ) {
     /**
      * Answers one status request from [address]: a STOP presence
@@ -160,6 +193,21 @@ class BootStatusResponder @Inject constructor(
                 presenceSender.sendPresence(address, subId, viewing = false)
             }.getOrDefault(false)
             if (sent) answered = true
+            // Round 73 — the last-viewed frame, right after the
+            // STOP: the persisted last time our user viewed this
+            // thread, so the requester records the REPORTED time
+            // as last-seen instead of stamping the arrival time.
+            // A thread never viewed sends no frame (a failed
+            // store read reads the same way — nothing to report).
+            val viewedAtMs = runCatching {
+                lastViewedStore.snapshot()[conversationId]
+            }.getOrNull()
+            if (viewedAtMs != null) {
+                val frameSent = runCatching {
+                    lastViewedSender.sendLastViewed(address, subId, viewedAtMs)
+                }.getOrDefault(false)
+                if (frameSent) answered = true
+            }
         }
         if (request.readRequested && current.encryption.readReceipts) {
             val readUpTo = runCatching {
@@ -172,6 +220,20 @@ class BootStatusResponder @Inject constructor(
                 if (sent) answered = true
             }
         }
+        // Round 74 — our profile, on every boot answer (see the
+        // constructor KDoc): the requester is ENCRYPTED, so the
+        // profile gate is already met. Best-effort — a refused
+        // profile send never fails the rest of the answer.
+        val profileSent = runCatching {
+            val sender = profileSender
+            val repository = ownProfileRepository
+            if (sender != null && repository != null) {
+                sender.sendProfile(address, subId, repository.snapshot())
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (profileSent) answered = true
         return answered
     }
 
@@ -205,6 +267,26 @@ class BootStatusResponder @Inject constructor(
                 presenceSender.sendGroupPresence(target.members, subId, viewing = false)
             }.getOrDefault(false)
             if (groupSent) answered = true
+            // Round 73 — the group last-viewed frame, right after
+            // the group STOP: the persisted last time our user
+            // viewed this group thread, fanned out to every
+            // member like the group STOP. A group never viewed
+            // sends no frame (a failed store read reads the
+            // same way — nothing to report).
+            val viewedAtMs = runCatching {
+                lastViewedStore.snapshot()[target.conversationId]
+            }.getOrNull()
+            if (viewedAtMs != null) {
+                val frameSent = runCatching {
+                    lastViewedSender.sendGroupLastViewed(
+                        target.members,
+                        subId,
+                        request.groupIdHex,
+                        viewedAtMs,
+                    )
+                }.getOrDefault(false)
+                if (frameSent) answered = true
+            }
         }
         if (request.readRequested && current.encryption.readReceipts) {
             val readUpTo = runCatching {

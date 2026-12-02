@@ -7,11 +7,14 @@
 
 package com.relay.sms.sync.client
 
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
+import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eNoticeStore
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.TypingIndicatorManager
+import com.relay.sms.profile.OwnProfileRepository
 import javax.inject.Inject
 
 /**
@@ -60,6 +63,26 @@ import javax.inject.Inject
  * FORMATTED string, verbatim — the verification sheet (wave 2)
  * reads it directly.
  *
+ * Display-settings sync — the settings source the
+ * `display_settings` frames write into ([AppSettingsSource]):
+ * the same DataStore the list already reads, so the tablet's
+ * conversation list re-renders from the hub's display choices
+ * with no UI change — show avatars, show categories, preview
+ * lines. The client applies what the hub sends; a hub-side
+ * change on the tablet goes through the action sender instead.
+ *
+ * Round 74 — the profile seams the `own_profile` /
+ * `peer_profiles` frames write into
+ * ([com.relay.sms.profile.OwnProfileRepository] for the
+ * phone's own profile — the same repository the tablet's
+ * Settings screen reads — and
+ * [com.relay.sms.data.local.datastore.PeerProfileStore] for
+ * the peer profiles — the same store the list / thread
+ * already read on the hub, so a linked device shows pushed
+ * names and avatars exactly like the phone). The client
+ * applies what the hub sends; a hub-side change on the
+ * tablet goes through the action sender instead.
+ *
  * NOTE: the parameters have NO defaults on purpose. An @Inject
  * constructor whose parameters ALL have defaults makes Kotlin
  * generate a second, parameterless @Inject constructor, and
@@ -75,4 +98,7 @@ class ClientDisplaySeams @Inject constructor(
     val scheduledMirror: ClientScheduledMirror?,
     val e2ePeerRepository: E2ePeerRepository?,
     val e2eNoticeStore: E2eNoticeStore?,
+    val settingsSource: AppSettingsSource?,
+    val ownProfileRepository: OwnProfileRepository?,
+    val peerProfileStore: PeerProfileStore?,
 )

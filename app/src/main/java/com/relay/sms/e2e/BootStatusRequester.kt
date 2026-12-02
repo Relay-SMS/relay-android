@@ -89,6 +89,13 @@ class BootStatusRequester @Inject constructor(
     private val conversationDao: ConversationDao,
     private val groupSessions: E2eGroupSessionManager,
     private val groupStateProvider: E2eGroupStateProvider,
+    // Round 73 — the boot-ping fix: the presence manager, so a
+    // request can be NOTED there — a STOP arriving inside the
+    // window after the note is the answer to THIS request, not
+    // a live "stopped viewing" (see [PresenceManager
+    // .isBootAnswer]). Required, not nullable: Hilt always
+    // provides the real manager in production.
+    private val presenceManager: PresenceManager,
 ) {
     private val lock = Any()
 
@@ -153,16 +160,23 @@ class BootStatusRequester @Inject constructor(
             presenceRequested = presenceRequested,
             readRequested = readRequested,
         )
-        val addresses = peers.allPeers()
+        val targets = peers.allPeers()
             .filter { it.state == E2ePeerState.ENCRYPTED }
             .mapNotNull { peer ->
                 runCatching {
                     conversationRepo.findOneToOneConversationId(peer.address)
-                }.getOrNull()?.let { peer.address }
+                }.getOrNull()?.let { peer.address to it }
             }
         var sent = 0
-        for (address in addresses) {
-            if (sendRequest(address, packet, subId)) sent++
+        for ((address, conversationId) in targets) {
+            if (sendRequest(address, packet, subId)) {
+                sent++
+                // Round 73 — note the request, so a STOP
+                // arriving inside the window reads as this
+                // boot's answer, not a live "stopped viewing"
+                // (see [PresenceManager.isBootAnswer]).
+                presenceManager.noteBootRequested(conversationId)
+            }
         }
         return sent
     }
@@ -217,7 +231,14 @@ class BootStatusRequester @Inject constructor(
         }.getOrNull() ?: return 0
         var sent = 0
         for (address in thread) {
-            if (sendGroupRequest(address, packet, subId)) sent++
+            if (sendGroupRequest(address, packet, subId)) {
+                sent++
+                // Round 73 — note the request per member, so a
+                // STOP arriving inside the window reads as this
+                // boot's answer (see [PresenceManager
+                // .isGroupBootAnswer]).
+                presenceManager.noteGroupBootRequested(group.id, address)
+            }
         }
         return sent
     }

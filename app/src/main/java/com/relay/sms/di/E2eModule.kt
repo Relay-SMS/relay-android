@@ -9,9 +9,15 @@ package com.relay.sms.di
 
 import com.relay.sms.data.local.datastore.DataStoreGroupNameStore
 import com.relay.sms.data.local.datastore.DataStoreGroupReadReceiptStore
+import com.relay.sms.data.local.datastore.DataStoreLastViewedStore
+import com.relay.sms.data.local.datastore.DataStoreOwnProfileStore
+import com.relay.sms.data.local.datastore.DataStorePeerProfileStore
 import com.relay.sms.data.local.datastore.DataStorePresenceLastSeenStore
 import com.relay.sms.data.local.datastore.GroupNameStore
 import com.relay.sms.data.local.datastore.GroupReadReceiptStore
+import com.relay.sms.data.local.datastore.LastViewedStore
+import com.relay.sms.data.local.datastore.OwnProfileStore
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
@@ -94,6 +100,20 @@ abstract class E2eModule {
     abstract fun bindPresenceLastSeenStore(impl: DataStorePresenceLastSeenStore): PresenceLastSeenStore
 
     /**
+     * Round 73 — the "last viewed this thread" timestamps: the
+     * thread ViewModel's store (recorded when VIEWING goes
+     * out) and the boot responder's store (reported in the
+     * boot answer), bound to the small DataStore file so the
+     * timestamps survive restarts and install-overs. Lives
+     * here, next to the last-seen binding (same reason:
+     * `RepositoryModule` is at Detekt's `TooManyFunctions`
+     * ceiling).
+     */
+    @Binds
+    @Singleton
+    abstract fun bindLastViewedStore(impl: DataStoreLastViewedStore): LastViewedStore
+
+    /**
      * Round 69 — the per-member group read state: the handshake
      * handler's store, bound to the small DataStore file so each
      * member's "read up to" watermark survives restarts and
@@ -117,6 +137,29 @@ abstract class E2eModule {
     @Binds
     @Singleton
     abstract fun bindGroupNameStore(impl: DataStoreGroupNameStore): GroupNameStore
+
+    /**
+     * Round 74 — the own profile (Settings → Profile / My
+     * Avatar): the display name + avatar hash, bound to the
+     * small DataStore file so the profile survives restarts
+     * and install-overs. Lives here, next to the group-name
+     * binding (same reason: `RepositoryModule` is at Detekt's
+     * `TooManyFunctions` ceiling).
+     */
+    @Binds
+    @Singleton
+    abstract fun bindOwnProfileStore(impl: DataStoreOwnProfileStore): OwnProfileStore
+
+    /**
+     * Round 74 — the peer profiles pushed by other Relay
+     * users: the per-peer last-writer-wins state, bound to
+     * the small DataStore file so each peer's winning profile
+     * survives restarts and install-overs. Lives here, next
+     * to the own-profile binding.
+     */
+    @Binds
+    @Singleton
+    abstract fun bindPeerProfileStore(impl: DataStorePeerProfileStore): PeerProfileStore
 
     /**
      * Round 71 — the group-name broadcast gateway: the rename

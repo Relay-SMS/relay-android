@@ -33,6 +33,7 @@ import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.data.local.db.dao.NotePinDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
+import com.relay.sms.data.local.db.dao.StickerPackDao
 import com.relay.sms.data.local.db.dao.SyncedContactDao
 import dagger.Module
 import dagger.Provides
@@ -86,6 +87,9 @@ object DatabaseModule {
 
     // Round 64 — the user-created categories + their assignments.
     @Provides fun customCategoryDao(db: AppDatabase): CustomCategoryDao = db.customCategoryDao()
+
+    // Round A — custom sticker packs (schema v38).
+    @Provides fun stickerPackDao(db: AppDatabase): StickerPackDao = db.stickerPackDao()
 
     // Round 67 item 14 — the tablet's mirror-replace for the hub's
     // category state (split from CustomCategoryDao so that DAO stays

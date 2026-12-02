@@ -19,6 +19,7 @@ import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
+import com.relay.sms.domain.reply.PlainSmsReplyCodec
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eFailureRecorder
@@ -293,9 +294,13 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 // les 1-a-1 des membres d'un groupe au coffre.
                 val convId = conversationRepo.findMessageForResend(msgId)?.conversationId
                 if (convId != null) {
+                    // Item 7 — the notification shows the reply text
+                    // alone, not the quote scaffolding (the mirror
+                    // already stripped it for the stored row).
+                    val notifyBody = PlainSmsReplyCodec.decode(body)?.replyBody ?: body
                     notifier.notifyIncoming(
                         address = address,
-                        body = body,
+                        body = notifyBody,
                         messageId = msgId,
                         conversationId = convId,
                     )
@@ -306,8 +311,17 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     // already stored, and a fallback failure must not
                     // lose it. RLY1 fragments and reactions return
                     // above, so only a real text message reaches here.
+                    // The call also stamps the sender's last-seen
+                    // with the message time (see
+                    // E2eReceiveManager.onPlainSmsReceived) — for
+                    // every plain text, encrypted peer or not.
                     runCatching {
-                        deps.e2eReceiveManager.onPlainSmsReceived(address, convId, subId)
+                        deps.e2eReceiveManager.onPlainSmsReceived(
+                            address,
+                            convId,
+                            subId,
+                            messageDateMs = ts,
+                        )
                     }.onFailure { Timber.w(it, "E2E: peer-left fallback failed") }
                 } else {
                     // Garde théorique : si la row vient d'être insérée elle DOIT exister.

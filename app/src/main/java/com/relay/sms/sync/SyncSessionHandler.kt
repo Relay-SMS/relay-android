@@ -68,6 +68,10 @@ import java.util.Base64
  * [SyncEngine.onSendGroupReadReceipt]) — and the
  * encryption-setting frame (`set_encryption_setting`), answered
  * with `action_result` (see [SyncEngine.onSetEncryptionSetting]).
+ * The display-settings sync adds the display-setting frame
+ * (`set_display_setting`) to the E2E group the same way,
+ * answered with `action_result` (see
+ * [SyncEngine.onSetDisplaySetting]).
  *
  * @param send carries one outbound text frame to the client.
  * @param close closes the socket; [reason] is a short human-readable
@@ -157,6 +161,8 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SendPresence -> onSendPresence(parsed.value)
             is SyncProtocol.Parsed.RenameConversation -> onRenameConversation(parsed.value)
             is SyncProtocol.Parsed.SetEncryptionSetting -> onSetEncryptionSetting(parsed.value)
+            is SyncProtocol.Parsed.SetDisplaySetting -> onSetDisplaySetting(parsed.value)
+            is SyncProtocol.Parsed.SetProfile -> onSetProfile(parsed.value)
         }
     }
 
@@ -606,6 +612,28 @@ class SyncSessionHandler(
      */
     private suspend fun onSetEncryptionSetting(request: SyncProtocol.SetEncryptionSetting) {
         withEngine { it.onSetEncryptionSetting(request) }
+    }
+
+    /**
+     * Display-settings sync — the display-setting frame needs
+     * auth too: an unauthenticated setting frame is a protocol
+     * violation, like an unauthenticated send. The engine runs
+     * it in its own job, never on the frame loop — and answers
+     * with `action_result` (see [SyncEngine.onSetDisplaySetting]).
+     */
+    private suspend fun onSetDisplaySetting(request: SyncProtocol.SetDisplaySetting) {
+        withEngine { it.onSetDisplaySetting(request) }
+    }
+
+    /**
+     * Round 74 — profile sync: the `set_profile` frame needs
+     * auth too: an unauthenticated profile frame is a protocol
+     * violation, like an unauthenticated send. The engine runs
+     * it in its own job, never on the frame loop — and answers
+     * with `action_result` (see [SyncEngine.onSetProfile]).
+     */
+    private suspend fun onSetProfile(request: SyncProtocol.SetProfile) {
+        withEngine { it.onSetProfile(request) }
     }
 
     /**

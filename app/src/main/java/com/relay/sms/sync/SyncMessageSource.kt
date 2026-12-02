@@ -831,6 +831,18 @@ data class SyncedMessage(
     @SerialName("status") val status: String,
     @SerialName("error_code") val errorCode: Int?,
     @SerialName("reply_to_message_id") val replyToMessageId: String?,
+    /**
+     * Item 7 — the quote snapshot: the quoted message's sender
+     * address and its first ~140 characters, as carried on the
+     * wire. Both default to null so a frame from an older hub
+     * still parses, and with `encodeDefaults = false` they are
+     * omitted on the wire while null. The desktop renders from
+     * [replyToMessageId] (no desktop change needed); a linked
+     * Android device renders the fallback quote from these when
+     * the target is missing or deleted.
+     */
+    @SerialName("reply_quote_sender") val replyQuoteSender: String? = null,
+    @SerialName("reply_quote_text") val replyQuoteText: String? = null,
     @SerialName("reaction") val reaction: String?,
     /**
      * Round 54 — who set [reaction]: the reactor's raw address for a

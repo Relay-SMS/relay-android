@@ -15,7 +15,8 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
-import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.reply.E2eReplyEnvelope
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
@@ -142,7 +143,16 @@ class E2eReceiveManager @Inject constructor(
     private val notices: E2eNoticeStore,
     private val mirror: ConversationMirror,
     private val messageDao: MessageDao,
-    private val conversationRepo: ConversationRepository,
+    // Round 67 — the peer-activity deps (typing + presence):
+    // the 1:1 conversation lookup the receive path resolves
+    // through AND the presence manager that stamps last-seen
+    // on receipt. Grouped so this constructor stays under
+    // Detekt's LongParameterList threshold (the presence
+    // manager pushed it to 20). Hilt provides the real deps;
+    // a hand-constructed manager in a test passes a built
+    // deps (or nulls inside it) and the signals drop the same
+    // way typing does — presence is best-effort.
+    private val activityDeps: PeerActivityDeps,
     private val notifier: IncomingMessageNotifier,
     private val probeManager: E2eProbeManager,
     private val handshakeHandler: E2eHandshakeHandler,
@@ -347,6 +357,35 @@ class E2eReceiveManager @Inject constructor(
                 when (payload.payloadType) {
                     E2eWireFormat.PayloadType.TEXT ->
                         insertDecryptedText(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
+                    // Item 7 — a 1:1 reply: the plaintext is the
+                    // reply envelope, not the body. A malformed
+                    // envelope falls back to the raw plaintext (a
+                    // visible body is better than a lost message).
+                    E2eWireFormat.PayloadType.TEXT_REPLY -> {
+                        val envelope = E2eReplyEnvelope.decode(plaintext)
+                        if (envelope != null) {
+                            insertDecryptedText(
+                                address,
+                                envelope.body,
+                                telephonyUri,
+                                dateMs,
+                                subId,
+                                result.newSession,
+                                now,
+                                replyQuote = envelope.quote,
+                            )
+                        } else {
+                            insertDecryptedText(
+                                address,
+                                plaintext,
+                                telephonyUri,
+                                dateMs,
+                                subId,
+                                result.newSession,
+                                now,
+                            )
+                        }
+                    }
                     E2eWireFormat.PayloadType.REACTION ->
                         handleDecryptedReaction(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
                     // Round 48 — a media key message: store the
@@ -378,6 +417,7 @@ class E2eReceiveManager @Inject constructor(
                     E2eWireFormat.PayloadType.GROUP_TEXT,
                     E2eWireFormat.PayloadType.GROUP_REACTION,
                     E2eWireFormat.PayloadType.GROUP_MEDIA_KEY,
+                    E2eWireFormat.PayloadType.GROUP_TEXT_REPLY,
                     -> Unit
                 }
                 if (result.newSession) {
@@ -480,7 +520,25 @@ class E2eReceiveManager @Inject constructor(
         conversationId: Long,
         subId: Int?,
         now: Long = System.currentTimeMillis(),
+        /**
+         * Last-seen on receipt: the just-stored message's send
+         * time (the receiver's SMS timestamp). Null when the
+         * caller does not know it — the receipt time ([now]) is
+         * used instead. Passed by SmsDeliverReceiver; direct
+         * callers (tests) leave it null.
+         */
+        messageDateMs: Long? = null,
     ) {
+        // Last-seen on receipt — FIRST, before the ENCRYPTED gate
+        // below: every plain text proves its sender was active,
+        // encrypted peer or not, so every plain text stamps (see
+        // [PresenceManager.onMessageReceived]). The fallback below
+        // still only fires for ENCRYPTED peers.
+        activityDeps.presenceManager?.onMessageReceived(
+            conversationId,
+            sentAtMs = messageDateMs ?: now,
+            nowMs = now,
+        )
         val peer = peers.getPeer(address)
         if (peer?.state != StoredPeerState.ENCRYPTED) return
         // Round 47 — the peer could only have flipped after our first
@@ -562,6 +620,13 @@ class E2eReceiveManager @Inject constructor(
         subId: Int?,
         newSession: Boolean,
         now: Long,
+        /**
+         * Item 7 — the explicit reply snapshot (the decrypted
+         * `TEXT_REPLY` envelope): the stored body is [plaintext]
+         * (the reply text alone) and the quote rides the row.
+         * Null for an ordinary text.
+         */
+        replyQuote: ReplyQuote? = null,
     ) {
         val msgId = mirror.upsertIncomingSms(
             address = address,
@@ -570,9 +635,16 @@ class E2eReceiveManager @Inject constructor(
             telephonyUri = telephonyUri,
             subId = subId,
             encrypted = true,
+            replyQuote = replyQuote,
         )
-        val conversationId = conversationRepo.findMessageForResend(msgId)?.conversationId
+        val conversationId = activityDeps.conversationRepo?.findMessageForResend(msgId)?.conversationId
             ?: return
+        // Last-seen on receipt: the sender was active when they
+        // sent this message — stamp their last-seen with the
+        // message time (see [PresenceManager.onMessageReceived]).
+        // A reply that fell through to a bubble lands here too,
+        // so it stamps the same way.
+        activityDeps.presenceManager?.onMessageReceived(conversationId, sentAtMs = dateMs, nowMs = now)
         if (newSession) {
             // Round 57 — "[Name] is on Relay!": only a genuinely
             // NEW activation earns the popup (see the bundle path in
@@ -648,6 +720,36 @@ class E2eReceiveManager @Inject constructor(
                     subId,
                     now,
                 )
+            // Item 7 — a group reply: the plaintext is the reply
+            // envelope. A malformed envelope falls back to the raw
+            // plaintext, like the 1:1 path above.
+            E2eWireFormat.PayloadType.GROUP_TEXT_REPLY -> {
+                val envelope = E2eReplyEnvelope.decode(decrypted.plaintext)
+                if (envelope != null) {
+                    insertDecryptedGroupText(
+                        address,
+                        envelope.body,
+                        decrypted.groupId,
+                        decrypted.members,
+                        telephonyUri,
+                        dateMs,
+                        subId,
+                        now,
+                        replyQuote = envelope.quote,
+                    )
+                } else {
+                    insertDecryptedGroupText(
+                        address,
+                        decrypted.plaintext,
+                        decrypted.groupId,
+                        decrypted.members,
+                        telephonyUri,
+                        dateMs,
+                        subId,
+                        now,
+                    )
+                }
+            }
             E2eWireFormat.PayloadType.GROUP_REACTION ->
                 handleDecryptedReaction(
                     address,
@@ -674,6 +776,7 @@ class E2eReceiveManager @Inject constructor(
             // rejects them at parse time. Listed so the `when`
             // stays exhaustive.
             E2eWireFormat.PayloadType.TEXT,
+            E2eWireFormat.PayloadType.TEXT_REPLY,
             E2eWireFormat.PayloadType.REACTION,
             E2eWireFormat.PayloadType.MEDIA_KEY,
             E2eWireFormat.PayloadType.SENDER_KEY,
@@ -717,6 +820,11 @@ class E2eReceiveManager @Inject constructor(
         dateMs: Long,
         subId: Int?,
         now: Long,
+        /**
+         * Item 7 — the explicit reply snapshot (the decrypted
+         * `GROUP_TEXT_REPLY` envelope), like [insertDecryptedText].
+         */
+        replyQuote: ReplyQuote? = null,
     ) {
         val conversationId = groupSessions.conversationIdForGroup(groupId, members) ?: return
         val msgId = mirror.upsertIncomingGroupSms(
@@ -727,6 +835,18 @@ class E2eReceiveManager @Inject constructor(
             telephonyUri = telephonyUri,
             subId = subId,
             encrypted = true,
+            replyQuote = replyQuote,
+        )
+        // Last-seen on receipt, group half: the sender is a group
+        // member — stamp that member's last-seen with the message
+        // time (in-memory only; the persisted store cannot hold a
+        // per-member timestamp — see
+        // [PresenceManager.onGroupMessageReceived]).
+        activityDeps.presenceManager?.onGroupMessageReceived(
+            conversationId,
+            address,
+            sentAtMs = dateMs,
+            nowMs = now,
         )
         groupSessions.recordGroupActivated(conversationId, now)
         notifier.notifyIncoming(

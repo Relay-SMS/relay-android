@@ -240,10 +240,14 @@ class ClientSyncEngine @Inject constructor(
      * never sends typing or presence and never writes categories
      * back to the hub. Gap 3 — the E2E stores the
      * `e2e_safety_numbers` / `e2e_notices` frames mirror into
-     * (peer safety numbers + notice rows).
+     * (peer safety numbers + notice rows). Display-settings sync
+     * — the settings source the `display_settings` frames write
+     * into (the tablet's own DataStore, so its list re-renders
+     * from the hub's display choices); a tablet-side change goes
+     * through the action sender instead.
      */
     private val displaySeams: ClientDisplaySeams =
-        ClientDisplaySeams(null, null, null, null, null, null, null),
+        ClientDisplaySeams(null, null, null, null, null, null, null, null, null, null),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1284,6 +1288,14 @@ class ClientSyncEngine @Inject constructor(
             // the hub's background exactly like the phone does.
             is ServerFrame.SetChatBackground -> onChatBackground(frame.value)
 
+            // Display-settings sync — the hub's display choices,
+            // from the snapshot and live: the tablet writes them
+            // into its own settings, so its list renders the
+            // same avatars, tabs and preview lines as the phone's.
+            is ServerFrame.DisplaySettings -> onDisplaySettings(frame.value)
+            is ServerFrame.OwnProfile -> onOwnProfile(frame.value)
+            is ServerFrame.PeerProfiles -> onPeerProfiles(frame.value)
+
             // Gap 3 — E2E parity on linked devices: the hub's full
             // safety-number set and notice set; the tablet mirrors
             // them into its local peer + notice stores, so its
@@ -2165,6 +2177,105 @@ class ClientSyncEngine @Inject constructor(
         val row = runCatching { conversationDao.findByHubConversationId(hubId) }.getOrNull()
             ?: return
         runCatching { applier.apply(row.id, value) }
+    }
+
+    // -- Display-settings sync -------------------------------------
+
+    /**
+     * Display-settings sync — one `display_settings` frame from
+     * the hub: the full display set, written wholesale into the
+     * tablet's own settings (hub wins — the same mirror rule as
+     * the conversation snapshot prune), so the tablet's list
+     * renders the same avatars, tabs and preview lines as the
+     * phone's, through the settings flow it already reads. The
+     * `preview_lines` is clamped to 1..2 (the parser already
+     * rejected anything outside, so this is belt-and-braces for
+     * a hand-built frame). Best-effort throughout: a missing
+     * seam drops the frame (a hand-constructed engine in a test
+     * has none), and a throwing write is swallowed — a bad frame
+     * must never take the client down; the next snapshot
+     * re-sends the full state.
+     */
+    private suspend fun onDisplaySettings(value: SyncProtocol.DisplaySettings) {
+        val settings = displaySeams.settingsSource ?: return
+        runCatching {
+            settings.update {
+                it.copy(
+                    conversations = it.conversations.copy(
+                        showAvatars = value.showAvatars,
+                        showCategories = value.showCategories,
+                        previewLines = value.previewLines.coerceIn(1, 2),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Round 74 — profile sync: applies the hub's `own_profile`
+     * frame wholesale through the own-profile repository (see
+     * [OwnProfileRepository.applySnapshot]) — the hub is the
+     * source of truth, so the frame applies unconditionally
+     * and is itself the confirmation of a tablet-side
+     * `set_profile`. Best-effort throughout: a missing seam
+     * drops the frame (a hand-constructed engine in a test
+     * has none), and a throwing write is swallowed — a bad
+     * frame must never take the client down; the next snapshot
+     * re-sends the full profile.
+     */
+    private suspend fun onOwnProfile(value: SyncProtocol.OwnProfile) {
+        val repository = displaySeams.ownProfileRepository ?: return
+        runCatching {
+            val avatarBytes = value.avatarBase64?.let { b64 ->
+                java.util.Base64.getDecoder().decode(b64)
+            }
+            repository.applySnapshot(
+                com.relay.sms.data.local.datastore.OwnProfileStore.OwnProfile(
+                    displayName = value.displayName,
+                    updatedAtMs = value.updatedAtMs,
+                    avatarHashHex = value.avatarHashHex,
+                ),
+                avatarBytes,
+            )
+        }
+    }
+
+    /**
+     * Round 74 — profile sync: applies the hub's `peer_profiles`
+     * frame wholesale — each record through the peer profile
+     * store's LWW merge ([PeerProfileStore.applyIfNewer]) with
+     * its inline thumbnail saved beside it, so a tablet that
+     * never receives the 0x10 data-SMS chunks still shows the
+     * face. A record whose thumbnail fails validation is
+     * skipped for the avatar only (the name still applies —
+     * the store's own rule). A missing seam drops the frame;
+     * a throwing write is swallowed — the next snapshot
+     * re-sends the full set.
+     */
+    private suspend fun onPeerProfiles(value: SyncProtocol.PeerProfiles) {
+        val store = displaySeams.peerProfileStore ?: return
+        runCatching {
+            for (peer in value.profiles) {
+                val applied = store.applyIfNewer(
+                    peerAddress = peer.address,
+                    displayName = peer.displayName,
+                    updatedAtMs = peer.updatedAtMs,
+                    avatarHashHex = peer.avatarHashHex,
+                )
+                if (!applied) continue
+                val avatarBytes = peer.avatarBase64?.let { b64 ->
+                    runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull()
+                }
+                if (avatarBytes != null) {
+                    store.saveAvatar(peer.address, avatarBytes)
+                } else if (peer.avatarHashHex == null) {
+                    store.deleteAvatar(peer.address)
+                }
+                // Hash present but no bytes: the name won, the
+                // old thumbnail stays — same rule as the hub's
+                // own snapshot apply.
+            }
+        }
     }
 
     // -- Gap 3: E2E frames ---------------------------------------

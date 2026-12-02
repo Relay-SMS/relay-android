@@ -1,0 +1,619 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.DataStorePeerProfileStore
+import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.domain.repository.BlockedNumberRepository
+import kotlinx.coroutines.flow.first
+import timber.log.Timber
+
+/**
+ * The auxiliary-signal half of [E2eHandshakeHandler], split out in
+ * round 74: that class is at Detekt's `LargeClass` ceiling, and this
+ * half — presence, group presence, read receipts (1:1 and group),
+ * boot status requests (1:1 and group), group-name sync, and the
+ * typing indicators — is one coherent concern: transient signals
+ * that update a store and never a message, a notification, or a
+ * notice. Best-effort throughout: a sender with no conversation
+ * here is dropped silently, not an error, and a null manager /
+ * repo / store (a hand-constructed handler in a test) drops the
+ * same way. Blocked senders are dropped like every other
+ * handshake packet (the blocked check lives here, not in
+ * [E2eHandshakeHandler.handlePacket], because these packets are
+ * decoded before the handshake dispatch). Every branch returns
+ * `true` — the packet was ours — even when dropped for lack of a
+ * conversation, like the typing branch.
+ *
+ * Built from the handler's own dependencies, so the handler's
+ * constructor — and every hand-constructed handler in the tests —
+ * is unchanged (the [LastViewedReceiver] precedent).
+ */
+internal class E2eHandshakeSignalHandler(
+    private val blockedRepo: BlockedNumberRepository,
+    private val recorder: E2eFailureRecorder,
+    private val peerActivity: PeerActivityDeps,
+    private val groupSessions: E2eGroupSessionManager,
+    private val conversationDao: ConversationDao,
+    private val messageDao: MessageDao,
+    private val optionalStores: E2eHandlerOptionalStores,
+) {
+
+    /**
+     * Round 62 — typing indicator: resolve the sender's
+     * 1:1 conversation and hand the state to the typing
+     * store, which shows it (thread bubble + list dots)
+     * and expires it without a heartbeat. No message, no
+     * notification, no notice — a transient presence
+     * signal, like a media key. A sender with no 1:1
+     * thread (or a group sender — the frame carries no
+     * group id) has nothing to show the indicator on, so
+     * the packet is dropped silently: not an error, and a
+     * log line per heartbeat would spam the error log
+     * while the peer types. A null manager / repo (a
+     * hand-constructed handler in a test) drops the same
+     * way — typing is best-effort.
+     */
+    suspend fun handleTyping(
+        address: String,
+        packet: E2eHandshake.HandshakePacket.Typing,
+        now: Long,
+    ): Boolean {
+        val manager = peerActivity.typingManager
+        val repo = peerActivity.conversationRepo
+        if (manager != null && repo != null) {
+            val conversationId = runCatching {
+                repo.findOneToOneConversationId(address)
+            }.getOrNull()
+            if (conversationId != null) {
+                manager.onTypingReceived(conversationId, packet.typing, now)
+                // Round 66 — forward the PEER's typing
+                // state to linked devices (best-effort:
+                // never throws into this receive path, and
+                // the display above already landed).
+                forwardTyping(conversationId, address, packet.typing, now)
+            } else {
+                Timber.i("E2E: typing packet from %s has no 1:1 conversation", address)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Round 65 — group typing indicator: resolve the
+     * group conversation from the packet's group id and
+     * hand the state to the typing store, keyed by the
+     * sender (the data-SMS origin address), so the thread
+     * can name WHO is typing. Same best-effort rules as
+     * the 1:1 branch: no message, no notification, no
+     * notice — and a sender whose group has no
+     * conversation here is dropped silently, not an
+     * error. The group id alone resolves the thread (the
+     * member list is null — the stored-key / candidate-id
+     * fallback in [E2eGroupSessionManager
+     * .conversationIdForGroup] covers a group with no key
+     * row yet). A null manager (a hand-constructed
+     * handler in a test) drops the same way.
+     */
+    suspend fun handleGroupTyping(
+        address: String,
+        packet: E2eHandshake.HandshakePacket.GroupTyping,
+        now: Long,
+    ): Boolean {
+        val manager = peerActivity.typingManager
+        if (manager != null) {
+            val conversationId = runCatching {
+                groupSessions.conversationIdForGroup(packet.groupIdHex, members = null)
+            }.getOrNull()
+            if (conversationId != null) {
+                manager.onGroupTypingReceived(conversationId, address, packet.typing, now)
+                // Round 66 — forward the PEER's typing
+                // state to linked devices (best-effort,
+                // like the 1:1 branch above).
+                forwardTyping(conversationId, address, packet.typing, now)
+            } else {
+                Timber.i(
+                    "E2E: group typing packet from %s has no group conversation",
+                    address,
+                )
+            }
+        }
+        return true
+    }
+
+    /**
+     * Round 67 — last active / presence: resolve the sender's
+     * 1:1 conversation and hand the viewing state to the presence
+     * store, which shows it (thread header "Active now" / "Last
+     * seen …") and expires the active mark without a heartbeat.
+     * No message, no notification, no notice — a transient
+     * presence signal, like typing. A sender with no 1:1 thread
+     * has nothing to show the status on, so the packet is dropped
+     * silently: not an error, and a log line per heartbeat would
+     * spam the error log while the peer views the thread. A null
+     * manager / repo (a hand-constructed handler in a test) drops
+     * the same way — presence is best-effort. Blocked senders
+     * are dropped like every other handshake packet (the blocked
+     * check lives here, not in [handlePacket], because presence
+     * is decoded before the handshake dispatch). Returns `true`
+     * — the packet was ours — even when dropped for lack of a
+     * conversation, like the typing branch.
+     */
+    suspend fun handlePresence(
+        address: String,
+        viewing: Boolean,
+        now: Long,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        val manager = peerActivity.presenceManager
+        val repo = peerActivity.conversationRepo
+        if (manager != null && repo != null) {
+            val conversationId = runCatching {
+                repo.findOneToOneConversationId(address)
+            }.getOrNull()
+            if (conversationId != null) {
+                // Round 73 — a STOP answering OUR boot request is
+                // not a live "stopped viewing": clear the active
+                // mark, but stamp NOTHING (see [PresenceManager
+                // .isBootAnswer]) — and forward NOTHING either:
+                // linked devices learn the corrected value from
+                // the next `presence_snapshot`, and forwarding
+                // this STOP would stamp the arrival time there.
+                val bootAnswer = !viewing && manager.isBootAnswer(conversationId, now)
+                manager.onPresenceReceived(conversationId, viewing, now, !bootAnswer)
+                if (!bootAnswer) {
+                    // Round 69 — forward the PEER's presence state to
+                    // linked devices (best-effort: never throws into
+                    // this receive path, and the display above already
+                    // landed). The mirror of the typing branches' call
+                    // to [forwardTyping].
+                    forwardPresence(conversationId, address, viewing, now)
+                }
+            } else {
+                Timber.i("E2E: presence packet from %s has no 1:1 conversation", address)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Round 72 — group presence (Relay-to-Relay): resolve the
+     * group conversation from the packet's group id and hand
+     * the viewing state to the presence store, keyed by the
+     * sender (the data-SMS origin address), so the thread can
+     * show WHO is viewing the group. The mirror of the 1:1
+     * [handlePresence], with the group resolution the group
+     * typing branch uses — and the same best-effort rules: no
+     * message, no notification, no notice, and a sender whose
+     * group has no conversation here is dropped silently, not
+     * an error. The PEER's state is forwarded to linked
+     * devices too ([forwardPresence]): the sync `presence`
+     * frame already carries the sender, so the tablet and the
+     * desktop learn the group member's state from the same
+     * frame the 1:1 state rides — no new sync frame. A null
+     * manager (a hand-constructed handler in a test) drops the
+     * same way. Blocked senders are dropped like every other
+     * handshake packet (the blocked check lives here, not in
+     * [handlePacket], because the packet is decoded before the
+     * handshake dispatch). Returns `true` — the packet was
+     * ours — even when dropped for lack of a conversation, like
+     * the presence branch.
+     */
+    suspend fun handleGroupPresence(
+        address: String,
+        groupIdHex: String,
+        viewing: Boolean,
+        now: Long,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        val manager = peerActivity.presenceManager
+        if (manager != null) {
+            val conversationId = runCatching {
+                groupSessions.conversationIdForGroup(groupIdHex, members = null)
+            }.getOrNull()
+            if (conversationId != null) {
+                // Round 73 — a STOP answering OUR boot request is
+                // not a live "stopped viewing": clear the active
+                // mark, but stamp NOTHING (see [PresenceManager
+                // .isGroupBootAnswer]) — and forward NOTHING
+                // either, for the same reason as the 1:1 branch
+                // above.
+                val bootAnswer = !viewing &&
+                    manager.isGroupBootAnswer(conversationId, address, now)
+                manager.onGroupPresenceReceived(
+                    conversationId,
+                    address,
+                    viewing,
+                    now,
+                    !bootAnswer,
+                )
+                if (!bootAnswer) {
+                    // Round 72 — forward the PEER's group presence
+                    // to linked devices (best-effort, like the 1:1
+                    // branch above).
+                    forwardPresence(conversationId, address, viewing, now)
+                }
+            } else {
+                Timber.i(
+                    "E2E: group presence packet from %s has no group conversation",
+                    address,
+                )
+            }
+        }
+        return true
+    }
+
+    /**
+     * Round 68 — read receipts (Relay-to-Relay, 1:1): resolve
+     * the sender's 1:1 conversation and stamp `read_at` on its
+     * outgoing messages dated at or before the receipt's "read
+     * up to" timestamp (see [com.relay.sms.data.local.db.dao
+     * .MessageDao.markOutgoingReadUpTo]) — the bubble then shows
+     * "Read 2:34 PM" where it showed "Delivered". No message,
+     * no notification, no notice — a transient delivery signal,
+     * like typing. A sender with no 1:1 thread has nothing to
+     * mark, so the packet is dropped silently: not an error.
+     * A null repo (a hand-constructed handler in a test) drops
+     * the same way — read receipts are best-effort. Blocked
+     * senders are dropped like every other handshake packet
+     * (the blocked check lives here, not in [handlePacket],
+     * because the receipt is decoded before the handshake
+     * dispatch). Returns `true` — the packet was ours — even
+     * when dropped for lack of a conversation, like the
+     * presence branch.
+     *
+     * Deliberately NOT gated on the read-receipts toggle: the
+     * toggle controls whether THIS phone sends receipts, not
+     * whether it honours the peer's (see [com.relay.sms.domain
+     * .settings.EncryptionSettings.readReceipts]).
+     */
+    suspend fun handleReadReceipt(
+        address: String,
+        readUpToMs: Long,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        val repo = peerActivity.conversationRepo
+        if (repo != null) {
+            val conversationId = runCatching {
+                repo.findOneToOneConversationId(address)
+            }.getOrNull()
+            if (conversationId != null) {
+                runCatching {
+                    messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
+                }
+            } else {
+                Timber.i("E2E: read receipt from %s has no 1:1 conversation", address)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Round 69 — group read receipts (Relay-to-Relay): resolve
+     * the group conversation from the packet's group id and
+     * stamp `read_at` on MY outgoing messages in it dated at or
+     * before the receipt's "read up to" timestamp (see
+     * [com.relay.sms.data.local.db.dao.MessageDao
+     * .markOutgoingReadUpTo]) — the bubble then shows "Read
+     * 2:34 PM" where it showed "Delivered", once at least one
+     * member has read. The stamp is first-read-only per
+     * message, so the first member's read time is the one the
+     * bubble keeps. The member's own watermark is recorded in
+     * the per-member store ([E2eHandlerOptionalStores.groupReadStore]) keyed by the
+     * sender's address — that is the who-read half, and a later
+     * per-member display reads it from there. No message, no
+     * notification, no notice — a transient delivery signal,
+     * like the 1:1 receipt. A sender whose group has no
+     * conversation here is dropped silently, not an error. A
+     * null store (a hand-constructed handler in a test) still
+     * stamps `read_at` — only the per-member record is skipped.
+     * Blocked senders are dropped like every other handshake
+     * packet (the blocked check lives here, not in
+     * [handlePacket], because the receipt is decoded before the
+     * handshake dispatch). Receiving is deliberately NOT gated
+     * on the read-receipts toggle, like the 1:1 receipt: the
+     * toggle controls whether THIS phone sends receipts, not
+     * whether it honours the peer's. Returns `true` — the
+     * packet was ours — even when dropped for lack of a
+     * conversation, like the 1:1 branch.
+     */
+    suspend fun handleGroupReadReceipt(
+        address: String,
+        groupIdHex: String,
+        readUpToMs: Long,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        val conversationId = runCatching {
+            groupSessions.conversationIdForGroup(groupIdHex, members = null)
+        }.getOrNull()
+        if (conversationId != null) {
+            optionalStores.groupReadStore?.let { store ->
+                runCatching { store.record(conversationId, address, readUpToMs) }
+            }
+            runCatching {
+                messageDao.markOutgoingReadUpTo(conversationId, readUpToMs)
+            }
+        } else {
+            Timber.i("E2E: group read receipt from %s has no group conversation", address)
+        }
+        return true
+    }
+
+    /**
+     * Round 70 — boot status check (Relay-to-Relay, 1:1): the
+     * peer's phone booted and asks "what did I miss while I was
+     * off?" — answer through the responder ([E2eHandlerOptionalStores.bootStatusResponder]),
+     * which sends back a STOP presence packet and/or a fresh
+     * read receipt via the existing senders. No message, no
+     * notification, no notice — a transient status signal, like
+     * typing. A sender with no 1:1 thread, or no live session,
+     * earns silence from the responder, not an error. A null
+     * responder (a hand-constructed handler in a test) drops
+     * the same way — the boot check is best-effort. Blocked
+     * senders are dropped like every other handshake packet
+     * (the blocked check lives here, not in [handlePacket],
+     * because the request is decoded before the handshake
+     * dispatch). Returns `true` — the packet was ours — even
+     * when the responder sent nothing, like the presence branch.
+     */
+    suspend fun handleStatusRequest(
+        address: String,
+        request: BootStatusRequestPacket.Decoded,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        optionalStores.bootStatusResponder?.onStatusRequest(address, request)
+        return true
+    }
+
+    /**
+     * Round 71 — boot status check for groups (Relay-to-Relay):
+     * a member's phone booted and asks "what did I miss in this
+     * group while I was off?" — answer through the responder
+     * ([E2eHandlerOptionalStores.bootStatusResponder]), which sends back a STOP presence
+     * packet to the requester and/or a fresh group read receipt
+     * for the group via the existing senders. No message, no
+     * notification, no notice — a transient status signal, like
+     * the 1:1 request. A sender whose group does not resolve
+     * here, is not encrypted, or does not count the sender as a
+     * member earns silence from the responder, not an error. A
+     * null responder (a hand-constructed handler in a test)
+     * drops the same way — the boot check is best-effort.
+     * Blocked senders are dropped like every other handshake
+     * packet (the blocked check lives here, not in
+     * [handlePacket], because the request is decoded before the
+     * handshake dispatch). Returns `true` — the packet was ours
+     * — even when the responder sent nothing, like the 1:1
+     * branch. No new constructor parameter: the group branch
+     * reuses the round-70 responder, so this handler stays at
+     * 19 parameters (Detekt's limit is 20).
+     */
+    suspend fun handleGroupStatusRequest(
+        address: String,
+        request: GroupBootStatusRequestPacket.Decoded,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        optionalStores.bootStatusResponder?.onGroupStatusRequest(address, request)
+        return true
+    }
+
+    /**
+     * Round 71 — group name sync (Relay-to-Relay): resolve the
+     * group conversation from the packet's group id and apply
+     * the rename to its `customName` — but only when the rename
+     * wins last-writer-wins against the stored record
+     * ([E2eHandlerOptionalStores.groupNameStore]): a delayed or re-delivered older
+     * packet never rewinds a newer name, and two members
+     * renaming at the same millisecond converge on the same
+     * winner (the greater sender address). A null store (a
+     * hand-constructed handler in a test) applies
+     * unconditionally — only the ordering copy is skipped. The
+     * conversation-row write is what linked devices see: the
+     * sync engine pushes the updated conversation (with the new
+     * `custom_name`) to the tablet and the desktop, so no
+     * separate forward is needed here. No message, no
+     * notification, no notice — a rename is a display change,
+     * like a read receipt. A sender whose group has no
+     * conversation here is dropped silently, not an error — a
+     * rename for a never-messaged group cannot be applied yet,
+     * and the next rename retries it. Blocked senders are
+     * dropped like every other handshake packet (the blocked
+     * check lives here, not in [handlePacket], because the
+     * group-name packet is decoded before the handshake
+     * dispatch). Receiving is deliberately NOT gated on any
+     * toggle or on the group being encrypted: the name syncs
+     * for plain SMS/MMS groups too, and anyone can rename.
+     * Returns `true` — the packet was ours — even when dropped
+     * for lack of a conversation, like the group-receipt
+     * branch. The store write and the row write are not one
+     * transaction (the same shape as the receipt branch), so a
+     * concurrent newer packet landing between them could, in
+     * theory, be overwritten by the older row write — the
+     * receive path processes data SMS in arrival order, and a
+     * rename is user-paced, so the window is negligible.
+     */
+    suspend fun handleGroupName(
+        address: String,
+        packet: GroupNamePacket.Decoded,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        val conversationId = runCatching {
+            groupSessions.conversationIdForGroup(packet.groupIdHex, members = null)
+        }.getOrNull()
+        if (conversationId != null) {
+            val sender = address.canonicalPhone()
+            val won = optionalStores.groupNameStore?.let { store ->
+                runCatching {
+                    store.applyIfNewer(packet.groupIdHex, packet.name, packet.updatedAtMs, sender)
+                }.getOrNull()
+            } ?: true
+            if (won) {
+                runCatching { conversationDao.setCustomName(conversationId, packet.name) }
+            }
+        } else {
+            Timber.i("E2E: group name packet from %s has no group conversation", address)
+        }
+        return true
+    }
+
+    /** One 1:1 last-viewed frame: delegate to the receiver built below. */
+    suspend fun handleLastViewed(address: String, viewedAtMs: Long): Boolean =
+        lastViewedReceiver().handleLastViewed(address, viewedAtMs)
+
+    /**
+     * Round 74 — one profile packet (type `0x0F`): the sender's
+     * display name, write time, and avatar hash. The record is
+     * applied last-writer-wins to the peer profile store (see
+     * [PeerProfileStore.applyIfNewer]) — a delayed older packet
+     * never rewinds a newer profile. A no-avatar profile that
+     * wins deletes the previous thumbnail (the store does
+     * that); an avatar profile's thumbnail arrives separately
+     * as chunks (see [handleProfileAvatarChunk]) and is stored
+     * only when its hash matches this packet's hash. No
+     * conversation is needed: the profile is kept by address,
+     * so a thread that appears later already shows the pushed
+     * name. Best-effort throughout: a null store (a
+     * hand-constructed handler in a test) drops the packet the
+     * same way. Blocked senders are dropped like every other
+     * signal branch. Returns `true` — the packet was ours —
+     * even when dropped.
+     */
+    suspend fun handleProfile(
+        address: String,
+        packet: ProfilePacket.Decoded,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        val store = optionalStores.peerProfileStore ?: return true
+        val sender = address.canonicalPhone()
+        runCatching {
+            store.applyIfNewer(sender, packet.displayName, packet.updatedAtMs, packet.avatarHashHex)
+        }
+        return true
+    }
+
+    /**
+     * Round 74 — one avatar-thumbnail chunk (type `0x10`).
+     * The chunk joins the sender's in-flight reassembly (see
+     * [ProfileAvatarReassembler]); when the last missing chunk
+     * arrives, the reassembled bytes are validated (magic
+     * bytes + size cap) and their hash is compared against
+     * the stored profile record — a thumbnail whose hash does
+     * not match the profile packet is dropped (it belongs to
+     * a superseded profile, or is corrupt), never stored.
+     * A validated, matching thumbnail is stored as the peer's
+     * avatar file. Blocked senders are dropped like every
+     * other signal branch. Returns `true` — the packet was
+     * ours — even when dropped or incomplete.
+     */
+    suspend fun handleProfileAvatarChunk(
+        address: String,
+        chunk: ProfileAvatarChunkPacket.Decoded,
+        now: Long,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        storeAvatarChunk(address, chunk, now)
+        return true
+    }
+
+    /** Validates and stores one reassembled thumbnail; drops it silently when stale or invalid. */
+    private suspend fun storeAvatarChunk(
+        address: String,
+        chunk: ProfileAvatarChunkPacket.Decoded,
+        now: Long,
+    ) {
+        val store = optionalStores.peerProfileStore ?: return
+        val sender = address.canonicalPhone()
+        val reassembled = avatarReassembler.addChunk(sender, chunk, now) ?: return
+        if (!ProfileAvatarCodec.isValidImageBytes(reassembled) ||
+            reassembled.size > DataStorePeerProfileStore.MAX_AVATAR_BYTES
+        ) {
+            return
+        }
+        val hash = ProfileAvatarCodec.avatarHashHex(reassembled)
+        val record = runCatching { store.flow.first()[sender] }.getOrNull()
+        // The thumbnail belongs to the profile whose write time
+        // it carries: a hash that matches no stored record (or
+        // a record with a different timestamp) is stale — the
+        // profile packet for it never arrived, or a newer
+        // profile already won. Never store an orphan thumbnail.
+        if (record == null || record.updatedAtMs != chunk.updatedAtMs ||
+            record.avatarHashHex != hash
+        ) {
+            return
+        }
+        runCatching { store.saveAvatar(sender, reassembled) }
+    }
+
+    /** The chunk reassembler for in-flight avatar thumbnails (one instance per handler). */
+    private val avatarReassembler = ProfileAvatarReassembler()
+
+    /** One group last-viewed frame: delegate to the receiver built below. */
+    suspend fun handleGroupLastViewed(
+        address: String,
+        groupIdHex: String,
+        viewedAtMs: Long,
+    ): Boolean =
+        lastViewedReceiver().handleGroupLastViewed(address, groupIdHex, viewedAtMs)
+
+    /** The blocked-sender drop, shared by every signal branch (see [LastViewedReceiver]). */
+    private suspend fun isBlocked(address: String): Boolean {
+        if (runCatching { blockedRepo.isBlocked(address) }.getOrDefault(false)) {
+            recorder.recordEvent(
+                "e2e-blocked-sender",
+                "Handshake packet dropped: sender $address is blocked.",
+            )
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Round 66 — forwards one resolved PEER typing state to
+     * linked devices. Best-effort: a null sink (tests) forwards
+     * nothing, and a throwing sink is swallowed — the receive
+     * path never sees a throw from here, and the hub's own
+     * display already landed before this call.
+     */
+    private suspend fun forwardTyping(
+        conversationId: Long,
+        senderAddress: String,
+        typing: Boolean,
+        now: Long,
+    ) {
+        val sink = peerActivity.typingSyncSink ?: return
+        runCatching { sink.forwardTyping(conversationId, senderAddress, typing, now) }
+    }
+
+    /**
+     * Round 69 — forwards one resolved PEER presence state to
+     * linked devices. Best-effort: a null sink (tests) forwards
+     * nothing, and a throwing sink is swallowed — the receive
+     * path never sees a throw from here, and the hub's own
+     * display already landed before this call. The mirror of
+     * [forwardTyping].
+     */
+    private suspend fun forwardPresence(
+        conversationId: Long,
+        senderAddress: String,
+        viewing: Boolean,
+        now: Long,
+    ) {
+        val sink = peerActivity.presenceSyncSink ?: return
+        runCatching { sink.forwardPresence(conversationId, senderAddress, viewing, now) }
+    }
+
+    /**
+     * Round 73 — the last-viewed receiver (see [LastViewedReceiver]):
+     * built from this handler's own dependencies, so no
+     * constructor change — the hand-constructed handlers in
+     * tests keep compiling untouched.
+     */
+    private fun lastViewedReceiver(): LastViewedReceiver =
+        LastViewedReceiver(blockedRepo, peerActivity, groupSessions, recorder)
+}

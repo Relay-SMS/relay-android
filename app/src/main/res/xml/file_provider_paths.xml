@@ -13,6 +13,13 @@
 <paths>
     <files-path name="attachments" path="mms_attachments/" />
     <files-path name="exports" path="exports/" />
+    <!-- Round A — custom sticker packs: the pack dirs
+         (`filesDir/sticker_packs/<id>/`) are served to the send path
+         (E2E originals) and the share sheet (exported zips live in
+         `cacheDir/sticker_share/`). Only these two subdirs are shared,
+         per the audit-F14 rule above. -->
+    <files-path name="sticker_packs" path="sticker_packs/" />
+    <cache-path name="sticker_share" path="sticker_share/" />
     <!-- Cache subfolders shared with the OS: outgoing MMS PDU file handed to SmsManager,
          incoming MMS PDU file SmsManager writes to, recorded voice clips. Kept for v1.14.7
          retro-compat tap-to-view sur attachments anciens pas encore migrés. -->

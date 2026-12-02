@@ -554,6 +554,9 @@
     <string name="settings_show_duplicate_number_subtitle">Quand deux conversations partagent un nom, affiche le numéro en dessous.</string>
     <string name="settings_show_categories">Afficher les catégories</string>
     <string name="settings_show_categories_subtitle">Si désactivé, le filtrage est aussi désactivé et toutes les conversations apparaissent dans une seule liste.</string>
+    <string name="settings_preview_lines">Preview lines</string>
+    <string name="settings_preview_lines_1">1 line</string>
+    <string name="settings_preview_lines_2">2 lines</string>
     <string name="settings_signature">Signature automatique</string>
 
     <string name="settings_section_sending">Envoi</string>
@@ -784,6 +787,7 @@
     <string name="attachment_video_label">Vidéo</string>
     <string name="media_gallery_title">Photos et vidéos</string>
     <string name="media_gallery_empty">Aucune photo ni vidéo dans cette conversation.</string>
+    <string name="attachment_open">Ouvrir</string>
     <string name="attachment_file_label">Fichier</string>
     <string name="bubble_mms_parts_missing">Pièce jointe non restaurée</string>
     <string name="bubble_sender_self">Vous</string>
@@ -848,6 +852,13 @@
     <string name="category_menu_delete_all">Supprimer tous les messages</string>
     <string name="category_delete_all_title">Supprimer tous les messages ?</string>
     <string name="category_delete_all_body">Tous les messages de %1$s seront supprimés. La catégorie elle-même reste. Cette action est irréversible.</string>
+    <string name="category_delete_all_empty">Aucun message dans cette catégorie</string>
+    <string name="category_delete_all_failed">Impossible de supprimer les messages</string>
+    <plurals name="category_delete_all_done">
+        <item quantity="one">%d message supprimé</item>
+        <item quantity="other">%d messages supprimés</item>
+        <item quantity="many">%d messages supprimés</item>
+    </plurals>
     <string name="category_menu_auto_delete_24h">Supprimer automatiquement les messages après 24 heures</string>
 
     <!-- Round 64 — custom categories: management screen, assign sheet, tab row -->

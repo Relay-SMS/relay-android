@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.data.local.datastore.LastViewedStore
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
@@ -35,4 +36,12 @@ interface PresenceEntryPoint {
 
     /** Round 67 — the presence store (receive side). */
     fun presenceManager(): PresenceManager
+
+    /**
+     * Round 73 — the "last viewed this thread" store (send
+     * side): the thread ViewModel records the view here when
+     * its VIEWING goes out, so the boot answer can report the
+     * real last-viewed time.
+     */
+    fun lastViewedStore(): LastViewedStore
 }

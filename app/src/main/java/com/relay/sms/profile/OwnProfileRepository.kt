@@ -1,0 +1,311 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.profile
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import com.relay.sms.data.local.datastore.OwnProfileStore
+import com.relay.sms.e2e.ProfileAvatarCodec
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import timber.log.Timber
+import java.io.ByteArrayOutputStream
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Round 74 — the user's OWN profile (Settings → Profile / My
+ * Avatar): the display name in DataStore
+ * ([OwnProfileStore]) and the avatar image as a file in
+ * filesDir. The phone is the source of truth: linked devices
+ * never write here directly — a desktop/tablet edit arrives
+ * as a `set_profile` write-back and the hub applies it
+ * through this same repository (see
+ * [com.relay.sms.sync.E2eSyncSource.setProfile]).
+ *
+ * Avatar files:
+ * - `profile_avatar.jpg` — the picked image, center-cropped
+ *   to a square and resized to at most
+ *   [ProfileAvatarCodec.MAX_AVATAR_PX] px, JPEG quality 85.
+ * - `profile_avatar_thumb.jpg` — the same image downscaled
+ *   to [ProfileAvatarCodec.THUMBNAIL_PX] px, JPEG quality 70
+ *   — the bytes that travel to peers (see
+ *   [com.relay.sms.e2e.ProfileSender]). The full-size avatar
+ *   never leaves the phone.
+ *
+ * A picked image that is not a valid image (wrong magic
+ * bytes, undecodable, or over the pick cap) fails SOFT:
+ * [AvatarSaveResult.InvalidImage] and the previous avatar
+ * stays — the Settings screen shows "That image couldn't be
+ * used" instead of crashing or storing a dead avatar.
+ */
+@Singleton
+class OwnProfileRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val store: OwnProfileStore,
+) {
+
+    /** The own profile as last written (display name, write time, avatar hash). */
+    val profile: Flow<OwnProfileStore.OwnProfile> = store.flow
+
+    /** The stored avatar file, or null when no avatar is set. */
+    fun avatarFile(): File? =
+        File(context.filesDir, AVATAR_FILE_NAME).takeIf { it.exists() }
+
+    /** The stored thumbnail file (the bytes that travel to peers), or null when none. */
+    fun thumbnailFile(): File? =
+        File(context.filesDir, THUMBNAIL_FILE_NAME).takeIf { it.exists() }
+
+    /** The profile as a sendable snapshot: name, write time, hash, and thumbnail bytes. */
+    suspend fun snapshot(): Snapshot {
+        val current = store.flow.first()
+        return Snapshot(
+            displayName = current.displayName,
+            updatedAtMs = current.updatedAtMs,
+            avatarHashHex = current.avatarHashHex,
+            thumbnailBytes = thumbnailFile()?.readBytes(),
+        )
+    }
+
+    /** A sendable own profile: the name, its write time, the avatar hash, and the thumbnail. */
+    data class Snapshot(
+        val displayName: String?,
+        val updatedAtMs: Long,
+        val avatarHashHex: String?,
+        val thumbnailBytes: ByteArray?,
+    )
+
+    /** Records a new display name (null clears it). Never throws. */
+    suspend fun setDisplayName(name: String?): OwnProfileStore.OwnProfile {
+        val normalized = ProfileAvatarCodec.normalizeDisplayName(name)
+        return runCatching {
+            store.setDisplayName(normalized, System.currentTimeMillis())
+        }.getOrElse { t ->
+            Timber.w(t, "OwnProfile: display-name write failed")
+            store.flow.first()
+        }
+    }
+
+    /**
+     * Stores the image at [uri] (a gallery pick) as the avatar:
+     * validates the bytes, center-crops to a square, resizes to
+     * at most 512 px, writes the avatar + thumbnail files, and
+     * records the thumbnail's hash. Returns [AvatarSaveResult
+     * .InvalidImage] when the bytes are not a usable image, and
+     * keeps the previous avatar in that case. Never throws.
+     */
+    suspend fun setAvatarFromUri(uri: Uri): AvatarSaveResult {
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull() ?: return AvatarSaveResult.InvalidImage
+        return setAvatarFromBytes(bytes)
+    }
+
+    /**
+     * Stores a camera bitmap (from `TakePicturePreview`) as the
+     * avatar: JPEG-encodes it first, then follows the same path
+     * as [setAvatarFromBytes]. A null bitmap is an invalid pick.
+     */
+    suspend fun setAvatarFromBitmap(bitmap: Bitmap?): AvatarSaveResult {
+        if (bitmap == null) return AvatarSaveResult.InvalidImage
+        val bytes = ByteArrayOutputStream().also { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }.toByteArray()
+        return setAvatarFromBytes(bytes)
+    }
+
+    /**
+     * Stores raw image [bytes] as the avatar (the shared path
+     * for gallery picks and camera bitmaps). Validates the
+     * magic bytes, decodes, center-crops to a square, resizes,
+     * and writes both files. Never throws.
+     */
+    suspend fun setAvatarFromBytes(bytes: ByteArray): AvatarSaveResult {
+        if (!ProfileAvatarCodec.isValidImageBytes(bytes)) return AvatarSaveResult.InvalidImage
+        val decoded = runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull() ?: return AvatarSaveResult.InvalidImage
+        return encodeAndStore(decoded)
+    }
+
+    /** Center-crops, resizes, writes the avatar files and records the hash. Never throws. */
+    private suspend fun encodeAndStore(decoded: Bitmap): AvatarSaveResult {
+        return runCatching {
+            val square = centerCropSquare(decoded)
+            if (square !== decoded) decoded.recycle()
+            val stored = resize(square, ProfileAvatarCodec.MAX_AVATAR_PX)
+            val thumb = resize(square, ProfileAvatarCodec.THUMBNAIL_PX)
+            if (stored !== square) square.recycle()
+            val storedBytes = jpegBytes(stored, ProfileAvatarCodec.STORED_JPEG_QUALITY)
+            var thumbBytes = jpegBytes(thumb, ProfileAvatarCodec.THUMBNAIL_JPEG_QUALITY)
+            if (storedBytes.size > ProfileAvatarCodec.MAX_STORED_BYTES) {
+                stored.recycle()
+                thumb.recycle()
+                return AvatarSaveResult.InvalidImage
+            }
+            if (thumbBytes.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) {
+                // A pathological thumbnail (noise at 96 px still
+                // over 8 KB): re-encode it harder rather than
+                // shipping an oversize transfer — never truncate
+                // mid-JPEG. The thumb bitmap is still alive here.
+                thumbBytes = jpegBytes(thumb, 50)
+                if (thumbBytes.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) {
+                    stored.recycle()
+                    thumb.recycle()
+                    return AvatarSaveResult.InvalidImage
+                }
+            }
+            stored.recycle()
+            thumb.recycle()
+            writeFiles(storedBytes, thumbBytes)
+            val hash = ProfileAvatarCodec.avatarHashHex(thumbBytes)
+            store.setAvatarHash(hash, System.currentTimeMillis())
+            AvatarSaveResult.Saved(hash)
+        }.onFailure { t ->
+            Timber.w(t, "OwnProfile: avatar save failed")
+        }.getOrElse { AvatarSaveResult.InvalidImage }
+    }
+
+    /** Removes the avatar: both files deleted, the hash cleared. The name is untouched. */
+    suspend fun removeAvatar() {
+        runCatching {
+            avatarFile()?.delete()
+            thumbnailFile()?.delete()
+            store.setAvatarHash(null, System.currentTimeMillis())
+        }.onFailure { t ->
+            Timber.w(t, "OwnProfile: avatar remove failed")
+        }
+    }
+
+    /**
+     * Applies a profile written back from a linked device
+     * (the `set_profile` frame): the name through the same
+     * store write the Settings screen uses, and the avatar
+     * bytes (a base64 thumbnail from the desktop/tablet, at
+     * most [ProfileAvatarCodec.MAX_THUMBNAIL_BYTES] bytes)
+     * through the same file path — the desktop's pick is
+     * already a 512 px JPEG, so it is stored as both the
+     * avatar and the thumbnail. Returns false when the bytes
+     * fail validation (the name still applies — a bad image
+     * must not veto a good name).
+     */
+    suspend fun applyFromLinkedDevice(displayName: String?, avatarBytes: ByteArray?): Boolean {
+        setDisplayName(displayName)
+        if (avatarBytes == null) return true
+        if (avatarBytes.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES ||
+            !ProfileAvatarCodec.isValidImageBytes(avatarBytes)
+        ) {
+            return false
+        }
+        return runCatching {
+            // The desktop/tablet pick is already small; store
+            // it as both files so the Settings screen and the
+            // peer thumbnail read the same bytes.
+            File(context.filesDir, AVATAR_FILE_NAME).writeBytes(avatarBytes)
+            File(context.filesDir, THUMBNAIL_FILE_NAME).writeBytes(avatarBytes)
+            val hash = ProfileAvatarCodec.avatarHashHex(avatarBytes)
+            store.setAvatarHash(hash, System.currentTimeMillis())
+            true
+        }.onFailure { t ->
+            Timber.w(t, "OwnProfile: linked-device avatar apply failed")
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Round 74 — profile sync (client side): applies the hub's
+     * `own_profile` frame wholesale. The hub is the source of
+     * truth, so the frame applies unconditionally — even when
+     * its timestamp is older than the local one (clock skew
+     * between phone and tablet): the frame IS the confirmation
+     * of the tablet's own `set_profile` write-back, and a
+     * stale-frame guard here would leave the optimistic local
+     * name standing after the hub rejected the change. The
+     * hub's timestamp is stored as-is (the local clock never
+     * re-stamps it). A null [avatarBytes] with a null hash
+     * clears the avatar; a null [avatarBytes] WITH a hash
+     * leaves the files untouched (the hub always sends the
+     * thumbnail when a hash is present, so this is a corrupt
+     * frame — the name still applies).
+     */
+    suspend fun applySnapshot(profile: OwnProfileStore.OwnProfile, avatarBytes: ByteArray?) {
+        store.setDisplayName(profile.displayName, profile.updatedAtMs)
+        when {
+            avatarBytes != null -> {
+                runCatching {
+                    File(context.filesDir, AVATAR_FILE_NAME).writeBytes(avatarBytes)
+                    File(context.filesDir, THUMBNAIL_FILE_NAME).writeBytes(avatarBytes)
+                    val hash = ProfileAvatarCodec.avatarHashHex(avatarBytes)
+                    store.setAvatarHash(hash, profile.updatedAtMs)
+                }.onFailure { t ->
+                    Timber.w(t, "OwnProfile: snapshot avatar apply failed")
+                }
+            }
+            profile.avatarHashHex == null -> {
+                runCatching {
+                    File(context.filesDir, AVATAR_FILE_NAME).delete()
+                    File(context.filesDir, THUMBNAIL_FILE_NAME).delete()
+                    store.setAvatarHash(null, profile.updatedAtMs)
+                }.onFailure { t ->
+                    Timber.w(t, "OwnProfile: snapshot avatar clear failed")
+                }
+            }
+            // Hash present but no bytes: corrupt frame — leave
+            // the files and the stored hash untouched.
+        }
+    }
+
+    private fun writeFiles(storedBytes: ByteArray, thumbBytes: ByteArray) {
+        File(context.filesDir, AVATAR_FILE_NAME).writeBytes(storedBytes)
+        File(context.filesDir, THUMBNAIL_FILE_NAME).writeBytes(thumbBytes)
+    }
+
+    /** Center-crops [bitmap] to a square (the middle of the longer side is dropped). */
+    private fun centerCropSquare(bitmap: Bitmap): Bitmap {
+        val side = minOf(bitmap.width, bitmap.height)
+        if (bitmap.width == bitmap.height) return bitmap
+        val x = (bitmap.width - side) / 2
+        val y = (bitmap.height - side) / 2
+        return Bitmap.createBitmap(bitmap, x, y, side, side)
+    }
+
+    /** Resizes [bitmap] so its longest side is at most [maxPx] (never upscales). */
+    private fun resize(bitmap: Bitmap, maxPx: Int): Bitmap {
+        val side = maxOf(bitmap.width, bitmap.height)
+        if (side <= maxPx) return bitmap
+        val scale = maxPx.toFloat() / side
+        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, width, height, true)
+    }
+
+    private fun jpegBytes(bitmap: Bitmap, quality: Int): ByteArray =
+        ByteArrayOutputStream().also { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        }.toByteArray()
+
+    /** The outcome of an avatar save: the stored thumbnail's hash, or a soft failure. */
+    sealed interface AvatarSaveResult {
+        /** Stored: the thumbnail hash now in the store (and in the next profile packet). */
+        data class Saved(val avatarHashHex: String) : AvatarSaveResult
+
+        /** Not a usable image (wrong bytes, undecodable, or an oversize thumbnail). */
+        data object InvalidImage : AvatarSaveResult
+    }
+
+    companion object {
+        /** The stored avatar file in filesDir. */
+        const val AVATAR_FILE_NAME = "profile_avatar.jpg"
+
+        /** The transmitted thumbnail file in filesDir. */
+        const val THUMBNAIL_FILE_NAME = "profile_avatar_thumb.jpg"
+    }
+}

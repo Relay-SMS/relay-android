@@ -18,6 +18,8 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
+import com.relay.sms.data.mms.durableAttachmentFileName
+import com.relay.sms.data.mms.resolveDurableTarget
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoteSaveAttachment
@@ -234,7 +236,8 @@ class ClientSendManager @Inject constructor(
         val replyHubId = replyToLocalMessageId?.let { messageDao.findById(it)?.hubMessageId }
         // Durable COPIES (not moves): the staged originals stay put,
         // so the composer can retry from them after a failure.
-        val durable = prepared.map { it.copy(file = copyToDurable(it.file)) }
+        // Item 9 — the copy keeps the prepared item's original name.
+        val durable = prepared.map { it.copy(file = copyToDurable(it.file, it.fileName)) }
         val localId = insertOptimisticMedia(conv, body, now, replyToLocalMessageId, key, durable)
         mutex.withLock { pendingSends[key] = localId }
         return dispatchMedia(key, hubConvId, body, replyHubId, localId, durable)
@@ -295,8 +298,13 @@ class ClientSendManager @Inject constructor(
      * it after a failure. Idempotent for files already inside the
      * durable root. Fail-open: the staged file itself on any IO
      * failure, so the send still proceeds.
+     *
+     * Item 9 — [displayName] is the prepared item's original name
+     * (see [MediaBudget.PreparedItem.fileName]): the copy keeps it
+     * instead of the generated `out-…` name, with the same
+     * `" (2)"` collision rule as the promotion.
      */
-    private fun copyToDurable(staged: File): File {
+    private fun copyToDurable(staged: File, displayName: String? = null): File {
         val dir = File(context.filesDir, MMS_ATTACHMENTS_DIR_NAME)
         val canonicalDir = runCatching { dir.canonicalPath }.getOrNull()
         val canonicalStaged = runCatching { staged.canonicalPath }.getOrNull()
@@ -308,10 +316,7 @@ class ClientSendManager @Inject constructor(
         return runCatching {
             if (!dir.exists()) dir.mkdirs()
             val ext = staged.extension.ifBlank { "bin" }
-            val target = File(
-                dir,
-                "out-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.$ext",
-            )
+            val target = resolveDurableTarget(dir, durableAttachmentFileName(staged.name, ext, displayName))
             staged.copyTo(target, overwrite = false)
             target
         }.getOrElse { staged }

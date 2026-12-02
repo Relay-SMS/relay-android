@@ -8,6 +8,7 @@
 package com.relay.sms.system.sync
 
 import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
@@ -20,6 +21,7 @@ import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.ConversationSettings
 import com.relay.sms.domain.settings.EncryptionSettings
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2eAccountManager
@@ -49,6 +51,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -106,6 +112,15 @@ class RepositoryE2eSyncSource @Inject constructor(
     // the 0x06 sender ([presenceSender] — the same one the
     // thread ViewModel uses for the phone's own viewing).
     private val presenceSender: PresenceSender,
+    // Round 73 — the "last viewed this thread" timestamps for
+    // `send_presence`: a linked device's viewing is OUR user's
+    // viewing too, so the hub records it here — the hub is the
+    // one that answers boot requests, and the tablet never does.
+    // Required (no default): the round-67 Hilt trap — only ONE
+    // parameter of an @Inject constructor may carry a default
+    // (see [presenceManager] below) — and the hand-constructed
+    // sources in tests pass it explicitly.
+    private val lastViewedStore: LastViewedStore,
     // Round 71 — the persisted last-seen timestamps for
     // `presence_snapshot`: the same store the presence manager
     // writes (see [com.relay.sms.e2e.PresenceManager]) — the
@@ -130,6 +145,20 @@ class RepositoryE2eSyncSource @Inject constructor(
     // broadcast), so a linked device's rename takes the exact
     // path the phone's own rename takes.
     private val toggleConvState: ToggleConversationStateUseCase,
+    // Round 74 — the own profile + peer profiles for
+    // `own_profile` / `peer_profiles` / `set_profile`: the
+    // repository the Settings screen writes, the store the
+    // handshake handler fills, and the sender that pushes a
+    // changed profile to ENCRYPTED peers — grouped in
+    // [com.relay.sms.profile.ProfileSyncDeps] so this
+    // constructor stays under Detekt's LongParameterList
+    // threshold. Required (no defaults): the hand-constructed
+    // sources in tests pass a deps with nulls explicitly (see
+    // [RepositoryE2eSyncSourceHarness]); Hilt provides the
+    // real ones in production. A null repository / store
+    // reads as "no profile" and drops the write-back — the
+    // engine skips the frames, like a null E2E source.
+    private val profileDeps: com.relay.sms.profile.ProfileSyncDeps,
 ) : E2eSyncSource {
 
     override suspend fun safetyNumbers(): List<SyncedE2ePeer> =
@@ -379,11 +408,23 @@ class RepositoryE2eSyncSource @Inject constructor(
             val current = settings.hydratedOrNull() ?: AppSettings()
             if (!current.encryption.presenceIndicators) return@withContext false
             val subId = current.sending.defaultSubId
-            if (addresses.size == 1) {
+            val sent = if (addresses.size == 1) {
                 presenceSender.sendPresence(addresses.first(), subId, viewing)
             } else {
                 presenceSender.sendGroupPresence(addresses, subId, viewing)
             }
+            // Round 73 — a linked device's viewing is OUR user's
+            // viewing: record it when it went out, so the boot
+            // answer can report the real last-viewed time even
+            // when the thread was opened on the tablet or the
+            // desktop. Best-effort: a failed write only loses
+            // the cross-restart copy.
+            if (viewing && sent) {
+                runCatching {
+                    lastViewedStore.record(conversationId, System.currentTimeMillis())
+                }
+            }
+            sent
         }
 
     /**
@@ -450,6 +491,226 @@ class RepositoryE2eSyncSource @Inject constructor(
         )
         settings.update(fn)
         return ActionResult(ok = true)
+    }
+
+    /**
+     * Display-settings sync — `display_settings`: the phone's
+     * Appearance display values, read from the same settings
+     * the mobile Appearance screen writes. Null when unreadable
+     * ([settings.hydratedOrNull]): the engine skips the frame
+     * instead of sending the defaults, which would wrongly
+     * overwrite a linked device's newer state.
+     */
+    override suspend fun displaySettings(): SyncProtocol.DisplaySettings? =
+        settings.hydratedOrNull()?.conversations?.toSynced()
+
+    /**
+     * Display-settings sync — the live version of
+     * [displaySettings]: the settings flow mapped to the wire
+     * DTO. `distinctUntilChanged` is the collector's job (the
+     * flow re-emits on every settings write, display-related or
+     * not).
+     */
+    override fun observeDisplaySettings(): Flow<SyncProtocol.DisplaySettings> =
+        settings.flow.map { it.conversations.toSynced() }
+
+    /**
+     * Display-settings sync — `set_display_setting`: one display
+     * value becomes the phone's own setting, through the same
+     * DataStore write the mobile Appearance screen uses
+     * ([AppSettingsSource.update]). An unknown key — or a known
+     * key with a value of the wrong shape (unreachable from the
+     * wire: the parse already checked it) — answers `ok: false`
+     * with code `unknown_setting` and applies nothing — the
+     * sender reverts its optimistic change. A write failure
+     * throws (the engine's `runAction` answers `internal` for
+     * it). `preview_lines` accepts 1 or 2 only.
+     */
+    override suspend fun setDisplaySetting(setting: String, value: JsonElement): ActionResult {
+        val fn = displayUpdate(setting, value) ?: return ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.UNKNOWN_SETTING,
+            message = "Unknown display setting.",
+        )
+        settings.update(fn)
+        return ActionResult(ok = true)
+    }
+
+    /**
+     * Round 74 — profile sync: the phone's OWN profile as a
+     * wire DTO. The number is the saved "My number"
+     * ([AppSettings.sending.userMsisdn]) — the SIM fallback
+     * needs a Context the sync source does not have, so a
+     * phone with no saved number sends null here (the mobile
+     * Settings section shows the SIM number; the frame
+     * carries only what the settings hold). The avatar rides
+     * as standard base64 (the 96 px thumbnail). Null when
+     * there is no repository (tests) — the engine skips the
+     * frame then.
+     */
+    override suspend fun ownProfile(): SyncProtocol.OwnProfile? {
+        val repository = profileDeps.ownProfileRepository ?: return null
+        val snapshot = runCatching { repository.snapshot() }.getOrNull() ?: return null
+        val number = settings.hydratedOrNull()?.sending?.userMsisdn
+        return SyncProtocol.OwnProfile(
+            displayName = snapshot.displayName,
+            phoneNumber = number,
+            avatarBase64 = snapshot.thumbnailBytes?.let {
+                java.util.Base64.getEncoder().encodeToString(it)
+            },
+            avatarHashHex = snapshot.avatarHashHex,
+            updatedAtMs = snapshot.updatedAtMs,
+        )
+    }
+
+    /**
+     * Round 74 — profile sync: the live version of
+     * [ownProfile] — the profile flow combined with the
+     * settings flow (the number rides the settings), so a
+     * phone-side profile edit re-sends the full frame. An
+     * empty flow when there is no repository (tests).
+     */
+    override fun observeOwnProfile(): Flow<SyncProtocol.OwnProfile> {
+        val repository = profileDeps.ownProfileRepository ?: return kotlinx.coroutines.flow.emptyFlow()
+        return kotlinx.coroutines.flow.combine(repository.profile, settings.flow) { profile, appSettings ->
+            SyncProtocol.OwnProfile(
+                displayName = profile.displayName,
+                phoneNumber = appSettings.sending.userMsisdn,
+                avatarBase64 = repository.thumbnailFile()?.readBytes()?.let {
+                    java.util.Base64.getEncoder().encodeToString(it)
+                },
+                avatarHashHex = profile.avatarHashHex,
+                updatedAtMs = profile.updatedAtMs,
+            )
+        }
+    }
+
+    /**
+     * Round 74 — profile sync: every peer profile the phone
+     * holds, as wire DTOs. Avatar thumbnails ride as standard
+     * base64 (read from the store's files — at most 8 KB
+     * each). A null store (tests) reads as an empty set.
+     */
+    override suspend fun peerProfiles(): SyncProtocol.PeerProfiles {
+        val store = profileDeps.peerProfileStore ?: return SyncProtocol.PeerProfiles(emptyList())
+        val map = store.flow.first()
+        return SyncProtocol.PeerProfiles(
+            profiles = map.entries.map { (address, record) ->
+                val thumbBytes = runCatching { store.avatarFile(address)?.readBytes() }.getOrNull()
+                SyncProtocol.PeerProfile(
+                    address = address,
+                    displayName = record.displayName,
+                    avatarBase64 = thumbBytes?.let {
+                        java.util.Base64.getEncoder().encodeToString(it)
+                    },
+                    avatarHashHex = record.avatarHashHex,
+                    updatedAtMs = record.updatedAtMs,
+                )
+            },
+        )
+    }
+
+    /**
+     * Round 74 — profile sync: the live version of
+     * [peerProfiles]. An empty flow when there is no store
+     * (tests). The thumbnail bytes are read per emission —
+     * they are at most 8 KB each, and the map is capped at
+     * 200 peers.
+     */
+    override fun observePeerProfiles(): Flow<SyncProtocol.PeerProfiles> {
+        val store = profileDeps.peerProfileStore ?: return kotlinx.coroutines.flow.emptyFlow()
+        return store.flow.map { map ->
+            SyncProtocol.PeerProfiles(
+                profiles = map.entries.map { (address, record) ->
+                    val thumbBytes = runCatching { store.avatarFile(address)?.readBytes() }.getOrNull()
+                    SyncProtocol.PeerProfile(
+                        address = address,
+                        displayName = record.displayName,
+                        avatarBase64 = thumbBytes?.let {
+                            java.util.Base64.getEncoder().encodeToString(it)
+                        },
+                        avatarHashHex = record.avatarHashHex,
+                        updatedAtMs = record.updatedAtMs,
+                    )
+                },
+            )
+        }
+    }
+
+    /**
+     * Round 74 — profile sync: `set_profile` — a linked
+     * device's edit of the phone's OWN profile, through the
+     * same repository the mobile Settings screen writes. An
+     * undecodable avatar is skipped (the name still applies);
+     * the answer is `ok: true` whenever the name applied (see
+     * [E2eSyncSource.setProfile]). After applying, the hub
+     * pushes the new profile to every ENCRYPTED peer — the
+     * same push a phone-side edit makes — so the peers learn
+     * the desktop-made name / avatar without waiting for the
+     * next phone-side change. A null repository (tests)
+     * answers `internal`.
+     */
+    override suspend fun setProfile(value: SyncProtocol.SetProfile): ActionResult {
+        val repository = profileDeps.ownProfileRepository ?: return ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.INTERNAL,
+            message = "Profile sync isn't available on this phone.",
+        )
+        val avatarBytes = value.avatarBase64?.let { b64 ->
+            runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull()
+        }
+        // The return says whether the AVATAR applied, not the
+        // name: a bad avatar never vetoes a good name (see the
+        // repository), so the answer is `ok: true` whenever the
+        // name applied — the next `own_profile` frame carries
+        // the authoritative avatar back to the sender.
+        repository.applyFromLinkedDevice(value.displayName, avatarBytes)
+        val sender = profileDeps.profileSender
+        if (sender != null) {
+            val snapshot = runCatching { repository.snapshot() }.getOrNull()
+            val subId = settings.hydratedOrNull()?.sending?.defaultSubId
+            if (snapshot != null) {
+                runCatching { sender.sendToAllEncrypted(subId, snapshot) }
+            }
+        }
+        return ActionResult(ok = true)
+    }
+
+    /**
+     * Display-settings sync — one display value as a DataStore
+     * update, or null for an unknown key or a value of the wrong
+     * shape. The parse already checked the shape, so a null
+     * here means a key the phone does not know.
+     */
+    private fun displayUpdate(
+        setting: String,
+        value: JsonElement,
+    ): ((AppSettings) -> AppSettings)? {
+        val primitive = value as? JsonPrimitive ?: return null
+        return when (setting) {
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_AVATARS ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(showAvatars = v))
+                    }
+                }
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_CATEGORIES ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(showCategories = v))
+                    }
+                }
+            SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES ->
+                primitive.intOrNull?.takeIf { it in 1..2 }?.let { n ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(previewLines = n))
+                    }
+                }
+            else -> null
+        }
     }
 
     /**
@@ -586,6 +847,14 @@ private fun EncryptionSettings.toSynced(): SyncProtocol.EncryptionSettings =
         typingIndicators = typingIndicators,
         presenceIndicators = presenceIndicators,
         readReceipts = readReceipts,
+    )
+
+/** Display-settings sync — the phone's display values → their wire DTO. */
+private fun ConversationSettings.toSynced(): SyncProtocol.DisplaySettings =
+    SyncProtocol.DisplaySettings(
+        showAvatars = showAvatars,
+        showCategories = showCategories,
+        previewLines = previewLines,
     )
 
 /**

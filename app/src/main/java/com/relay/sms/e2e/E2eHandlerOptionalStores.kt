@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.relay.sms.data.local.datastore.GroupNameStore
 import com.relay.sms.data.local.datastore.GroupReadReceiptStore
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import javax.inject.Inject
 
 /**
@@ -26,15 +27,18 @@ import javax.inject.Inject
  * in a test passes null (or a built stores) and the branches drop
  * the same way they did without their store.
  *
- * NOTE: the parameters have NO defaults on purpose. An @Inject
- * constructor whose parameters ALL have defaults makes Kotlin
- * generate a second, parameterless @Inject constructor, and
- * Dagger allows exactly one injected constructor per type (CI:
- * "may only contain one injected constructor"). Callers that want
- * empty stores pass explicit nulls.
+ * NOTE: the parameters have NO defaults on purpose — except
+ * the round-74 peer-profile store, which defaults to null so
+ * hand-constructed stores in the existing handler tests (built
+ * with three arguments) keep compiling untouched; Hilt provides
+ * the real store in production. (The no-second-@Inject-
+ * constructor rule only bites when ALL parameters have
+ * defaults — three here are still required, so no parameterless
+ * constructor is generated.)
  */
 class E2eHandlerOptionalStores @Inject constructor(
     val groupReadStore: GroupReadReceiptStore?,
     val bootStatusResponder: BootStatusResponder?,
     val groupNameStore: GroupNameStore?,
+    val peerProfileStore: PeerProfileStore? = null,
 )

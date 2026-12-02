@@ -29,6 +29,7 @@ import com.relay.sms.data.sms.SmsSenderImpl
 import com.relay.sms.data.sms.SystemCopyEraser
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.data.sms.TelephonySystemCopyEraser
+import com.relay.sms.data.stickers.StickerPackRepositoryImpl
 import com.relay.sms.domain.backup.BackupRestorer
 import com.relay.sms.domain.backup.NotesBackupRestorer
 import com.relay.sms.domain.clipboard.ClipboardCleaner
@@ -49,6 +50,7 @@ import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import com.relay.sms.domain.repository.QuickReplyRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
+import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.safety.SafetyMessageTexts
 import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
 import com.relay.sms.domain.security.PanicStateProvider
@@ -57,10 +59,12 @@ import com.relay.sms.domain.sender.SenderNameProvider
 import com.relay.sms.domain.sender.SentSmsRecorder
 import com.relay.sms.domain.sender.SmsSender
 import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.stickers.StickerPackGate
 import com.relay.sms.domain.vault.VaultMover
 import com.relay.sms.ownnumber.OwnNumberEnsurerImpl
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.security.VaultManager
+import com.relay.sms.stickers.StickerPackGateImpl
 import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.NoteSyncSource
 import com.relay.sms.sync.SyncMessageSource
@@ -131,6 +135,19 @@ abstract class RepositoryModule {
     abstract fun bindCustomCategoryRepository(
         impl: CustomCategoryRepositoryImpl,
     ): CustomCategoryRepository
+
+    /** Round A — the single write path for custom sticker packs. */
+    @Binds @Singleton
+    abstract fun bindStickerPackRepository(
+        impl: StickerPackRepositoryImpl,
+    ): StickerPackRepository
+
+    /**
+     * Round A — the install gate hook (v1: always open; the Pro tier
+     * replaces [StickerPackGateImpl], nothing else changes).
+     */
+    @Binds @Singleton
+    abstract fun bindStickerPackGate(impl: StickerPackGateImpl): StickerPackGate
 
     @Binds @Singleton
     abstract fun bindNoteAttachmentResolver(impl: NoteAttachmentResolverImpl): NoteAttachmentResolver

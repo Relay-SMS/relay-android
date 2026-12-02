@@ -489,6 +489,7 @@ class E2eSendManager @Inject constructor(
         E2ePayloadType.SENDER_KEY -> E2eWireFormat.PayloadType.SENDER_KEY
         E2ePayloadType.GROUP_KEY_REQUEST -> E2eWireFormat.PayloadType.GROUP_KEY_REQUEST
         E2ePayloadType.MEDIA_KEY_REQUEST -> E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST
+        E2ePayloadType.TEXT_REPLY -> E2eWireFormat.PayloadType.TEXT_REPLY
     }
 
     /**

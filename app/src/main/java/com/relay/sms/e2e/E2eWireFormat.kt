@@ -55,6 +55,17 @@ import java.util.Base64
  * arrived. A 1:1 payload (PRE_KEY / NORMAL only), the mirror
  * of GROUP_KEY_REQUEST (`0x07`) for groups.
  *
+ * Item 7 — incoming replies as quotes (2026-12-01): payload
+ * types `0x0A` TEXT_REPLY (1:1) and `0x0B` GROUP_TEXT_REPLY
+ * (groups) carry a reply: the plaintext is the
+ * [com.relay.sms.domain.reply.E2eReplyEnvelope] JSON (quoted
+ * sender + first ~140 chars + reply body). A NEW type on purpose:
+ * an old build throws on the unknown type in [parsePayload] and
+ * turns the message into an undecryptable placeholder + re-probe
+ * — it never displays the raw envelope as message text. (Relay
+ * is not launched yet and all test phones run the latest build,
+ * so no old builds exist in the wild to worry about.)
+ *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  */
 object E2eWireFormat {
@@ -177,6 +188,24 @@ object E2eWireFormat {
          * MMS, i.e. runs a build that knows media keys).
          */
         MEDIA_KEY_REQUEST(0x09),
+
+        /**
+         * Item 7 — a 1:1 text that replies to another message:
+         * the plaintext is the [com.relay.sms.domain.reply
+         * .E2eReplyEnvelope] JSON (snapshot + reply body), not
+         * the raw body. A 1:1 payload (PRE_KEY / NORMAL only).
+         * The receiver renders the quote from the snapshot and
+         * resolves it to a local row when the target is found.
+         */
+        TEXT_REPLY(0x0A),
+
+        /**
+         * Item 7 — a group text that replies to another message
+         * in the group: the sender-key-encrypted envelope
+         * ([com.relay.sms.domain.reply.E2eReplyEnvelope] JSON),
+         * like GROUP_TEXT. A group payload (GROUP only).
+         */
+        GROUP_TEXT_REPLY(0x0B),
     }
 
     /** One parsed ciphertext fragment. */
@@ -284,7 +313,7 @@ object E2eWireFormat {
      *
      * Round 49 — the message type and the payload type must AGREE:
      * GROUP travels only with GROUP_TEXT / GROUP_REACTION /
-     * GROUP_MEDIA_KEY (round 54), and
+     * GROUP_MEDIA_KEY (round 54) / GROUP_TEXT_REPLY (item 7), and
      * PRE_KEY / NORMAL only with the 1:1 payload types. A crossed
      * pairing is rejected here, so a group envelope can never
      * reach the Olm decryptor (and a 1:1 payload never the group
@@ -323,7 +352,8 @@ object E2eWireFormat {
     fun isValidPairing(type: OlmMessageType, payloadType: PayloadType): Boolean {
         val groupPayload = payloadType == PayloadType.GROUP_TEXT ||
             payloadType == PayloadType.GROUP_REACTION ||
-            payloadType == PayloadType.GROUP_MEDIA_KEY
+            payloadType == PayloadType.GROUP_MEDIA_KEY ||
+            payloadType == PayloadType.GROUP_TEXT_REPLY
         return if (type == OlmMessageType.GROUP) groupPayload else !groupPayload
     }
 

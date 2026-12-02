@@ -68,10 +68,12 @@ object MediaBudget {
     /**
      * One prepared attachment: the file to upload + its wire
      * metadata. [fileName] is the name the phone + the recipient
-     * see: the staged file's name for a passthrough, the
-     * recompressed file's name for a ladder output — never the
-     * durable copy's internal `out-…` name (the send manager copies
-     * [file] to durable storage, and [fileName] survives the copy).
+     * see: the attachment's display name (the picked file's
+     * original name) for a passthrough — never the staged file's
+     * generated name, never the durable copy's internal `out-…`
+     * name (the send manager copies [file] to durable storage,
+     * and [fileName] survives the copy). A recompressed photo
+     * keeps the display stem with a `.jpg` extension.
      */
     data class PreparedItem(
         val file: File,
@@ -167,8 +169,10 @@ object MediaBudget {
         isImage(att.mimeType) -> preparePhoto(att, share)
         // Video, audio, files: never transcoded, never recompressed
         // — served as-is, and the total check refuses what doesn't fit.
+        // Item 9 — the wire name is the display name (the original),
+        // not the staged file's generated name.
         else -> PhotoResult.Prepared(
-            PreparedItem(att.file, att.mimeType, att.file.name, att.width, att.height, att.durationMs),
+            PreparedItem(att.file, att.mimeType, wireFileName(att), att.width, att.height, att.durationMs),
         )
     }
 
@@ -194,11 +198,40 @@ object MediaBudget {
         return PreparedItem(
             file = att.file,
             mimeType = att.mimeType,
-            fileName = att.file.name,
+            fileName = wireFileName(att),
             width = att.width ?: dims?.first,
             height = att.height ?: dims?.second,
             durationMs = att.durationMs,
         )
+    }
+
+    /**
+     * Item 9 — the name the phone + the recipient see for one
+     * attachment: the payload's display name (the picked file's
+     * original name) when it has one, else the staged file's name
+     * (voice clips and other display-name-less payloads).
+     */
+    private fun wireFileName(att: SendMediaMmsUseCase.AttachmentPayload): String =
+        att.displayName?.takeIf { it.isNotBlank() } ?: att.file.name
+
+    /**
+     * Item 9 — the wire name of a recompressed photo: the display
+     * stem with a `.jpg` extension (the ladder always outputs
+     * JPEG), so a recompressed photo keeps its original name too.
+     * `null` when no usable display name exists — the caller keeps
+     * the ladder file's own name then.
+     */
+    private fun jpegWireName(displayName: String?): String? {
+        val base = displayName
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.filter { it.code >= 0x20 }
+            ?.trim()
+            .orEmpty()
+        if (base.isEmpty() || base == "." || base == "..") return null
+        val stem = base.substringBeforeLast('.', base).trimEnd('.')
+        if (stem.isEmpty()) return null
+        return "${stem.take(MAX_WIRE_STEM_CHARS)}.jpg"
     }
 
     /**
@@ -233,7 +266,11 @@ object MediaBudget {
                                 PreparedItem(
                                     out,
                                     "image/jpeg",
-                                    out.name,
+                                    // Item 9 — a recompressed photo
+                                    // keeps its original name (with
+                                    // the ladder's `.jpg`), not the
+                                    // `-client.jpg` scratch name.
+                                    jpegWireName(att.displayName) ?: out.name,
                                     scaled.width,
                                     scaled.height,
                                     att.durationMs,
@@ -329,4 +366,7 @@ object MediaBudget {
 
     private val PHOTO_MAX_DIMS = intArrayOf(1600, 1024, 800)
     private val PHOTO_JPEG_QUALITIES = intArrayOf(75, 60, 45, 30)
+
+    /** Item 9 — a recompressed photo's wire-name stem is capped like a staged stem. */
+    private const val MAX_WIRE_STEM_CHARS = 100
 }

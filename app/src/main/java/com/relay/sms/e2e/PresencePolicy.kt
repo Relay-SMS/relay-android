@@ -42,6 +42,20 @@ object PresencePolicy {
     const val ACTIVE_WINDOW_MS: Long = 45_000L
 
     /**
+     * Round 73 — how long a boot answer counts as a boot
+     * answer: a STOP arriving within this window after OUR
+     * boot request to that peer is treated as the answer to
+     * that request, not as a live "stopped viewing" — so the
+     * hub must not stamp the arrival time as last-seen (see
+     * [PresenceManager.isBootAnswer]). Ten minutes: a boot
+     * answer is normally seconds away, and a live STOP landing
+     * inside the window is the rare, bounded misfire (the next
+     * VIEWING re-stamps correctly, and the window is short
+     * enough that the staleness is invisible in the header).
+     */
+    const val BOOT_ANSWER_WINDOW_MS: Long = 10 * 60_000L
+
+    /**
      * Whether a heartbeat is due: still viewing, and the last
      * VIEWING went out at least [HEARTBEAT_MS] ago.
      */

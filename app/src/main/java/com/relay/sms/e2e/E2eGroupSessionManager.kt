@@ -310,6 +310,10 @@ class E2eGroupSessionManager @Inject constructor(
         val groupPayloadType = when (payloadType) {
             E2ePayloadType.TEXT -> E2eWireFormat.PayloadType.GROUP_TEXT
             E2ePayloadType.REACTION -> E2eWireFormat.PayloadType.GROUP_REACTION
+            // Item 7 — a group reply encrypts as its own wire
+            // type (GROUP_TEXT_REPLY): the plaintext is the reply
+            // envelope, not the raw body.
+            E2ePayloadType.TEXT_REPLY -> E2eWireFormat.PayloadType.GROUP_TEXT_REPLY
             E2ePayloadType.MEDIA_KEY,
             E2ePayloadType.SENDER_KEY,
             E2ePayloadType.GROUP_KEY_REQUEST,

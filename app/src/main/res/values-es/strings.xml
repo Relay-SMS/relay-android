@@ -565,6 +565,9 @@
     <string name="settings_show_duplicate_number_subtitle">Cuando dos conversaciones comparten un nombre, muestra el número debajo.</string>
     <string name="settings_show_categories">Mostrar categorías</string>
     <string name="settings_show_categories_subtitle">Si está desactivado, el filtrado también se desactiva y todas las conversaciones se muestran en una lista.</string>
+    <string name="settings_preview_lines">Preview lines</string>
+    <string name="settings_preview_lines_1">1 line</string>
+    <string name="settings_preview_lines_2">2 lines</string>
     <string name="settings_signature">Firma automática</string>
 
     <string name="settings_section_sending">Envío</string>
@@ -794,6 +797,7 @@
     <string name="attachment_video_label">Vídeo</string>
     <string name="media_gallery_title">Fotos y vídeos</string>
     <string name="media_gallery_empty">No hay fotos ni vídeos en esta conversación.</string>
+    <string name="attachment_open">Abrir</string>
     <string name="attachment_file_label">Archivo</string>
     <string name="bubble_mms_parts_missing">Archivo adjunto no restaurado</string>
     <string name="bubble_sender_self">Yo</string>
@@ -858,6 +862,13 @@
     <string name="category_menu_delete_all">Eliminar todos los mensajes</string>
     <string name="category_delete_all_title">¿Eliminar todos los mensajes?</string>
     <string name="category_delete_all_body">Se eliminarán todos los mensajes de %1$s. La categoría se mantiene. Esta acción no se puede deshacer.</string>
+    <string name="category_delete_all_empty">No hay mensajes en esta categoría</string>
+    <string name="category_delete_all_failed">No se pudieron eliminar los mensajes</string>
+    <plurals name="category_delete_all_done">
+        <item quantity="one">Se eliminó %d mensaje</item>
+        <item quantity="many">Se eliminaron %d mensajes</item>
+        <item quantity="other">Se eliminaron %d mensajes</item>
+    </plurals>
     <string name="category_menu_auto_delete_24h">Eliminar mensajes automáticamente después de 24 horas</string>
 
     <!-- Round 64 — custom categories: management screen, assign sheet, tab row -->

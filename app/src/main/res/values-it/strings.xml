@@ -565,6 +565,9 @@
     <string name="settings_show_duplicate_number_subtitle">Quando due conversazioni hanno lo stesso nome, mostra il numero sotto.</string>
     <string name="settings_show_categories">Mostra categorie</string>
     <string name="settings_show_categories_subtitle">Se disattivato, anche il filtro è disattivato e tutte le conversazioni vengono mostrate in un unico elenco.</string>
+    <string name="settings_preview_lines">Preview lines</string>
+    <string name="settings_preview_lines_1">1 line</string>
+    <string name="settings_preview_lines_2">2 lines</string>
     <string name="settings_signature">Firma automatica</string>
 
     <string name="settings_section_sending">Invio</string>
@@ -794,6 +797,7 @@
     <string name="attachment_video_label">Video</string>
     <string name="media_gallery_title">Foto e video</string>
     <string name="media_gallery_empty">Nessuna foto o video in questa conversazione.</string>
+    <string name="attachment_open">Apri</string>
     <string name="attachment_file_label">File</string>
     <string name="bubble_mms_parts_missing">Allegato non ripristinato</string>
     <string name="bubble_sender_self">Io</string>
@@ -858,6 +862,13 @@
     <string name="category_menu_delete_all">Elimina tutti i messaggi</string>
     <string name="category_delete_all_title">Eliminare tutti i messaggi?</string>
     <string name="category_delete_all_body">Tutti i messaggi in %1$s verranno eliminati. La categoria resta. Questa azione non può essere annullata.</string>
+    <string name="category_delete_all_empty">Nessun messaggio in questa categoria</string>
+    <string name="category_delete_all_failed">Impossibile eliminare i messaggi</string>
+    <plurals name="category_delete_all_done">
+        <item quantity="one">Eliminato %d messaggio</item>
+        <item quantity="many">Eliminati %d messaggi</item>
+        <item quantity="other">Eliminati %d messaggi</item>
+    </plurals>
     <string name="category_menu_auto_delete_24h">Elimina automaticamente i messaggi dopo 24 ore</string>
 
     <!-- Round 64 — custom categories: management screen, assign sheet, tab row -->

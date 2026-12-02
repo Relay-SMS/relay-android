@@ -10,9 +10,12 @@ package com.relay.sms.sync
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
@@ -181,6 +184,24 @@ import kotlinx.serialization.serializer
  * snapshot (`encryption_settings`, hub → client) and its
  * write-back (`set_encryption_setting`, answered with
  * `action_result`). The protocol version stays 1.
+ *
+ * The display-settings sync adds the display-settings snapshot
+ * (`display_settings`, hub → client) and its write-back
+ * (`set_display_setting`, answered with `action_result`) — the
+ * mirror of the Encryption-settings pair: the phone's three
+ * conversation-list display choices (show avatars, show
+ * categories, preview lines) after every snapshot and whenever
+ * any of them changes on the phone. The protocol version stays 1.
+ *
+ * Round 74 adds the profile sync in the same envelope: the
+ * phone's own profile (`own_profile`, hub → client) and the
+ * peer profiles it holds (`peer_profiles`, hub → client),
+ * each sent after every snapshot and whenever they change on
+ * the phone, plus the write-back (`set_profile`, answered
+ * with `action_result`) by which a linked device edits the
+ * phone's own profile. The phone is the source of truth; the
+ * collector's re-send of the full frames is the confirmation.
+ * The protocol version stays 1.
  *
  * Round 72 adds the chat-background type
  * (`set_chat_background`) in the same envelope: a linked
@@ -2032,6 +2053,32 @@ object SyncProtocol {
     )
 
     /**
+     * Display-settings sync — server → client: the phone's
+     * conversation-list display choices ([com.relay.sms.domain
+     * .settings.ConversationSettings]), as the three values of
+     * the mobile Appearance screen. Sent after every snapshot
+     * (right after `encryption_settings`) and whenever any of
+     * the three changes on the phone — the phone is the source
+     * of truth, so a linked device replaces its copy wholesale.
+     * All three fields are REQUIRED (a missing flag is
+     * malformed, never a silent default — the defaults live in
+     * the KDoc so a receiver that must fill a gap knows them):
+     * [showAvatars] is the list-row avatar, default ON;
+     * [showCategories] is the category tab row, default ON;
+     * [previewLines] is the list-row preview line count, 1 or
+     * 2, default 2 — the conversation-list preview, NOT the
+     * notification preview and NOT the link preview. A linked
+     * device writes one value back with [SetDisplaySetting];
+     * the collector's re-send of this frame is the confirmation.
+     */
+    @Serializable
+    data class DisplaySettings(
+        @SerialName("show_avatars") val showAvatars: Boolean,
+        @SerialName("show_categories") val showCategories: Boolean,
+        @SerialName("preview_lines") val previewLines: Int,
+    )
+
+    /**
      * Client → server: mark (or unmark) one peer verified.
      * [address] is the normalized number; [verified] is REQUIRED
      * (like `set_muted`'s `value` — a missing flag is malformed,
@@ -2124,6 +2171,214 @@ object SyncProtocol {
 
             /** Read-receipts send toggle. */
             const val SETTING_READ_RECEIPTS = "read_receipts"
+        }
+    }
+
+    /**
+     * Display-settings sync — client → server: a linked device
+     * sets ONE display value on the phone ([setting] is one of
+     * the [SETTING_SHOW_AVATARS] / [SETTING_SHOW_CATEGORIES] /
+     * [SETTING_PREVIEW_LINES] keys — the same snake_case names
+     * as the [DisplaySettings] snapshot fields — [value] is the
+     * new state: a boolean for the two toggles, 1 or 2 for
+     * `preview_lines`). [value] is a [JsonElement] because the
+     * one field carries two JSON shapes; [isValid] is the
+     * shape check (a known key with the wrong shape is
+     * malformed, like a missing flag — see [parse]). The phone
+     * applies it to its own settings (the same DataStore the
+     * mobile Appearance screen writes) and answers
+     * `action_result`: `ok: true` when applied, `ok: false`
+     * with code `unknown_setting` for a key it does not know —
+     * the sender reverts its optimistic change on refusal. The
+     * collector's re-send of the full `display_settings` frame
+     * is the confirmation the other linked devices apply. Same
+     * shape as `set_encryption_setting`: one setting, one
+     * in-flight write at most, answered with `action_result`.
+     */
+    @Serializable
+    data class SetDisplaySetting(
+        @SerialName("setting") val setting: String,
+        @SerialName("value") val value: JsonElement,
+    ) {
+        companion object {
+            /** The list-row avatar toggle. */
+            const val SETTING_SHOW_AVATARS = "show_avatars"
+
+            /** The category tab-row toggle. */
+            const val SETTING_SHOW_CATEGORIES = "show_categories"
+
+            /** The list-row preview line count, 1 or 2. */
+            const val SETTING_PREVIEW_LINES = "preview_lines"
+
+            /** One toggle write: [value] is the new state. */
+            fun forToggle(setting: String, value: Boolean): SetDisplaySetting =
+                SetDisplaySetting(setting, JsonPrimitive(value))
+
+            /** The preview-lines write: [lines] is 1 or 2. */
+            fun forPreviewLines(lines: Int): SetDisplaySetting =
+                SetDisplaySetting(SETTING_PREVIEW_LINES, JsonPrimitive(lines))
+        }
+
+        /** The toggle value, or null when [value] is not a boolean primitive. */
+        fun booleanValue(): Boolean? = (value as? JsonPrimitive)?.booleanOrNull
+
+        /** The preview-lines value, or null when [value] is not an int primitive. */
+        fun intValue(): Int? = (value as? JsonPrimitive)?.intOrNull
+
+        /**
+         * Whether this frame is well-formed: a known toggle key
+         * needs a boolean value, `preview_lines` needs an int in
+         * 1..2 — anything else is malformed, like a missing
+         * flag. An UNKNOWN key passes: the handler answers it
+         * with `unknown_setting` instead of closing the socket
+         * on a key it simply does not know yet.
+         */
+        fun isValid(): Boolean = when (setting) {
+            SETTING_SHOW_AVATARS, SETTING_SHOW_CATEGORIES -> booleanValue() != null
+            SETTING_PREVIEW_LINES -> intValue() in 1..2
+            else -> true
+        }
+    }
+
+    /**
+     * Round 74 — the avatar-hash shape shared by the profile
+     * frames: exactly 16 lowercase hex chars (the first 8
+     * bytes of the thumbnail's SHA-256). Extracted so the
+     * `isValid()` guards stay under Detekt's ComplexCondition
+     * threshold (the inline `||` inside the `all` lambda
+     * counted toward the enclosing condition).
+     */
+    private fun isValidAvatarHash(hash: String): Boolean =
+        hash.length == 16 && hash.all { it in '0'..'9' || it in 'a'..'f' }
+
+    /**
+     * Round 74 — profile sync (hub → client): the phone's OWN
+     * profile (`own_profile` frame, sent after every snapshot
+     * and whenever it changes on the phone — the mirror of the
+     * `display_settings` frame). The phone is the source of
+     * truth: the snapshot replaces the linked device's profile
+     * wholesale. [avatarBase64] is the 96 px thumbnail JPEG as
+     * standard base64 (at most ~11 KB — an 8 KB thumbnail), or
+     * null when no avatar is set; [avatarHashHex] is the first
+     * 8 bytes of its SHA-256 as 16 lowercase hex chars (the
+     * same hash the 0x0F profile packet carries). [phoneNumber]
+     * is the hub's own number (the saved "My number" — the SIM
+     * fallback needs a Context the sync source does not have,
+     * so a phone with no saved number sends null here), or null
+     * when unknown. [updatedAtMs] is the write time — the LWW
+     * key the receiver uses to ignore a stale frame.
+     */
+    @Serializable
+    data class OwnProfile(
+        @SerialName("display_name") val displayName: String?,
+        @SerialName("phone_number") val phoneNumber: String?,
+        @SerialName("avatar_base64") val avatarBase64: String?,
+        @SerialName("avatar_hash") val avatarHashHex: String?,
+        @SerialName("updated_at") val updatedAtMs: Long,
+    ) {
+        /**
+         * Whether this frame is well-formed: a name of at most
+         * 50 chars, an avatar of at most 8 KB decoded (~12 KB
+         * base64), and a hash of exactly 16 lowercase hex
+         * chars when present. Anything else is malformed — the
+         * hub only ever sends a valid profile, so a longer
+         * value means a corrupt frame.
+         */
+        fun isValid(): Boolean {
+            if (displayName != null && displayName.length > 50) return false
+            if (avatarBase64 != null && avatarBase64.length > 12_000) return false
+            if (avatarHashHex != null && !isValidAvatarHash(avatarHashHex)) return false
+            return true
+        }
+    }
+
+    /**
+     * Round 74 — profile sync (hub → client): one peer's
+     * pushed profile, as the hub holds it ([PeerProfileStore]).
+     * [address] is the peer's canonical address; the rest is
+     * the peer's own profile in the [OwnProfile] shape (the
+     * thumbnail rides as base64 so a linked device that never
+     * receives the 0x10 chunks still shows the face).
+     */
+    @Serializable
+    data class PeerProfile(
+        @SerialName("address") val address: String,
+        @SerialName("display_name") val displayName: String?,
+        @SerialName("avatar_base64") val avatarBase64: String?,
+        @SerialName("avatar_hash") val avatarHashHex: String?,
+        @SerialName("updated_at") val updatedAtMs: Long,
+    )
+
+    /**
+     * Round 74 — profile sync (hub → client): the full peer
+     * profile set (`peer_profiles` frame, sent after every
+     * snapshot and whenever any peer profile changes on the
+     * phone). The snapshot replaces the linked device's peer
+     * profiles wholesale. An empty list is a real state (no
+     * peer has pushed a profile yet) — the receiver clears its
+     * map. Avatar thumbnails ride inline (base64), so the set
+     * stays small: at most 200 peers, each thumbnail at most
+     * ~11 KB base64.
+     */
+    @Serializable
+    data class PeerProfiles(
+        @SerialName("profiles") val profiles: List<PeerProfile> = emptyList(),
+    ) {
+        /**
+         * Whether this frame is well-formed: every entry has a
+         * non-blank address and passes [OwnProfile.isValid]'s
+         * shape (name ≤ 50 chars, avatar ≤ 12 KB base64, hash
+         * 16 lowercase hex when present). A bad entry makes the
+         * whole frame malformed — the hub only ever sends valid
+         * entries, so one bad entry means a corrupt frame, not a
+         * peer to drop silently. (The desktop's own parser
+         * drops bad entries instead — a desktop-only leniency,
+         * documented there.)
+         */
+        fun isValid(): Boolean = profiles.all { peer ->
+            peer.address.isNotBlank() &&
+                (peer.displayName == null || peer.displayName.length <= 50) &&
+                (peer.avatarBase64 == null || peer.avatarBase64.length <= 12_000) &&
+                (peer.avatarHashHex == null || isValidAvatarHash(peer.avatarHashHex))
+        }
+    }
+
+    /**
+     * Round 74 — profile sync (client → server): a linked
+     * device writes the phone's OWN profile back
+     * (`set_profile`, answered with `action_result`). The
+     * phone applies it through the same repository the mobile
+     * Settings screen writes ([OwnProfileRepository
+     * .applyFromLinkedDevice]) and answers `ok: true` when
+     * applied, `ok: false` with code `invalid_profile` when
+     * the shape fails [isValid] — the sender reverts its
+     * optimistic change on refusal. The collector's re-send of
+     * the full `own_profile` frame is the confirmation the
+     * other linked devices apply. Same shape as
+     * `set_display_setting`: one write, one in-flight write at
+     * most, answered with `action_result`. [avatarBase64] is
+     * the new thumbnail (a 512 px JPEG from the desktop /
+     * tablet picker, at most ~11 KB base64) or null to leave
+     * the avatar unchanged — there is no "clear avatar" in
+     * this frame (clearing rides the desktop's own remove
+     * action in a later round; the phone's Settings clears it
+     * today).
+     */
+    @Serializable
+    data class SetProfile(
+        @SerialName("display_name") val displayName: String?,
+        @SerialName("avatar_base64") val avatarBase64: String?,
+    ) {
+        /**
+         * Whether this frame is well-formed: a name of at most
+         * 50 chars, and an avatar of at most 8 KB decoded
+         * (~11 KB base64). Anything else is malformed, like a
+         * missing flag.
+         */
+        fun isValid(): Boolean {
+            if (displayName != null && displayName.length > 50) return false
+            if (avatarBase64 != null && avatarBase64.length > 12_000) return false
+            return true
         }
     }
 
@@ -2339,6 +2594,8 @@ object SyncProtocol {
         data class SendPresence(val value: SyncProtocol.SendPresence) : E2eCommand
         data class RenameConversation(val value: SyncProtocol.RenameConversation) : E2eCommand
         data class SetEncryptionSetting(val value: SyncProtocol.SetEncryptionSetting) : E2eCommand
+        data class SetDisplaySetting(val value: SyncProtocol.SetDisplaySetting) : E2eCommand
+        data class SetProfile(val value: SyncProtocol.SetProfile) : E2eCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -2438,7 +2695,8 @@ object SyncProtocol {
     }
 
     /** The fourth part of [parse]: the E2E frames (round 42), plus the round-69 receipt,
-     * round-70 typing, round-72 presence and round-73 group-receipt + encryption-settings frames. */
+     * round-70 typing, round-72 presence, round-73 group-receipt + encryption-settings frames,
+     * and the display-settings frame. */
     private fun parseE2eFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "set_e2e_verified" -> decode<SetE2eVerified>(obj)?.let(Parsed::SetE2eVerified) ?: Parsed.Malformed
         "retry_e2e_probe" -> decode<RetryE2eProbe>(obj)?.let(Parsed::RetryE2eProbe) ?: Parsed.Malformed
@@ -2452,6 +2710,10 @@ object SyncProtocol {
             ?: Parsed.Malformed
         "set_encryption_setting" -> decode<SetEncryptionSetting>(obj)?.let(Parsed::SetEncryptionSetting)
             ?: Parsed.Malformed
+        "set_display_setting" -> decode<SetDisplaySetting>(obj)?.takeIf { it.isValid() }
+            ?.let(Parsed::SetDisplaySetting) ?: Parsed.Malformed
+        "set_profile" -> decode<SetProfile>(obj)?.takeIf { it.isValid() }
+            ?.let(Parsed::SetProfile) ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 
@@ -2625,6 +2887,18 @@ object SyncProtocol {
     /** Round 73 — encodes an `encryption_settings` frame (hub → client). */
     fun encodeEncryptionSettings(value: EncryptionSettings): String =
         withType(value, "encryption_settings").toString()
+
+    /** Display-settings sync — encodes a `display_settings` frame (hub → client). */
+    fun encodeDisplaySettings(value: DisplaySettings): String =
+        withType(value, "display_settings").toString()
+
+    /** Round 74 — encodes an `own_profile` frame (hub → client). */
+    fun encodeOwnProfile(value: OwnProfile): String =
+        withType(value, "own_profile").toString()
+
+    /** Round 74 — encodes a `peer_profiles` frame (hub → client). */
+    fun encodePeerProfiles(value: PeerProfiles): String =
+        withType(value, "peer_profiles").toString()
 
     /**
      * The `type` field is not part of the data classes (it is routing,

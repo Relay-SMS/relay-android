@@ -10,6 +10,7 @@ package com.relay.sms.sync
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 
 /**
  * Round 42 — the seam between the sync engine and the phone's E2E
@@ -40,7 +41,118 @@ import kotlinx.serialization.Serializable
  * exactly one place ([com.relay.sms.e2e.E2eSafetyNumber]), so
  * the desktop number is byte-identical to the phone's.
  */
-interface E2eSyncSource {
+/**
+ * Display-settings sync — the display-settings half of the
+ * [E2eSyncSource] contract: the snapshot source, the live flow,
+ * and the write-back for `display_settings` /
+ * `set_display_setting`. A separate interface so [E2eSyncSource]
+ * stays under the Detekt TooManyFunctions ceiling for interfaces
+ * (20): the E2E surface alone already holds 17 functions, and
+ * these three would push it to exactly 20.
+ */
+interface DisplaySettingsSyncSource {
+
+    /**
+     * Display-settings sync — the phone's current display
+     * settings — the snapshot source for `display_settings`.
+     * Null when the settings are unreadable: the caller skips
+     * the frame instead of sending the defaults, which would
+     * wrongly overwrite a linked device's newer state.
+     */
+    suspend fun displaySettings(): SyncProtocol.DisplaySettings?
+
+    /**
+     * Display-settings sync — the live version of
+     * [displaySettings]: re-emits whenever any display value
+     * changes, so a phone-side toggle flip or preview-lines
+     * pick re-sends the full set.
+     */
+    fun observeDisplaySettings(): Flow<SyncProtocol.DisplaySettings>
+
+    /**
+     * Display-settings sync — applies `set_display_setting`:
+     * sets ONE display value on the phone ([setting] is one of
+     * the [SyncProtocol.SetDisplaySetting] keys,
+     * `show_avatars` / `show_categories` / `preview_lines`),
+     * through the same DataStore write the mobile Appearance
+     * screen uses. [value] is a boolean for the two toggles, 1
+     * or 2 for `preview_lines` — the parse already checked the
+     * shape, so a value that does not parse here answers the
+     * same `unknown_setting` as a key it does not know.
+     * Answers `ok: true` when applied, `ok: false` with code
+     * `unknown_setting` for a key it does not know. The
+     * collector's re-send of the full set is the confirmation —
+     * the linked device applies the broadcast, not just the ack.
+     */
+    suspend fun setDisplaySetting(setting: String, value: JsonElement): ActionResult
+}
+
+/**
+ * Profile sync — the profile half of the [E2eSyncSource]
+ * contract: the snapshot sources, the live flows, and the
+ * write-back for `own_profile` / `peer_profiles` /
+ * `set_profile`. A separate interface so [E2eSyncSource]
+ * stays under the Detekt TooManyFunctions ceiling for
+ * interfaces (20): the E2E surface alone already holds 17
+ * functions, and these five would push it to 22.
+ */
+interface ProfileSyncSource {
+
+    /**
+     * Round 74 — profile sync: the phone's OWN profile as a
+     * wire DTO ([SyncProtocol.OwnProfile]), or null when it
+     * cannot be read (the engine skips the frame then — the
+     * defaults would wrongly overwrite a linked device's newer
+     * state). The avatar rides as base64 (the 96 px thumbnail).
+     */
+    suspend fun ownProfile(): SyncProtocol.OwnProfile?
+
+    /**
+     * Round 74 — profile sync: the live version of
+     * [ownProfile] — re-emits whenever the name, the avatar
+     * hash, or the write time changes, so a phone-side profile
+     * edit re-sends the full frame.
+     */
+    fun observeOwnProfile(): Flow<SyncProtocol.OwnProfile>
+
+    /**
+     * Round 74 — profile sync: every peer profile the phone
+     * holds, as wire DTOs ([SyncProtocol.PeerProfiles]) — the
+     * snapshot source for `peer_profiles`. A genuinely empty
+     * set sends an empty list (the receiver clears its map);
+     * a failed read throws, so the caller skips the frame.
+     * Avatar thumbnails ride as base64.
+     */
+    suspend fun peerProfiles(): SyncProtocol.PeerProfiles
+
+    /**
+     * Round 74 — profile sync: the live version of
+     * [peerProfiles] — re-emits whenever any peer profile
+     * changes, so a pushed profile re-sends the full set.
+     */
+    fun observePeerProfiles(): Flow<SyncProtocol.PeerProfiles>
+
+    /**
+     * Round 74 — profile sync: applies `set_profile` — a
+     * linked device's edit of the phone's OWN profile —
+     * through the same repository the mobile Settings screen
+     * writes ([com.relay.sms.profile.OwnProfileRepository
+     * .applyFromLinkedDevice]). Answers `ok: true` when the
+     * name applied — a bad avatar never vetoes a good name, so
+     * invalid avatar bytes are skipped (the old avatar stays)
+     * and the answer is still `ok: true`; the next
+     * `own_profile` frame carries the authoritative avatar
+     * back. A write failure throws and the engine answers
+     * `internal`. The collector's re-send of the full
+     * `own_profile` frame is the confirmation — the linked
+     * device applies the broadcast, not just the ack. After
+     * applying, the hub pushes the new profile to every
+     * ENCRYPTED peer (the same push a phone-side edit makes).
+     */
+    suspend fun setProfile(value: SyncProtocol.SetProfile): ActionResult
+}
+
+interface E2eSyncSource : DisplaySettingsSyncSource, ProfileSyncSource {
 
     /**
      * Every peer with a row, address order — the snapshot source

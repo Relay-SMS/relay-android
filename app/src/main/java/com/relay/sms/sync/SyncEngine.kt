@@ -158,6 +158,16 @@ import java.util.concurrent.ConcurrentHashMap
  * round extends [onSendPresence] to groups: the tablet's group
  * viewing becomes the phone's 0x0C group frame, gated by the
  * source, answering nothing.
+ * The display-settings sync mirrors the Encryption-settings
+ * sync: the `set_display_setting` handler
+ * ([onSetDisplaySetting]) — through [runAction], like the
+ * other flag actions, but WITHOUT an echo (one setting, one
+ * in-flight write at most, so there is nothing to attribute) —
+ * plus a live collector ([collectDisplaySettings]) that pushes
+ * the full display set whenever any of the three values changes
+ * on the phone, and the same full set after every snapshot in
+ * [runStream] ([sendDisplaySettingsSnapshot]), right after the
+ * Encryption settings and before the custom categories.
  * Round 71 adds the presence snapshot ([sendPresenceSnapshot]):
  * after every snapshot the engine sends the phone's current
  * per-conversation last-seen values as `presence_snapshot`,
@@ -269,6 +279,9 @@ class SyncEngine(
         scope.launch { collectE2eSafetyNumbers() }
         scope.launch { collectE2eNotices() }
         scope.launch { collectEncryptionSettings() }
+        scope.launch { collectDisplaySettings() }
+        scope.launch { collectOwnProfile() }
+        scope.launch { collectPeerProfiles() }
         scope.launch { collectMediaKeyArrivals() }
         noteEngine?.start()
     }
@@ -924,6 +937,55 @@ class SyncEngine(
         }
     }
 
+    /**
+     * Display-settings sync — handles a `set_display_setting`,
+     * answered with `action_result` (no echo: one setting, one
+     * in-flight write at most — like [onSetEncryptionSetting]).
+     * A linked device sets one display value on the phone; the
+     * collector's re-send of the full `display_settings` frame
+     * is what carries the new value to the other linked devices.
+     * An unknown setting key answers `ok: false` with code
+     * `unknown_setting` (see [E2eSyncSource.setDisplaySetting]).
+     * A session without an E2E source answers `ok: false` with
+     * code `internal` instead of crashing. Same shape as the
+     * other handlers otherwise: starts a job and returns
+     * immediately, so a slow settings write never blocks the
+     * frame loop.
+     */
+    fun onSetDisplaySetting(request: SyncProtocol.SetDisplaySetting) {
+        scope.launch {
+            runAction("set_display_setting", null, null) {
+                e2eSource?.setDisplaySetting(request.setting, request.value)
+                    ?: ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.INTERNAL,
+                        message = "Display sync isn't available on this phone.",
+                    )
+            }
+        }
+    }
+
+    /**
+     * Round 74 — profile sync: applies a linked device's
+     * `set_profile` write-back through the E2E source (see
+     * [E2eSyncSource.setProfile]), answered with
+     * `action_result` like the display-settings write-back
+     * above. The collector's re-send of the full `own_profile`
+     * frame is the confirmation.
+     */
+    fun onSetProfile(request: SyncProtocol.SetProfile) {
+        scope.launch {
+            runAction("set_profile", null, null) {
+                e2eSource?.setProfile(request)
+                    ?: ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.INTERNAL,
+                        message = "Profile sync isn't available on this phone.",
+                    )
+            }
+        }
+    }
+
     /** Cancels the stream and both collectors. Called when the session ends. */
     fun stop() {
         streamJob?.cancel()
@@ -993,6 +1055,18 @@ class SyncEngine(
         if (request.mode == SyncProtocol.SyncRequest.FULL) {
             if (sinceId > 0L) streamDelta(conversations, sinceId) else streamAllMessages(conversations)
         }
+        // Offline-read backfill (round 74): a peer's read that landed
+        // while a linked device was offline never reaches it — the
+        // delta only carries NEW messages, and the live states watch
+        // only sees ids pushed this session — so the device stays on
+        // "Delivered" until a full re-sync. After a FULL-mode delta,
+        // push one `message_updated` per conversation with the last
+        // outgoing message's current `read_at` + status
+        // ([OfflineReadBackfill]). A fresh sync (sinceId == 0) needs
+        // none: every message streams with its current `read_at`.
+        if (request.mode == SyncProtocol.SyncRequest.FULL && sinceId > 0L) {
+            OfflineReadBackfill(source, send).backfillAfterDelta(conversations, sinceId)
+        }
         val endCursor = source.maxMessageId()
         val endNoteCursor = noteEngine?.maxNoteMessageId() ?: 0L
         // Val-extracted (was a 5-line nested `send(encode(...))`): keeps the
@@ -1040,8 +1114,19 @@ class SyncEngine(
         // the presence snapshot, so a fresh connection learns
         // the phone's toggles without waiting for a change.
         sendEncryptionSettingsSnapshot()
+        // Display-settings sync — the display settings ride
+        // right after the Encryption settings, so a fresh
+        // connection learns the phone's display choices without
+        // waiting for a change.
+        sendDisplaySettingsSnapshot()
+        // Round 74 — profile sync: the own profile and the peer
+        // profiles ride right after the display settings, so a
+        // fresh connection learns the phone's profile and its
+        // peers' pushed profiles without waiting for a change.
+        sendOwnProfileSnapshot()
+        sendPeerProfilesSnapshot()
         // Round 71 — the scheduled snapshot rides right after the
-        // encryption settings, so a fresh connection learns the
+        // display settings, so a fresh connection learns the
         // phone's pending schedules without waiting for a change
         // — the backfill for the live `scheduled_message_new` /
         // `scheduled_message_cancelled` frames (round 72) it missed
@@ -1135,6 +1220,68 @@ class SyncEngine(
             throw e
         } catch (t: Throwable) {
             Timber.w(t, "SyncEngine: encryption settings unreadable, skipping")
+        }
+    }
+
+    /**
+     * Display-settings sync — sends the display settings after
+     * the Encryption settings. A null read (settings unreadable)
+     * skips the frame — the defaults would wrongly overwrite a
+     * linked device's newer state — and the collector sends the
+     * set on the next change. A failure here must never fail the
+     * message sync. A session without an E2E source sends
+     * nothing.
+     */
+    private suspend fun sendDisplaySettingsSnapshot() {
+        val e2e = e2eSource ?: return
+        try {
+            val settings = e2e.displaySettings() ?: return
+            send(SyncProtocol.encodeDisplaySettings(settings))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: display settings unreadable, skipping")
+        }
+    }
+
+    /**
+     * Round 74 — sends the own profile after the display
+     * settings. A null read (profile unreadable) skips the
+     * frame — the defaults would wrongly overwrite a linked
+     * device's newer state — and the collector sends the
+     * profile on the next change. A failure here must never
+     * fail the message sync. A session without an E2E source
+     * sends nothing.
+     */
+    private suspend fun sendOwnProfileSnapshot() {
+        val e2e = e2eSource ?: return
+        try {
+            val profile = e2e.ownProfile() ?: return
+            send(SyncProtocol.encodeOwnProfile(profile))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: own profile unreadable, skipping")
+        }
+    }
+
+    /**
+     * Round 74 — sends the peer profiles after the own
+     * profile. An empty set is a real state (no peer has
+     * pushed a profile yet: the receiver clears its map), so
+     * the frame always goes out — unlike a failed read, which
+     * skips it. A failure here must never fail the message
+     * sync. A session without an E2E source sends nothing.
+     */
+    private suspend fun sendPeerProfilesSnapshot() {
+        val e2e = e2eSource ?: return
+        try {
+            val profiles = e2e.peerProfiles()
+            send(SyncProtocol.encodePeerProfiles(profiles))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: peer profiles unreadable, skipping")
         }
     }
 
@@ -1641,6 +1788,54 @@ class SyncEngine(
         val e2e = e2eSource ?: return
         e2e.observeEncryptionSettings().drop(1).distinctUntilChanged().collect { settings ->
             send(SyncProtocol.encodeEncryptionSettings(settings))
+        }
+    }
+
+    /**
+     * Display-settings sync — display-settings collector: the
+     * first emission is the baseline — silent (the snapshot
+     * sends the set itself) — and every later change pushes a
+     * `display_settings` with the full set, so a linked device
+     * replaces its display values wholesale.
+     * `distinctUntilChanged` swallows the re-emissions an
+     * unrelated settings write causes upstream (the flow
+     * re-emits on every write). A session without an E2E source
+     * collects nothing.
+     */
+    private suspend fun collectDisplaySettings() {
+        val e2e = e2eSource ?: return
+        e2e.observeDisplaySettings().drop(1).distinctUntilChanged().collect { settings ->
+            send(SyncProtocol.encodeDisplaySettings(settings))
+        }
+    }
+
+    /**
+     * Round 74 — profile sync: the own-profile collector — the
+     * first emission is the baseline (the snapshot sends the
+     * profile itself) and every later change pushes an
+     * `own_profile` with the full profile, so a linked device
+     * replaces its profile wholesale. A session without an E2E
+     * source collects nothing.
+     */
+    private suspend fun collectOwnProfile() {
+        val e2e = e2eSource ?: return
+        e2e.observeOwnProfile().drop(1).distinctUntilChanged().collect { profile ->
+            send(SyncProtocol.encodeOwnProfile(profile))
+        }
+    }
+
+    /**
+     * Round 74 — profile sync: the peer-profiles collector —
+     * the first emission is the baseline (the snapshot sends
+     * the set itself) and every later change pushes a
+     * `peer_profiles` with the full set, so a linked device
+     * replaces its peer profiles wholesale. A session without
+     * an E2E source collects nothing.
+     */
+    private suspend fun collectPeerProfiles() {
+        val e2e = e2eSource ?: return
+        e2e.observePeerProfiles().drop(1).distinctUntilChanged().collect { profiles ->
+            send(SyncProtocol.encodePeerProfiles(profiles))
         }
     }
 

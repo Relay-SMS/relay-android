@@ -1,0 +1,15 @@
+<!-- Round A — the plus icon: the leading slot of the composer's picker
+     search bar, opening the sticker-pack install flow. Material "add"
+     glyph (M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z), black fill so the tint
+     at the Icon() call site follows light/dark mode (same pattern as
+     ic_close_drawer). The reaction picker keeps its close button —
+     only the composer's bar uses this icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/black"
+        android:pathData="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+</vector>

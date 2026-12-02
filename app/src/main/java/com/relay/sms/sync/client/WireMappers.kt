@@ -105,6 +105,10 @@ fun SyncedMessage.toData(): SyncedMessageData? {
         status = parseMessageStatus(status, direction),
         errorCode = errorCode,
         replyToHubMessageId = replyToMessageId?.let(::parseHubId),
+        // Item 7 — the quote snapshot rides the frame like the
+        // reply id, verbatim (plain text, no id to parse).
+        replyQuoteSender = replyQuoteSender,
+        replyQuoteText = replyQuoteText,
         reaction = reaction,
         reactionByAddress = reactionBy,
         reactionIsOwn = reactionIsOwn,

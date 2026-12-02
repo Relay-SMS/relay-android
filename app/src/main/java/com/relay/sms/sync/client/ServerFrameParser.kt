@@ -88,6 +88,39 @@ sealed interface ServerFrame {
 
     /** Gap 3 — the hub's full in-thread E2E notice set (after every snapshot). */
     data class E2eNotices(val value: SyncProtocol.E2eNotices) : ServerFrame
+
+    /**
+     * Display-settings sync — the hub's conversation-list
+     * display choices (after every snapshot, right after
+     * `encryption_settings`, and live whenever any of the three
+     * changes on the phone). The tablet applies it wholesale
+     * to its local settings, like the hub's own Appearance
+     * screen would.
+     */
+    data class DisplaySettings(val value: SyncProtocol.DisplaySettings) : ServerFrame
+
+    /**
+     * Round 74 — profile sync: the hub's own profile (after
+     * every snapshot, right after `display_settings`, and live
+     * whenever the name or avatar changes on the phone). The
+     * tablet applies it wholesale to its local profile store —
+     * the hub is the source of truth, so a newer frame always
+     * wins over a local edit in flight (the local edit's
+     * `set_profile` answer arrives first; the broadcast that
+     * follows is the confirmation).
+     */
+    data class OwnProfile(val value: SyncProtocol.OwnProfile) : ServerFrame
+
+    /**
+     * Round 74 — profile sync: every peer profile the hub
+     * holds (after every snapshot, right after `own_profile`,
+     * and live whenever any peer profile changes on the phone).
+     * The tablet applies it wholesale to its local peer
+     * profile store — thumbnails ride inline as base64, so a
+     * tablet that never receives the 0x10 data-SMS chunks
+     * still shows the face.
+     */
+    data class PeerProfiles(val value: SyncProtocol.PeerProfiles) : ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
     data class NoteMessagesBatch(val value: SyncProtocol.NoteMessagesBatch) : ServerFrame
     data class NoteCreated(val value: SyncProtocol.NoteCreated) : ServerFrame
@@ -253,7 +286,8 @@ object ServerFrameParser {
      * presence backfill (`presence_snapshot`), and the round-67
      * item-14 custom-category frame (`custom_categories`), plus
      * the round-72 scheduled frames (`scheduled_messages`,
-     * `scheduled_message_new`, `scheduled_message_cancelled`).
+     * `scheduled_message_new`, `scheduled_message_cancelled`)
+     * and the display-settings frame (`display_settings`).
      * A well-formed message of an unknown type comes back as
      * [ServerFrame.Unknown], like in [parse].
      */
@@ -281,6 +315,24 @@ object ServerFrameParser {
             ?.let(ServerFrame::ScheduledMessageCancelled) ?: ServerFrame.Malformed
         "set_chat_background" -> decode<SyncProtocol.SetChatBackground>(obj)
             ?.let(ServerFrame::SetChatBackground) ?: ServerFrame.Malformed
+        // Display-settings sync — a `preview_lines` outside
+        // 1..2 is malformed (the desktop drops it the same way):
+        // the hub only ever sends 1 or 2, so a value outside
+        // the range means a corrupt frame, not a new choice.
+        "display_settings" -> decode<SyncProtocol.DisplaySettings>(obj)
+            ?.takeIf { it.previewLines in 1..2 }
+            ?.let(ServerFrame::DisplaySettings) ?: ServerFrame.Malformed
+        // Round 74 — profile sync: the hub only ever sends a
+        // well-formed profile frame (the name is already capped
+        // at 50 chars, the avatar at 8 KB decoded) — a frame
+        // that fails the DTO's own `isValid()` is malformed,
+        // not a new profile.
+        "own_profile" -> decode<SyncProtocol.OwnProfile>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::OwnProfile) ?: ServerFrame.Malformed
+        "peer_profiles" -> decode<SyncProtocol.PeerProfiles>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::PeerProfiles) ?: ServerFrame.Malformed
         else -> ServerFrame.Unknown(type)
     }
 
@@ -505,6 +557,30 @@ object ClientFrames {
      */
     fun encodeRetryE2eProbe(value: SyncProtocol.RetryE2eProbe): String =
         withType(value, "retry_e2e_probe").toString()
+
+    /**
+     * Display-settings sync — encodes a `set_display_setting`
+     * (a linked device sets one display value on the hub). The
+     * shape is the phone's own: the setting key + the value (a
+     * boolean for the two toggles, 1 or 2 for `preview_lines`).
+     * The hub answers `action_result`: `ok: true` when applied,
+     * `ok: false` with code `unknown_setting` for a key it does
+     * not know.
+     */
+    fun encodeSetDisplaySetting(value: SyncProtocol.SetDisplaySetting): String =
+        withType(value, "set_display_setting").toString()
+
+    /**
+     * Round 74 — profile sync: encodes a `set_profile` (a
+     * linked device edits the hub's OWN profile). The shape is
+     * the phone's own: the display name (≤ 50 chars) + the
+     * 96 px thumbnail as base64, or null to leave the avatar
+     * unchanged. The hub answers `action_result`: `ok: true`
+     * when applied; the re-sent `own_profile` frame is the
+     * confirmation.
+     */
+    fun encodeSetProfile(value: SyncProtocol.SetProfile): String =
+        withType(value, "set_profile").toString()
 
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =

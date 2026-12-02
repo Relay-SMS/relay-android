@@ -168,6 +168,16 @@ enum class DataSmsKind(val failureTag: String) {
     PRESENCE("e2e-presence-send"),
 
     /**
+     * Round 73 — a last-viewed packet (a 15-byte data SMS on the
+     * handshake port, type `0x0D` — see [LastViewedPacket] — or
+     * the 31-byte group form, type `0x0E` — see
+     * [GroupLastViewedPacket]). Its own kind so a failed
+     * last-viewed send is separable from a failed presence send
+     * in the error log.
+     */
+    LAST_VIEWED("e2e-last-viewed-send"),
+
+    /**
      * Round 68 — a read-receipt packet (a 14-byte data SMS on
      * the handshake port, type `0x07` — see [ReadReceiptPacket]).
      * Its own kind so a failed receipt send is separable from a
@@ -200,6 +210,23 @@ enum class DataSmsKind(val failureTag: String) {
      * error log.
      */
     GROUP_NAME("e2e-group-name-send"),
+
+    /**
+     * Round 74 — a profile packet (a variable-length data SMS
+     * on the handshake port, type `0x0F` — see [ProfilePacket]).
+     * Its own kind so a failed profile send is separable from a
+     * failed probe send in the error log.
+     */
+    PROFILE("e2e-profile-send"),
+
+    /**
+     * Round 74 — one chunk of a profile avatar thumbnail (a
+     * data SMS on the handshake port, type `0x10` — see
+     * [ProfileAvatarChunkPacket]). Its own kind so a failed
+     * chunk send is separable from a failed profile send in
+     * the error log.
+     */
+    PROFILE_AVATAR("e2e-profile-avatar-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */

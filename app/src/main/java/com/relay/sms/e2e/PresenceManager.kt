@@ -84,6 +84,15 @@ import javax.inject.Singleton
  * entries without one stay 1:1 ([applySnapshot]) — so a linked
  * device that missed the live frames still learns the group's
  * last-seen on (re)connect.
+ *
+ * Last-seen on receipt: a MESSAGE from a peer stamps their
+ * last-seen too, not just a presence packet ([onMessageReceived]
+ * for 1:1, [onGroupMessageReceived] per member for groups) —
+ * sending a text proves the peer was active when they sent it.
+ * The stamp uses the message's own time (clamped to the receipt
+ * time, forward-only), never marks the peer active, and follows
+ * the same persistence split as presence: 1:1 persists, group
+ * stays in-memory only.
  */
 @Singleton
 class PresenceManager @Inject constructor(
@@ -137,6 +146,29 @@ class PresenceManager @Inject constructor(
     private val expiryJobs = mutableMapOf<Long, Job>()
 
     /**
+     * Round 73 — when THIS phone last asked each peer for its
+     * boot status: conversation id → the request's epoch millis
+     * ([BootStatusRequester] notes it when the request goes
+     * out). A STOP arriving inside [PresencePolicy
+     * .BOOT_ANSWER_WINDOW_MS] of the note is the answer to
+     * that request, not a live "stopped viewing" — see
+     * [isBootAnswer]. Guarded by [lock]. In-memory only: a
+     * restart clears the notes, and a peer answering after a
+     * restart is treated as live (the request itself is
+     * once-per-boot, so the window cannot outlive the boot).
+     */
+    private val bootRequestedAtMs = mutableMapOf<Long, Long>()
+
+    /**
+     * Round 73 — the group half of [bootRequestedAtMs]:
+     * (group conversation id, canonical member address) → the
+     * request's epoch millis. One note per member the request
+     * went to. Guarded by [lock]. In-memory only, like the
+     * 1:1 notes.
+     */
+    private val groupBootRequestedAtMs = mutableMapOf<Pair<Long, String>, Long>()
+
+    /**
      * Records a presence packet for [conversationId]: VIEWING
      * stamps the activity time and marks the peer active (and
      * re-arms its expiry), STOP stamps the activity time too —
@@ -145,11 +177,20 @@ class PresenceManager @Inject constructor(
      * toggle controls whether THIS phone sends presence, not
      * whether it shows the peer's. Suspends only to persist the
      * timestamp ([PresenceLastSeenStore.record]).
+     *
+     * Round 73 — [stampLastSeen] is `false` for a STOP that
+     * answers OUR boot request (see [isBootAnswer]): the peer
+     * was NOT viewing, so the arrival time is not their
+     * last-seen — the active mark is still cleared (they are
+     * not viewing now), but the timestamp is left exactly
+     * where it was, and nothing is persisted. A VIEWING always
+     * stamps (a boot answer is never VIEWING).
      */
     suspend fun onPresenceReceived(
         conversationId: Long,
         viewing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
+        stampLastSeen: Boolean = true,
     ) {
         if (viewing) {
             synchronized(lock) {
@@ -160,7 +201,9 @@ class PresenceManager @Inject constructor(
         } else {
             synchronized(lock) {
                 expiryJobs.remove(conversationId)?.cancel()
-                _lastSeenMs.value = _lastSeenMs.value + (conversationId to nowMs)
+                if (stampLastSeen) {
+                    _lastSeenMs.value = _lastSeenMs.value + (conversationId to nowMs)
+                }
                 _activeConversationIds.value = _activeConversationIds.value - conversationId
             }
         }
@@ -169,7 +212,11 @@ class PresenceManager @Inject constructor(
         // fail-soft internally, and the in-memory value is
         // already set above, so a failed write only loses the
         // cross-restart copy (the next receipt retries it).
-        lastSeenStore?.record(conversationId, nowMs)
+        // Round 73 — a boot-answer STOP persists nothing: there
+        // is no timestamp to keep.
+        if (viewing || stampLastSeen) {
+            lastSeenStore?.record(conversationId, nowMs)
+        }
     }
 
     /**
@@ -298,12 +345,20 @@ class PresenceManager @Inject constructor(
      * one member. Never gated on the toggle, like the 1:1 path.
      * Not suspend: nothing here reads settings or persists —
      * group last-seen is in-memory only (see the class KDoc).
+     *
+     * Round 73 — [stampLastSeen] is `false` for a STOP that
+     * answers OUR boot request (see [isGroupBootAnswer]): the
+     * member was NOT viewing, so the arrival time is not their
+     * group last-seen — the active mark is still cleared, but
+     * the timestamp is left exactly where it was. A VIEWING
+     * always stamps (a boot answer is never VIEWING).
      */
     fun onGroupPresenceReceived(
         conversationId: Long,
         senderAddress: String,
         viewing: Boolean,
         nowMs: Long = System.currentTimeMillis(),
+        stampLastSeen: Boolean = true,
     ) {
         val sender = senderAddress.canonicalPhone()
         val key = conversationId to sender
@@ -317,7 +372,9 @@ class PresenceManager @Inject constructor(
         } else {
             synchronized(lock) {
                 groupExpiryJobs.remove(key)?.cancel()
-                _groupLastSeenMs.value = _groupLastSeenMs.value + (key to nowMs)
+                if (stampLastSeen) {
+                    _groupLastSeenMs.value = _groupLastSeenMs.value + (key to nowMs)
+                }
                 val remaining = (_groupActiveSenders.value[conversationId] ?: emptySet()) - sender
                 _groupActiveSenders.value = if (remaining.isEmpty()) {
                     _groupActiveSenders.value - conversationId
@@ -339,6 +396,171 @@ class PresenceManager @Inject constructor(
     /** For tests: the last activity timestamp for [senderAddress] in [conversationId], or null. */
     fun groupLastSeenMsFor(conversationId: Long, senderAddress: String): Long? =
         _groupLastSeenMs.value[conversationId to senderAddress.canonicalPhone()]
+
+    // -- Round 73: boot answers ------------------------------------
+
+    /**
+     * Notes that THIS phone asked [conversationId]'s peer for
+     * its boot status at [nowMs] (called by
+     * [BootStatusRequester] when the request goes out). A STOP
+     * arriving inside [PresencePolicy.BOOT_ANSWER_WINDOW_MS]
+     * of this note is the answer to that request — see
+     * [isBootAnswer]. Overwrites any earlier note for the
+     * conversation (one request per boot, so there is only
+     * ever one live note).
+     */
+    fun noteBootRequested(conversationId: Long, nowMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            bootRequestedAtMs[conversationId] = nowMs
+        }
+    }
+
+    /**
+     * The group half of [noteBootRequested]: notes that THIS
+     * phone asked [senderAddress] for the boot status of the
+     * group thread [conversationId] at [nowMs].
+     */
+    fun noteGroupBootRequested(
+        conversationId: Long,
+        senderAddress: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        synchronized(lock) {
+            groupBootRequestedAtMs[conversationId to senderAddress.canonicalPhone()] = nowMs
+        }
+    }
+
+    /**
+     * Whether a STOP arriving at [nowMs] for [conversationId]
+     * is the answer to OUR boot request: a request went out
+     * within [PresencePolicy.BOOT_ANSWER_WINDOW_MS]. A VIEWING
+     * is never a boot answer — callers check that separately
+     * — and a STOP outside the window is a live "stopped
+     * viewing", stamped as usual. The note is NOT consumed:
+     * the peer answers with a STOP and (usually) a last-viewed
+     * frame, and both land inside the same window.
+     */
+    fun isBootAnswer(conversationId: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val requestedAtMs = synchronized(lock) { bootRequestedAtMs[conversationId] }
+            ?: return false
+        return nowMs - requestedAtMs <= PresencePolicy.BOOT_ANSWER_WINDOW_MS
+    }
+
+    /**
+     * The group half of [isBootAnswer]: whether a STOP arriving
+     * at [nowMs] from [senderAddress] in [conversationId] is
+     * the answer to OUR boot request to that member.
+     */
+    fun isGroupBootAnswer(
+        conversationId: Long,
+        senderAddress: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val requestedAtMs = synchronized(lock) {
+            groupBootRequestedAtMs[conversationId to senderAddress.canonicalPhone()]
+        } ?: return false
+        return nowMs - requestedAtMs <= PresencePolicy.BOOT_ANSWER_WINDOW_MS
+    }
+
+    /**
+     * Records the PEER's reported last-viewed time for
+     * [conversationId] ([reportedAtMs], from a last-viewed
+     * frame — see [LastViewedPacket]): the boot answer's real
+     * last-seen, NOT the arrival time. The reported time only
+     * ever moves the timestamp FORWARD: a newer live signal
+     * (a VIEWING or STOP that landed after the peer last
+     * viewed, or a wrong boot stamp from the old bug, which
+     * stamped arrival time) must not be regressed by an older
+     * report. The winner is persisted, like every other
+     * last-seen write. Never marks the peer active: the
+     * reported time is in the past by definition, and the
+     * STOP that travels with the frame already cleared the
+     * active mark.
+     */
+    suspend fun recordReportedLastSeen(conversationId: Long, reportedAtMs: Long) {
+        val current = synchronized(lock) { _lastSeenMs.value[conversationId] }
+        if (current != null && current >= reportedAtMs) return
+        synchronized(lock) {
+            _lastSeenMs.value = _lastSeenMs.value + (conversationId to reportedAtMs)
+        }
+        lastSeenStore?.record(conversationId, reportedAtMs)
+    }
+
+    /**
+     * The group half of [recordReportedLastSeen]: records the
+     * member's reported last-viewed time for [conversationId]
+     * ([senderAddress] is canonicalised). Same forward-only
+     * rule, and never marks the member active. In-memory only,
+     * like every other group last-seen write.
+     */
+    fun recordReportedGroupLastSeen(
+        conversationId: Long,
+        senderAddress: String,
+        reportedAtMs: Long,
+    ) {
+        val key = conversationId to senderAddress.canonicalPhone()
+        val current = synchronized(lock) { _groupLastSeenMs.value[key] }
+        if (current != null && current >= reportedAtMs) return
+        synchronized(lock) {
+            _groupLastSeenMs.value = _groupLastSeenMs.value + (key to reportedAtMs)
+        }
+    }
+
+    /**
+     * Last-seen on receipt: records that [conversationId]'s peer
+     * sent a message at [sentAtMs] — the message's own time,
+     * when the peer was actually active. The time is clamped to
+     * [nowMs] (the receipt time): a peer cannot have been seen
+     * in the future, and a skewed send clock must never mark
+     * them "Active now" through a negative age. The timestamp
+     * only ever moves FORWARD, like [recordReportedLastSeen]:
+     * a delayed or re-fed message (the repair re-feeds old
+     * fragment sets) must never regress a newer stamp — and a
+     * re-feed whose send time predates the current value stamps
+     * nothing at all. Never marks the peer active: sending a
+     * text proves the peer was active at send time, not that
+     * they are viewing the thread now. Persisted, like every
+     * other 1:1 last-seen write.
+     */
+    suspend fun onMessageReceived(
+        conversationId: Long,
+        sentAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val seenAtMs = minOf(sentAtMs, nowMs)
+        val current = synchronized(lock) { _lastSeenMs.value[conversationId] }
+        if (current != null && current >= seenAtMs) return
+        synchronized(lock) {
+            _lastSeenMs.value = _lastSeenMs.value + (conversationId to seenAtMs)
+        }
+        lastSeenStore?.record(conversationId, seenAtMs)
+    }
+
+    /**
+     * The group half of [onMessageReceived]: records that
+     * [senderAddress] sent a message in [conversationId] at
+     * [sentAtMs] (clamped to [nowMs], forward-only, never
+     * active — same rules). The address is canonicalised, so
+     * the same number in +1 / no-+1 form is one member.
+     * In-memory only, like every other group last-seen write:
+     * the persisted store is keyed by conversation id alone
+     * and cannot hold a per-member timestamp.
+     */
+    fun onGroupMessageReceived(
+        conversationId: Long,
+        senderAddress: String,
+        sentAtMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val sender = senderAddress.canonicalPhone()
+        val key = conversationId to sender
+        val seenAtMs = minOf(sentAtMs, nowMs)
+        val current = synchronized(lock) { _groupLastSeenMs.value[key] }
+        if (current != null && current >= seenAtMs) return
+        synchronized(lock) {
+            _groupLastSeenMs.value = _groupLastSeenMs.value + (key to seenAtMs)
+        }
+    }
 
     private fun armGroupExpiry(conversationId: Long, sender: String, seenAtMs: Long) {
         // The same shape as [armExpiry], keyed per member: the

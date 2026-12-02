@@ -26,6 +26,7 @@ import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.model.SendReport
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactPhotoWriteResult
 import com.relay.sms.domain.repository.ContactRepository
@@ -516,6 +517,12 @@ class RepositorySyncMessageSource @Inject constructor(
         status = status.name.lowercase(),
         errorCode = errorCode,
         replyToMessageId = replyToMessageId?.toString(),
+        // Item 7 — the quote snapshot rides the frame like the
+        // reply id, so a linked device renders the fallback quote
+        // when the target is missing or deleted. Omitted on the
+        // wire while null (both fields have defaults).
+        replyQuoteSender = replyQuoteSender,
+        replyQuoteText = replyQuoteText,
         reaction = reactionEmoji,
         reactionBy = reactionByAddress,
         reactionIsOwn = reactionIsOwn,
@@ -735,12 +742,24 @@ class RepositorySyncMessageSource @Inject constructor(
             // strand the message between the mirror write and the
             // radio dispatch. The send completes, the ack is lost,
             // and the desktop's reconnect retry hits the dedup above.
+            // Item 7 — the hub resolves the reply snapshot from
+            // its own rows: the linked device sends only the
+            // target id, and the wire (visible block / encrypted
+            // envelope) needs the quoted text. A missing target (or
+            // a lookup failure) sends without a snapshot — the
+            // reply still goes out with its id.
+            val replyQuote = replyToMessageId?.let { targetId ->
+                runCatching { repository.findMessageById(targetId) }.getOrNull()?.let {
+                    ReplyQuote(senderAddress = it.address, text = it.body)
+                }
+            }
             val outcome = withContext(NonCancellable) {
                 envoyerMessage(
                     recipients = conversation.addresses,
                     body = body,
                     attachments = payloads,
                     replyToMessageId = replyToMessageId,
+                    replyQuote = replyQuote,
                     clientMessageId = clientMessageId,
                 )
             }
@@ -1281,6 +1300,9 @@ class RepositorySyncMessageSource @Inject constructor(
                         width = input.width,
                         height = input.height,
                         durationMs = input.durationMs,
+                        // Item 9 — the wire `file_name` is the
+                        // original name: the durable copy keeps it.
+                        displayName = input.fileName,
                     )
                 }
                 input.stickerEmoji != null && input.uploadIndex == null -> {
@@ -1336,6 +1358,9 @@ class RepositorySyncMessageSource @Inject constructor(
             // The render size `stickerSendUri` produces.
             width = STICKER_PX,
             height = STICKER_PX,
+            // Item 9 — the staged sticker name is the display name:
+            // the durable copy keeps the `sticker-` prefix.
+            displayName = "sticker-$position.png",
         )
     }
 

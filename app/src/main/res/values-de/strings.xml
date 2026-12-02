@@ -564,6 +564,9 @@
     <string name="settings_show_duplicate_number_subtitle">Wenn zwei Unterhaltungen denselben Namen haben, wird die Nummer darunter angezeigt.</string>
     <string name="settings_show_categories">Kategorien anzeigen</string>
     <string name="settings_show_categories_subtitle">Wenn deaktiviert, ist auch die Filterung deaktiviert und alle Unterhaltungen werden in einer Liste angezeigt.</string>
+    <string name="settings_preview_lines">Preview lines</string>
+    <string name="settings_preview_lines_1">1 line</string>
+    <string name="settings_preview_lines_2">2 lines</string>
     <string name="settings_signature">Automatische Signatur</string>
 
     <string name="settings_section_sending">Senden</string>
@@ -790,6 +793,7 @@
     <string name="attachment_video_label">Video</string>
     <string name="media_gallery_title">Fotos und Videos</string>
     <string name="media_gallery_empty">Keine Fotos oder Videos in dieser Unterhaltung.</string>
+    <string name="attachment_open">Öffnen</string>
     <string name="attachment_file_label">Datei</string>
     <string name="bubble_mms_parts_missing">Anhang nicht wiederhergestellt</string>
     <string name="bubble_sender_self">Ich</string>
@@ -855,6 +859,12 @@
     <string name="category_menu_delete_all">Alle Nachrichten löschen</string>
     <string name="category_delete_all_title">Alle Nachrichten löschen?</string>
     <string name="category_delete_all_body">Alle Nachrichten in %1$s werden gelöscht. Die Kategorie selbst bleibt bestehen. Dies kann nicht rückgängig gemacht werden.</string>
+    <string name="category_delete_all_empty">Keine Nachrichten in dieser Kategorie</string>
+    <string name="category_delete_all_failed">Die Nachrichten konnten nicht gelöscht werden</string>
+    <plurals name="category_delete_all_done">
+        <item quantity="one">%d Nachricht gelöscht</item>
+        <item quantity="other">%d Nachrichten gelöscht</item>
+    </plurals>
     <string name="category_menu_auto_delete_24h">Nachrichten nach 24 Stunden automatisch löschen</string>
 
     <!-- Round 64 — custom categories: management screen, assign sheet, tab row -->

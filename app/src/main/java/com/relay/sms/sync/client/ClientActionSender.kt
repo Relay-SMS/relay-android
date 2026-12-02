@@ -16,11 +16,9 @@ import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.domain.clientmode.ClientAction
 import com.relay.sms.domain.clientmode.ClientActionGateway
 import com.relay.sms.domain.model.GroupName
-import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
-import com.relay.sms.e2e.ProbeGate
 import com.relay.sms.e2e.ProbeResult
 import com.relay.sms.sync.SyncProtocol
 import dagger.hilt.EntryPoint
@@ -71,8 +69,12 @@ import javax.inject.Singleton
  * Gap 8 — `set_e2e_verified` and `retry_e2e_probe` are awaited like a dial ([dial]): one
  * at a time, answered by `action_result` (the address echoed — NOT a [ClientAction] key,
  * so the pending deferred lives on its own mutex, not in [pendingActions]). The retry's
- * answer maps to the hub path's own [ProbeResult], so the thread shows the same snackbar
- * either way; a refusal code the hub invents later maps to [ProbeResult.SendFailed].
+ * answer maps to the hub path's own [com.relay.sms.e2e.ProbeResult], so the thread shows
+ * the same snackbar either way; a refusal code the hub invents later maps to
+ * [com.relay.sms.e2e.ProbeResult.SendFailed].
+ * Round 74 — those two, plus `set_display_setting` and `set_profile`, live in
+ * [ClientWritebackSender] now (this class crossed Detekt's LargeClass threshold) —
+ * the delegates below keep callers unchanged.
  *
  * Round 36 phase 2 — notes follow the same shapes: `create_note`
  * (one at a time, awaited up to 20 s, answered by `note_created`
@@ -93,6 +95,7 @@ class ClientActionSender @Inject constructor(
     private val settings: AppSettingsSource,
     private val noteDao: NoteDao,
     private val noteMessageDao: NoteMessageDao,
+    private val writebackSender: ClientWritebackSender,
 ) : ClientActionGateway {
 
     /** The identity an `action_result` answers with: action + hub ids. */
@@ -110,14 +113,6 @@ class ClientActionSender @Inject constructor(
     private var pendingEndCall: CompletableDeferred<Outcome<Unit>>? = null
     private val noteCreateMutex = Mutex()
     private var pendingNoteCreate: CompletableDeferred<Outcome<Long>>? = null
-
-    /** Gap 8 — one `set_e2e_verified` at a time (the frame carries no request id). */
-    private val e2eVerifiedMutex = Mutex()
-    private var pendingVerified: CompletableDeferred<Outcome<Unit>>? = null
-
-    /** Gap 8 — one `retry_e2e_probe` at a time (the frame carries no request id). */
-    private val retryProbeMutex = Mutex()
-    private var pendingRetryProbe: CompletableDeferred<Outcome<ProbeResult>>? = null
 
     /** Awaited note deletes, keyed like the reverts — several may be in flight at once. */
     private val pendingDeletes = mutableMapOf<ActionKey, CompletableDeferred<Outcome<Unit>>>()
@@ -404,93 +399,17 @@ class ClientActionSender @Inject constructor(
         )
     }
 
-    /**
-     * Gap 8 — sends a `set_e2e_verified` for one peer (the
-     * verification sheet's "Mark as verified" / "Remove
-     * verification"): the peer's normalized address + the flag.
-     * Awaited like [dial] (one at a time, up to
-     * [E2E_ACTION_TIMEOUT_MS], answered by `action_result` —
-     * see [onActionResult]): success means the hub applied the
-     * flag, and the collector's re-send of the full
-     * safety-number set is the confirmation the mirrored
-     * verified flag follows. A refusal fails with the hub's
-     * message (or code); offline fails fast with
-     * [AppError.ClientOffline]. A blank address fails without
-     * a frame — the sheet always carries one, so this is a
-     * caller bug, not a hub refusal.
-     */
-    suspend fun setE2eVerified(address: String, verified: Boolean): Outcome<Unit> {
-        if (address.isBlank()) return Outcome.Failure(AppError.Validation("no address"))
-        return e2eVerifiedMutex.withLock {
-            val deferred = CompletableDeferred<Outcome<Unit>>()
-            mutex.withLock { pendingVerified = deferred }
-            val sent = channel.send(
-                ClientFrames.encodeSetE2eVerified(SyncProtocol.SetE2eVerified(address, verified)),
-            )
-            if (!sent) {
-                mutex.withLock { if (pendingVerified === deferred) pendingVerified = null }
-                return@withLock Outcome.Failure(AppError.ClientOffline)
-            }
-            val outcome = withTimeoutOrNull(E2E_ACTION_TIMEOUT_MS) { deferred.await() }
-                ?: Outcome.Failure(AppError.Network())
-            mutex.withLock { if (pendingVerified === deferred) pendingVerified = null }
-            outcome
-        }
-    }
+    suspend fun setE2eVerified(address: String, verified: Boolean): Outcome<Unit> =
+        writebackSender.setE2eVerified(address, verified)
 
-    /**
-     * Gap 8 — sends a `retry_e2e_probe` for the 1:1 thread
-     * [localConversationId] (the Details panel's "Retry
-     * encryption" / "Send via SMS"): the peer address is the
-     * thread's single address ([PhoneAddress.list], the same
-     * resolution the hub's own probe manager uses), and
-     * [method] is [SyncProtocol.RetryE2eProbe.METHOD_STANDARD]
-     * (data SMS) or [SyncProtocol.RetryE2eProbe.METHOD_ALTERNATE]
-     * (one `RLYH:` text). Awaited like [dial] (one at a time,
-     * up to [E2E_ACTION_TIMEOUT_MS], answered by
-     * `action_result` — see [onActionResult]): the answer maps
-     * to the hub path's own [ProbeResult], so the thread shows
-     * the same snackbar either way — [ProbeResult.Sent] (with
-     * `budgetExhausted` when the probe spent the last budget
-     * slot), [ProbeResult.Gated] per refusal code, or
-     * [ProbeResult.SendFailed]. A conversation that is not 1:1
-     * (or is gone) fails locally without a frame — the hub
-     * would refuse it the same way, and the thread never offers
-     * the retry there. Offline fails fast with
-     * [AppError.ClientOffline].
-     */
-    suspend fun retryE2eProbe(localConversationId: Long, method: String): Outcome<ProbeResult> {
-        val conversation = conversationDao.findById(localConversationId)
-            ?: return Outcome.Failure(
-                AppError.Validation(SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION),
-            )
-        val addresses = PhoneAddress.list(conversation.addressesCsv)
-        val address = addresses.map { it.raw }.singleOrNull()
-            ?: return Outcome.Failure(
-                AppError.Validation(
-                    if (addresses.size > 1) {
-                        SyncProtocol.MessageFailed.NOT_ONE_TO_ONE
-                    } else {
-                        SyncProtocol.MessageFailed.INVALID_ADDRESS
-                    },
-                ),
-            )
-        return retryProbeMutex.withLock {
-            val deferred = CompletableDeferred<Outcome<ProbeResult>>()
-            mutex.withLock { pendingRetryProbe = deferred }
-            val sent = channel.send(
-                ClientFrames.encodeRetryE2eProbe(SyncProtocol.RetryE2eProbe(address, method)),
-            )
-            if (!sent) {
-                mutex.withLock { if (pendingRetryProbe === deferred) pendingRetryProbe = null }
-                return@withLock Outcome.Failure(AppError.ClientOffline)
-            }
-            val outcome = withTimeoutOrNull(E2E_ACTION_TIMEOUT_MS) { deferred.await() }
-                ?: Outcome.Failure(AppError.Network())
-            mutex.withLock { if (pendingRetryProbe === deferred) pendingRetryProbe = null }
-            outcome
-        }
-    }
+    suspend fun setDisplaySetting(value: SyncProtocol.SetDisplaySetting): Outcome<Unit> =
+        writebackSender.setDisplaySetting(value)
+
+    suspend fun setProfile(value: SyncProtocol.SetProfile): Outcome<Unit> =
+        writebackSender.setProfile(value)
+
+    suspend fun retryE2eProbe(localConversationId: Long, method: String): Outcome<ProbeResult> =
+        writebackSender.retryE2eProbe(localConversationId, method)
 
     /**
      * Round 72 — sends a `rename_conversation` for the group
@@ -523,6 +442,10 @@ class ClientActionSender @Inject constructor(
 
     /** The `action_result` for a write-back (or a refused create): revert on `ok:false`. */
     suspend fun onActionResult(result: SyncProtocol.ActionResult) {
+        // Round 74 — the four write-backs live in
+        // [ClientWritebackSender] now; it answers first, and
+        // anything it does not own falls through here.
+        if (writebackSender.onActionResult(result)) return
         when (result.action) {
             ACTION_CREATE_CONVERSATION -> {
                 if (!result.ok) {
@@ -547,59 +470,7 @@ class ClientActionSender @Inject constructor(
                     )
                 }
             }
-            // Gap 8 — the `set_e2e_verified` answer: the pending
-            // verify completes (success, or the hub's message /
-            // code as the failure — the sheet leaves its flag
-            // as-is on refusal and the user can tap again).
-            ACTION_SET_E2E_VERIFIED -> {
-                completePending(
-                    { pendingVerified?.also { pendingVerified = null } },
-                    if (result.ok) {
-                        Outcome.Success(Unit)
-                    } else {
-                        Outcome.Failure(
-                            AppError.Validation(result.message ?: result.code ?: "set failed"),
-                        )
-                    },
-                )
-            }
-            // Gap 8 — the `retry_e2e_probe` answer: the pending
-            // retry completes with the hub path's own
-            // [ProbeResult] (see [probeResultFor]).
-            ACTION_RETRY_E2E_PROBE -> completePending(
-                { pendingRetryProbe?.also { pendingRetryProbe = null } },
-                Outcome.Success(probeResultFor(result)),
-            )
             else -> onActionResultForKey(result)
-        }
-    }
-
-    /**
-     * Gap 8 — maps a `retry_e2e_probe` answer to the hub path's
-     * own [ProbeResult] (the thread's snackbar mapping already
-     * covers every case): `ok: true` is a send (with
-     * `budgetExhausted` when the probe spent the last budget
-     * slot); `ok: false` is a [ProbeResult.Gated] per refusal
-     * code, or [ProbeResult.SendFailed] for a send refusal or
-     * a code this client does not know.
-     */
-    private fun probeResultFor(result: SyncProtocol.ActionResult): ProbeResult {
-        if (result.ok) return ProbeResult.Sent(budgetExhausted = result.budgetExhausted == true)
-        return when (result.code) {
-            SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION ->
-                ProbeResult.Gated(ProbeGate.NoConversation)
-            SyncProtocol.MessageFailed.NOT_ONE_TO_ONE ->
-                ProbeResult.Gated(ProbeGate.NotOneToOne)
-            SyncProtocol.MessageFailed.INVALID_ADDRESS ->
-                ProbeResult.Gated(ProbeGate.InvalidAddress)
-            SyncProtocol.MessageFailed.BLOCKED -> ProbeResult.Gated(ProbeGate.Blocked)
-            SyncProtocol.MessageFailed.ALREADY_ENCRYPTED ->
-                ProbeResult.Gated(ProbeGate.AlreadyEncrypted)
-            SyncProtocol.MessageFailed.RATE_LIMITED ->
-                ProbeResult.Gated(ProbeGate.BudgetExhausted)
-            SyncProtocol.MessageFailed.DISCOVERY_OFF ->
-                ProbeResult.Gated(ProbeGate.DiscoveryOff)
-            else -> ProbeResult.SendFailed
         }
     }
 
@@ -608,10 +479,12 @@ class ClientActionSender @Inject constructor(
      * its answer: [take] atomically takes and clears the pending
      * deferred under [mutex] (null = already timed out or ended —
      * a no-op). One helper for all of them (create, dial, hangup,
-     * note create, `set_e2e_verified`, `retry_e2e_probe` — a verify
-     * and a retry may be in flight together, but each frame type
-     * has at most one pending) so the class stays under Detekt's
-     * function cap; a refusal is just an [Outcome.Failure] here.
+     * note create — each frame type has at most one pending) so
+     * the class stays under Detekt's function cap; a refusal is
+     * just an [Outcome.Failure] here. The write-backs
+     * (`set_e2e_verified` / `set_display_setting` / `set_profile`
+     * / `retry_e2e_probe`) have their own copy in
+     * [ClientWritebackSender].
      */
     private suspend fun <T> completePending(
         take: () -> CompletableDeferred<Outcome<T>>?,
@@ -722,14 +595,9 @@ class ClientActionSender @Inject constructor(
             { pendingNoteCreate?.also { pendingNoteCreate = null } },
             Outcome.Failure(AppError.ClientOffline),
         )
-        completePending(
-            { pendingVerified?.also { pendingVerified = null } },
-            Outcome.Failure(AppError.ClientOffline),
-        )
-        completePending(
-            { pendingRetryProbe?.also { pendingRetryProbe = null } },
-            Outcome.Failure(AppError.ClientOffline),
-        )
+        // Round 74 — the four write-backs fail the same way, in
+        // their own sender.
+        writebackSender.onSessionEnded()
         val deletes = mutex.withLock {
             pendingDeletes.values.toList().also { pendingDeletes.clear() }
         }
@@ -915,6 +783,9 @@ class ClientActionSender @Inject constructor(
         /** Gap 8 — an E2E write that hears no `action_result` in 20 s fails (the phone answers at once). */
         const val E2E_ACTION_TIMEOUT_MS: Long = 20_000L
 
+        /** Display-settings sync — a display write that hears no `action_result` in 20 s fails. */
+        const val DISPLAY_SETTING_TIMEOUT_MS: Long = 20_000L
+
         private const val ACTION_MARK_READ = "mark_read"
         private const val ACTION_MARK_ALL_READ = "mark_all_read"
         private const val ACTION_SET_PIN = "set_pin"
@@ -927,8 +798,6 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_SET_PINNED_MESSAGE = "set_pinned_message"
         private const val ACTION_CREATE_CONVERSATION = "create_conversation"
         private const val ACTION_CREATE_NOTE = "create_note"
-        private const val ACTION_SET_E2E_VERIFIED = "set_e2e_verified"
-        private const val ACTION_RETRY_E2E_PROBE = "retry_e2e_probe"
         private const val ACTION_DELETE_NOTE = "delete_note"
         private const val ACTION_DELETE_NOTE_MESSAGE = "delete_note_message"
         private const val ACTION_SET_NOTE_PIN = "set_note_pin"
