@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -72,6 +73,16 @@ internal fun SettingsPageColumn(
  * five open a sub-screen in place, four open a screen that already exists,
  * and App language opens the system per-app language page.
  *
+ * Round 74 — the landing is three groups, not one giant group
+ * (Kristin confirmed, see [SettingsLandingGroups]): Group 1
+ * (top) is Linked devices + Encryption, Group 2 (middle) is
+ * everything else in the existing relative order, Group 3
+ * (bottom) is Help, About, and Invite your friends. Each group
+ * is its own [RelaySettingsGroup] in the Figma grouped style
+ * (rounded 16dp rows, no blue); the 16dp gap between groups
+ * rides the group padding. No row changed what it does — only
+ * the grouping moved.
+ *
  * Scheduled messages is deliberately NOT a row here: it moved out of
  * Settings to the main screen's 3-dot menu in feedback round 8, and it
  * stays there.
@@ -83,6 +94,9 @@ internal fun SettingsLandingContent(
     isClientMode: Boolean = false,
     onOpenSection: (SettingsSection) -> Unit,
     onOpenLinkedDevices: () -> Unit,
+    // Round 74 — Encryption opens the existing Encryption screen
+    // (AppRoot `Encryption` destination), not a sub-screen.
+    onOpenEncryption: () -> Unit,
     onOpenAdvanced: () -> Unit,
     onOpenHelp: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -97,15 +111,28 @@ internal fun SettingsLandingContent(
         when (section.destination) {
             SettingsDestination.SUB_SCREEN -> onOpenSection(section)
             SettingsDestination.LINKED_DEVICES -> onOpenLinkedDevices()
+            SettingsDestination.ENCRYPTION -> onOpenEncryption()
             SettingsDestination.SYSTEM_LANGUAGE -> onOpenLanguage()
             SettingsDestination.ADVANCED -> onOpenAdvanced()
             SettingsDestination.HELP -> onOpenHelp()
             SettingsDestination.ABOUT -> onOpenAbout()
         }
     }
-    RelaySettingsGroup {
-        for (section in SettingsSection.entries) {
-            if (SettingsSectionMapping.isVisible(section, isPanicDecoy, sdkInt, isClientMode)) {
+    // Round 74 — the three groups, top to bottom. A group with
+    // no visible row renders nothing, not an empty card (in
+    // practice Group 1 always has a row: Linked devices hides
+    // only in a decoy, Encryption only on a client — never both
+    // at once — and Group 3 always has Help, About, and Invite).
+    for (group in SettingsLandingGroups.GROUP_ORDER) {
+        val sections = SettingsLandingGroups.sectionsFor(group).filter { section ->
+            SettingsSectionMapping.isVisible(section, isPanicDecoy, sdkInt, isClientMode)
+        }
+        val isLastGroup = group == SettingsLandingGroups.GROUP_ORDER.last()
+        if (sections.isEmpty() && !isLastGroup) continue
+        RelaySettingsGroup(
+            modifier = Modifier.padding(bottom = 16.dp),
+        ) {
+            for (section in sections) {
                 item(onClick = { onTap(section) }) {
                     RelaySettingRow(
                         icon = landingIcon(section),
@@ -114,15 +141,18 @@ internal fun SettingsLandingContent(
                     )
                 }
             }
-        }
-        // Round 36 — "Invite your friends", the last row of the
-        // landing. No chevron: it opens the share sheet, not a
-        // screen. Visible in every mode (a public share).
-        item(onClick = onInviteFriends) {
-            RelaySettingRow(
-                icon = Icons.Outlined.PersonAdd,
-                title = stringResource(R.string.invite_friends_settings),
-            )
+            if (isLastGroup) {
+                // Round 36 — "Invite your friends", the last row
+                // of the landing (Group 3). No chevron: it opens
+                // the share sheet, not a screen. Visible in every
+                // mode (a public share).
+                item(onClick = onInviteFriends) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.PersonAdd,
+                        title = stringResource(R.string.invite_friends_settings),
+                    )
+                }
+            }
         }
     }
 }
@@ -135,6 +165,7 @@ internal fun SettingsLandingContent(
  */
 private fun landingIcon(section: SettingsSection): ImageVector = when (section) {
     SettingsSection.LINKED_DEVICES -> Icons.Outlined.Devices
+    SettingsSection.ENCRYPTION -> Icons.Outlined.Lock
     SettingsSection.APPEARANCE -> Icons.Outlined.Palette
     SettingsSection.SENDING -> Icons.Outlined.Send
     SettingsSection.NOTIFICATIONS -> Icons.Outlined.Notifications

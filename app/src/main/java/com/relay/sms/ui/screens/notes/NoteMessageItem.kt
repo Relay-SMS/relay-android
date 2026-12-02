@@ -7,7 +7,6 @@
 
 package com.relay.sms.ui.screens.notes
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,12 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
@@ -38,6 +36,7 @@ import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BurstPosition
+import com.relay.sms.ui.components.LocalJumpHighlightAlpha
 import com.relay.sms.ui.components.MessageBubble
 import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.screens.thread.isLastOfSenderRun
@@ -146,8 +145,10 @@ fun NoteMessageItem(
     onQuoteClick: ((Long) -> Unit)? = null,
     /**
      * Round 72 — tap-to-jump flash: true while this entry is the
-     * quote-jump landing spot. The row tints briefly so the entry
-     * is easy to spot after the jump, then fades back.
+     * quote-jump landing spot. The bubble itself rings with the
+     * desktop-style fading brand border (see [jumpHighlightRing]);
+     * the item only carries the flag down to the bubbles through
+     * [LocalJumpHighlightAlpha].
      */
     isJumpHighlighted: Boolean = false,
 ) {
@@ -160,80 +161,75 @@ fun NoteMessageItem(
     // the landing flash. The quoted id is fixed per row, so the
     // bubbles get a plain `() -> Unit` that jumps to it. Null
     // when this entry is not a reply or the screen did not wire
-    // jumping. The row tints briefly, then fades back when the
-    // highlight clears.
+    // jumping. The landing bubble rings with the desktop-style
+    // fading brand border instead of the old row tint (see
+    // [jumpHighlightRing]); the item only carries the flag
+    // down to the bubbles through [LocalJumpHighlightAlpha].
     val quoteTap: (() -> Unit)? = noteMessage.replyToMessageId?.let { targetId ->
         onQuoteClick?.let { jump -> { jump(targetId) } }
     }
-    val jumpBackground by animateColorAsState(
-        targetValue = if (isJumpHighlighted) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-        } else {
-            Color.Transparent
-        },
-        label = "quoteJumpHighlight",
-    )
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .background(jumpBackground, RoundedCornerShape(16.dp)),
+            .fillMaxWidth(),
     ) {
         if (daySeparatorLabel != null) {
             NoteDateSeparator(label = daySeparatorLabel)
         }
         val audio = noteMessage.attachments.singleOrNull()?.takeIf { it.isAudio }
-        when {
-            audio != null -> AudioMessageBubble(
-                message = display,
-                audio = audio,
-                playbackProvider = playbackProvider,
-                onTogglePlay = { onTogglePlayback(audio) },
-                onSeekTo = onSeekPlaybackTo,
-                onDelete = onDelete,
-                onReply = onReply,
-                repliedToPreview = repliedToPreview,
-                onQuoteClick = quoteTap,
-                showTimestamp = showTimestamp,
-                showStatus = false,
-                customBubbleColorArgb = customBubbleColorArgb,
-                onRequestDownload = onRequestDownload?.let { request -> { request(audio.id) } },
-            )
+        CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
+            when {
+                audio != null -> AudioMessageBubble(
+                    message = display,
+                    audio = audio,
+                    playbackProvider = playbackProvider,
+                    onTogglePlay = { onTogglePlayback(audio) },
+                    onSeekTo = onSeekPlaybackTo,
+                    onDelete = onDelete,
+                    onReply = onReply,
+                    repliedToPreview = repliedToPreview,
+                    onQuoteClick = quoteTap,
+                    showTimestamp = showTimestamp,
+                    showStatus = false,
+                    customBubbleColorArgb = customBubbleColorArgb,
+                    onRequestDownload = onRequestDownload?.let { request -> { request(audio.id) } },
+                )
 
-            noteMessage.attachments.isNotEmpty() -> NoteMediaAttachmentBubble(
-                displayMessage = display,
-                noteMessage = noteMessage,
-                resolver = resolver,
-                onOpenAttachment = onOpenAttachment,
-                showTimestamp = showTimestamp,
-                customBubbleColorArgb = customBubbleColorArgb,
-                onDelete = onDelete,
-                onReply = onReply,
-                repliedToPreview = repliedToPreview,
-                onQuoteClick = quoteTap,
-                onCopy = onCopy,
-                onForward = onForward,
-                toggles = toggles,
-                downloadStates = downloadStates,
-                onRequestDownload = onRequestDownload,
-            )
+                noteMessage.attachments.isNotEmpty() -> NoteMediaAttachmentBubble(
+                    displayMessage = display,
+                    noteMessage = noteMessage,
+                    resolver = resolver,
+                    onOpenAttachment = onOpenAttachment,
+                    showTimestamp = showTimestamp,
+                    customBubbleColorArgb = customBubbleColorArgb,
+                    onDelete = onDelete,
+                    onReply = onReply,
+                    repliedToPreview = repliedToPreview,
+                    onQuoteClick = quoteTap,
+                    onCopy = onCopy,
+                    onForward = onForward,
+                    toggles = toggles,
+                    downloadStates = downloadStates,
+                    onRequestDownload = onRequestDownload,
+                )
 
-            else -> MessageBubble(
-                message = display,
-                showTimestamp = showTimestamp,
-                showStatus = false,
-                burstPosition = burst,
-                onDelete = onDelete,
-                onReply = onReply,
-                repliedToPreview = repliedToPreview,
-                onQuoteClick = quoteTap,
-                onTranslate = onTranslate,
-                onCopy = onCopy,
-                onEdit = onEdit,
-                onForward = onForward,
-                toggles = toggles,
-                onPhoneClick = onPhoneClick,
-                customBubbleColorArgb = customBubbleColorArgb,
-            )
+                else -> MessageBubble(
+                    message = display,
+                    showTimestamp = showTimestamp,
+                    showStatus = false,
+                    burstPosition = burst,
+                    onDelete = onDelete,
+                    onReply = onReply,
+                    repliedToPreview = repliedToPreview,
+                    onQuoteClick = quoteTap,
+                    onTranslate = onTranslate,
+                    onCopy = onCopy,
+                    onEdit = onEdit,
+                    onForward = onForward,
+                    toggles = toggles,
+                    onPhoneClick = onPhoneClick,
+                    customBubbleColorArgb = customBubbleColorArgb,
+                )
+            }
         }
         // Round 36 phase 2 — the "Edited" marker: small,
         // right-aligned secondary text under the bubble, rendered

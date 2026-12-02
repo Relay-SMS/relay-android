@@ -83,13 +83,13 @@ import com.relay.sms.domain.model.NoteMessage
 import com.relay.sms.domain.settings.MapsProvider
 import com.relay.sms.domain.smartactions.SmartAction
 import com.relay.sms.smartactions.SmartActionIntents
+import com.relay.sms.stickers.StickerPackPickerHost
 import com.relay.sms.ui.components.AppearanceDialog
 import com.relay.sms.ui.components.AttachmentKind
 import com.relay.sms.ui.components.AttachmentPickerSheet
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.ComposerReplyChip
 import com.relay.sms.ui.components.EmojiPickerButton
-import com.relay.sms.ui.components.EmojiPickerPanel
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.EmojiPickerTabStore
 import com.relay.sms.ui.components.ForwardMessageSheet
@@ -260,6 +260,10 @@ fun NoteThreadScreen(
     // list is bottom-anchored by layout, so the tail stays visible
     // on its own as the panel grows (the thread's round-43 shape).
     val picker = rememberNotePickerState()
+    // Round A — back closes the picker before it leaves the screen
+    // (same gap as the thread: there was no BackHandler on the
+    // picker before this).
+    androidx.activity.compose.BackHandler(enabled = picker.isOpen) { picker.onClose() }
     var topBarHeightPx by remember { mutableStateOf(0) }
     NoteThreadScrollEffects(
         listState = listState,
@@ -1084,13 +1088,22 @@ private fun NoteThreadBottomBar(
             }
         }
         if (picker.isOpen) {
-            EmojiPickerPanel(
+            StickerPackPickerHost(
                 selectedTab = picker.tab,
                 onTabSelected = picker.onTabSelected,
                 onClose = picker.onClose,
                 onEmojiSelected = onEmojiSelected,
                 onStickerSelected = onStickerSelected,
                 onGifSelected = onGifSelected,
+                // Round A — notes save the sticker into the note, never
+                // as MMS: no E2E, no MMS cap (enforceMmsCap = false).
+                onCustomStickerReady = { uri ->
+                    viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                },
+                onCustomStickerTooLarge = {},
+                onCustomStickerFailed = { viewModel.showStickerFailed() },
+                isE2eEncrypted = false,
+                enforceMmsCap = false,
                 reservedTopPx = abovePanelHeightPx.toFloat(),
                 reservedHeaderPx = topBarHeightPx.toFloat(),
                 reservedBottomPx = imeBottomPx.toFloat(),
@@ -1294,8 +1307,10 @@ private fun noteEntryToggles(
 /**
  * Round 72 — tap-to-jump for reply quotes in a note thread. The
  * quote tap sets the target to the quoted entry id; the effect
- * scrolls to it when it is in the loaded list and flashes it
- * ([NoteQuoteJump.highlightId], cleared ~1.8s later). A target
+ * scrolls to it when it is in the loaded list and rings its bubble
+ * with the desktop-style fading brand border
+ * ([NoteQuoteJump.highlightId], cleared 1500ms later — the desktop
+ * timer). A target
  * outside the loaded list is a graceful no-op — notes load older
  * entries sequentially ([NoteThreadViewModel.loadOlder]), there is
  * no jump-to-id loader, so the tap simply does nothing. Either
@@ -1324,7 +1339,7 @@ private fun rememberNoteQuoteJump(
     }
     LaunchedEffect(highlightId) {
         if (highlightId == null) return@LaunchedEffect
-        delay(1800)
+        delay(1500)
         highlightId = null
     }
     return NoteQuoteJump(

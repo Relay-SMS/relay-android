@@ -16,6 +16,26 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
+ * Item 8 — the outcome of a category "Delete all messages", for
+ * user-visible feedback: the old path only logged, so an empty-ids
+ * silent no-op and a genuine success looked identical to the user
+ * ("nothing happens"). The handler reports every outcome through
+ * [onDeleteAllOutcome]; the list ViewModel turns it into a snackbar
+ * event, the management screen keeps the log-only behaviour (its
+ * constructor leaves the callback at its no-op default).
+ */
+sealed interface CategoryDeleteAllOutcome {
+    /** The category held no conversations: nothing to delete. */
+    data object Empty : CategoryDeleteAllOutcome
+
+    /** [count] messages were erased. */
+    data class Deleted(val count: Int) : CategoryDeleteAllOutcome
+
+    /** The delete threw: nothing is known to be deleted. */
+    data object Failed : CategoryDeleteAllOutcome
+}
+
+/**
  * Round 62 — the category sheet's actions (Mark all as read, Delete all
  * messages, Auto-delete 24h). Extracted from [ConversationsViewModel]
  * so the ViewModel stays under Detekt's TooManyFunctions threshold:
@@ -31,12 +51,17 @@ import timber.log.Timber
  * ever collected, so it stayed empty forever and "Delete all
  * messages" silently no-op'd there (round 71 diagnosis). Resolving
  * at call time makes the handler independent of any UI collection.
+ *
+ * Item 8 — the pill path now resolves the same way (see
+ * [resolveBuiltinCategoryConversationIds]): the list ViewModel's
+ * `state` map is no longer read here at all.
  */
 class CategoryActionsHandler(
     private val repo: ConversationRepository,
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
     private val categoryConversationIds: suspend (MessageCategory) -> List<Long>,
+    private val onDeleteAllOutcome: (CategoryDeleteAllOutcome) -> Unit = {},
 ) {
 
     /**
@@ -77,6 +102,7 @@ class CategoryActionsHandler(
         val ids = categoryConversationIds(category)
         if (ids.isEmpty()) {
             Timber.i("Category delete-all: no conversations in %s, nothing to delete", category)
+            onDeleteAllOutcome(CategoryDeleteAllOutcome.Empty)
             return@launch
         }
         runCatching { repo.deleteAllMessagesInConversations(ids) }
@@ -87,8 +113,12 @@ class CategoryActionsHandler(
                     ids.size,
                     category,
                 )
+                onDeleteAllOutcome(CategoryDeleteAllOutcome.Deleted(deleted))
             }
-            .onFailure { Timber.w(it, "Category delete-all: failed for %s", category) }
+            .onFailure {
+                Timber.w(it, "Category delete-all: failed for %s", category)
+                onDeleteAllOutcome(CategoryDeleteAllOutcome.Failed)
+            }
     }
 
     /**

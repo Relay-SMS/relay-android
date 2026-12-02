@@ -378,6 +378,13 @@ fun MessageBubble(
                                 )
                             },
                         )
+                        // Tap-to-jump highlight (desktop mirror): the
+                        // 3px brand ring around this bubble while it
+                        // is the jump landing spot (see
+                        // [jumpHighlightRing]) — drawn on top of the
+                        // fill, before the click handling, so the
+                        // ring follows the bubble's own shape.
+                        .then(jumpHighlightRing(shape))
                         // Relay — tap opens the bubble menu ([BubbleMenu]) ; tap on a
                         // FAILED message still retries ([onTap]). Round 12 — tap on
                         // a bubble opens the quick-reaction bar

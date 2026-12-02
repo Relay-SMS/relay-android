@@ -70,6 +70,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.relay.sms.R
+import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.ui.theme.pickerPanelColor
 import com.relay.sms.ui.theme.pickerTabIndicatorColor
 import kotlinx.coroutines.Job
@@ -147,12 +149,16 @@ private val Context.emojiPickerDataStore by preferencesDataStore(name = "emoji_p
  * only called after the shrink animation finishes, so the panel shrinks away
  * instead of popping).
  *
- * Drag is FREE: the handle can be dragged to any height between [MIN_HEIGHT_DP]
- * and full; on release the panel snaps to the nearest of the two resting heights
+ * Drag is FREE: the handle can be dragged to any height between 0 and
+ * full; on release the panel snaps to the nearest of the two resting heights
  * (midway = half the space below the composer, as in Kristin's screenshot;
  * full = up to the bottom of the top header, round 17 — the old 85% guess
- * overlapped the header on her phone). Dragging never closes the panel —
- * only the back arrow does.
+ * overlapped the header on her phone). Round A — dragging DOWN past the
+ * close threshold ([DRAG_CLOSE_FRACTION] of the midway height) closes the
+ * panel: the height animates to 0 and [onClose] runs, the same as the
+ * close button. The keyboard button and the back gesture close it too
+ * (the back route lives in the screens: a `BackHandler` on the picker's
+ * open state — it was missing before round A and is added alongside).
  */
 @Composable
 fun EmojiPickerPanel(
@@ -163,6 +169,29 @@ fun EmojiPickerPanel(
     onStickerSelected: (String) -> Unit,
     onGifSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * Round A — the installed custom packs shown as sections in the
+     * sticker tab (the built-in "Relay" pack is always first and is
+     * not in this list). Empty = built-in only.
+     */
+    packs: List<StickerPack> = emptyList(),
+    /** Round A — a tap on a custom-pack sticker (pack + item). */
+    onCustomStickerSelected: (StickerPack, StickerPackItem) -> Unit = { _, _ -> },
+    /** Round A — the pack 3-dot menu: open the detail view. */
+    onViewPack: (StickerPack) -> Unit = {},
+    /** Round A — the pack 3-dot menu: share the pack as a .zip. */
+    onSharePack: (StickerPack) -> Unit = {},
+    /** Round A — the pack 3-dot menu: remove the pack (confirmed). */
+    onRemovePack: (StickerPack) -> Unit = {},
+    /**
+     * Round A — when non-null, the search bar's LEADING slot is a
+     * plus icon ([PickerSearchAddButton]) opening the pack install
+     * flow, instead of the close button. The composer passes its
+     * install opener here; the reaction picker does NOT use this
+     * panel at all (it renders [EmojiPickerSearchBar] directly with
+     * the close button), so it keeps its close button untouched.
+     */
+    onAddPackClick: (() -> Unit)? = null,
     /**
      * Round 14 — height (px) of the composer stacked above the panel: the resting
      * heights are fractions of the space BELOW it, so composer + panel never
@@ -267,6 +296,24 @@ fun EmojiPickerPanel(
         animateHeightTo(0f, CLOSE_DURATION_MS) { onClose() }
     }
 
+    /**
+     * Round A — drag end: a release below the close threshold closes
+     * the panel (animate to 0, then [onClose]); anything above snaps
+     * to the nearest resting height. The threshold is half the midway
+     * height ([shouldCloseOnDragEnd], unit-tested): a short downward
+     * tug never closes by accident, a deliberate drag down does.
+     * Declared after [closePanel] on purpose: a local fun may only
+     * call local funs declared above it.
+     */
+    fun endDrag() {
+        if (closing) return
+        if (shouldCloseOnDragEnd(heightPx, latestMidwayPx)) {
+            closePanel()
+        } else {
+            snapToNearest()
+        }
+    }
+
     // Enter: grow from 0 to midway.
     LaunchedEffect(Unit) {
         animateHeightTo(midwayPx, ENTER_DURATION_MS)
@@ -286,10 +333,12 @@ fun EmojiPickerPanel(
         detectVerticalDragGestures(
             onVerticalDrag = { _, dragAmount ->
                 panelAnimation?.cancel()
-                heightPx = (heightPx - dragAmount).coerceIn(minPx, latestFullPx)
+                // Round A — the lower clamp is 0 now, not MIN_HEIGHT_DP:
+                // a drag down must be able to reach the close threshold.
+                heightPx = (heightPx - dragAmount).coerceIn(0f, latestFullPx)
             },
-            onDragEnd = { snapToNearest() },
-            onDragCancel = { snapToNearest() },
+            onDragEnd = { endDrag() },
+            onDragCancel = { endDrag() },
         )
     }
 
@@ -318,13 +367,19 @@ fun EmojiPickerPanel(
                 onTabSelected(tab)
             },
             onCloseClick = ::closePanel,
+            onAddPackClick = onAddPackClick,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         PickerContent(
             selectedTab = selectedTab,
             query = searchQuery,
+            packs = packs,
             onEmojiSelected = onEmojiSelected,
             onStickerSelected = onStickerSelected,
+            onCustomStickerSelected = onCustomStickerSelected,
+            onViewPack = onViewPack,
+            onSharePack = onSharePack,
+            onRemovePack = onRemovePack,
             onGifSelected = onGifSelected,
             modifier = Modifier.weight(1f),
         )
@@ -453,6 +508,17 @@ fun EmojiPickerSearchBar(
 }
 
 /**
+ * Round A — whether a drag release closes the panel: the height at
+ * release is below [DRAG_CLOSE_FRACTION] of the midway height. Pure,
+ * so the threshold is unit-tested without a composition.
+ */
+internal fun shouldCloseOnDragEnd(heightPx: Float, midwayPx: Float): Boolean =
+    heightPx < midwayPx * DRAG_CLOSE_FRACTION
+
+/** Round A — drag-close threshold: half the midway height. */
+private const val DRAG_CLOSE_FRACTION = 0.5f
+
+/**
  * Round 54 — the close button at the left end of the picker search bar,
  * shared by the composer panel and the "+" reaction picker: a 40dp
  * circle with the drawer-close icon, so both bars close their picker
@@ -480,6 +546,36 @@ fun PickerSearchCloseButton(
 }
 
 /**
+ * Round A — the composer's plus button: the SAME 40dp circle slot as
+ * [PickerSearchCloseButton], but with a plus icon ([R.drawable.ic_add])
+ * that opens the sticker-pack install flow. Composer ONLY: the
+ * reaction picker never renders this panel — it calls
+ * [EmojiPickerSearchBar] directly with the close button — so the
+ * reaction picker keeps its close button untouched. The panel itself
+ * still closes via the keyboard button, drag-to-close, or back.
+ */
+@Composable
+fun PickerSearchAddButton(
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_add),
+            contentDescription = stringResource(R.string.sticker_pack_add_description),
+            tint = cs.onSurfaceVariant,
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+/**
  * Search bar: back arrow on the left (closes the panel), an editable search
  * field whose placeholder changes with the tab, and the three tab icons on the
  * right. Typing edits the local text and, on the GIF tab, searches live once
@@ -488,6 +584,12 @@ fun PickerSearchCloseButton(
  * requests focus by itself, so opening the panel never summons the keyboard
  * — only an explicit tap on the field does. The pill itself is the shared
  * [EmojiPickerSearchBar] — the reaction picker renders the same bar.
+ *
+ * Round A — when [onAddPackClick] is non-null the leading slot is the
+ * plus button ([PickerSearchAddButton]) instead of the close button:
+ * the composer opens the pack install flow from there. The reaction
+ * picker never passes this (it renders the shared bar directly), so
+ * its close button is unaffected.
  */
 @Composable
 private fun PickerSearchBar(
@@ -498,6 +600,7 @@ private fun PickerSearchBar(
     onTabSelected: (EmojiPickerTab) -> Unit,
     onCloseClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddPackClick: (() -> Unit)? = null,
 ) {
     EmojiPickerSearchBar(
         query = query,
@@ -505,7 +608,13 @@ private fun PickerSearchBar(
         placeholder = stringResource(selectedTab.labelRes),
         onSearchSubmit = onSearchSubmit,
         modifier = modifier,
-        leadingContent = { PickerSearchCloseButton(onClick = onCloseClick) },
+        leadingContent = {
+            if (onAddPackClick != null) {
+                PickerSearchAddButton(onClick = onAddPackClick)
+            } else {
+                PickerSearchCloseButton(onClick = onCloseClick)
+            }
+        },
         trailingContent = {
             PickerTabs(
                 selectedTab = selectedTab,
@@ -601,8 +710,13 @@ private fun PickerTabButton(
 private fun PickerContent(
     selectedTab: EmojiPickerTab,
     query: String,
+    packs: List<StickerPack>,
     onEmojiSelected: (String) -> Unit,
     onStickerSelected: (String) -> Unit,
+    onCustomStickerSelected: (StickerPack, StickerPackItem) -> Unit,
+    onViewPack: (StickerPack) -> Unit,
+    onSharePack: (StickerPack) -> Unit,
+    onRemovePack: (StickerPack) -> Unit,
     onGifSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -624,7 +738,12 @@ private fun PickerContent(
             EmojiPickerTab.STICKER -> StickerGrid(
                 modifier = Modifier.fillMaxSize(),
                 query = query,
+                packs = packs,
                 onStickerSelected = onStickerSelected,
+                onCustomStickerSelected = onCustomStickerSelected,
+                onViewPack = onViewPack,
+                onSharePack = onSharePack,
+                onRemovePack = onRemovePack,
             )
         }
     }

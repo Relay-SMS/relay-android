@@ -26,6 +26,7 @@ import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageWindowSpec
 import com.relay.sms.domain.model.ScheduledMessage
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.ContactPhotoWriteResult
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
@@ -124,6 +125,18 @@ class ThreadViewModel @Inject constructor(
     // Settings + filtre nav AppRoot). En decoy, l'item NE DOIT PAS
     // apparaître (l'agresseur ne doit pas savoir qu'un coffre existe).
     private val appLock: com.relay.sms.security.AppLockManager,
+    /**
+     * Round 74 — the peer profiles pushed by other Relay users,
+     * for the thread header / Details panel's pushed-name /
+     * pushed-avatar fallback (see [UiState.peerDisplayName]).
+     * Nullable with a null default: Hilt provides it in
+     * production; the existing tests keep compiling untouched
+     * (a null store means no pushed profile ever shows — a
+     * display-only miss). Client mode: the hub forwards peer
+     * profiles over the link, so a linked device's store fills
+     * from the `peer_profiles` frames.
+     */
+    private val peerProfileStore: com.relay.sms.data.local.datastore.PeerProfileStore? = null,
 ) : ViewModel() {
 
     /** Live playback state, surfaced for the composer's preview UI. */
@@ -560,6 +573,17 @@ class ThreadViewModel @Inject constructor(
          * 20-parameter ceiling).
          */
         val contactPhotoLargeUri: String? = null,
+        /**
+         * Round 74 — the pushed display name for a 1:1 thread
+         * whose peer is NOT a contact: the contact name (the
+         * conversation's `displayName`) always wins — this is
+         * only set when the thread has no contact name, so a
+         * pushed name never overrides a contact name. The
+         * thread header and the Details panel prefer it over
+         * the number (see [ThreadScreen]'s title). Null for
+         * groups and for peers that never pushed a name.
+         */
+        val peerDisplayName: String? = null,
         val messageCount: Int = 0,
         /** Older messages exist beyond the loaded window. */
         val hasMoreMessages: Boolean = false,
@@ -1294,29 +1318,72 @@ class ThreadViewModel @Inject constructor(
                         .getOrNull()?.let { numero to it }
                 }.toMap()
                 val firstContact = numbers.firstOrNull()?.let { contacts[it] }
+                // Round 74 — the pushed peer profiles, for the
+                // contact fallbacks below: a peer that is not a
+                // contact shows their pushed name and avatar
+                // thumbnail instead of the number / initials.
+                // Read once per lookup pass (the store flow's
+                // current map); a null store reads as empty.
+                val peerProfiles = runCatching {
+                    peerProfileStore?.let { it.flow.first() }
+                }.getOrNull().orEmpty()
+                fun peerThumbnailUri(raw: String): String? {
+                    val canonical = raw.canonicalPhone()
+                    val record = peerProfiles[canonical] ?: return null
+                    if (record.avatarHashHex == null) return null
+                    return peerProfileStore?.avatarFile(canonical)?.let { file ->
+                        android.net.Uri.fromFile(file).toString()
+                    }
+                }
+                val peerDisplayName = if (!isGroup && firstContact == null) {
+                    numbers.firstOrNull()?.let { raw ->
+                        peerProfiles[raw.canonicalPhone()]
+                            ?.displayName?.takeIf { it.isNotBlank() }
+                    }
+                } else {
+                    null
+                }
                 _state.update {
                     it.copy(
                         hasContact = firstContact != null,
                         // Feedback round 7 — header avatar photo, same lookup
                         // as the main list. Groups keep the group glyph, so
                         // the photo is only resolved for 1:1 threads.
-                        contactPhotoUri = if (isGroup) null else firstContact?.photoUri,
+                        // Round 74 — the pushed thumbnail is the
+                        // fallback after the contact photo.
+                        contactPhotoUri = if (isGroup) {
+                            null
+                        } else {
+                            firstContact?.photoUri
+                                ?: numbers.firstOrNull()?.let { peerThumbnailUri(it) }
+                        },
                         // Round 43 — the best available photo for the
                         // Details panel's 96dp header avatar (same
                         // lookup, same 1:1-only rule): the full-size
                         // photo when the contact has one, the
                         // thumbnail otherwise.
+                        // Round 74 — the pushed thumbnail is the
+                        // fallback after the contact photo here too.
                         contactPhotoLargeUri = if (isGroup) {
                             null
                         } else {
                             firstContact?.photoFullUri ?: firstContact?.photoUri
+                                ?: numbers.firstOrNull()?.let { peerThumbnailUri(it) }
                         },
+                        // Round 74 — the pushed display name for a
+                        // 1:1 thread with no contact (see the field).
+                        peerDisplayName = peerDisplayName,
                         memberPhotos = if (!isGroup) {
                             emptyMap()
                         } else {
-                            contacts.entries.mapNotNull { (numero, contact) ->
-                                contact.photoUri?.takeIf { it.isNotBlank() }
-                                    ?.let { numero to it }
+                            // Round 74 — a group member's photo is
+                            // the contact photo, falling back to
+                            // their pushed thumbnail (same rule as
+                            // the 1:1 header above), in address order.
+                            numbers.mapNotNull { numero ->
+                                val uri = contacts[numero]?.photoUri?.takeIf { it.isNotBlank() }
+                                    ?: peerThumbnailUri(numero)
+                                uri?.let { numero to it }
                             }.toMap()
                         },
                     )
@@ -2029,13 +2096,17 @@ class ThreadViewModel @Inject constructor(
         val members = conv.addresses.map { it.raw }
         if (members.isEmpty()) return false
         viewModelScope.launch {
-            runCatching {
+            val sent = runCatching {
                 sender.sendGroupPresence(
                     members,
                     cachedSettings.value.sending.defaultSubId,
                     viewing,
                 )
-            }
+            }.getOrDefault(false)
+            // Round 73 — record the view when it went out (the
+            // same moment the VIEWING is sent), so the boot
+            // answer can report the real last-viewed time.
+            if (viewing && sent) recordLastViewed(conv.id)
         }
         return true
     }
@@ -2047,9 +2118,31 @@ class ThreadViewModel @Inject constructor(
         viewing: Boolean,
     ): Boolean {
         val address = conv.takeIf { !it.isGroup }?.firstAddress?.normalized ?: return false
-        return runCatching {
+        val sent = runCatching {
             sender.sendPresence(address, cachedSettings.value.sending.defaultSubId, viewing)
         }.getOrDefault(false)
+        // Round 73 — record the view when it went out (see
+        // [sendGroupPresenceNow]).
+        if (viewing && sent) recordLastViewed(conv.id)
+        return sent
+    }
+
+    /**
+     * Round 73 — records that this user viewed [conversationId]
+     * now, in the last-viewed store (best-effort, fire-and-forget:
+     * a failed entry-point resolution — JVM unit tests — or a
+     * failed write only loses the cross-restart copy). The store
+     * resolves through the presence entry point, like the sender
+     * — the constructor is at the Detekt parameter cap, so the
+     * store cannot ride it.
+     */
+    private fun recordLastViewed(conversationId: Long) {
+        viewModelScope.launch {
+            runCatching {
+                presenceEntryPoint().lastViewedStore()
+                    .record(conversationId, System.currentTimeMillis())
+            }
+        }
     }
 
     /**
@@ -2519,7 +2612,13 @@ class ThreadViewModel @Inject constructor(
         // d'enregistrer, sans quoi le fichier aurait disparu bien avant l'echeance.
         val pending = _state.value.pendingAttachments
         val payloads = pending.map { p ->
-            SendMediaMmsUseCase.AttachmentPayload(file = p.file, mimeType = p.mimeType)
+            // Item 9 — the picked file's display name rides along,
+            // so the durable copy keeps the original filename.
+            SendMediaMmsUseCase.AttachmentPayload(
+                file = p.file,
+                mimeType = p.mimeType,
+                displayName = p.displayName,
+            )
         }
         val r = scheduleMessage(
             conversationId = conversationId,
@@ -2707,7 +2806,11 @@ class ThreadViewModel @Inject constructor(
             return
         }
         val conv = _state.value.conversation ?: return
-        val replyTargetId = _state.value.replyingTo?.id
+        val replyTarget = _state.value.replyingTo
+        val replyTargetId = replyTarget?.id
+        // Item 7 — the reply snapshot for the wire (visible block
+        // / encrypted envelope): the armed target's sender + text.
+        val replyQuote = replyTarget?.let { ReplyQuote(senderAddress = it.address, text = it.body) }
         // v1.28.3 (F22) — capturée AVANT l'envoi : c'est elle qui dira, au retour, si le
         // brouillon affiché est encore celui qu'on vient d'expédier.
         val revisionEnvoyee = draftRevision
@@ -2729,7 +2832,13 @@ class ThreadViewModel @Inject constructor(
                 // la conversation est un groupe, SMS sinon (cf. [EnvoyerMessageUseCase]).
                 // Client mode C3 — the local conversation id lets the
                 // wire branch resolve the hub conversation directly.
-                envoyer.invoke(conv.addresses, body, replyToMessageId = replyTargetId, conversationId = conversationId)
+                envoyer.invoke(
+                    conv.addresses,
+                    body,
+                    replyToMessageId = replyTargetId,
+                    replyQuote = replyQuote,
+                    conversationId = conversationId,
+                )
             }
             when (res) {
                 is Outcome.Success -> {
@@ -2973,6 +3082,32 @@ class ThreadViewModel @Inject constructor(
     private val recentlySentReactionFor = mutableMapOf<Long, ReactionDispatch>()
 
     /**
+     * Round A — an image is JPEG-compressed only when it is a plain
+     * image over its per-image share of the carrier cap: a GIF keeps
+     * its animation, and a sticker (display name starting with
+     * `sticker-`) keeps the transparency the import check verified.
+     * An over-cap sticker is refused at the projected-total check
+     * instead of being silently flattened.
+     */
+    private fun needsJpegCompression(
+        mimeType: String,
+        displayName: String,
+        sizeBytes: Long,
+        part: Long,
+    ): Boolean {
+        if (!mimeType.startsWith("image/")) return false
+        if (mimeType.equals("image/gif", ignoreCase = true)) return false
+        if (displayName.startsWith(
+                com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
+                ignoreCase = true,
+            )
+        ) {
+            return false
+        }
+        return sizeBytes > part
+    }
+
+    /**
      * Receives an attachment URI from [com.relay.sms.ui.components.AttachmentPickerSheet]
      * (#2) and dispatches it as a multipart MMS via [SendMediaMmsUseCase].
      *
@@ -3065,21 +3200,26 @@ class ThreadViewModel @Inject constructor(
                 _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
                 return@launch
             }
-            // Round 16 — a GIF is never JPEG-compressed: re-encoding it to JPEG
-            // would keep only the first frame and kill the animation. GIFs
-            // arrive already sized for MMS (the Klipy download walks down
-            // the SMALL then EXTRA-SMALL renditions when MEDIUM exceeds the
-            // carrier cap), and the projected-total check below still
-            // refuses an over-cap GIF honestly instead of silently
-            // flattening it.
-            val estGif = mime.equals("image/gif", ignoreCase = true)
-            val finalFile =
-                if (estImage && !estGif && file.length() > part) compressImage(file, part) ?: file else file
+            // Round A — a sticker (display name starting with `sticker-`,
+            // staged by `stickerSendUri` / `customStickerSendUri`) is
+            // NEVER JPEG-compressed: re-encoding to JPEG would destroy
+            // the transparency the import check verified, and a GIF
+            // keeps its animation the same way. An over-cap sticker is
+            // refused at the projected-total check below with its own
+            // message instead of being silently flattened.
+            val estSticker = displayName.startsWith(
+                com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
+                ignoreCase = true,
+            )
+            val finalFile = if (needsJpegCompression(mime, displayName, file.length(), part)) {
+                compressImage(file, part) ?: file
+            } else {
+                file
+            }
             // Les images deja en attente prennent leur nouvelle part. Une recompression qui
             // echoue laisse le fichier tel quel : la projection ci-dessous tranchera.
             val reequilibrees = enAttente.map { pj ->
-                val pjEstGif = pj.mimeType.equals("image/gif", ignoreCase = true)
-                if (pj.mimeType.startsWith("image/") && !pjEstGif && pj.sizeBytes > part) {
+                if (needsJpegCompression(pj.mimeType, pj.displayName, pj.sizeBytes, part)) {
                     val reduite = compressImage(pj.file, part) ?: pj.file
                     pj.copy(file = reduite, sizeBytes = reduite.length())
                 } else {
@@ -3092,7 +3232,11 @@ class ThreadViewModel @Inject constructor(
                 // Les images reequilibrees, elles, restent : leurs nouveaux fichiers sont valables
                 // et les anciens ont ete supprimes par la compression.
                 _state.update { it.copy(pendingAttachments = reequilibrees) }
-                _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
+                // Round A — an over-cap sticker gets its own message:
+                // it was never compressed (transparency), so the user
+                // hears "this sticker is too large", not the generic cap.
+                val message = if (estSticker) snackStickerTooLarge() else snackAttachCapReached()
+                _events.tryEmit(Event.ShowSnackbar(message))
                 return@launch
             }
             _state.update {
@@ -3148,8 +3292,19 @@ class ThreadViewModel @Inject constructor(
         }
 
         val payloads = pending.map { p ->
-            SendMediaMmsUseCase.AttachmentPayload(file = p.file, mimeType = p.mimeType)
+            // Item 9 — the picked file's display name rides along,
+            // so the durable copy keeps the original filename.
+            SendMediaMmsUseCase.AttachmentPayload(
+                file = p.file,
+                mimeType = p.mimeType,
+                displayName = p.displayName,
+            )
         }
+        // Item 7 — a photo reply carries the same armed target as a
+        // text reply (the router puts the visible block on the MMS
+        // text part). Captured before dispatch, like [doSend].
+        val replyTarget = _state.value.replyingTo
+        val replyQuote = replyTarget?.let { ReplyQuote(senderAddress = it.address, text = it.body) }
         // v1.26.1 (audit H7 + H8) — même traitement que [doSend] : garde en vol contre le
         // double appui, et envoi non annulable pour qu'un retour arrière ne laisse pas un MMS
         // à moitié parti.
@@ -3161,7 +3316,14 @@ class ThreadViewModel @Inject constructor(
                 // directly (a budget refusal there returns before any
                 // optimistic row exists — the staged attachments stay
                 // put for retry).
-                envoyer.invoke(conv.addresses, textBody, attachments = payloads, conversationId = conversationId)
+                envoyer.invoke(
+                    conv.addresses,
+                    textBody,
+                    attachments = payloads,
+                    replyToMessageId = replyTarget?.id,
+                    replyQuote = replyQuote,
+                    conversationId = conversationId,
+                )
             }
         } finally {
             _state.update { it.copy(isSending = false) }
@@ -3172,7 +3334,12 @@ class ThreadViewModel @Inject constructor(
                 // pendant le dispatch async.
                 val dispatchedSet = pending.toSet()
                 _state.update {
-                    it.copy(pendingAttachments = it.pendingAttachments.filterNot { p -> p in dispatchedSet })
+                    it.copy(
+                        pendingAttachments = it.pendingAttachments.filterNot { p -> p in dispatchedSet },
+                        // Item 7 — the reply target belongs to the
+                        // message that just went out, like [doSend].
+                        replyingTo = null,
+                    )
                 }
                 // v1.28.3 (F22) — le texte reçoit enfin le même traitement que les pièces
                 // jointes ci-dessus, qui l'avaient depuis la v1.3.4.
@@ -4648,6 +4815,7 @@ class ThreadViewModel @Inject constructor(
         }
     }
     private fun snackAttachCapReached(): String = context.getString(com.relay.sms.R.string.snack_thread_attach_cap_reached)
+    private fun snackStickerTooLarge(): String = context.getString(com.relay.sms.R.string.sticker_too_large)
     private fun snackVoiceTooLarge(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_too_large)
     private fun snackVoiceSent(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_sent)
     private fun snackNumbersBlocked(): String = context.getString(com.relay.sms.R.string.snack_thread_numbers_blocked)

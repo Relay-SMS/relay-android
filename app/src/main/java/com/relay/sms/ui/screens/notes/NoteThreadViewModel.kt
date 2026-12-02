@@ -872,6 +872,13 @@ class NoteThreadViewModel @Inject constructor(
         }
     }
 
+    /** Round A — a custom-pack sticker failed to resolve for sending/saving. */
+    fun showStickerFailed() {
+        _events.tryEmit(
+            Event.ShowSnackbar(context.getString(R.string.sticker_send_failed), isError = true),
+        )
+    }
+
     /** Removes a staged attachment and deletes its staging file. */
     fun removePendingAttachment(path: String) {
         _state.update { it.copy(pendingAttachments = it.pendingAttachments.filterNot { a -> a.path == path }) }

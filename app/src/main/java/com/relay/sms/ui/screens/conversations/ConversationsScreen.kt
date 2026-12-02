@@ -299,6 +299,15 @@ fun ConversationsScreen(
     val messageHits by viewModel.messageHits.collectAsStateWithLifecycle()
     val contactPhotos by viewModel.contactPhotos.collectAsStateWithLifecycle()
     val groupMemberPhotos by viewModel.groupMemberPhotos.collectAsStateWithLifecycle()
+    // Round 74 — the pushed peer profiles: the display name
+    // per 1:1 conversation (only where the peer is not a
+    // contact — the ViewModel already filtered those) and the
+    // pushed avatar thumbnail per 1:1 conversation (only where
+    // there is no contact photo — applied below as the
+    // fallback after [contactPhotos]). The contact entry wins
+    // on both halves; with neither, the number / initials show.
+    val peerDisplayNames by viewModel.peerDisplayNames.collectAsStateWithLifecycle()
+    val peerAvatarUris by viewModel.peerAvatarUris.collectAsStateWithLifecycle()
     // E2E — the addresses with a live encryption session: a 1:1 row
     // whose single address is in this set shows its avatar lock badge
     // (see [isConversationEncrypted]). Round 49: the group-capable
@@ -536,6 +545,14 @@ fun ConversationsScreen(
                 }
                 is ConversationsViewModel.Event.IAmOkDoneNoSms ->
                     snackbarHost.showSnackbar(ctx.getString(R.string.emergency_i_am_ok_reset_only))
+                // Item 8 — the category "Delete all messages" outcomes:
+                // every outcome shows a snackbar now, so a silent
+                // no-op can never again look like "nothing happens".
+                // One branch for all three (see
+                // [ConversationsViewModel.Event.CategoryDeleteAll]):
+                // this screen is at Detekt's complexity ceiling.
+                is ConversationsViewModel.Event.CategoryDeleteAll ->
+                    showCategoryDeleteAllResult(event, snackbarHost, ctx)
             }
         }
     }
@@ -1058,11 +1075,22 @@ fun ConversationsScreen(
                             }
                         }
                         SwipeableConversationRow(
-                            conversation = conv,
+                            // Round 74 — the pushed display name
+                            // fills a 1:1 row whose peer is not a
+                            // contact (`displayName` null): the
+                            // contact name, when present, is already
+                            // the row's `displayName` and is never
+                            // overridden here.
+                            conversation = peerDisplayNames[conv.id]?.let { pushed ->
+                                conv.copy(displayName = pushed)
+                            } ?: conv,
                             subtitleNumber = rowSubtitleNumber,
                             showAvatars = state.settings.conversations.showAvatars,
                             previewLines = state.settings.conversations.previewLines.coerceIn(1, 2),
-                            contactPhotoUri = contactPhotos[conv.id],
+                            // Round 74 — the pushed avatar thumbnail
+                            // is the fallback after the contact photo.
+                            contactPhotoUri = contactPhotos[conv.id]
+                                ?: peerAvatarUris[conv.id],
                             groupMemberPhotos = groupMemberPhotos[conv.id],
                             isEncrypted = isConversationEncrypted(
                                 conv,
@@ -1188,11 +1216,17 @@ fun ConversationsScreen(
                             // deux actions utiles sont explicites — corbeille rouge ici,
                             // « Débloquer » dans la feuille d'appui long.
                             ConversationRow(
-                                conversation = conv,
+                                // Round 74 — same pushed-profile
+                                // fallback as the main rows above
+                                // (contact name / photo still win).
+                                conversation = peerDisplayNames[conv.id]?.let { pushed ->
+                                    conv.copy(displayName = pushed)
+                                } ?: conv,
                                 showAvatars = state.settings.conversations.showAvatars,
                                 previewLines = state.settings.conversations.previewLines
                                     .coerceIn(1, 2),
-                                contactPhotoUri = contactPhotos[conv.id],
+                                contactPhotoUri = contactPhotos[conv.id]
+                                    ?: peerAvatarUris[conv.id],
                                 groupMemberPhotos = groupMemberPhotos[conv.id],
                                 isEncrypted = isConversationEncrypted(
                                     conv,

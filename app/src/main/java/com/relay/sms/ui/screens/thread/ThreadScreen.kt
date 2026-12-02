@@ -15,7 +15,6 @@ import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -93,6 +92,7 @@ import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -164,6 +164,7 @@ import com.relay.sms.e2e.E2eNoticesForItem
 import com.relay.sms.e2e.E2eThreadNotices
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.smartactions.SmartActionIntents
+import com.relay.sms.stickers.StickerPackPickerHost
 import com.relay.sms.sync.client.ClientCallState
 import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.AttachmentKind
@@ -177,12 +178,12 @@ import com.relay.sms.ui.components.E2eDecryptFailedRow
 import com.relay.sms.ui.components.E2eNoticeRow
 import com.relay.sms.ui.components.E2eVerificationSheet
 import com.relay.sms.ui.components.EmojiPickerButton
-import com.relay.sms.ui.components.EmojiPickerPanel
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.EmojiPickerTabStore
 import com.relay.sms.ui.components.GlassBarBackground
 import com.relay.sms.ui.components.GlassBarEdge
 import com.relay.sms.ui.components.GroupMessageAvatar
+import com.relay.sms.ui.components.LocalJumpHighlightAlpha
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
 import com.relay.sms.ui.components.MessageBubble
@@ -627,6 +628,11 @@ fun ThreadScreen(
     // Back closes the search pill before it leaves the screen — same pattern
     // as the conversations list search.
     androidx.activity.compose.BackHandler(enabled = threadSearchOpen) { closeThreadSearch() }
+    // Round A — back closes the picker before it leaves the screen.
+    // There was NO BackHandler on the picker before this: back popped
+    // the screen with the panel open. The close button, the keyboard
+    // button and drag-to-close are the other routes.
+    androidx.activity.compose.BackHandler(enabled = emojiPickerOpen) { emojiPickerOpen = false }
     LaunchedEffect(threadSearchOpen) {
         if (threadSearchOpen) {
             // Feedback round 5 — same retry as the conversations list search:
@@ -752,9 +758,21 @@ fun ThreadScreen(
     }
     // Feedback round 5 — jump to the pinned message from the banner. Same
     // shape as the search jump above: when the message is already in the
-    // loaded window, scroll to it right away; when the jump loaded a window
+    // loaded window, scroll to it right away and ring it; when the jump loaded a window
     // around it, this re-runs once the window lands (state.messages is a
     // key) and scrolls then. Plain scroll, not animated — same reason.
+    // Tap-to-jump highlight (desktop mirror): the id of the
+    // message the last jump landed on. Pin jumps and quote jumps
+    // share it (desktop rings the bubble for both), so the state
+    // lives above both effects. The bubble ring fades out when
+    // the effect below clears it, 1500ms after landing (the
+    // desktop timer).
+    var jumpHighlightId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(jumpHighlightId) {
+        if (jumpHighlightId == null) return@LaunchedEffect
+        delay(1500)
+        jumpHighlightId = null
+    }
     val pinJumpTarget by viewModel.pinJumpTarget.collectAsStateWithLifecycle()
     LaunchedEffect(pinJumpTarget, state.messages) {
         val target = pinJumpTarget ?: return@LaunchedEffect
@@ -769,23 +787,24 @@ fun ThreadScreen(
                     leadingItemCount,
                 ),
             )
+            jumpHighlightId = target
             viewModel.clearPinJumpTarget()
         }
     }
     // Round 72 — tap-to-jump for reply quotes. Same shape as the
     // pin jump above: when the quoted message is already in the
-    // loaded window, scroll to it right away and flash it; when
+    // loaded window, scroll to it right away and ring it; when
     // the jump loaded a window around it, this re-runs once the
     // window lands (state.messages is a key) and scrolls then.
     // Plain scroll, not animated — a jump can span hundreds of
-    // messages. The flash is a transient row tint ([jumpHighlightId]),
-    // cleared ~1.8s after it lands by the effect below; the target
+    // messages. The ring is the desktop tap-to-jump flash (a 3px
+    // brand border around the bubble, [jumpHighlightId]), cleared
+    // 1500ms after it lands by the effect above; the target
     // itself is cleared here once scrolled to. A target that never
     // lands (deleted after the tap) simply never scrolls — the
     // ViewModel only sets targets it resolved, so there is nothing
     // to time out here.
     val quoteJumpTarget by viewModel.quoteJumpTarget.collectAsStateWithLifecycle()
-    var jumpHighlightId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(quoteJumpTarget, state.messages) {
         val target = quoteJumpTarget ?: return@LaunchedEffect
         val index = state.messages.indexOfFirst { it.id == target }
@@ -800,11 +819,6 @@ fun ThreadScreen(
             jumpHighlightId = target
             viewModel.clearQuoteJumpTarget()
         }
-    }
-    LaunchedEffect(jumpHighlightId) {
-        if (jumpHighlightId == null) return@LaunchedEffect
-        delay(1800)
-        jumpHighlightId = null
     }
     // Feedback round 5 — after closing a search that jumped away from the
     // tail, come back to the bottom once the tail window is back (not before:
@@ -1156,7 +1170,16 @@ fun ThreadScreen(
     // 1-to-1 non-contact, so it is formatted for display (`(xxx) xxx-xxxx`).
     // Names and group titles pass through unchanged; the stored number is
     // never modified.
-    val title = state.conversation?.title.orEmpty().formatPhoneNumberForDisplay()
+    // Round 74 — the pushed display name fills a 1:1 thread
+    // whose peer is not a contact (`displayName` null): the
+    // contact name, when present, is already the title and is
+    // never overridden here. The pushed name rides the same
+    // `formatPhoneNumberForDisplay` call (a name passes through
+    // it unchanged — only number-like text is reformatted).
+    val peerName = state.peerDisplayName?.takeIf {
+        state.conversation?.displayName == null && state.conversation?.isGroup != true
+    }
+    val title = (peerName ?: state.conversation?.title.orEmpty()).formatPhoneNumberForDisplay()
     // Round 71 — the members line under a NAMED group's title ("Mark,
     // Michelle, (467) 46..."): the same joined names/numbers the
     // header shows when the group has no name (see
@@ -1242,11 +1265,47 @@ fun ThreadScreen(
     LaunchedEffect(missingQuoteIds) {
         if (missingQuoteIds.isNotEmpty()) viewModel.ensureQuotedResolved(missingQuoteIds)
     }
+    // Item 7 — a reply whose target is missing (never arrived in
+    // this thread, or deleted after resolving) still shows its
+    // quote from the stored snapshot instead of "message deleted".
+    // The snapshot has no tap-to-jump target — the jump needs the
+    // id, and that is the second step, not built here — so the
+    // quote renders non-tappable (the `quoteTap` below keys on
+    // the id). The sender label resolves from the snapshot sender
+    // when known (outgoing when the sender is none of the
+    // conversation's addresses — our own number never appears in
+    // them); unknown falls back to the conversation name (the
+    // pre-round-71 behaviour) — the quote text is what matters on
+    // this path.
+    fun snapshotPreview(msg: Message): ReplyQuotePreview? {
+        val text = msg.replyQuoteText ?: return null
+        val sender = msg.replyQuoteSender
+        val senderNormalized = sender?.let { PhoneAddress.of(it).normalized }
+        val isOutgoing = senderNormalized != null &&
+            state.conversation?.addresses?.none { it.normalized == senderNormalized } == true
+        val label = if (sender != null) {
+            replyQuoteSenderLabel(
+                isOutgoing = isOutgoing,
+                isGroup = state.conversation?.isGroup == true,
+                targetAddress = sender,
+                memberNames = state.memberNames,
+                conversationDisplayName = state.conversation?.displayName,
+                youLabel = youLabel,
+            )
+        } else {
+            state.conversation?.displayName ?: "—"
+        }
+        return ReplyQuotePreview(senderLabel = label, body = text, isFromSelf = isOutgoing)
+    }
     fun previewFor(msg: Message): ReplyQuotePreview? {
-        val tgtId = msg.replyToMessageId ?: return null
-        val tgt = messageById[tgtId] ?: state.quotedOutsideWindow[tgtId]
-            ?: return ReplyQuotePreview(senderLabel = "—", body = deletedLabel, isFromSelf = false)
-        return previewOf(tgt)
+        val tgtId = msg.replyToMessageId
+        if (tgtId != null) {
+            val tgt = messageById[tgtId] ?: state.quotedOutsideWindow[tgtId]
+            if (tgt != null) return previewOf(tgt)
+            return snapshotPreview(msg)
+                ?: ReplyQuotePreview(senderLabel = "—", body = deletedLabel, isFromSelf = false)
+        }
+        return snapshotPreview(msg)
     }
 
     // Round 72 — floating composer + glass fade: the custom
@@ -1697,8 +1756,8 @@ fun ThreadScreen(
                 onRequestDownload = { id -> viewModel.requestAttachmentDownload(id) },
                 // Round 72 — tap-to-jump: the quote is its own
                 // tappable region; tapping it jumps to the
-                // quoted message. The flash marks the landing
-                // row while [jumpHighlightId] names it.
+                // quoted message. The ring marks the landing
+                // bubble while [jumpHighlightId] names it.
                 onQuoteClick = { quotedId -> viewModel.jumpToQuotedMessage(quotedId) },
                 isJumpHighlighted = msg.id == jumpHighlightId,
             )
@@ -2012,8 +2071,10 @@ fun ThreadScreen(
                     // [ThreadViewModel] like the main list does.
                     avatarUri = state.conversation?.avatarUri ?: state.contactPhotoUri,
                     // Feedback round 10 — grey person avatar for a non-contact.
+                    // Round 74 — a peer with a pushed display name
+                    // is not "unknown" even without a contact entry.
                     isUnknownContact = state.conversation?.let {
-                        !it.isGroup && it.displayName == null
+                        !it.isGroup && it.displayName == null && state.peerDisplayName == null
                     } == true,
                     canCall = canCall,
                     onBack = onBack,
@@ -2281,7 +2342,7 @@ fun ThreadScreen(
                     // into the outgoing-MMS cache and returns a FileProvider
                     // `content://` URI (correct `image/png` MIME, too).
                     if (emojiPickerOpen) {
-                        EmojiPickerPanel(
+                        StickerPackPickerHost(
                             selectedTab = emojiPickerTab,
                             onTabSelected = onPickerTabSelected,
                             onClose = { emojiPickerOpen = false },
@@ -2303,6 +2364,29 @@ fun ThreadScreen(
                                 viewModel.onAttachmentPicked(Uri.parse(uri), AttachmentKind.PHOTO)
                                 emojiPickerOpen = false
                             },
+                            // Round A — a custom-pack sticker stages through
+                            // the same attachment path; the host already
+                            // resolved the send URI (plain: WebP → PNG,
+                            // E2E: the original) and closes the panel.
+                            onCustomStickerReady = { uri ->
+                                onPickerTabSelected(EmojiPickerTab.STICKER)
+                                viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                            },
+                            onCustomStickerTooLarge = {
+                                scope.launch {
+                                    snackbarHost.showError(
+                                        context.getString(R.string.sticker_too_large),
+                                    )
+                                }
+                            },
+                            onCustomStickerFailed = {
+                                scope.launch {
+                                    snackbarHost.showError(
+                                        context.getString(R.string.sticker_send_failed),
+                                    )
+                                }
+                            },
+                            isE2eEncrypted = isThreadEncrypted,
                             reservedTopPx = abovePanelHeightPx.toFloat(),
                             reservedHeaderPx = topBarHeightPx.toFloat(),
                             reservedBottomPx = imeBottomPx.toFloat(),
@@ -4621,10 +4705,18 @@ internal fun computeDaySeparatorLabels(
  * The time shows on message M when M is the last message of its same-sender
  * run: the next message in the thread is from a different sender, or M is the
  * last message in the thread. A run of length 1 (senders alternating) shows the
- * time on every message. Waits between messages do NOT split a run — only a
- * reply from the other side does — so texting, waiting, texting again, waiting,
- * texting again (all within a minute, same sender, no reply in between) shows
- * exactly one timestamp, on the last message.
+ * time on every message.
+ *
+ * A run breaks on direction change, sender change, day change, AND a wait
+ * longer than [BURST_GAP_MS] — the same join rule as the shape burst
+ * ([computeBurstPosition]) and the sender-run start ([isFirstOfSenderRun]):
+ * `M` ends its run exactly when `next` starts a new one, so this is the
+ * one-line form `next == null || isFirstOfSenderRun(msg, next)`. The
+ * round-4 "waits do NOT split a run" decision is gone for timestamps:
+ * Kristin's evening of outgoing messages 8 hours apart showed a time
+ * only on the last one, because the whole evening was one run under
+ * the old rule. A burst typed inside a minute still shows one
+ * timestamp, on its last message — the gap split only bites past 60s.
  *
  * Sender here is the direction ([Message.isOutgoing]) AND the canonical
  * address: in a 1:1 thread direction IS the sender, so the address clause
@@ -4635,14 +4727,13 @@ internal fun computeDaySeparatorLabels(
  * so each sender's last bubble carries its time — the same run rule the
  * group avatar ([isLastOfGroupSenderRun]) uses. The same number in +1 /
  * no-+1 form is one sender ([String.canonicalPhone]). The bubble shape
- * ([computeBurstPosition]) deliberately stays direction-based.
+ * ([computeBurstPosition]) deliberately stays direction-based, and the
+ * avatar rule ([isLastOfGroupSenderRun]) deliberately has NO gap split.
  */
 internal fun isLastOfSenderRun(
     msg: com.relay.sms.domain.model.Message,
     next: com.relay.sms.domain.model.Message?,
-): Boolean = next == null ||
-    next.isOutgoing != msg.isOutgoing ||
-    next.address.canonicalPhone() != msg.address.canonicalPhone()
+): Boolean = next == null || isFirstOfSenderRun(msg, next)
 
 /**
  * Round 73 — is this message the LAST bubble of its sender's run
@@ -4723,9 +4814,12 @@ private fun computeBurstPosition(
  * day, or outside [BURST_GAP_MS]: the same join rule as the shape burst,
  * plus the address. Outgoing messages all carry the same (own) address, so
  * the user's own runs behave exactly as before. This gates the LABEL only —
- * the timestamp rule ([isLastOfSenderRun]) now keys on the sender too
- * (round 73) and the bubble shape ([computeBurstPosition]) deliberately
- * stays direction-based.
+ * and the timestamp rule ([isLastOfSenderRun]) is this same join rule in
+ * forward form (`next == null || isFirstOfSenderRun(msg, next)`), so a
+ * label start and a timestamp end agree. The bubble shape
+ * ([computeBurstPosition]) deliberately stays direction-based, and the
+ * group avatar rule ([isLastOfGroupSenderRun]) deliberately has no gap
+ * or day split.
  */
 internal fun isFirstOfSenderRun(
     prev: com.relay.sms.domain.model.Message?,
@@ -4941,8 +5035,11 @@ private fun ThreadMessageItem(
     isPinnedMessage: Boolean = false,
     /**
      * Round 72 — tap-to-jump flash: true while this message is
-     * the quote-jump landing spot. The row tints briefly so the
-     * message is easy to spot after the jump, then fades back.
+     * the quote-jump (or pin-jump) landing spot. The bubble
+     * itself rings with the desktop-style fading brand border
+     * (see [jumpHighlightRing]); the item only carries the
+     * flag down to the bubbles through
+     * [LocalJumpHighlightAlpha].
      */
     isJumpHighlighted: Boolean = false,
     /** Round 12 — recent reaction emojis for the quick-reaction bar. */
@@ -4976,17 +5073,11 @@ private fun ThreadMessageItem(
 ) {
     // Taille du texte des messages : tout l'élément (séparateur, bulle, citation, horodatage).
     MessageTextSize {
-        // Round 72 — tap-to-jump flash: the landing row tints
-        // briefly so the quoted message is easy to spot, then
-        // fades back to transparent when the highlight clears.
-        val jumpBackground by animateColorAsState(
-            targetValue = if (isJumpHighlighted) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-            } else {
-                Color.Transparent
-            },
-            label = "quoteJumpHighlight",
-        )
+        // Tap-to-jump highlight (desktop mirror): the landing
+        // bubble rings with a fading brand border instead of
+        // the old row tint — the ring is drawn by the bubble
+        // bodies themselves ([jumpHighlightRing]), so this item
+        // only carries the 0/1 target down to them.
         // Round 54 — the Column wrapper is load-bearing: this item emits the
         // day separator, the E2E notices and the bubble as sibling roots, and
         // in this reversed list those roots stack bottom-up, so without this
@@ -4997,8 +5088,7 @@ private fun ThreadMessageItem(
         // Same pattern as NoteMessageItem.
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(jumpBackground, RoundedCornerShape(16.dp)),
+                .fillMaxWidth(),
         ) {
             // Date separator (calendar day boundary) — affiché au-dessus du 1er msg du jour.
             daySeparatorLabel?.let { label ->
@@ -5021,12 +5111,11 @@ private fun ThreadMessageItem(
 
             // Feedback round 4 — one timestamp per same-sender run, on its LAST
             // message: the time shows when the next message is from a different
-            // sender, or this is the last message in the thread. Waits between
-            // messages do NOT split a run — only a reply from the other side does
-            // (texting, waiting, texting again, all within a minute = one run, one
-            // timestamp, on the last message). Replaces the old 1-minute gap rule
-            // (`msg.date - prev.date > 60_000L`), which hid the time on every
-            // message sent within a minute of the previous one.
+            // sender, or this is the last message in the thread. A run also
+            // breaks on a day change and on a wait longer than a minute
+            // ([isLastOfSenderRun]) — so an evening of outgoing messages
+            // hours apart shows a time on each, while a burst typed within
+            // a minute still shows one timestamp, on its last message.
             val showTimestamp = isLastOfSenderRun(msg, next)
             // Feedback round 4 — delivery status, decoupled from the timestamp:
             // it belongs on the last outgoing message of a run, so a delivered
@@ -5205,175 +5294,177 @@ private fun ThreadMessageItem(
                 onQuoteClick?.let { jump -> { jump(targetId) } }
             }
 
-            when {
-                // E2E — the undecryptable-message placeholder: a
-                // notice-style row, not a bubble — no lock, no menu,
-                // and tapping it does nothing in v1.
-                msg.decryptFailed -> {
-                    E2eDecryptFailedRow()
-                }
-                // Round 48 — an incoming encrypted-media MMS: the
-                // wrapper renders the pending row while any part's
-                // key is missing, else the decrypted bubble. BEFORE
-                // the audio/media branches: the stored MIME is
-                // `application/octet-stream`, so the media branch
-                // would otherwise claim it as a generic file. INCOMING
-                // only — our own outgoing encrypted media renders
-                // from the plaintext original the sender kept.
-                msg.isIncoming && msg.type == Message.Type.MMS && msg.encrypted &&
-                    msg.attachments.any {
-                        com.relay.sms.data.mms.RelayMediaFilename.isEncryptedPart(it.mimeType, it.fileName)
-                    } -> {
-                    EncryptedMediaBubble(
-                        message = msg,
-                        showTimestamp = showTimestamp,
-                        showStatus = showStatus,
-                        senderLabel = senderLabel,
-                        senderAvatar = senderAvatar,
-                        isIncomingGroup = isIncomingGroup,
-                        playbackProvider = playbackProvider,
-                        repliedToPreview = repliedToPreview,
-                        onQuoteClick = quoteTap,
-                        searchHighlight = searchHighlight,
-                        onDelete = gatedOnDelete,
-                        onReply = gatedOnReply,
-                        onReact = gatedOnReact,
-                        quickReactions = gatedQuickReactions,
-                        onForward = gatedOnForward,
-                        toggles = gatedToggles,
-                        onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                        onPhoneClick = actions.onPhoneClick,
-                        onSeekPlayback = actions.onSeekPlayback,
-                        onTogglePlaybackAt = actions.onTogglePlaybackAt,
-                    )
-                }
-                audio != null -> {
-                    AudioMessageBubble(
-                        message = msg,
-                        audio = audio,
-                        playbackProvider = playbackProvider,
-                        onTogglePlay = onTogglePlay,
-                        onSeekTo = actions.onSeekPlayback,
-                        onDelete = gatedOnDelete,
-                        onReply = gatedOnReply,
-                        // Round 23 — "Réagir" on EVERY message: the v1.3.1
-                        // incoming-only gate is gone (it made reactions vanish
-                        // on outgoing messages — see [quickReactions] above).
-                        // The picker's "+" and the menu row both use it.
-                        onReact = gatedOnReact,
-                        // Round 23 — the menu's top row IS the quick-reaction
-                        // row (same bundle as the text bubble).
-                        quickReactions = gatedQuickReactions,
-                        onForward = gatedOnForward,
-                        // Feedback round 5 — bascule « épingler » sur les
-                        // trois types de bulle. Round 23 — pin only: the star
-                        // toggle is gone with the menu's "Star" entry.
-                        toggles = gatedToggles,
-                        repliedToPreview = repliedToPreview,
-                        onQuoteClick = quoteTap,
-                        showTimestamp = showTimestamp,
-                        showStatus = showStatus,
-                        senderLabel = senderLabel,
-                        senderAvatar = senderAvatar,
-                        isIncomingGroup = isIncomingGroup,
-                        // Round 69 — the per-chat colour on the voice
-                        // bubble too (outgoing only, like the text
-                        // bubble: resolveBubbleColors ignores it
-                        // incoming).
-                        customBubbleColorArgb = bubbleColorArgb,
-                        // Feedback round 5 — voice messages carry no searchable text
-                        // body, so there is nothing to highlight on an audio bubble.
-                        // Client mode C5 — the bubble auto-requests its bytes
-                        // when they are missing (null in hub mode).
-                        onRequestDownload = if (isClientMode) {
-                            { onRequestDownload?.invoke(audio.id) }
-                        } else {
-                            null
-                        },
-                    )
-                }
-                mediaAttachment != null -> {
-                    com.relay.sms.ui.components.MediaAttachmentBubble(
-                        message = msg,
-                        attachment = mediaAttachment,
-                        autres = mediaAttachments.drop(1),
-                        showTimestamp = showTimestamp,
-                        showStatus = showStatus,
-                        onDelete = gatedOnDelete,
-                        onReply = gatedOnReply,
-                        // Round 23 — "Réagir" on EVERY message: the v1.3.1
-                        // incoming-only gate is gone (see [quickReactions]
-                        // above). The menu row's "+" uses it.
-                        onReact = gatedOnReact,
-                        // Round 23 — the menu's top row IS the quick-reaction
-                        // row: long-press opens the menu, tap still opens the
-                        // viewer. The round-22 long-press quick bar is gone,
-                        // replaced by the menu row.
-                        quickReactions = gatedQuickReactions,
-                        // v1.3.11 (F3) — copy exposed only when the bubble carries a user-typed caption.
-                        onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                        onForward = gatedOnForward,
-                        // Feedback round 5 — bascule « épingler » sur les
-                        // trois types de bulle. Round 23 — pin only: the star
-                        // toggle is gone with the menu's "Star" entry.
-                        toggles = gatedToggles,
-                        onPhoneClick = actions.onPhoneClick,
-                        repliedToPreview = repliedToPreview,
-                        onQuoteClick = quoteTap,
-                        senderLabel = senderLabel,
-                        senderAvatar = senderAvatar,
-                        isIncomingGroup = isIncomingGroup,
-                        searchHighlight = searchHighlight,
-                        // Round 71 item 14 — the media bubble takes
-                        // the same per-bubble colour as the text and
-                        // voice bubbles (solid or gradient-resolved):
-                        // the call site used to omit it, so a photo
-                        // or file bubble never took the chat colour
-                        // while the text bubbles did.
-                        customBubbleColorArgb = bubbleColorArgb,
-                        // Client mode C5 — the download states + the
-                        // tap-to-download callback (null in hub mode, so
-                        // the bubbles never ask).
-                        downloadStates = downloadStates,
-                        onRequestDownload = if (isClientMode) onRequestDownload else null,
-                    )
-                }
-                else -> {
-                    MessageBubble(
-                        message = msg,
-                        showTimestamp = showTimestamp,
-                        showStatus = showStatus,
-                        burstPosition = burstPosition,
-                        onTap = onTapFailed,
-                        onDelete = gatedOnDelete,
-                        onReply = gatedOnReply,
-                        // v1.7.1 — Translate via ACTION_PROCESS_TEXT system intent. Only wired when
-                        // the body is non-blank (nothing to translate on attachment-only messages).
-                        onTranslate = if (msg.body.isNotBlank()) onTranslate else null,
-                        // Round 23 — "Réagir" on EVERY message: the v1.3.1
-                        // incoming-only gate is gone (see [quickReactions]
-                        // above). The tap bar's "+" and the menu row's "+"
-                        // both use it.
-                        onReact = gatedOnReact,
-                        // Round 12 — quick-reaction bar on tap (round 23:
-                        // every message, not just incoming).
-                        quickReactions = gatedQuickReactions,
-                        onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                        onForward = gatedOnForward,
-                        // Feedback round 5 — bascule « épingler » sur les
-                        // trois types de bulle. Round 23 — pin only: the star
-                        // toggle is gone with the menu's "Star" entry.
-                        toggles = gatedToggles,
-                        onPhoneClick = actions.onPhoneClick,
-                        repliedToPreview = repliedToPreview,
-                        onQuoteClick = quoteTap,
-                        senderLabel = senderLabel,
-                        senderAvatar = senderAvatar,
-                        isIncomingGroup = isIncomingGroup,
-                        customBubbleColorArgb = bubbleColorArgb,
-                        smishingReasons = smishingReasons,
-                        searchHighlight = searchHighlight,
-                    )
+            CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
+                when {
+                    // E2E — the undecryptable-message placeholder: a
+                    // notice-style row, not a bubble — no lock, no menu,
+                    // and tapping it does nothing in v1.
+                    msg.decryptFailed -> {
+                        E2eDecryptFailedRow()
+                    }
+                    // Round 48 — an incoming encrypted-media MMS: the
+                    // wrapper renders the pending row while any part's
+                    // key is missing, else the decrypted bubble. BEFORE
+                    // the audio/media branches: the stored MIME is
+                    // `application/octet-stream`, so the media branch
+                    // would otherwise claim it as a generic file. INCOMING
+                    // only — our own outgoing encrypted media renders
+                    // from the plaintext original the sender kept.
+                    msg.isIncoming && msg.type == Message.Type.MMS && msg.encrypted &&
+                        msg.attachments.any {
+                            com.relay.sms.data.mms.RelayMediaFilename.isEncryptedPart(it.mimeType, it.fileName)
+                        } -> {
+                        EncryptedMediaBubble(
+                            message = msg,
+                            showTimestamp = showTimestamp,
+                            showStatus = showStatus,
+                            senderLabel = senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = isIncomingGroup,
+                            playbackProvider = playbackProvider,
+                            repliedToPreview = repliedToPreview,
+                            onQuoteClick = quoteTap,
+                            searchHighlight = searchHighlight,
+                            onDelete = gatedOnDelete,
+                            onReply = gatedOnReply,
+                            onReact = gatedOnReact,
+                            quickReactions = gatedQuickReactions,
+                            onForward = gatedOnForward,
+                            toggles = gatedToggles,
+                            onCopy = if (msg.body.isNotBlank()) onCopy else null,
+                            onPhoneClick = actions.onPhoneClick,
+                            onSeekPlayback = actions.onSeekPlayback,
+                            onTogglePlaybackAt = actions.onTogglePlaybackAt,
+                        )
+                    }
+                    audio != null -> {
+                        AudioMessageBubble(
+                            message = msg,
+                            audio = audio,
+                            playbackProvider = playbackProvider,
+                            onTogglePlay = onTogglePlay,
+                            onSeekTo = actions.onSeekPlayback,
+                            onDelete = gatedOnDelete,
+                            onReply = gatedOnReply,
+                            // Round 23 — "Réagir" on EVERY message: the v1.3.1
+                            // incoming-only gate is gone (it made reactions vanish
+                            // on outgoing messages — see [quickReactions] above).
+                            // The picker's "+" and the menu row both use it.
+                            onReact = gatedOnReact,
+                            // Round 23 — the menu's top row IS the quick-reaction
+                            // row (same bundle as the text bubble).
+                            quickReactions = gatedQuickReactions,
+                            onForward = gatedOnForward,
+                            // Feedback round 5 — bascule « épingler » sur les
+                            // trois types de bulle. Round 23 — pin only: the star
+                            // toggle is gone with the menu's "Star" entry.
+                            toggles = gatedToggles,
+                            repliedToPreview = repliedToPreview,
+                            onQuoteClick = quoteTap,
+                            showTimestamp = showTimestamp,
+                            showStatus = showStatus,
+                            senderLabel = senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = isIncomingGroup,
+                            // Round 69 — the per-chat colour on the voice
+                            // bubble too (outgoing only, like the text
+                            // bubble: resolveBubbleColors ignores it
+                            // incoming).
+                            customBubbleColorArgb = bubbleColorArgb,
+                            // Feedback round 5 — voice messages carry no searchable text
+                            // body, so there is nothing to highlight on an audio bubble.
+                            // Client mode C5 — the bubble auto-requests its bytes
+                            // when they are missing (null in hub mode).
+                            onRequestDownload = if (isClientMode) {
+                                { onRequestDownload?.invoke(audio.id) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                    mediaAttachment != null -> {
+                        com.relay.sms.ui.components.MediaAttachmentBubble(
+                            message = msg,
+                            attachment = mediaAttachment,
+                            autres = mediaAttachments.drop(1),
+                            showTimestamp = showTimestamp,
+                            showStatus = showStatus,
+                            onDelete = gatedOnDelete,
+                            onReply = gatedOnReply,
+                            // Round 23 — "Réagir" on EVERY message: the v1.3.1
+                            // incoming-only gate is gone (see [quickReactions]
+                            // above). The menu row's "+" uses it.
+                            onReact = gatedOnReact,
+                            // Round 23 — the menu's top row IS the quick-reaction
+                            // row: long-press opens the menu, tap still opens the
+                            // viewer. The round-22 long-press quick bar is gone,
+                            // replaced by the menu row.
+                            quickReactions = gatedQuickReactions,
+                            // v1.3.11 (F3) — copy exposed only when the bubble carries a user-typed caption.
+                            onCopy = if (msg.body.isNotBlank()) onCopy else null,
+                            onForward = gatedOnForward,
+                            // Feedback round 5 — bascule « épingler » sur les
+                            // trois types de bulle. Round 23 — pin only: the star
+                            // toggle is gone with the menu's "Star" entry.
+                            toggles = gatedToggles,
+                            onPhoneClick = actions.onPhoneClick,
+                            repliedToPreview = repliedToPreview,
+                            onQuoteClick = quoteTap,
+                            senderLabel = senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = isIncomingGroup,
+                            searchHighlight = searchHighlight,
+                            // Round 71 item 14 — the media bubble takes
+                            // the same per-bubble colour as the text and
+                            // voice bubbles (solid or gradient-resolved):
+                            // the call site used to omit it, so a photo
+                            // or file bubble never took the chat colour
+                            // while the text bubbles did.
+                            customBubbleColorArgb = bubbleColorArgb,
+                            // Client mode C5 — the download states + the
+                            // tap-to-download callback (null in hub mode, so
+                            // the bubbles never ask).
+                            downloadStates = downloadStates,
+                            onRequestDownload = if (isClientMode) onRequestDownload else null,
+                        )
+                    }
+                    else -> {
+                        MessageBubble(
+                            message = msg,
+                            showTimestamp = showTimestamp,
+                            showStatus = showStatus,
+                            burstPosition = burstPosition,
+                            onTap = onTapFailed,
+                            onDelete = gatedOnDelete,
+                            onReply = gatedOnReply,
+                            // v1.7.1 — Translate via ACTION_PROCESS_TEXT system intent. Only wired when
+                            // the body is non-blank (nothing to translate on attachment-only messages).
+                            onTranslate = if (msg.body.isNotBlank()) onTranslate else null,
+                            // Round 23 — "Réagir" on EVERY message: the v1.3.1
+                            // incoming-only gate is gone (see [quickReactions]
+                            // above). The tap bar's "+" and the menu row's "+"
+                            // both use it.
+                            onReact = gatedOnReact,
+                            // Round 12 — quick-reaction bar on tap (round 23:
+                            // every message, not just incoming).
+                            quickReactions = gatedQuickReactions,
+                            onCopy = if (msg.body.isNotBlank()) onCopy else null,
+                            onForward = gatedOnForward,
+                            // Feedback round 5 — bascule « épingler » sur les
+                            // trois types de bulle. Round 23 — pin only: the star
+                            // toggle is gone with the menu's "Star" entry.
+                            toggles = gatedToggles,
+                            onPhoneClick = actions.onPhoneClick,
+                            repliedToPreview = repliedToPreview,
+                            onQuoteClick = quoteTap,
+                            senderLabel = senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = isIncomingGroup,
+                            customBubbleColorArgb = bubbleColorArgb,
+                            smishingReasons = smishingReasons,
+                            searchHighlight = searchHighlight,
+                        )
+                    }
                 }
             }
         }

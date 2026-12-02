@@ -63,6 +63,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.ShortText
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
@@ -106,6 +107,7 @@ import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.settings.AutoLockDelay
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.invite.InviteFriends
+import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.system.locale.ouvrirLaLangueDeLApplication
 import com.relay.sms.system.notifications.CANAL_DU_RACCOURCI_D_URGENCE
 import com.relay.sms.system.notifications.canalDesMessages
@@ -135,6 +137,8 @@ import com.relay.sms.ui.util.libelleDeDuree
 import com.relay.sms.ui.util.rememberChatFormatters
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.Date
 
 /**
@@ -185,6 +189,10 @@ fun SettingsScreen(
     // v1.26.1 (audit F4) — sélecteur du délai de verrouillage automatique.
     var autoLockDelayPickerOpen by remember { mutableStateOf(false) }
     var textScalePickerOpen by remember { mutableStateOf(false) }
+    // Display-settings sync — the conversation-list preview line
+    // count (1 or 2): the only one of the three synced display
+    // values with no row until now.
+    var previewLinesPickerOpen by remember { mutableStateOf(false) }
 
     /** v1.25.3 (audit M23) — confirmation avant de supprimer le verrou de l'app. */
     var lockClearConfirmOpen by remember { mutableStateOf(false) }
@@ -494,11 +502,37 @@ fun SettingsScreen(
         ) { section ->
             when (section) {
                 null -> SettingsPageColumn(padding) {
+                    // Round 74 — the own profile section at the
+                    // TOP of the landing, above Group 1 (see
+                    // [ProfileSection]): the user's avatar, display
+                    // name, and number. The avatar file is read
+                    // fresh on each profile change (the flow
+                    // carries only the hash, so a re-pick re-emits
+                    // and the file is re-read here).
+                    val profile by viewModel.profile.collectAsStateWithLifecycle()
+                    val invalidAvatarMsg = stringResource(R.string.profile_avatar_invalid)
+                    ProfileSection(
+                        profile = profile,
+                        avatarFilePath = viewModel.ownAvatarFile()?.let {
+                            android.net.Uri.fromFile(it).toString()
+                        },
+                        ownNumber = viewModel.ownNumber(),
+                        onSaveName = viewModel::setProfileName,
+                        onSaveAvatarUri = viewModel::setProfileAvatar,
+                        onSaveAvatarBitmap = viewModel::setProfileAvatarBitmap,
+                        onRemoveAvatar = viewModel::removeProfileAvatar,
+                        onInvalidAvatarPick = {
+                            rootScope.launch {
+                                snackbarHost.showError(invalidAvatarMsg)
+                            }
+                        },
+                    )
                     SettingsLandingContent(
                         isPanicDecoy = isPanicDecoy,
                         isClientMode = isClientMode,
                         onOpenSection = { openSection = it },
                         onOpenLinkedDevices = onOpenLinkedDevices,
+                        onOpenEncryption = onOpenEncryption,
                         onOpenAdvanced = onOpenAdvanced,
                         onOpenHelp = onOpenHelp,
                         onOpenAbout = onOpenAbout,
@@ -511,7 +545,13 @@ fun SettingsScreen(
                         appearance = state.appearance,
                         conversations = state.conversations,
                         onUpdate = viewModel::update,
+                        // Display-settings sync — the three display
+                        // values route through the write-back in
+                        // client mode (optimistic + revert), not
+                        // the plain local write.
+                        onSetDisplaySetting = viewModel::setDisplaySetting,
                         onOpenTextScalePicker = { textScalePickerOpen = true },
+                        onOpenPreviewLinesPicker = { previewLinesPickerOpen = true },
                         // Round 64 — the categories management screen
                         // (paid-gate hook point 3: the row only navigates
                         // while the gate is open).
@@ -545,30 +585,11 @@ fun SettingsScreen(
                     )
                 }
                 SettingsSection.SECURITY_PRIVACY -> SettingsPageColumn(padding) {
-                    // E2E — the Encryption sub-screen, its own group
-                    // at the TOP of the page (the most important item
-                    // here), before the security card. Hidden on a
-                    // linked device — a client holds no identity keys,
-                    // so its fingerprint row would wrongly create one.
-                    // The bottom padding is the 16dp gap to the card
-                    // below (`SecuritySection` takes no modifier, so
-                    // the spacing rides this group).
-                    if (!isClientMode) {
-                        RelaySettingsGroup(
-                            modifier = Modifier.padding(bottom = 16.dp),
-                        ) {
-                            item(onClick = onOpenEncryption) {
-                                RelaySettingRow(
-                                    icon = Icons.Outlined.Lock,
-                                    title = stringResource(R.string.e2e_encryption),
-                                    subtitle = stringResource(
-                                        R.string.e2e_settings_status_subtitle,
-                                    ),
-                                    chevron = true,
-                                )
-                            }
-                        }
-                    }
+                    // Round 74 — Encryption moved OUT of here to
+                    // the landing's Group 1 (its own top-level
+                    // section, next to Linked devices) — see
+                    // [SettingsSection.ENCRYPTION]. This sub-screen
+                    // is the security card only now.
                     SecuritySection(
                         security = state.security,
                         isPanicDecoy = isPanicDecoy,
@@ -603,11 +624,12 @@ fun SettingsScreen(
                         onOpenMigration = onOpenMigration,
                     )
                 }
-                // Round 24 — unreachable: the landing routes these five
+                // Round 24 — unreachable: the landing routes these six
                 // straight to their screens (see [SettingsDestination]),
                 // so they never become `openSection`. The landing is the
                 // safe fallback if that ever changes.
                 SettingsSection.LINKED_DEVICES,
+                SettingsSection.ENCRYPTION,
                 SettingsSection.APP_LANGUAGE,
                 SettingsSection.ADVANCED,
                 SettingsSection.HELP,
@@ -617,6 +639,7 @@ fun SettingsScreen(
                         isClientMode = isClientMode,
                         onOpenSection = { openSection = it },
                         onOpenLinkedDevices = onOpenLinkedDevices,
+                        onOpenEncryption = onOpenEncryption,
                         onOpenAdvanced = onOpenAdvanced,
                         onOpenHelp = onOpenHelp,
                         onOpenAbout = onOpenAbout,
@@ -636,6 +659,25 @@ fun SettingsScreen(
                 viewModel.update { it.copy(appearance = it.appearance.copy(textScale = scale)) }
             },
             onDismiss = { textScalePickerOpen = false },
+        )
+    }
+
+    // Display-settings sync — the preview-lines picker: 1 or 2
+    // lines under each conversation in the list. The pick goes
+    // through the display write-back in client mode (see
+    // [SettingsViewModel.setDisplaySetting]), not the plain
+    // local write.
+    if (previewLinesPickerOpen) {
+        PreviewLinesPickerDialog(
+            current = state.conversations.previewLines.coerceIn(1, 2),
+            onSelect = { lines ->
+                previewLinesPickerOpen = false
+                viewModel.setDisplaySetting(
+                    SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES,
+                    JsonPrimitive(lines),
+                )
+            },
+            onDismiss = { previewLinesPickerOpen = false },
         )
     }
 
@@ -1102,7 +1144,16 @@ private fun AppearanceSectionContent(
     appearance: com.relay.sms.domain.settings.Appearance,
     conversations: com.relay.sms.domain.settings.ConversationSettings,
     onUpdate: (transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings) -> Unit,
+    // Display-settings sync — one display value (show avatars,
+    // show categories, preview lines): the plain local write
+    // would strand a linked device, so the three display rows
+    // route here (optimistic + hub write-back in client mode)
+    // instead of [onUpdate].
+    onSetDisplaySetting: (setting: String, value: JsonElement) -> Unit,
     onOpenTextScalePicker: () -> Unit,
+    // Display-settings sync — the preview-lines picker (1 or 2
+    // lines under each conversation in the list).
+    onOpenPreviewLinesPicker: () -> Unit = {},
     // Round 64 — the categories management screen (create / rename /
     // reorder / delete). The gate check lives at the call site.
     onOpenCustomCategories: () -> Unit = {},
@@ -1150,7 +1201,12 @@ private fun AppearanceSectionContent(
                 icon = Icons.Outlined.PersonOutline,
                 title = stringResource(R.string.settings_show_avatars),
                 checked = conversations.showAvatars,
-                onCheckedChange = { v -> onUpdate { it.copy(conversations = it.conversations.copy(showAvatars = v)) } },
+                onCheckedChange = { v ->
+                    onSetDisplaySetting(
+                        SyncProtocol.SetDisplaySetting.SETTING_SHOW_AVATARS,
+                        JsonPrimitive(v),
+                    )
+                },
             )
         }
         // The number under a conversation's name when two
@@ -1179,8 +1235,32 @@ private fun AppearanceSectionContent(
                 subtitle = stringResource(R.string.settings_show_categories_subtitle),
                 checked = conversations.showCategories,
                 onCheckedChange = { v ->
-                    onUpdate { it.copy(conversations = it.conversations.copy(showCategories = v)) }
+                    onSetDisplaySetting(
+                        SyncProtocol.SetDisplaySetting.SETTING_SHOW_CATEGORIES,
+                        JsonPrimitive(v),
+                    )
                 },
+            )
+        }
+        // Display-settings sync — the conversation-list preview
+        // line count (1 or 2): the only one of the three synced
+        // display values with no row until now, so the phone
+        // could never originate a change. The current value shows
+        // as the subtitle; the picker offers 1 or 2 lines. The
+        // pick routes through [onSetDisplaySetting] like the two
+        // toggles above (hub write-back in client mode).
+        item(onClick = onOpenPreviewLinesPicker) {
+            RelaySettingRow(
+                icon = Icons.Outlined.ShortText,
+                title = stringResource(R.string.settings_preview_lines),
+                subtitle = stringResource(
+                    if (conversations.previewLines == 1) {
+                        R.string.settings_preview_lines_1
+                    } else {
+                        R.string.settings_preview_lines_2
+                    },
+                ),
+                chevron = true,
             )
         }
         // Round 64 — the custom categories management screen (create
@@ -1469,6 +1549,36 @@ private fun BackupSectionContent(
             )
         }
     }
+}
+
+/**
+ * Display-settings sync — picker for the conversation-list
+ * preview line count (Settings → Appearance → Preview lines).
+ * Pattern aligned on [MapsProviderPickerDialog] (radio + label,
+ * no hint: 1 or 2 lines needs no explanation).
+ */
+@Composable
+private fun PreviewLinesPickerDialog(
+    current: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    RelayPickerDialog(
+        title = stringResource(R.string.settings_preview_lines),
+        options = listOf(
+            RelayPickerOption(
+                label = stringResource(R.string.settings_preview_lines_1),
+                selected = current == 1,
+                onClick = { onSelect(1) },
+            ),
+            RelayPickerOption(
+                label = stringResource(R.string.settings_preview_lines_2),
+                selected = current == 2,
+                onClick = { onSelect(2) },
+            ),
+        ),
+        onDismiss = onDismiss,
+    )
 }
 
 /**

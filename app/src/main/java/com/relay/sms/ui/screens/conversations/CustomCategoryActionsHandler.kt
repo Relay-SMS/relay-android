@@ -31,12 +31,19 @@ import timber.log.Timber
  * confirmed on device that the conversation kept its messages).
  * Resolving at call time makes the handler independent of any UI
  * collection.
+ *
+ * Item 8 — the pill path now resolves the same way (see
+ * [resolveCustomCategoryConversationIds]): the list ViewModel's
+ * `state` map is no longer read here at all. Every delete outcome
+ * is also reported through [onDeleteAllOutcome] (see
+ * [CategoryDeleteAllOutcome]).
  */
 class CustomCategoryActionsHandler(
     private val repo: ConversationRepository,
     private val settings: SettingsRepository,
     private val scope: CoroutineScope,
     private val customCategoryConversationIds: suspend (Long) -> List<Long>,
+    private val onDeleteAllOutcome: (CategoryDeleteAllOutcome) -> Unit = {},
 ) {
 
     /**
@@ -72,6 +79,7 @@ class CustomCategoryActionsHandler(
                 "Category delete-all: no conversations in custom category %d, nothing to delete",
                 categoryId,
             )
+            onDeleteAllOutcome(CategoryDeleteAllOutcome.Empty)
             return@launch
         }
         runCatching { repo.deleteAllMessagesInConversations(ids) }
@@ -83,9 +91,11 @@ class CustomCategoryActionsHandler(
                     ids.size,
                     categoryId,
                 )
+                onDeleteAllOutcome(CategoryDeleteAllOutcome.Deleted(deleted))
             }
             .onFailure {
                 Timber.w(it, "Category delete-all: failed for custom category %d", categoryId)
+                onDeleteAllOutcome(CategoryDeleteAllOutcome.Failed)
             }
     }
 

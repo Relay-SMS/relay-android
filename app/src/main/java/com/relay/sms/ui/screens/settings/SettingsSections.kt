@@ -26,6 +26,14 @@ enum class SettingsDestination {
     /** Opens the existing Linked devices screen. */
     LINKED_DEVICES,
 
+    /**
+     * Round 74 — opens the existing Encryption screen (the
+     * AppRoot `Encryption` destination): Encryption moved OUT
+     * of Security & privacy to the top group of the landing,
+     * next to Linked devices.
+     */
+    ENCRYPTION,
+
     /** Opens the Android per-app language page (Android 13+ only). */
     SYSTEM_LANGUAGE,
 
@@ -55,6 +63,13 @@ enum class SettingsSection(
     val destination: SettingsDestination,
 ) {
     LINKED_DEVICES(R.string.settings_section_linked_devices, SettingsDestination.LINKED_DEVICES),
+
+    // Round 74 — Encryption moved OUT of Security & privacy
+    // to the top group of the landing, next to Linked devices
+    // (Kristin confirmed). It opens the existing Encryption
+    // screen (AppRoot `Encryption` destination), not a
+    // sub-screen — the screen already has its own Scaffold.
+    ENCRYPTION(R.string.e2e_encryption, SettingsDestination.ENCRYPTION),
     APPEARANCE(R.string.settings_section_appearance, SettingsDestination.SUB_SCREEN),
     SENDING(R.string.settings_section_sending, SettingsDestination.SUB_SCREEN),
     NOTIFICATIONS(R.string.settings_section_notifications, SettingsDestination.SUB_SCREEN),
@@ -87,7 +102,6 @@ enum class SettingsSection(
  *    `security.panicCodeEnabled` (never read anywhere),
  *    `security.emergencyCallBehavior` (orphaned since v1.14.1),
  *    `appearance.customAccentArgb` (read by the theme, settable nowhere),
- *    `conversations.previewLines` (read, settable nowhere),
  *    `conversations.sortMode` / `sending.defaultSubId` (set from the
  *    conversation list / thread, not from Settings),
  *    `sending.reactionEmojiOnly` (legacy sync-only, no row),
@@ -111,6 +125,11 @@ enum class SettingsItem(
         SettingsSection.APPEARANCE,
     ),
     APPEARANCE_SHOW_CATEGORIES("conversations.showCategories", SettingsSection.APPEARANCE),
+
+    // Display-settings sync — the conversation-list preview line
+    // count (1 or 2), right under the category toggle: the third
+    // synced display value, settable at last.
+    APPEARANCE_PREVIEW_LINES("conversations.previewLines", SettingsSection.APPEARANCE),
     APPEARANCE_SIGNATURE("conversations.signature", SettingsSection.APPEARANCE),
 
     // Appearance — Smart actions (round 67: moved here from its own
@@ -183,12 +202,14 @@ enum class SettingsItem(
     SECURITY_BLOCK_UNKNOWN("blocking.blockUnknown", SettingsSection.SECURITY_PRIVACY),
     SECURITY_MANAGE_BLOCKED("action.openBlockedNumbers", SettingsSection.SECURITY_PRIVACY),
 
-    // E2E — the Encryption sub-screen row (its own group after the
-    // security card), and the discovery toggle on that screen.
-    SECURITY_ENCRYPTION("action.openEncryption", SettingsSection.SECURITY_PRIVACY),
+    // E2E — round 74: Encryption moved OUT of Security &
+    // privacy to its own top-level section (the landing's
+    // Group 1, next to Linked devices). The row opens the
+    // Encryption screen; the toggles below live on that screen.
+    SECURITY_ENCRYPTION("action.openEncryption", SettingsSection.ENCRYPTION),
     SECURITY_E2E_AUTO_DISCOVER(
         "encryption.autoDiscoverRelayContacts",
-        SettingsSection.SECURITY_PRIVACY,
+        SettingsSection.ENCRYPTION,
     ),
 
     // Round 67 — the typing-indicators toggle (moved back here from
@@ -196,18 +217,18 @@ enum class SettingsItem(
     // toggle, both on the Encryption screen.
     SECURITY_E2E_TYPING_INDICATORS(
         "encryption.typingIndicators",
-        SettingsSection.SECURITY_PRIVACY,
+        SettingsSection.ENCRYPTION,
     ),
     SECURITY_E2E_PRESENCE_INDICATORS(
         "encryption.presenceIndicators",
-        SettingsSection.SECURITY_PRIVACY,
+        SettingsSection.ENCRYPTION,
     ),
 
     // Round 68 — the read-receipts toggle, on the Encryption
     // screen right below presence.
     SECURITY_E2E_READ_RECEIPTS(
         "encryption.readReceipts",
-        SettingsSection.SECURITY_PRIVACY,
+        SettingsSection.ENCRYPTION,
     ),
 
     // Backup — all three rows open screens that already exist.
@@ -274,6 +295,12 @@ object SettingsSectionMapping {
             when (section) {
                 SettingsSection.SENDING,
                 SettingsSection.BACKUP,
+                // Round 74 — Encryption hides on a linked device
+                // too: a client holds no identity keys, so its
+                // fingerprint row would wrongly create one (the
+                // same guard the old Security-sub-screen group
+                // had).
+                SettingsSection.ENCRYPTION,
                 -> return false
                 else -> Unit
             }
@@ -286,4 +313,37 @@ object SettingsSectionMapping {
             else -> true
         }
     }
+}
+
+/**
+ * Round 74 — the landing's three groups (Kristin confirmed):
+ * the landing is no longer one giant group. Group 1 (top)
+ * is Linked devices + Encryption (Encryption moved out of
+ * Security & privacy); Group 2 (middle) is everything else,
+ * in the existing relative order; Group 3 (bottom) is Help,
+ * About, and Invite your friends. "Invite your friends" is
+ * not a section — it rides Group 3 as the last row (see
+ * [SettingsLandingContent]). Pure, so a plain JUnit test can
+ * pin the grouping; the landing renders the groups in
+ * [GROUP_ORDER] and each group's sections in enum order.
+ */
+object SettingsLandingGroups {
+
+    /** Which of the three landing groups a section belongs to (1, 2, or 3). */
+    fun groupOf(section: SettingsSection): Int = when (section) {
+        SettingsSection.LINKED_DEVICES,
+        SettingsSection.ENCRYPTION,
+        -> 1
+        SettingsSection.HELP,
+        SettingsSection.ABOUT,
+        -> 3
+        else -> 2
+    }
+
+    /** The sections of one group, in landing order. */
+    fun sectionsFor(group: Int): List<SettingsSection> =
+        SettingsSection.entries.filter { groupOf(it) == group }
+
+    /** The groups, top to bottom. */
+    val GROUP_ORDER: List<Int> = listOf(1, 2, 3)
 }

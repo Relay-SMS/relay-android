@@ -334,6 +334,11 @@ fun AudioMessageBubble(
                         .widthIn(min = 220.dp, max = 320.dp)
                         .clip(shape)
                         .background(bgColor)
+                        // Tap-to-jump highlight (desktop mirror):
+                        // the 3px brand ring around this bubble
+                        // while it is the jump landing spot (see
+                        // [jumpHighlightRing]).
+                        .then(jumpHighlightRing(shape))
                         .clickable { menuExpanded = true }
                         // Feedback round 9 — the extra left/top breathing
                         // room is gone: it looked off on renditions without

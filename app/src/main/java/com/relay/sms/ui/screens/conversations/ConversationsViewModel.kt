@@ -19,6 +19,7 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.ext.foldForSearch
 import com.relay.sms.core.ext.normalizePhone
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.DefaultSmsAppManager
@@ -197,6 +198,19 @@ class ConversationsViewModel @Inject constructor(
      * a display-only miss).
      */
     private val scheduledRepo: ScheduledMessageRepository? = null,
+    /**
+     * Round 74 — the peer profiles pushed by other Relay users,
+     * for the list's pushed-name / pushed-avatar fallback (see
+     * [peerProfiles] / [peerAvatarUris]). Nullable with a null
+     * default, same precedent as [typingManager] / [blockedRepo]
+     * above: Hilt provides it in production; the existing tests
+     * keep compiling untouched (a null store means no pushed
+     * profile ever shows — a display-only miss). Client mode:
+     * the hub forwards peer profiles over the link, so a linked
+     * device's store fills from the `peer_profiles` frames the
+     * engine feeds into this same store.
+     */
+    private val peerProfileStore: PeerProfileStore? = null,
 ) : ViewModel() {
 
     private val archivedFlag: Boolean = savedStateHandle.get<Boolean>("archived") ?: false
@@ -879,6 +893,64 @@ class ConversationsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     /**
+     * Round 74 — the peer profiles pushed by other Relay users,
+     * keyed by canonical address ([PeerProfileStore.flow]).
+     * The list resolves names and avatars from this map (see
+     * [peerDisplayNames] / [peerAvatarUris]): a null store
+     * (tests) reads as empty.
+     */
+    val peerProfiles: StateFlow<Map<String, PeerProfileStore.Record>> =
+        (peerProfileStore?.flow ?: flowOf(emptyMap()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * Round 74 — the pushed display name per 1:1 conversation
+     * (conversation id → pushed name), for rows whose peer is
+     * NOT a contact: the contact name (the row's `displayName`,
+     * resolved by the mirror) always wins — this map only
+     * fills rows with no contact name, so a pushed name never
+     * overrides a contact name. A pushed name with no record,
+     * or a group conversation, leaves no entry (the row falls
+     * back to the number, as before).
+     */
+    val peerDisplayNames: StateFlow<Map<Long, String>> =
+        combine(state, peerProfiles) { ui, profiles ->
+            ui.conversations
+                .filter { !it.isGroup && it.displayName == null }
+                .mapNotNull { conv ->
+                    val canonical = conv.firstAddress?.raw?.canonicalPhone() ?: return@mapNotNull null
+                    profiles[canonical]?.displayName?.takeIf { it.isNotBlank() }
+                        ?.let { conv.id to it }
+                }.toMap()
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * Round 74 — the pushed avatar thumbnail per 1:1
+     * conversation (conversation id → `file://` URI of the
+     * stored thumbnail), for rows with no contact photo and no
+     * custom avatar: the contact photo (see [contactPhotos])
+     * always wins — the screen applies this map only where
+     * [contactPhotos] has no entry, so a pushed avatar never
+     * overrides a contact photo. A record with no hash, or a
+     * missing thumbnail file, leaves no entry.
+     */
+    val peerAvatarUris: StateFlow<Map<Long, String>> =
+        combine(state, peerProfiles) { ui, profiles ->
+            ui.conversations
+                .filter { !it.isGroup && it.avatarUri == null }
+                .mapNotNull { conv ->
+                    val canonical = conv.firstAddress?.raw?.canonicalPhone() ?: return@mapNotNull null
+                    val record = profiles[canonical] ?: return@mapNotNull null
+                    if (record.avatarHashHex == null) return@mapNotNull null
+                    peerProfileStore?.avatarFile(canonical)?.let { file ->
+                        conv.id to android.net.Uri.fromFile(file).toString()
+                    }
+                }.toMap()
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
      * Contact photos for the list, keyed by conversation id.
      *
      * Root cause of the missing avatars: nothing ever resolved them. The list only ever
@@ -1198,17 +1270,25 @@ class ConversationsViewModel @Inject constructor(
      * [CategoryActionsHandler] (Mark all as read, Delete all messages,
      * Auto-delete 24h) so this ViewModel stays under Detekt's
      * TooManyFunctions threshold. The handler launches on
-     * [viewModelScope] and reads the ids from [state] — live here,
-     * because the list screen collects [state] while it is visible
-     * (unlike the management screen's uncollected maps, round 72).
+     * [viewModelScope].
+     *
+     * Item 8 — the ids resolve AUTHORITATIVELY at call time (see
+     * [resolveBuiltinCategoryConversationIds]), NOT from [state]:
+     * the old `state.value` read assumed the list screen's
+     * `WhileSubscribed` combine had emitted, and a delete tapped
+     * before it did silently no-op'd with an empty id list — with
+     * only a log line to show for it. Every delete outcome is
+     * reported as an [Event] so the screen shows a snackbar instead
+     * of nothing.
      */
     val categoryActions = CategoryActionsHandler(
         repo = repo,
         settings = settings,
         scope = viewModelScope,
         categoryConversationIds = { category ->
-            state.value.categoryConversationIds[category].orEmpty()
+            resolveBuiltinCategoryConversationIds(repo, customCategoryRepo, archivedFlag, category)
         },
+        onDeleteAllOutcome = { outcome -> _events.trySend(deleteAllEvent(outcome)) },
     )
 
     /**
@@ -1233,16 +1313,21 @@ class ConversationsViewModel @Inject constructor(
      * messages, Auto-delete 24h) for the same reason as
      * [categoryActions]: this ViewModel stays under Detekt's
      * TooManyFunctions threshold. The handler launches on
-     * [viewModelScope] and reads the ids from [state] — live here,
-     * because the list screen collects [state] while it is visible.
+     * [viewModelScope].
+     *
+     * Item 8 — the ids resolve AUTHORITATIVELY at call time (see
+     * [resolveCustomCategoryConversationIds]), NOT from [state], for
+     * the same reason as [categoryActions]; outcomes become [Event]s
+     * the same way.
      */
     val customCategoryActions = CustomCategoryActionsHandler(
         repo = repo,
         settings = settings,
         scope = viewModelScope,
         customCategoryConversationIds = { categoryId ->
-            state.value.customCategoryConversationIds[categoryId].orEmpty()
+            resolveCustomCategoryConversationIds(customCategoryRepo, categoryId)
         },
+        onDeleteAllOutcome = { outcome -> _events.trySend(deleteAllEvent(outcome)) },
     )
 
     /**
@@ -1563,6 +1648,34 @@ class ConversationsViewModel @Inject constructor(
         data class IAmOkDoneWithSms(val sent: Int, val failed: Int) : Event
         /** v1.14.0 — Reset cooldown effectué, pas de SMS (opt-in OFF). */
         data object IAmOkDoneNoSms : Event
+
+        /**
+         * Item 8 — the category "Delete all messages" outcomes, one
+         * snackbar each: the old path only logged, so an empty-ids
+         * silent no-op looked exactly like a success (or a failure)
+         * to the user. [CategoryDeleteAllDeleted.count] is the
+         * number of messages actually erased (see
+         * [ConversationRepository.deleteAllMessagesInConversations]).
+         * The three share the [CategoryDeleteAll] parent so the
+         * screen's event collector covers them in ONE branch:
+         * [ConversationsScreen] sits at Detekt's cyclomatic
+         * complexity ceiling and three branches would tip it over.
+         */
+        sealed interface CategoryDeleteAll : Event
+        data object CategoryDeleteAllEmpty : CategoryDeleteAll
+        data class CategoryDeleteAllDeleted(val count: Int) : CategoryDeleteAll
+        data object CategoryDeleteAllFailed : CategoryDeleteAll
+    }
+
+    /**
+     * Item 8 — the shared mapping from a category delete-all
+     * outcome to its snackbar [Event], used by both sheet handlers
+     * ([categoryActions] / [customCategoryActions]).
+     */
+    private fun deleteAllEvent(outcome: CategoryDeleteAllOutcome): Event = when (outcome) {
+        CategoryDeleteAllOutcome.Empty -> Event.CategoryDeleteAllEmpty
+        is CategoryDeleteAllOutcome.Deleted -> Event.CategoryDeleteAllDeleted(outcome.count)
+        CategoryDeleteAllOutcome.Failed -> Event.CategoryDeleteAllFailed
     }
 
     companion object {

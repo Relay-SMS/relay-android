@@ -26,8 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -298,7 +299,14 @@ fun MediaAttachmentBubble(
             modifier = Modifier.combinedClickable(
                 onClick = { menuExpanded = true },
                 onLongClick = onLongPress,
-            ),
+            )
+                // Tap-to-jump highlight (desktop mirror): the
+                // 3px brand ring around the media stack while
+                // this message is the jump landing spot (see
+                // [jumpHighlightRing]). The stack has no single
+                // bubble body (quote box + thumbnails + caption
+                // box), so the ring outlines the whole stack.
+                .then(jumpHighlightRing(shape)),
         ) {
             // Round 71 item 18 — the reply quote, at the top of
             // the media stack: a box in the bubble's own fill
@@ -582,7 +590,7 @@ private fun MediaPreview(
             )
         else -> IconAttachment(
             attachment = attachment,
-            icon = if (attachment.mimeType.startsWith("text/")) Icons.Outlined.Description else Icons.Outlined.AttachFile,
+            icon = painterResource(fileTypeIconRes(attachment)),
             iconLabelRes = R.string.attachment_file_label,
             shape = shape,
             bgColor = bgColor,
@@ -938,7 +946,7 @@ private fun VideoPreview(
     if (thumbFailed || (hasOverride && modelOverride == null)) {
         IconAttachment(
             attachment = attachment,
-            icon = Icons.Outlined.PlayCircleOutline,
+            icon = rememberVectorPainter(Icons.Outlined.PlayCircleOutline),
             iconLabelRes = R.string.attachment_video_label,
             shape = shape,
             bgColor = bgColor,
@@ -1121,11 +1129,16 @@ internal fun com.relay.sms.domain.model.Attachment.toShareableUri(
 }
 
 /** Icône + nom + taille pour vidéo / fichier. Tap = ACTION_VIEW ; round 22 —
- * appui long = menu (round 23 : la rangée de réactions rapides est EN HAUT du menu). */
+ * appui long = menu (round 23 : la rangée de réactions rapides est EN HAUT du menu).
+ *
+ * Item 9 — Kristin's layout: the file name, the size underneath it
+ * (smaller, dimmer), then an Open button under that — a
+ * [SmartActionPill] (bordered capsule, icon left) wired to the same
+ * opener as the row tap, which keeps working too. */
 @Composable
 private fun IconAttachment(
     attachment: Attachment,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: androidx.compose.ui.graphics.painter.Painter,
     iconLabelRes: Int,
     shape: androidx.compose.ui.graphics.Shape,
     bgColor: androidx.compose.ui.graphics.Color,
@@ -1155,7 +1168,7 @@ private fun IconAttachment(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Icon(imageVector = icon, contentDescription = stringResource(iconLabelRes), tint = textColor)
+        Icon(painter = icon, contentDescription = stringResource(iconLabelRes), tint = textColor)
         Spacer(Modifier.size(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1185,7 +1198,52 @@ private fun IconAttachment(
                     color = textColor.copy(alpha = 0.7f),
                 )
             }
+            // Item 9 — the Open button, under the name + size: a
+            // smart-action pill (bordered capsule, icon left) on the
+            // same opener as the row tap. The row tap still opens
+            // too — the pill is the visible affordance, not the only
+            // path (same pattern as the retry pill below the media
+            // stack).
+            SmartActionPill(
+                icon = Icons.Outlined.OpenInNew,
+                labelRes = R.string.attachment_open,
+                onClick = onClick,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
+    }
+}
+
+/**
+ * Item 9 — the file-row icon, by file type (the desktop Files
+ * tab's categories, same mapping): a vCard gets the
+ * person-in-a-circle, a PDF the document with "PDF" lettering,
+ * Word + plain text the document with text lines, audio the mic,
+ * PowerPoint and everything else the blank document — the
+ * desktop's document icon. All five drawables already exist
+ * (black strokes, tinted by the call site, like `ic_document`):
+ * the PDF one is the same icon as the uploaded `document-pdf.svg`
+ * at a smaller viewBox, the text one the same icon as
+ * `document-text-outline.svg`, the contact one a verbatim copy of
+ * `person-circle-outline.svg` (see `ic_person_circle`).
+ */
+private fun fileTypeIconRes(attachment: Attachment): Int {
+    val lowerName = (attachment.fileName ?: "").lowercase()
+    val mime = attachment.mimeType.lowercase()
+    val isVcf = lowerName.endsWith(".vcf") ||
+        mime == "text/vcard" || mime == "text/x-vcard" || mime == "application/vcard"
+    val isPdf = lowerName.endsWith(".pdf") || mime == "application/pdf"
+    val isWordOrText = lowerName.endsWith(".doc") || lowerName.endsWith(".docx") ||
+        lowerName.endsWith(".txt") || mime == "text/plain" ||
+        mime == "application/msword" ||
+        mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    // One `when`, one return (Detekt ReturnCount).
+    return when {
+        isVcf -> R.drawable.ic_person_circle
+        isPdf -> R.drawable.ic_export_pdf
+        isWordOrText -> R.drawable.ic_note
+        attachment.isAudio -> R.drawable.ic_mic_outline
+        else -> R.drawable.ic_document
     }
 }
 

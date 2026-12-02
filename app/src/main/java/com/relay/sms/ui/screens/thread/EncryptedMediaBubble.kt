@@ -48,6 +48,7 @@ import com.relay.sms.ui.components.MessageTextWithLinks
 import com.relay.sms.ui.components.QuickReactionConfig
 import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.SearchHighlight
+import com.relay.sms.ui.components.jumpHighlightRing
 import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.screens.notes.extractVideoFrame
 import com.relay.sms.ui.theme.bubbleIncomingColor
@@ -507,6 +508,11 @@ private fun PendingMediaCaption(
             .widthIn(max = 240.dp)
             .clip(shape)
             .background(bubbleIncomingColor(cs))
+            // Tap-to-jump highlight (desktop mirror): the 3px
+            // brand ring around this pending-media caption
+            // while it is the jump landing spot (see
+            // [jumpHighlightRing]).
+            .then(jumpHighlightRing(shape))
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         MessageTextWithLinks(

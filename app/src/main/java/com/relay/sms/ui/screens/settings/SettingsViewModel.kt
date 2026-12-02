@@ -10,21 +10,30 @@ package com.relay.sms.ui.screens.settings
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.core.crypto.wipe
+import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.blocking.BlockedNumbersImporter
+import com.relay.sms.data.local.datastore.OwnProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.datastore.SplashShownStore
 import com.relay.sms.data.sms.DefaultSmsAppManager
+import com.relay.sms.data.sms.readSimMsisdn
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.VerificationCodeRetention
 import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.e2e.ProfileSender
+import com.relay.sms.profile.OwnProfileRepository
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.security.PanicService
 import com.relay.sms.security.PinVerdict
+import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.sync.client.ClientActionSender
 import com.relay.sms.system.scheduler.TelephonySyncWorker
 import com.relay.sms.system.scheduler.VerificationCodePurgeWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -41,6 +50,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -62,6 +75,21 @@ class SettingsViewModel @Inject constructor(
     // default, like the ConversationsViewModel's repo: Hilt provides
     // it in production; a null repo reads as allowed.
     private val customCategoryRepo: CustomCategoryRepository? = null,
+    // Display-settings sync — the client-mode write-back sender
+    // for the three Appearance display values. Nullable with a
+    // null default, like the repo above: Hilt provides it in
+    // production; a null sender (tests) keeps the local write
+    // and skips the write-back.
+    private val actionSender: ClientActionSender? = null,
+    // Round 74 — the own profile (Settings → Profile / My
+    // Avatar): the repository the profile section reads and
+    // writes, and the sender that pushes a changed profile to
+    // every ENCRYPTED peer. Nullable with null defaults, like
+    // the sender above: Hilt provides them in production; a
+    // null repository (tests) reads as an empty profile and
+    // drops profile writes, a null sender skips the push.
+    private val ownProfileRepository: OwnProfileRepository? = null,
+    private val profileSender: ProfileSender? = null,
 ) : ViewModel() {
 
     /** One-shot UI events (snackbar après purge bloqués + after history cleanup). Buffered so a rapid tap pair is OK. */
@@ -205,6 +233,127 @@ class SettingsViewModel @Inject constructor(
     )
 
     /**
+     * Round 74 — the own profile (Settings → Profile / My
+     * Avatar): the display name, its write time, and the
+     * avatar hash, from the profile repository. A null
+     * repository (tests) reads as the empty profile. The
+     * avatar FILE itself is read by the screen through the
+     * repository ([OwnProfileRepository.avatarFile]) — the
+     * flow carries only the hash, so a re-pick re-emits here
+     * and the screen re-reads the file.
+     */
+    val profile: StateFlow<OwnProfileStore.OwnProfile> =
+        (ownProfileRepository?.profile ?: kotlinx.coroutines.flow.flowOf(OwnProfileStore.OwnProfile.EMPTY))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), OwnProfileStore.OwnProfile.EMPTY)
+
+    /** The stored own avatar file, or null when no avatar is set. */
+    fun ownAvatarFile(): java.io.File? = ownProfileRepository?.avatarFile()
+
+    /** The user's own number for the profile section: the saved "My number", else the SIM number. */
+    fun ownNumber(): String? =
+        state.value.sending.userMsisdn ?: runCatching { readSimMsisdn(context, null) }.getOrNull()
+
+    /**
+     * Round 74 — saves a new display name (null clears it),
+     * then pushes the profile: on a hub, to every ENCRYPTED
+     * peer (see [ProfileSender.sendToAllEncrypted]); on a
+     * linked device, the write-back to the hub instead (the
+     * mirror of [setDisplaySetting] — optimistic local write,
+     * then the sender, revert on refusal). A null repository
+     * (tests) is a no-op.
+     */
+    fun setProfileName(name: String?) = viewModelScope.launch {
+        val repository = ownProfileRepository ?: return@launch
+        val before = runCatching { repository.snapshot() }.getOrNull()
+        repository.setDisplayName(name)
+        pushProfileAfterEdit(before?.displayName)
+    }
+
+    /**
+     * Round 74 — saves a picked avatar (a gallery [Uri], or a
+     * camera bitmap via [setProfileAvatarBitmap]). Returns the
+     * save outcome so the screen can say "That image couldn't
+     * be used" on [OwnProfileRepository.AvatarSaveResult
+     * .InvalidImage] — the previous avatar stays in that case.
+     * A saved avatar is pushed like a name change (see
+     * [setProfileName]). A null repository is an invalid pick.
+     */
+    suspend fun setProfileAvatar(uri: Uri): OwnProfileRepository.AvatarSaveResult {
+        val repository = ownProfileRepository
+            ?: return OwnProfileRepository.AvatarSaveResult.InvalidImage
+        val before = runCatching { repository.snapshot() }.getOrNull()
+        val result = repository.setAvatarFromUri(uri)
+        if (result is OwnProfileRepository.AvatarSaveResult.Saved) {
+            pushProfileAfterEdit(before?.displayName)
+        }
+        return result
+    }
+
+    /** Round 74 — the camera half of [setProfileAvatar] (a `TakePicturePreview` bitmap). */
+    suspend fun setProfileAvatarBitmap(bitmap: android.graphics.Bitmap?): OwnProfileRepository.AvatarSaveResult {
+        val repository = ownProfileRepository
+            ?: return OwnProfileRepository.AvatarSaveResult.InvalidImage
+        val before = runCatching { repository.snapshot() }.getOrNull()
+        val result = repository.setAvatarFromBitmap(bitmap)
+        if (result is OwnProfileRepository.AvatarSaveResult.Saved) {
+            pushProfileAfterEdit(before?.displayName)
+        }
+        return result
+    }
+
+    /** Round 74 — removes the avatar (both files, hash cleared), then pushes the profile. */
+    fun removeProfileAvatar() = viewModelScope.launch {
+        val repository = ownProfileRepository ?: return@launch
+        val before = runCatching { repository.snapshot() }.getOrNull()
+        repository.removeAvatar()
+        pushProfileAfterEdit(before?.displayName)
+    }
+
+    /**
+     * Round 74 — the push after a profile edit. On a hub, the
+     * profile goes to every ENCRYPTED peer. On a linked device
+     * the edit goes to the hub as a `set_profile` write-back
+     * (the mirror of [setDisplaySetting]): a refusal (or an
+     * offline send, or a timeout) reverts the local name to
+     * what it was before the tap, and the hub's re-send of the
+     * full `own_profile` frame reconciles the rest. The avatar
+     * revert restores the previous hash only — the files were
+     * already replaced, and the hub's frame carries the
+     * authoritative thumbnail back on the next sync.
+     */
+    private suspend fun pushProfileAfterEdit(beforeName: String?) {
+        val repository = ownProfileRepository ?: return
+        val snapshot = runCatching { repository.snapshot() }.getOrNull() ?: return
+        val before = settings.hydratedOrNull() ?: return
+        if (before.mode == DeviceMode.CLIENT) {
+            val sender = actionSender
+            if (sender != null) {
+                val outcome = sender.setProfile(
+                    SyncProtocol.SetProfile(
+                        displayName = snapshot.displayName,
+                        avatarBase64 = snapshot.thumbnailBytes?.let {
+                            java.util.Base64.getEncoder().encodeToString(it)
+                        },
+                    ),
+                )
+                if (outcome is Outcome.Failure) {
+                    // Revert the name; the avatar files follow from
+                    // the hub's next `own_profile` frame (the hub
+                    // never applied the edit, so its frame still
+                    // carries the old thumbnail).
+                    repository.setDisplayName(beforeName)
+                }
+            }
+        } else {
+            val sender = profileSender
+            if (sender != null) {
+                val subId = before.sending.defaultSubId
+                runCatching { sender.sendToAllEncrypted(subId, snapshot) }
+            }
+        }
+    }
+
+    /**
      * v1.10.0 audit SEC-1 — exposé pour que [SettingsScreen] puisse masquer
      * la section Mode urgence en session [AppLockManager.LockState.PanicDecoy].
      * Un agresseur en decoy ne doit pas voir qu'un mode urgence existe
@@ -256,6 +405,71 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun update(transform: (AppSettings) -> AppSettings) = viewModelScope.launch { settings.update(transform) }
+
+    /**
+     * Display-settings sync — sets ONE display value (show
+     * avatars, show categories, preview lines) from the
+     * Appearance screen. In hub mode this is the local write,
+     * like [update]. In client mode the write is optimistic —
+     * the list re-renders at once — and then goes through the
+     * hub write-back ([ClientActionSender.setDisplaySetting]):
+     * a refusal (or an offline send, or a timeout) reverts the
+     * local value to what it was before the tap, and the hub's
+     * re-send of the full `display_settings` frame reconciles
+     * the rest. An unknown key, or a value of the wrong shape,
+     * is a no-op — the caller only ever passes the three keys
+     * with their own shape, so this is a caller bug, not a hub
+     * refusal.
+     */
+    fun setDisplaySetting(setting: String, value: JsonElement) = viewModelScope.launch {
+        val transform = displayTransform(setting, value) ?: return@launch
+        val before = settings.hydratedOrNull() ?: return@launch
+        settings.update(transform)
+        if (before.mode != DeviceMode.CLIENT) return@launch
+        val sender = actionSender ?: return@launch
+        val outcome = sender.setDisplaySetting(SyncProtocol.SetDisplaySetting(setting, value))
+        if (outcome is Outcome.Failure) {
+            val previous = before.conversations
+            settings.update { it.copy(conversations = previous) }
+        }
+    }
+
+    /**
+     * Display-settings sync — the DataStore write for one
+     * display value: a boolean for the two toggles, 1 or 2 for
+     * `preview_lines`. Null for an unknown key or a value of
+     * the wrong shape — the caller no-ops instead of writing.
+     */
+    private fun displayTransform(
+        setting: String,
+        value: JsonElement,
+    ): ((AppSettings) -> AppSettings)? {
+        val primitive = value as? JsonPrimitive ?: return null
+        return when (setting) {
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_AVATARS ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(showAvatars = v))
+                    }
+                }
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_CATEGORIES ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(showCategories = v))
+                    }
+                }
+            SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES ->
+                primitive.intOrNull?.takeIf { it in 1..2 }?.let { n ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(previewLines = n))
+                    }
+                }
+            else -> null
+        }
+    }
 
     /**
      * Round 64 — sets the verification-code retention. Choosing Keep
