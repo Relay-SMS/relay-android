@@ -1589,42 +1589,42 @@
     <string name="note_empty_files">Files saved in this note will show here.</string>
 
     <!-- Round A — custom sticker packs (mobile only). -->
-    <string name="sticker_pack_relay_title" translatable="false">Relay</string>
-    <string name="sticker_pack_add" translatable="false">Add sticker pack</string>
-    <string name="sticker_pack_add_description" translatable="false">Add a sticker pack</string>
-    <string name="sticker_pack_install_title" translatable="false">Add sticker pack</string>
-    <string name="sticker_pack_install_link_hint" translatable="false">Paste a pack link (signal.art)</string>
-    <string name="sticker_pack_install_link_button" translatable="false">Get pack</string>
-    <string name="sticker_pack_install_pick_zip" translatable="false">Choose a pack (.zip)</string>
-    <string name="sticker_pack_install_pick_images" translatable="false">Choose images</string>
-    <string name="sticker_pack_install_sources_title" translatable="false">Find packs</string>
-    <string name="sticker_pack_install_telegram_title" translatable="false">Telegram packs need converting first</string>
-    <string name="sticker_pack_install_telegram_body" translatable="false">Relay can\'t download packs from Telegram directly. Paste the Telegram link at z.tools or ConvertStickers.com, download the ZIP of WebP files, then choose that ZIP here.</string>
-    <string name="sticker_pack_installing" translatable="false">Adding pack…</string>
-    <string name="sticker_pack_installed" translatable="false">Pack added</string>
-    <string name="sticker_pack_already_installed" translatable="false">This pack is already installed</string>
-    <string name="sticker_pack_view" translatable="false">View pack</string>
-    <string name="sticker_pack_share" translatable="false">Share pack</string>
-    <string name="sticker_pack_remove" translatable="false">Remove pack</string>
-    <string name="sticker_pack_remove_title" translatable="false">Remove pack?</string>
-    <string name="sticker_pack_remove_body" translatable="false">“%1$s” will be removed from this phone. Stickers you already sent are not affected.</string>
-    <string name="sticker_pack_count" translatable="false">%1$d stickers</string>
-    <string name="sticker_pack_by_author" translatable="false">by %1$s</string>
-    <string name="sticker_pack_images_title" translatable="false">Name your pack</string>
-    <string name="sticker_pack_images_name_hint" translatable="false">Pack name</string>
-    <string name="sticker_pack_images_emoji_hint" translatable="false">Tap an emoji to change it</string>
-    <string name="sticker_pack_error_invalid" translatable="false">This doesn\'t look like a sticker pack.</string>
-    <string name="sticker_pack_error_empty" translatable="false">This pack has no stickers.</string>
-    <string name="sticker_pack_error_too_many" translatable="false">This pack has more than 120 stickers.</string>
-    <string name="sticker_pack_error_no_valid" translatable="false">No usable stickers found.</string>
-    <string name="sticker_pack_error_too_large" translatable="false">A sticker in this pack is over 300 KB.</string>
-    <string name="sticker_pack_error_not_transparent" translatable="false">A sticker in this pack has no transparent background.</string>
-    <string name="sticker_pack_error_bad_dimensions" translatable="false">A sticker in this pack isn\'t 512 px on its longest side.</string>
-    <string name="sticker_pack_error_unsupported" translatable="false">A sticker in this pack isn\'t WebP or PNG.</string>
-    <string name="sticker_pack_error_download" translatable="false">Couldn\'t download this pack. Check your connection and try again.</string>
-    <string name="sticker_pack_error_decrypt" translatable="false">Couldn\'t open this Signal pack. The link may be wrong or expired.</string>
-    <string name="sticker_pack_error_io" translatable="false">Something went wrong while adding this pack.</string>
-    <string name="sticker_pack_gate_refused" translatable="false">Adding new packs needs Relay Pro.</string>
-    <string name="sticker_too_large" translatable="false">This sticker is too large to send (over 280 KB).</string>
-    <string name="sticker_send_failed" translatable="false">Couldn\'t send this sticker.</string>
+    <string name="sticker_pack_relay_title">Relay</string>
+    <string name="sticker_pack_add">Add sticker pack</string>
+    <string name="sticker_pack_add_description">Add a sticker pack</string>
+    <string name="sticker_pack_install_title">Add sticker pack</string>
+    <string name="sticker_pack_install_link_hint">Paste a pack link (signal.art)</string>
+    <string name="sticker_pack_install_link_button">Get pack</string>
+    <string name="sticker_pack_install_pick_zip">Choose a pack (.zip)</string>
+    <string name="sticker_pack_install_pick_images">Choose images</string>
+    <string name="sticker_pack_install_sources_title">Find packs</string>
+    <string name="sticker_pack_install_telegram_title">Telegram packs need converting first</string>
+    <string name="sticker_pack_install_telegram_body">Relay can\'t download packs from Telegram directly. Paste the Telegram link at z.tools or ConvertStickers.com, download the ZIP of WebP files, then choose that ZIP here.</string>
+    <string name="sticker_pack_installing">Adding pack…</string>
+    <string name="sticker_pack_installed">Pack added</string>
+    <string name="sticker_pack_already_installed">This pack is already installed</string>
+    <string name="sticker_pack_view">View pack</string>
+    <string name="sticker_pack_share">Share pack</string>
+    <string name="sticker_pack_remove">Remove pack</string>
+    <string name="sticker_pack_remove_title">Remove pack?</string>
+    <string name="sticker_pack_remove_body">“%1$s” will be removed from this phone. Stickers you already sent are not affected.</string>
+    <string name="sticker_pack_count">%1$d stickers</string>
+    <string name="sticker_pack_by_author">by %1$s</string>
+    <string name="sticker_pack_images_title">Name your pack</string>
+    <string name="sticker_pack_images_name_hint">Pack name</string>
+    <string name="sticker_pack_images_emoji_hint">Tap an emoji to change it</string>
+    <string name="sticker_pack_error_invalid">This doesn\'t look like a sticker pack.</string>
+    <string name="sticker_pack_error_empty">This pack has no stickers.</string>
+    <string name="sticker_pack_error_too_many">This pack has more than 120 stickers.</string>
+    <string name="sticker_pack_error_no_valid">No usable stickers found.</string>
+    <string name="sticker_pack_error_too_large">A sticker in this pack is over 300 KB.</string>
+    <string name="sticker_pack_error_not_transparent">A sticker in this pack has no transparent background.</string>
+    <string name="sticker_pack_error_bad_dimensions">A sticker in this pack isn\'t 512 px on its longest side.</string>
+    <string name="sticker_pack_error_unsupported">A sticker in this pack isn\'t WebP or PNG.</string>
+    <string name="sticker_pack_error_download">Couldn\'t download this pack. Check your connection and try again.</string>
+    <string name="sticker_pack_error_decrypt">Couldn\'t open this Signal pack. The link may be wrong or expired.</string>
+    <string name="sticker_pack_error_io">Something went wrong while adding this pack.</string>
+    <string name="sticker_pack_gate_refused">Adding new packs needs Relay Pro.</string>
+    <string name="sticker_too_large">This sticker is too large to send (over 280 KB).</string>
+    <string name="sticker_send_failed">Couldn\'t send this sticker.</string>
 </resources>
