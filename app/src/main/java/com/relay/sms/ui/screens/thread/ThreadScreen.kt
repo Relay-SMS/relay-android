@@ -2396,7 +2396,15 @@ fun ThreadScreen(
                     }
                 }
             },
-        ) { }
+        ) { paddingValues ->
+            // Round 74 CI lint fix — the thread list is a sibling above (it
+            // reserves the header/composer space via its own measured heights,
+            // see the LazyColumn contentPadding), so the Scaffold hosts only
+            // the floating top/bottom bars and its content is empty. The
+            // padding is still applied to the content root so it is not
+            // ignored (UnusedMaterial3ScaffoldPaddingParameter).
+            Box(Modifier.fillMaxSize().padding(paddingValues))
+        }
     }
 
     // Audit R3 (v1.14.8) — Dialog confirmation retry WATCHDOG_TIMEOUT (risque doublon).
