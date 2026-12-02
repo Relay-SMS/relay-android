@@ -11,6 +11,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 
 /**
  * Shared fake for the SyncEngine E2E tests: a controllable [E2eSyncSource]
@@ -204,6 +208,129 @@ internal class FakeE2eSyncSource : E2eSyncSource {
             )
         }
         return encryptionSettingResult
+    }
+
+    // Display-settings sync — the display settings: the engine
+    // sends them after every sync, pushes them live on change,
+    // and applies `set_display_setting` through here.
+    val displaySettingsFlow =
+        MutableSharedFlow<SyncProtocol.DisplaySettings>(replay = 1)
+
+    /** What [displaySettings] answers (null = unreadable, the frame is skipped). */
+    var displaySettingsSnapshot: SyncProtocol.DisplaySettings? =
+        SyncProtocol.DisplaySettings(
+            showAvatars = true,
+            showCategories = true,
+            previewLines = 2,
+        )
+
+    init {
+        displaySettingsFlow.tryEmit(
+            SyncProtocol.DisplaySettings(
+                showAvatars = true,
+                showCategories = true,
+                previewLines = 2,
+            ),
+        )
+    }
+
+    override suspend fun displaySettings(): SyncProtocol.DisplaySettings? =
+        displaySettingsSnapshot
+
+    override fun observeDisplaySettings(): Flow<SyncProtocol.DisplaySettings> =
+        displaySettingsFlow
+
+    val displaySettingSets = mutableListOf<Pair<String, JsonElement>>()
+    var displaySettingResult: ActionResult = ActionResult(ok = true)
+
+    override suspend fun setDisplaySetting(setting: String, value: JsonElement): ActionResult {
+        displaySettingSets += setting to value
+        if (displaySettingResult.ok) {
+            val current = displaySettingsSnapshot ?: SyncProtocol.DisplaySettings(
+                showAvatars = true,
+                showCategories = true,
+                previewLines = 2,
+            )
+            displaySettingsFlow.tryEmit(
+                when (setting) {
+                    "show_avatars" -> current.copy(
+                        showAvatars = (value as? JsonPrimitive)?.booleanOrNull
+                            ?: current.showAvatars,
+                    )
+                    "show_categories" -> current.copy(
+                        showCategories = (value as? JsonPrimitive)?.booleanOrNull
+                            ?: current.showCategories,
+                    )
+                    "preview_lines" -> current.copy(
+                        previewLines = (value as? JsonPrimitive)?.intOrNull
+                            ?: current.previewLines,
+                    )
+                    else -> current
+                },
+            )
+        }
+        return displaySettingResult
+    }
+
+    // Round 74 — profile sync: the own profile, the peer
+    // profiles, and the set_profile write-back. The engine
+    // sends own_profile + peer_profiles after every sync,
+    // pushes them live on change, and applies set_profile
+    // through here.
+    val ownProfileFlow =
+        MutableSharedFlow<SyncProtocol.OwnProfile>(replay = 1)
+
+    /** What [ownProfile] answers (null = unreadable, the frame is skipped). */
+    var ownProfileSnapshot: SyncProtocol.OwnProfile? =
+        SyncProtocol.OwnProfile(
+            displayName = null,
+            phoneNumber = null,
+            avatarBase64 = null,
+            avatarHashHex = null,
+            updatedAtMs = 0L,
+        )
+
+    init {
+        ownProfileFlow.tryEmit(
+            SyncProtocol.OwnProfile(
+                displayName = null,
+                phoneNumber = null,
+                avatarBase64 = null,
+                avatarHashHex = null,
+                updatedAtMs = 0L,
+            ),
+        )
+    }
+
+    override suspend fun ownProfile(): SyncProtocol.OwnProfile? =
+        ownProfileSnapshot
+
+    override fun observeOwnProfile(): Flow<SyncProtocol.OwnProfile> =
+        ownProfileFlow
+
+    val peerProfilesFlow =
+        MutableSharedFlow<SyncProtocol.PeerProfiles>(replay = 1)
+
+    /** What [peerProfiles] answers. */
+    var peerProfilesSnapshot: SyncProtocol.PeerProfiles =
+        SyncProtocol.PeerProfiles(emptyList())
+
+    init {
+        peerProfilesFlow.tryEmit(SyncProtocol.PeerProfiles(emptyList()))
+    }
+
+    override suspend fun peerProfiles(): SyncProtocol.PeerProfiles =
+        peerProfilesSnapshot
+
+    override fun observePeerProfiles(): Flow<SyncProtocol.PeerProfiles> =
+        peerProfilesFlow
+
+    val profileSets = mutableListOf<SyncProtocol.SetProfile>()
+    var profileResult: ActionResult = ActionResult(ok = true)
+
+    override suspend fun setProfile(value: SyncProtocol.SetProfile): ActionResult {
+        profileSets += value
+        return profileResult
     }
 
     // Round 48 — media-key arrivals: the engine re-pushes

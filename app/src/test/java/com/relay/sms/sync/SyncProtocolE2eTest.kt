@@ -232,6 +232,94 @@ class SyncProtocolE2eTest {
             .isEqualTo(SyncProtocol.Parsed.Malformed)
     }
 
+    // -- Display-settings sync: display_settings + set_display_setting --------
+
+    @Test fun `display_settings encodes the three display values`() {
+        val encoded = SyncProtocol.encodeDisplaySettings(
+            SyncProtocol.DisplaySettings(
+                showAvatars = false,
+                showCategories = true,
+                previewLines = 1,
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("display_settings")
+        assertThat(obj["show_avatars"]?.jsonPrimitive?.content).isEqualTo("false")
+        assertThat(obj["show_categories"]?.jsonPrimitive?.content).isEqualTo("true")
+        assertThat(obj["preview_lines"]?.jsonPrimitive?.content).isEqualTo("1")
+    }
+
+    @Test fun `set_display_setting parses a toggle`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_display_setting","setting":"show_avatars","value":false}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("show_avatars", false),
+            ),
+        )
+    }
+
+    @Test fun `set_display_setting parses preview_lines`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_display_setting","setting":"preview_lines","value":1}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forPreviewLines(1),
+            ),
+        )
+    }
+
+    @Test fun `set_display_setting without value is malformed`() {
+        assertThat(
+            SyncProtocol.parse("""{"type":"set_display_setting","setting":"show_avatars"}"""),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `set_display_setting without setting is malformed`() {
+        assertThat(SyncProtocol.parse("""{"type":"set_display_setting","value":true}"""))
+            .isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `set_display_setting with a boolean for preview_lines is malformed`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_display_setting","setting":"preview_lines","value":true}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `set_display_setting with a number for a toggle is malformed`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_display_setting","setting":"show_categories","value":2}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `set_display_setting with preview_lines outside 1 or 2 is malformed`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_display_setting","setting":"preview_lines","value":3}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `set_display_setting with an unknown setting parses for the handler to refuse`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_display_setting","setting":"carrier_pigeon","value":true}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("carrier_pigeon", true),
+            ),
+        )
+    }
+
     @Test fun `action_result carries budget_exhausted only when set`() {
         val withFlag = Json.parseToJsonElement(
             SyncProtocol.encodeActionResult(

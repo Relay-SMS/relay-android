@@ -34,7 +34,40 @@ class MediaBudgetTest {
         file: File,
         mimeType: String,
         durationMs: Long? = null,
-    ) = SendMediaMmsUseCase.AttachmentPayload(file, mimeType, durationMs = durationMs)
+        displayName: String? = null,
+    ) = SendMediaMmsUseCase.AttachmentPayload(
+        file,
+        mimeType,
+        durationMs = durationMs,
+        displayName = displayName,
+    )
+
+    @Test fun `a display name becomes the wire name, not the staged name`() = runTest {
+        val staged = file("1793123456789-a1b2c3d4.pdf", 1024)
+
+        val result = MediaBudget.prepare(
+            listOf(payload(staged, "application/pdf", displayName = "my report.pdf")),
+            "",
+        )
+
+        assertThat(result).isInstanceOf(MediaBudget.PrepareResult.Ready::class.java)
+        val item = (result as MediaBudget.PrepareResult.Ready).items.single()
+        assertThat(item.fileName).isEqualTo("my report.pdf")
+        assertThat(item.file).isEqualTo(staged)
+    }
+
+    @Test fun `a small photo keeps its display name on the wire`() = runTest {
+        val staged = file("1793123456789-a1b2c3d4.png", 1024)
+
+        val result = MediaBudget.prepare(
+            listOf(payload(staged, "image/png", displayName = "IMG_1234.png")),
+            "",
+        )
+
+        assertThat(result).isInstanceOf(MediaBudget.PrepareResult.Ready::class.java)
+        val item = (result as MediaBudget.PrepareResult.Ready).items.single()
+        assertThat(item.fileName).isEqualTo("IMG_1234.png")
+    }
 
     @Test fun `partParImage splits the cap minus text minus files across the images`() {
         // (280 KB - 1000 - 2000) / 2.

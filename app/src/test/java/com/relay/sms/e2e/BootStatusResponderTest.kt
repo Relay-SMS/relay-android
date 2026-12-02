@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
@@ -60,6 +61,19 @@ class BootStatusResponderTest {
         override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
     }
 
+    /**
+     * Round 73 — an in-memory [LastViewedStore]: the map the
+     * answer reports, fixed at construction. `record` is a
+     * no-op — the responder only reads.
+     */
+    private class FakeLastViewedStore(
+        private val values: Map<Long, Long>,
+    ) : LastViewedStore {
+        override val flow: Flow<Map<Long, Long>> = flowOf(values)
+        override suspend fun snapshot(): Map<Long, Long> = values
+        override suspend fun record(conversationId: Long, viewedAtMs: Long) = Unit
+    }
+
     private companion object {
         const val BOB = "1111111111"
         const val CAROL = "2222222222"
@@ -86,6 +100,9 @@ class BootStatusResponderTest {
         peerState: E2ePeerState = E2ePeerState.ENCRYPTED,
         conversationId: Long? = CONV_BOB,
         readUpTo: Long = READ_UP_TO,
+        // Round 73 — the persisted last-viewed times the answer
+        // reports: empty by default (never viewed — no frame).
+        lastViewed: Map<Long, Long> = emptyMap(),
     ) {
         val sender = RecordingDataSmsSender()
         val messageDao = mockk<MessageDao>()
@@ -93,6 +110,7 @@ class BootStatusResponderTest {
         val peerDao = FakeE2ePeerDao()
         val groupSessions = mockk<E2eGroupSessionManager>()
         val peers = E2ePeerRepository(peerDao)
+        val lastViewedStore: LastViewedStore = FakeLastViewedStore(lastViewed)
 
         val responder = BootStatusResponder(
             presenceSender = PresenceSender(sender, groupSessions),
@@ -103,6 +121,8 @@ class BootStatusResponderTest {
             settings = FakeSettings(presenceIndicators, readReceipts),
             groupSessions = groupSessions,
             groupStateProvider = E2eGroupStateProvider(peers, FakeBlockedRepo()),
+            lastViewedStore = lastViewedStore,
+            lastViewedSender = LastViewedSender(sender),
         )
 
         init {

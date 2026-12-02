@@ -432,6 +432,51 @@ class ClientSendManagerTest {
         assertThat(updatedConv.captured.lastMessagePreview).isEqualTo("🖼️ photo.png")
     }
 
+    @Test fun `sendMedia keeps the display name on the row, the durable copy and the wire`() = runTest {
+        val h = harness()
+        coEvery { h.conversationDao.findById(7L) } returns conversation()
+        val inserted = slot<MessageEntity>()
+        coEvery { h.messageDao.insert(capture(inserted)) } returns 50L
+        val insertedAttachments = slot<List<AttachmentEntity>>()
+        coEvery { h.attachmentDao.insertAll(capture(insertedAttachments)) } returns Unit
+        val updatedConv = slot<ConversationEntity>()
+        coEvery { h.conversationDao.update(capture(updatedConv)) } returns Unit
+        // The staged file carries the composer's generated name; the
+        // payload's display name is the picked file's original.
+        val staged = h.stagedFile("1793123456789-a1b2c3d4.pdf", 1024)
+
+        val result = h.manager.sendMedia(
+            7L,
+            emptyList(),
+            "",
+            listOf(
+                SendMediaMmsUseCase.AttachmentPayload(
+                    staged,
+                    "application/pdf",
+                    displayName = "my report.pdf",
+                ),
+            ),
+            null,
+            "key-1",
+        )
+
+        assertThat(result).isInstanceOf(Outcome.Success::class.java)
+        val row = insertedAttachments.captured.single()
+        assertThat(row.fileName).isEqualTo("my report.pdf")
+        // The durable copy keeps the original name too — not `out-…`.
+        assertThat(File(row.localUri).name).isEqualTo("my report.pdf")
+        assertThat(File(row.localUri).readBytes()).isEqualTo(staged.readBytes())
+        assertThat(staged.exists()).isTrue()
+        // Caption-less: the preview carries the original name.
+        assertThat(updatedConv.captured.lastMessagePreview).isEqualTo("📎 my report.pdf")
+        val frame = h.channel.sent.single().asObject()
+        val attachments = frame["attachments"]?.jsonArray
+        assertThat(attachments).hasSize(1)
+        val entry = attachments!!.single().jsonObject
+        assertThat(entry["file_name"]?.jsonPrimitive?.content).isEqualTo("my report.pdf")
+        coVerify { h.uploader.upload("key-1", 0, any(), "application/pdf", "my report.pdf") }
+    }
+
     @Test fun `sendMedia budget refusal fails before any row exists`() = runTest {
         val h = harness()
         coEvery { h.conversationDao.findById(7L) } returns conversation()

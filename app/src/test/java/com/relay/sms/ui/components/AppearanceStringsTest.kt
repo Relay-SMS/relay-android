@@ -37,6 +37,12 @@ class AppearanceStringsTest {
             "appearance_background_clear" to "Remove background",
             "appearance_background_brightness" to "Background brightness",
             "appearance_background_save_failed" to "Couldn\\'t save that image",
+            // Display-settings sync — the preview-lines row: the
+            // title + the two options, English in every locale
+            // like the round-71 keys above.
+            "settings_preview_lines" to "Preview lines",
+            "settings_preview_lines_1" to "1 line",
+            "settings_preview_lines_2" to "2 lines",
         )
     }
 

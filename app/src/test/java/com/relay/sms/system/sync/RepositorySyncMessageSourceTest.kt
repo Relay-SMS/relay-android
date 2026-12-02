@@ -84,7 +84,7 @@ class RepositorySyncMessageSourceTest {
     /** The router call the glue makes, with the key passed through. */
     private fun stubRouter(result: Outcome<SendReport>) {
         coEvery {
-            envoyer.invoke(any(), any(), any(), any(), any(), any())
+            envoyer.invoke(any(), any(), any(), any(), any(), any(), any())
         } returns result
     }
 
@@ -106,6 +106,7 @@ class RepositorySyncMessageSourceTest {
                 emptyList(),
                 null,
                 null,
+                any(),
                 CLIENT_KEY,
             )
         }
@@ -147,7 +148,7 @@ class RepositorySyncMessageSourceTest {
         source.sendMessage(CLIENT_KEY, 123L, "Agreed", 555L)
 
         coVerify(exactly = 1) {
-            envoyer.invoke(any(), "Agreed", any(), any(), 555L, CLIENT_KEY)
+            envoyer.invoke(any(), "Agreed", any(), any(), 555L, any(), CLIENT_KEY)
         }
     }
 
@@ -161,7 +162,7 @@ class RepositorySyncMessageSourceTest {
         val result = source.sendMessage(CLIENT_KEY, 123L, "See you at 6", null)
 
         assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { retrySend.invoke(any()) }
     }
 
@@ -173,7 +174,7 @@ class RepositorySyncMessageSourceTest {
         val result = source.sendMessage(CLIENT_KEY, 123L, "See you at 6", null)
 
         assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "delivered"))
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a seen failed key re-dispatches the existing row instead of sending anew`() = runTest {
@@ -186,7 +187,7 @@ class RepositorySyncMessageSourceTest {
 
         assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
         coVerify(exactly = 1) { retrySend.invoke(789L) }
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a failed re-dispatch that hits the blocklist maps to blocked_recipient`() = runTest {
@@ -203,7 +204,7 @@ class RepositorySyncMessageSourceTest {
                 message = "The recipient is blocked.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a failed group echo cannot be re-dispatched and maps to send_failed`() = runTest {
@@ -223,7 +224,7 @@ class RepositorySyncMessageSourceTest {
                 message = "This message can't be sent again automatically. Send it again from the phone.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // -- send: guards + failure mapping --------------------------------
@@ -239,7 +240,7 @@ class RepositorySyncMessageSourceTest {
                 message = "Conversation not found.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a vault conversation is refused like an unknown one`() = runTest {
@@ -253,7 +254,7 @@ class RepositorySyncMessageSourceTest {
                 message = "Conversation not found.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a blank body is refused without touching the router`() = runTest {
@@ -266,7 +267,7 @@ class RepositorySyncMessageSourceTest {
             ),
         )
         coVerify(exactly = 0) { repository.findById(any()) }
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a body over the 64 KB cap is refused without touching the router`() = runTest {
@@ -278,7 +279,7 @@ class RepositorySyncMessageSourceTest {
                 message = "The message is too long to send.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `not-default-sms maps to hub_not_default_sms`() = runTest {

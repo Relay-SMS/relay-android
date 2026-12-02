@@ -73,6 +73,10 @@ internal class E2eReceiveManagerHarness(
     // media-caption test passes a mock; the rest default to
     // null (no restore), like the manager.
     captionRestorer: E2eMediaCaptionRestorer? = null,
+    // Last-seen on receipt: the last-seen test passes a real
+    // manager; the rest default to null (no stamp), like the
+    // production manager.
+    presenceManager: PresenceManager? = null,
 ) {
     val aliceCrypto = FakeE2eCrypto("alice")
     val bobCrypto = FakeE2eCrypto("bob")
@@ -121,7 +125,13 @@ internal class E2eReceiveManagerHarness(
         notices = E2eNoticeStore(noticeDao),
         mirror = mirror,
         messageDao = messageDao,
-        conversationRepo = conversationRepo,
+        activityDeps = PeerActivityDeps(
+            typingManager = null,
+            conversationRepo = conversationRepo,
+            typingSyncSink = null,
+            presenceManager = presenceManager,
+            presenceSyncSink = null,
+        ),
         notifier = notifier,
         probeManager = probeManager,
         handshakeHandler = handshakeHandler,
@@ -138,7 +148,7 @@ internal class E2eReceiveManagerHarness(
     private var nextMsgId = 100L
 
     init {
-        coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) } answers {
+        coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             nextMsgId++
         }
         coEvery { mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any()) } returns null

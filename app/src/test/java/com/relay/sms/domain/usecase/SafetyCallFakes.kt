@@ -218,6 +218,7 @@ internal class NoopMirror(
         subId: Int?,
         clientMessageId: String?,
         encrypted: Boolean,
+        replyToMessageId: Long?,
     ): Long = error("non utilise")
 
     override suspend fun upsertOutgoingGroupMms(
@@ -228,6 +229,7 @@ internal class NoopMirror(
         subId: Int?,
         clientMessageId: String?,
         encrypted: Boolean,
+        replyToMessageId: Long?,
     ): Long = 0L
 
     override suspend fun upsertGroupEcho(

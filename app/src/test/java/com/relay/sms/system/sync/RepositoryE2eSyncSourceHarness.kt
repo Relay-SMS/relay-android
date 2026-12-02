@@ -7,6 +7,7 @@
 
 package com.relay.sms.system.sync
 
+import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
@@ -31,6 +32,7 @@ import com.relay.sms.e2e.IdentityKeys
 import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptSender
 import com.relay.sms.e2e.TypingIndicatorSender
+import com.relay.sms.profile.ProfileSyncDeps
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -82,6 +84,11 @@ internal class RepositoryE2eSyncSourceHarness(
     // `presence_snapshot`.
     val lastSeen = mockk<PresenceLastSeenStore>()
 
+    // Round 73 — the "last viewed this thread" timestamps for
+    // `send_presence`: a relaxed mock (the send tests assert
+    // the data SMS, not the record).
+    val lastViewed = mockk<LastViewedStore>(relaxed = true)
+
     // Round 71 — the group rename for `rename_conversation`.
     val toggleConvState = mockk<ToggleConversationStateUseCase>()
 
@@ -101,8 +108,17 @@ internal class RepositoryE2eSyncSourceHarness(
         groupStateProvider = groupStates,
         presenceSender = presence,
         lastSeenStore = lastSeen,
+        lastViewedStore = lastViewed,
         presenceManager = presenceManager,
         toggleConvState = toggleConvState,
+        // Round 74 — profile sync: no repository / store /
+        // sender in this harness (the profile tests build
+        // their own fakes) — the source reads "no profile".
+        profileDeps = ProfileSyncDeps(
+            ownProfileRepository = null,
+            peerProfileStore = null,
+            profileSender = null,
+        ),
     )
 }
 

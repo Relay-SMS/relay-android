@@ -10,6 +10,7 @@ package com.relay.sms.sync
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
@@ -418,6 +419,159 @@ class SyncEngineE2eSendTest {
         runEngineWithE2e(source, null) { engine, sent ->
             engine.onSetEncryptionSetting(
                 SyncProtocol.SetEncryptionSetting(setting = "read_receipts", value = false),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(1)
+            val result = sent.first().asObject()
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("internal")
+        }
+    }
+
+    // -- Display-settings sync: display_settings + set_display_setting --------
+
+    @Test fun `a sync sends the display settings after encryption and before custom categories`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        val e2e = FakeE2eSyncSource()
+        e2e.displaySettingsSnapshot = SyncProtocol.DisplaySettings(
+            showAvatars = false,
+            showCategories = true,
+            previewLines = 1,
+        )
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+
+            val types = sent.map { it.frameType() }
+            assertThat(types).contains("display_settings")
+            assertThat(types.indexOf("display_settings"))
+                .isGreaterThan(types.indexOf("encryption_settings"))
+            assertThat(types.indexOf("display_settings"))
+                .isLessThan(types.indexOf("custom_categories"))
+            val frame = sent.first { it.frameType() == "display_settings" }.asObject()
+            assertThat(frame["show_avatars"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(frame["show_categories"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(frame["preview_lines"]?.jsonPrimitive?.content).isEqualTo("1")
+        }
+    }
+
+    @Test fun `an unreadable display settings read skips that frame but the sync still completes`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        val e2e = FakeE2eSyncSource()
+        e2e.displaySettingsSnapshot = null
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val types = sent.map { it.frameType() }
+            assertThat(types).contains("sync_complete")
+            assertThat(types).doesNotContain("display_settings")
+            assertThat(types).doesNotContain("sync_error")
+        }
+    }
+
+    @Test fun `a session without an E2E source sends no display settings`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).doesNotContain("display_settings")
+        }
+    }
+
+    @Test fun `a display change on the phone pushes the full set`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            assertThat(sent).isEmpty()
+
+            assertThat(
+                e2e.displaySettingsFlow.tryEmit(
+                    SyncProtocol.DisplaySettings(
+                        showAvatars = true,
+                        showCategories = false,
+                        previewLines = 1,
+                    ),
+                ),
+            ).isTrue()
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).containsExactly("display_settings")
+            val frame = sent.first().asObject()
+            assertThat(frame["show_categories"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(frame["preview_lines"]?.jsonPrimitive?.content).isEqualTo("1")
+        }
+    }
+
+    @Test fun `set_display_setting applies a toggle and answers action_result`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSetDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("show_avatars", false),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.displaySettingSets)
+                .containsExactly("show_avatars" to JsonPrimitive(false))
+            assertThat(sent).hasSize(1)
+            val result = sent.first().asObject()
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_display_setting")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+        }
+    }
+
+    @Test fun `set_display_setting applies preview_lines and answers action_result`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSetDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forPreviewLines(1),
+            )
+            advanceUntilIdle()
+
+            assertThat(e2e.displaySettingSets)
+                .containsExactly("preview_lines" to JsonPrimitive(1))
+            assertThat(sent).hasSize(1)
+            val result = sent.first().asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+        }
+    }
+
+    @Test fun `a refused set_display_setting answers ok false`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = FakeE2eSyncSource()
+        e2e.displaySettingResult = ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.UNKNOWN_SETTING,
+            message = "Unknown display setting.",
+        )
+        runEngineWithE2e(source, e2e) { engine, sent ->
+            engine.onSetDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("carrier_pigeon", true),
+            )
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(1)
+            val result = sent.first().asObject()
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("unknown_setting")
+        }
+    }
+
+    @Test fun `set_display_setting without an E2E source answers internal`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngineWithE2e(source, null) { engine, sent ->
+            engine.onSetDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("show_avatars", false),
             )
             advanceUntilIdle()
 

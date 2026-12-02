@@ -14,6 +14,8 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.repository.ConversationMirror
+import com.relay.sms.domain.reply.E2eReplyEnvelope
+import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import io.mockk.Runs
@@ -103,7 +105,13 @@ class E2eReceiveManagerGroupTest {
             notices = E2eNoticeStore(noticeDao),
             mirror = mirror,
             messageDao = messageDao,
-            conversationRepo = conversationRepo,
+            activityDeps = PeerActivityDeps(
+                typingManager = null,
+                conversationRepo = conversationRepo,
+                typingSyncSink = null,
+                presenceManager = null,
+                presenceSyncSink = null,
+            ),
             notifier = notifier,
             probeManager = probeManager,
             handshakeHandler = handshakeHandler,
@@ -115,9 +123,9 @@ class E2eReceiveManagerGroupTest {
         )
 
         init {
-            coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) } returns MSG_ID
+            coEvery { mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any()) } returns MSG_ID
             coEvery {
-                mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+                mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
             } returns MSG_ID
             coEvery { mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any()) } returns null
             // Round 68 — a folded E2E reaction writes its sentinel.
@@ -242,7 +250,7 @@ class E2eReceiveManagerGroupTest {
         // Never the 1:1 insert: a group message has no 1:1
         // conversation to fall back to.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -261,12 +269,51 @@ class E2eReceiveManagerGroupTest {
         )
 
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
+    }
+
+    // ──────────────────────────── GROUP_TEXT_REPLY (item 7) ────────────────────────────
+
+    @Test
+    fun `a group reply inserts the reply body with the envelope quote`() = runTest {
+        val harness = Harness()
+        val envelope = E2eReplyEnvelope.encode(
+            ReplyQuote(senderAddress = ALICE, text = "the original text"),
+            "the reply",
+        )
+        coEvery {
+            harness.groupSessions.decryptGroupMessage(any(), any())
+        } returns GroupDecrypted(envelope, GROUP_ID, MEMBERS, KEY_ID)
+        coEvery {
+            harness.groupSessions.conversationIdForGroup(GROUP_ID, MEMBERS)
+        } returns CONV_ID
+        coEvery { harness.groupSessions.recordGroupActivated(CONV_ID, NOW) } returns true
+
+        harness.feed(
+            harness.groupFragments(harness.envelope(), E2eWireFormat.PayloadType.GROUP_TEXT_REPLY),
+        )
+
+        coVerify(exactly = 1) {
+            harness.mirror.upsertIncomingGroupSms(
+                conversationId = CONV_ID,
+                senderAddress = BOB,
+                body = "the reply",
+                date = NOW,
+                telephonyUri = "content://sms/1",
+                subId = 3,
+                encrypted = true,
+                replyQuote = ReplyQuote(
+                    senderAddress = ALICE,
+                    text = "the original text",
+                ),
+            )
+        }
+        coVerify(exactly = 1) { harness.notifier.notifyIncoming(BOB, "the reply", MSG_ID, CONV_ID) }
     }
 
     // ──────────────────────────── GROUP_REACTION ────────────────────────────
@@ -339,7 +386,7 @@ class E2eReceiveManagerGroupTest {
             )
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -405,7 +452,7 @@ class E2eReceiveManagerGroupTest {
         // request still goes out, so the NEXT message from this
         // sender decrypts.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
@@ -429,7 +476,7 @@ class E2eReceiveManagerGroupTest {
         )
 
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
     }
@@ -449,7 +496,7 @@ class E2eReceiveManagerGroupTest {
 
         coVerify(exactly = 0) { harness.groupSessions.requestSenderKey(any(), any(), any(), any()) }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -485,10 +532,10 @@ class E2eReceiveManagerGroupTest {
         // Nothing else: no message, no notification, no notice —
         // exactly like the 1:1 MEDIA_KEY branch.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
@@ -532,7 +579,7 @@ class E2eReceiveManagerGroupTest {
 
         coVerify(exactly = 0) { harness.mediaKeys.store(any(), any()) }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
@@ -560,7 +607,7 @@ class E2eReceiveManagerGroupTest {
         // still inserts one (see the placeholder test above).
         coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
@@ -591,7 +638,7 @@ class E2eReceiveManagerGroupTest {
         }
         // Silent, like a media key: no message, no notification.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
@@ -610,7 +657,7 @@ class E2eReceiveManagerGroupTest {
             harness.groupSessions.onKeyRequestReceived(BOB, json, 3, NOW)
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 

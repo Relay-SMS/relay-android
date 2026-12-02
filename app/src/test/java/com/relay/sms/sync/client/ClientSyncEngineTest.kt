@@ -26,6 +26,9 @@ import com.relay.sms.data.repository.SyncedMessageResult
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.SyncedNoteMessageResult
 import com.relay.sms.domain.repository.SyncedNoteResult
+import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.usecase.FakeSettings
 import com.relay.sms.e2e.E2eNoticeStore
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.PresenceManager
@@ -293,6 +296,10 @@ class ClientSyncEngineTest {
         // engine drops the E2E frames without them).
         e2ePeerRepository: E2ePeerRepository? = null,
         e2eNoticeStore: E2eNoticeStore? = null,
+        // Display-settings sync — the settings source the
+        // `display_settings` frames write into (null by default:
+        // the engine drops the display frames without it).
+        settingsSource: AppSettingsSource? = null,
     ): Harness {
         val channel = FakeChannel()
         val mirror = FakeMirror()
@@ -386,6 +393,9 @@ class ClientSyncEngineTest {
                 scheduledMirror = scheduledMirror,
                 e2ePeerRepository = e2ePeerRepository,
                 e2eNoticeStore = e2eNoticeStore,
+                settingsSource = settingsSource,
+                ownProfileRepository = null,
+                peerProfileStore = null,
             ),
         )
         engine.stallWatchdogTimeoutMs = 0L
@@ -1575,6 +1585,51 @@ class ClientSyncEngineTest {
         advanceUntilIdle()
 
         h.channel.emit(customCategoriesFrame())
+        runCurrent()
+    }
+
+    // -- Display-settings sync: display_settings ------------------
+
+    @Test fun `a display_settings frame writes the hub values into the local settings`() = runTest {
+        val settings = FakeSettings(AppSettings())
+        val h = harness(settingsSource = settings)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.DisplaySettings(
+                SyncProtocol.DisplaySettings(
+                    showAvatars = false,
+                    showCategories = false,
+                    previewLines = 1,
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertThat(settings.state.value.conversations.showAvatars).isFalse()
+        assertThat(settings.state.value.conversations.showCategories).isFalse()
+        assertThat(settings.state.value.conversations.previewLines).isEqualTo(1)
+    }
+
+    @Test fun `a display_settings frame without a settings source is dropped`() = runTest {
+        // The harness with an explicit null source (the engine's
+        // nullable seam): the frame must not throw.
+        val h = harness(settingsSource = null)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.DisplaySettings(
+                SyncProtocol.DisplaySettings(
+                    showAvatars = false,
+                    showCategories = false,
+                    previewLines = 1,
+                ),
+            ),
+        )
         runCurrent()
     }
 

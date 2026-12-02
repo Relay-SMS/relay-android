@@ -109,7 +109,7 @@ class E2eReceiveManagerTest {
         // Nothing stored, nothing inserted, no session, no notice, no notify.
         assertThat(harness.fragmentDao.fragments).isEmpty()
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         assertThat(harness.peerDao.peers[RECV_BOB]).isNull()
         assertThat(harness.noticeDao.notices).isEmpty()
@@ -178,7 +178,9 @@ class E2eReceiveManagerTest {
 
         harness.feed(fragments.dropLast(1))
 
-        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         assertThat(harness.fragmentDao.fragments).hasSize(fragments.size - 1)
     }
@@ -191,7 +193,9 @@ class E2eReceiveManagerTest {
         harness.feed(fragments)
         harness.feed(fragments)
 
-        coVerify(exactly = 1) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
         coVerify(exactly = 1) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
     }
 
@@ -296,7 +300,7 @@ class E2eReceiveManagerTest {
             requester.onMediaKeyRequestReceived(RECV_BOB, requestJson, 3, RECV_NOW)
         }
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
@@ -364,7 +368,9 @@ class E2eReceiveManagerTest {
         harness.feed(fragments, fromRepair = true)
 
         // No row at all: no placeholder bubble, no kept ciphertext.
-        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         // But the re-probe still goes out (the peer probably reinstalled).
@@ -382,7 +388,9 @@ class E2eReceiveManagerTest {
 
         harness.feed(listOf(fragmentText), fromRepair = true)
 
-        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
         verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(RECV_BOB, 3) }
@@ -409,7 +417,9 @@ class E2eReceiveManagerTest {
         )
 
         // No bubble: the reaction folded.
-        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
         coVerify(exactly = 1) {
             harness.mirror.applyIncomingReaction(
                 address = RECV_BOB,
@@ -453,7 +463,9 @@ class E2eReceiveManagerTest {
         )
 
         // No bubble: the reaction folded.
-        coVerify(exactly = 0) { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
         // No notification for a re-fold — but the sentinel IS
         // written, so the next repair run skips the set.
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
@@ -502,7 +514,7 @@ class E2eReceiveManagerTest {
         // The key is invisible: no thread message, no notification,
         // no decrypt-failure placeholder, no re-probe.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.notifier.notifyIncoming(any(), any(), any(), any())
@@ -522,7 +534,7 @@ class E2eReceiveManagerTest {
 
         assertThat(harness.mediaKeyDao.keys).isEmpty()
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 0) {
             harness.notifier.notifyIncoming(any(), any(), any(), any())

@@ -25,9 +25,12 @@ import org.junit.jupiter.api.Test
 class SettingsSectionsTest {
 
     @Test
-    fun `landing order is exactly the ten sections in Kristin's order`() {
+    fun `landing order is exactly the eleven sections in Kristin's order`() {
         assertThat(SettingsSection.entries).containsExactly(
             SettingsSection.LINKED_DEVICES,
+            // Round 74 — Encryption moved out of Security &
+            // privacy to Group 1, right under Linked devices.
+            SettingsSection.ENCRYPTION,
             SettingsSection.APPEARANCE,
             SettingsSection.SENDING,
             SettingsSection.NOTIFICATIONS,
@@ -48,8 +51,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 56 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(56)
+    fun `total item count is 57 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(57)
     }
 
     @Test
@@ -61,7 +64,7 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `appearance holds exactly its nine rows`() {
+    fun `appearance holds exactly its ten rows`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.APPEARANCE))
             .containsExactly(
                 SettingsItem.APPEARANCE_THEME_MODE,
@@ -71,6 +74,9 @@ class SettingsSectionsTest {
                 SettingsItem.APPEARANCE_SHOW_AVATARS,
                 SettingsItem.APPEARANCE_SHOW_DUPLICATE_NUMBER,
                 SettingsItem.APPEARANCE_SHOW_CATEGORIES,
+                // Display-settings sync — the preview-lines row,
+                // right under the category toggle.
+                SettingsItem.APPEARANCE_PREVIEW_LINES,
                 SettingsItem.APPEARANCE_SIGNATURE,
                 // Round 67 — Smart actions moved here from its own
                 // first-level section.
@@ -107,7 +113,7 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `security and privacy holds exactly its twenty-four rows`() {
+    fun `security and privacy holds exactly its nineteen rows - encryption moved out`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.SECURITY_PRIVACY))
             .containsExactly(
                 SettingsItem.SECURITY_APP_LOCK,
@@ -129,6 +135,16 @@ class SettingsSectionsTest {
                 SettingsItem.SECURITY_EMERGENCY_INCLUDE_LOCATION,
                 SettingsItem.SECURITY_BLOCK_UNKNOWN,
                 SettingsItem.SECURITY_MANAGE_BLOCKED,
+                // Round 74 — the five encryption rows moved to
+                // their own Group 1 section (see the encryption
+                // test below), including SECURITY_ENCRYPTION.
+            ).inOrder()
+    }
+
+    @Test
+    fun `encryption holds exactly its five rows`() {
+        assertThat(SettingsSectionMapping.itemsFor(SettingsSection.ENCRYPTION))
+            .containsExactly(
                 SettingsItem.SECURITY_ENCRYPTION,
                 SettingsItem.SECURITY_E2E_AUTO_DISCOVER,
                 SettingsItem.SECURITY_E2E_TYPING_INDICATORS,
@@ -174,6 +190,11 @@ class SettingsSectionsTest {
     fun `destinations route each landing row to the right screen`() {
         assertThat(SettingsSection.LINKED_DEVICES.destination)
             .isEqualTo(SettingsDestination.LINKED_DEVICES)
+        // Round 74 — Encryption is a destination of its own (it
+        // opens the existing Encryption screen, which has its own
+        // Scaffold — not a sub-screen of the landing).
+        assertThat(SettingsSection.ENCRYPTION.destination)
+            .isEqualTo(SettingsDestination.ENCRYPTION)
         assertThat(SettingsSection.APPEARANCE.destination)
             .isEqualTo(SettingsDestination.SUB_SCREEN)
         assertThat(SettingsSection.SENDING.destination)
@@ -198,6 +219,10 @@ class SettingsSectionsTest {
     fun `titles reuse the existing section strings in all locales`() {
         assertThat(SettingsSection.LINKED_DEVICES.titleRes)
             .isEqualTo(R.string.settings_section_linked_devices)
+        // Round 74 — Encryption reuses the existing encryption
+        // screen's title string.
+        assertThat(SettingsSection.ENCRYPTION.titleRes)
+            .isEqualTo(R.string.e2e_encryption)
         assertThat(SettingsSection.APPEARANCE.titleRes)
             .isEqualTo(R.string.settings_section_appearance)
         assertThat(SettingsSection.SENDING.titleRes)
@@ -228,10 +253,13 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `client mode hides sending and backup, keeps the rest`() {
+    fun `client mode hides sending backup and encryption, keeps the rest`() {
         for (section in SettingsSection.entries) {
+            // Round 74 — Encryption hides on a linked device too:
+            // a client holds no identity keys.
             val expected = section != SettingsSection.SENDING &&
-                section != SettingsSection.BACKUP
+                section != SettingsSection.BACKUP &&
+                section != SettingsSection.ENCRYPTION
             assertThat(SettingsSectionMapping.isVisible(section, false, 34, true))
                 .isEqualTo(expected)
         }
@@ -268,5 +296,43 @@ class SettingsSectionsTest {
             assertThat(SettingsSectionMapping.isVisible(section, false, 32)).isTrue()
         }
         assertThat(SettingsSection.entries).isNotEmpty()
+    }
+
+    @Test
+    fun `landing groups are one two and three in order`() {
+        assertThat(SettingsLandingGroups.GROUP_ORDER).containsExactly(1, 2, 3).inOrder()
+    }
+
+    @Test
+    fun `group one is linked devices plus encryption`() {
+        assertThat(SettingsLandingGroups.sectionsFor(1)).containsExactly(
+            SettingsSection.LINKED_DEVICES,
+            SettingsSection.ENCRYPTION,
+        ).inOrder()
+    }
+
+    @Test
+    fun `group two is everything else in landing order`() {
+        assertThat(SettingsLandingGroups.sectionsFor(2)).containsExactly(
+            SettingsSection.APPEARANCE,
+            SettingsSection.SENDING,
+            SettingsSection.NOTIFICATIONS,
+            SettingsSection.SECURITY_PRIVACY,
+            SettingsSection.BACKUP,
+            SettingsSection.APP_LANGUAGE,
+            SettingsSection.ADVANCED,
+        ).inOrder()
+    }
+
+    @Test
+    fun `group three is help and about - invite rides as the last row, not a section`() {
+        assertThat(SettingsLandingGroups.sectionsFor(3)).containsExactly(
+            SettingsSection.HELP,
+            SettingsSection.ABOUT,
+        ).inOrder()
+        val all = SettingsLandingGroups.sectionsFor(1) +
+            SettingsLandingGroups.sectionsFor(2) +
+            SettingsLandingGroups.sectionsFor(3)
+        assertThat(all).containsExactlyElementsIn(SettingsSection.entries)
     }
 }

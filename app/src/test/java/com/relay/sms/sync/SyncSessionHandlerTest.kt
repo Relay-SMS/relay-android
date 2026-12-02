@@ -17,6 +17,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
@@ -728,6 +729,52 @@ class SyncSessionHandlerTest {
         val harness = Harness(mapOf(DEVICE_ID to device))
         harness.handler.onText(
             """{"type":"set_encryption_setting","setting":"read_receipts","value":false}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
+    // -- Display-settings sync: set_display_setting ---------------------
+
+    @Test fun `an authenticated set_display_setting reaches the engine and answers action_result`() = runTest {
+        val source = FakeSyncMessageSource()
+        val e2e = mockk<E2eSyncSource>(relaxed = true)
+        coEvery { e2e.setDisplaySetting(any(), any()) } returns ActionResult(ok = true)
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(
+            source,
+            this,
+            send = { engineSent += it },
+            wakelock = NoOpSyncWakelock,
+            e2eSource = e2e,
+        )
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            harness.handler.onText(
+                """{"type":"set_display_setting","setting":"preview_lines","value":1}""",
+            )
+            advanceUntilIdle()
+            coVerify { e2e.setDisplaySetting("preview_lines", JsonPrimitive(1)) }
+            assertThat(engineSent).hasSize(1)
+            val result = Json.parseToJsonElement(engineSent.single()).jsonObject
+            assertThat(result["type"]?.jsonPrimitive?.content).isEqualTo("action_result")
+            assertThat(result["action"]?.jsonPrimitive?.content).isEqualTo("set_display_setting")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `an unauthenticated set_display_setting fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"set_display_setting","setting":"show_avatars","value":false}""",
         )
         assertThat(harness.lastAuthFailedReason())
             .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)

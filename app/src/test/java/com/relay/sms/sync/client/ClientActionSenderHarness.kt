@@ -128,7 +128,18 @@ fun harness(channelOnline: Boolean = true): Harness {
         lastMessagePreview = null,
         hubNoteId = 30L,
     )
-    val sender = ClientActionSender(channel, conversationDao, messageDao, settings, noteDao, noteMessageDao)
+    val sender = ClientActionSender(
+        channel,
+        conversationDao,
+        messageDao,
+        settings,
+        noteDao,
+        noteMessageDao,
+        // Round 74 — the four write-backs live in their own
+        // sender now; the harness drives the real one so the
+        // E2E tests exercise the full awaited path.
+        ClientWritebackSender(channel, conversationDao),
+    )
     return Harness(sender, channel, conversationDao, messageDao, noteDao, noteMessageDao)
 }
 

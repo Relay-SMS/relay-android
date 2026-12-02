@@ -8,6 +8,7 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
@@ -53,6 +54,17 @@ class E2eHandshakeHandlerBootStatusTest {
         override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
     }
 
+    /**
+     * Round 73 — an in-memory [LastViewedStore]: the answer
+     * reports nothing (never viewed — no frame). `record` is a
+     * no-op — the responder only reads.
+     */
+    private class FakeLastViewedStore : LastViewedStore {
+        override val flow: Flow<Map<Long, Long>> = flowOf(emptyMap())
+        override suspend fun snapshot(): Map<Long, Long> = emptyMap()
+        override suspend fun record(conversationId: Long, viewedAtMs: Long) = Unit
+    }
+
     private companion object {
         const val READ_UP_TO = 1_700_000_000_000L
         const val GROUP_ID = "0123456789abcdef0123456789abcdef"
@@ -91,6 +103,10 @@ class E2eHandshakeHandlerBootStatusTest {
             // 1:1 path this helper serves).
             groupSessions = groupSessions,
             groupStateProvider = mockk(),
+            // Round 73 — the last-viewed deps (never viewed
+            // here, so no frame goes out on the 1:1 path).
+            lastViewedStore = FakeLastViewedStore(),
+            lastViewedSender = LastViewedSender(sender),
         )
     }
 

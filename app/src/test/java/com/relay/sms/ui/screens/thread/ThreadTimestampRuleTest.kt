@@ -10,16 +10,18 @@ package com.relay.sms.ui.screens.thread
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.model.Message
 import org.junit.jupiter.api.Test
+import java.util.Calendar
 
 /**
  * Feedback round 4 — the timestamp rule is one timestamp per same-sender run,
- * on its LAST message (replacing the old 1-minute gap rule), and the delivery
- * status is shown independently of the timestamp, on the last outgoing message
- * of a run.
+ * on its LAST message, and the delivery status is shown independently of the
+ * timestamp, on the last outgoing message of a run.
  *
  * Covers: 3-message same-sender burst → time only on the last; sender change →
- * time on the reply; alternating senders → time on each; waits between messages
- * do not split a run; status only on the last outgoing message of a run.
+ * time on the reply; alternating senders → time on each; a wait over a minute
+ * or a day change splits the run (a wait within a minute does not — the burst
+ * still shows one timestamp, on its last message); status only on the last
+ * outgoing message of a run.
  * Round 73: in a group, a sender change among consecutive incoming messages
  * ends the run (each sender's last bubble gets its time); the same number in
  * +1 / no-+1 form is one sender.
@@ -49,6 +51,16 @@ class ThreadTimestampRuleTest {
         scheduledAt = null,
     )
 
+    /** Wall-clock millis for [hour]:[minute]:[second] today (+ [dayOffset] days). */
+    private fun at(hour: Int, minute: Int, second: Int = 0, dayOffset: Int = 0): Long =
+        Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, second)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DATE, dayOffset)
+        }.timeInMillis
+
     @Test
     fun `three-message same-sender burst shows time only on the last`() {
         val m1 = msg(1, date = 1_000L, outgoing = true)
@@ -70,6 +82,69 @@ class ThreadTimestampRuleTest {
         assertThat(isLastOfSenderRun(m1, m2)).isFalse()
         assertThat(isLastOfSenderRun(m2, m3)).isFalse()
         assertThat(isLastOfSenderRun(m3, null)).isTrue()
+    }
+
+    @Test
+    fun `a wait over a minute splits the run`() {
+        // The round-4 "waits do NOT split a run" rule is gone: a
+        // gap past BURST_GAP_MS (60s) ends the run, so the earlier
+        // message shows its own time.
+        val m1 = msg(1, date = 1_000L, outgoing = true)
+        val m2 = msg(2, date = 62_000L, outgoing = true)
+        assertThat(isLastOfSenderRun(m1, m2)).isTrue()
+        assertThat(isLastOfSenderRun(m2, null)).isTrue()
+    }
+
+    @Test
+    fun `a wait of exactly a minute does not split the run`() {
+        // Boundary: the join rule is `gap > 60_000L` splits, so a
+        // gap of exactly 60s still joins — the burst keeps one
+        // timestamp, on its last message.
+        val m1 = msg(1, date = 1_000L, outgoing = true)
+        val m2 = msg(2, date = 61_000L, outgoing = true)
+        assertThat(isLastOfSenderRun(m1, m2)).isFalse()
+        assertThat(isLastOfSenderRun(m2, null)).isTrue()
+    }
+
+    @Test
+    fun `a day change splits the run even within a minute`() {
+        // 23:59:30 → 00:00:30 next day is exactly 60s, so the gap
+        // alone would NOT split — the day change does.
+        val m1 = msg(1, date = at(23, 59, 30), outgoing = true)
+        val m2 = msg(2, date = at(0, 0, 30, dayOffset = 1), outgoing = true)
+        assertThat(isLastOfSenderRun(m1, m2)).isTrue()
+        assertThat(isLastOfSenderRun(m2, null)).isTrue()
+    }
+
+    @Test
+    fun `Kristins evening of outgoing messages shows a time on each`() {
+        // Her report: outgoing messages at 6:50, 7:40, 7:42, 11:01
+        // and 11:24 PM plus "Dnend" at 9:30 PM showed a time only
+        // on the last — the whole evening was one run under the
+        // old direction-only rule. Every gap here is past a minute,
+        // so each message now ends its run and shows its time.
+        val evening = listOf(
+            msg(1, date = at(18, 50), outgoing = true),
+            msg(2, date = at(19, 40), outgoing = true),
+            msg(3, date = at(19, 42), outgoing = true),
+            msg(4, date = at(21, 30), outgoing = true),
+            msg(5, date = at(23, 1), outgoing = true),
+            msg(6, date = at(23, 24), outgoing = true),
+        )
+        evening.forEachIndexed { index, message ->
+            assertThat(isLastOfSenderRun(message, evening.getOrNull(index + 1))).isTrue()
+        }
+    }
+
+    @Test
+    fun `a message followed within a minute still shows no time`() {
+        // "Sndjdk": followed 30s later by another message from the
+        // same sender, so it is mid-run and shows no time — only
+        // the last message of the burst does.
+        val m1 = msg(1, date = 1_000L, outgoing = true)
+        val m2 = msg(2, date = 31_000L, outgoing = true)
+        assertThat(isLastOfSenderRun(m1, m2)).isFalse()
+        assertThat(isLastOfSenderRun(m2, null)).isTrue()
     }
 
     @Test

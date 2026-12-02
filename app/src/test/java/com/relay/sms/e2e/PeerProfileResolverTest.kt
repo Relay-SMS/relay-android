@@ -1,0 +1,127 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.datastore.PeerProfileStore
+import org.junit.jupiter.api.Test
+
+/**
+ * Round 74 — profile sync: the override rule, pinned per half
+ * (name and avatar resolve independently): contact name >
+ * pushed name > number; contact photo > pushed avatar > null
+ * (the initial / default disc).
+ */
+class PeerProfileResolverTest {
+
+    private val number = "+33612345678"
+    private val pushed = PeerProfileStore.Record(
+        displayName = "Bob",
+        updatedAtMs = 1_000L,
+        avatarHashHex = "0123456789abcdef",
+    )
+
+    @Test
+    fun `no contact and no pushed profile falls back to the number and no avatar`() {
+        val resolved = PeerProfileResolver.resolve(number, null, null, null, null)
+
+        assertThat(resolved.displayName).isEqualTo(number)
+        assertThat(resolved.avatarUri).isNull()
+    }
+
+    @Test
+    fun `a pushed profile supplies the name and the avatar`() {
+        val resolved = PeerProfileResolver.resolve(
+            number,
+            contactName = null,
+            contactPhotoUri = null,
+            peer = pushed,
+            peerAvatarUri = "file://peer_avatars/33612345678.jpg",
+        )
+
+        assertThat(resolved.displayName).isEqualTo("Bob")
+        assertThat(resolved.avatarUri).isEqualTo("file://peer_avatars/33612345678.jpg")
+    }
+
+    @Test
+    fun `a contact name wins over the pushed name`() {
+        val resolved = PeerProfileResolver.resolve(
+            number,
+            contactName = "Robert",
+            contactPhotoUri = null,
+            peer = pushed,
+            peerAvatarUri = "file://peer.jpg",
+        )
+
+        assertThat(resolved.displayName).isEqualTo("Robert")
+        // The avatar half is independent: no contact photo, so
+        // the pushed avatar still shows.
+        assertThat(resolved.avatarUri).isEqualTo("file://peer.jpg")
+    }
+
+    @Test
+    fun `a contact photo wins over the pushed avatar`() {
+        val resolved = PeerProfileResolver.resolve(
+            number,
+            contactName = null,
+            contactPhotoUri = "content://contacts/photo",
+            peer = pushed,
+            peerAvatarUri = "file://peer.jpg",
+        )
+
+        assertThat(resolved.avatarUri).isEqualTo("content://contacts/photo")
+        // The name half is independent: no contact name, so the
+        // pushed name still shows.
+        assertThat(resolved.displayName).isEqualTo("Bob")
+    }
+
+    @Test
+    fun `a blank contact name counts as absent`() {
+        val resolved = PeerProfileResolver.resolve(
+            number,
+            contactName = "   ",
+            contactPhotoUri = null,
+            peer = pushed,
+            peerAvatarUri = null,
+        )
+
+        assertThat(resolved.displayName).isEqualTo("Bob")
+    }
+
+    @Test
+    fun `a pushed avatar needs a hash - a hash-less record shows no avatar`() {
+        val noAvatar = pushed.copy(avatarHashHex = null)
+        val resolved = PeerProfileResolver.resolve(
+            number,
+            contactName = null,
+            contactPhotoUri = null,
+            peer = noAvatar,
+            peerAvatarUri = "file://stale.jpg",
+        )
+
+        assertThat(resolved.displayName).isEqualTo("Bob")
+        assertThat(resolved.avatarUri).isNull()
+    }
+
+    @Test
+    fun `hasPushedProfile is true for a name-only or avatar-only record`() {
+        assertThat(PeerProfileResolver.hasPushedProfile(pushed)).isTrue()
+        assertThat(
+            PeerProfileResolver.hasPushedProfile(pushed.copy(displayName = null)),
+        ).isTrue()
+        assertThat(
+            PeerProfileResolver.hasPushedProfile(pushed.copy(avatarHashHex = null)),
+        ).isTrue()
+        assertThat(
+            PeerProfileResolver.hasPushedProfile(
+                PeerProfileStore.Record(null, 1_000L, null),
+            ),
+        ).isFalse()
+        assertThat(PeerProfileResolver.hasPushedProfile(null)).isFalse()
+    }
+}

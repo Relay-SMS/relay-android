@@ -97,7 +97,7 @@ class RepositorySyncMessageSourceSlice4Test {
     /** The router call the glue makes, with the key passed through. */
     private fun stubRouter(result: Outcome<SendReport>) {
         coEvery {
-            envoyer.invoke(any(), any(), any(), any(), any(), any())
+            envoyer.invoke(any(), any(), any(), any(), any(), any(), any())
         } returns result
     }
 
@@ -458,6 +458,7 @@ class RepositorySyncMessageSourceSlice4Test {
                 },
                 null,
                 null,
+                any(),
                 CLIENT_KEY,
             )
         }
@@ -481,7 +482,7 @@ class RepositorySyncMessageSourceSlice4Test {
                 message = "The photo didn't reach the phone — send it again.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a seen key returns the stored result without consulting the uploads`() = runTest {
@@ -500,7 +501,7 @@ class RepositorySyncMessageSourceSlice4Test {
         )
 
         assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a seen failed media key re-dispatches the existing row instead of sending anew`() = runTest {
@@ -519,7 +520,7 @@ class RepositorySyncMessageSourceSlice4Test {
 
         assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
         coVerify(exactly = 1) { retrySend.invoke(789L) }
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a blank body with attachments is allowed`() = runTest {
@@ -538,7 +539,7 @@ class RepositorySyncMessageSourceSlice4Test {
         )
 
         assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
-        coVerify(exactly = 1) { envoyer.invoke(any(), "", any(), any(), any(), CLIENT_KEY) }
+        coVerify(exactly = 1) { envoyer.invoke(any(), "", any(), any(), any(), any(), CLIENT_KEY) }
     }
 
     @Test fun `an attachment entry with neither kind fails internal`() = runTest {
@@ -559,7 +560,7 @@ class RepositorySyncMessageSourceSlice4Test {
                 message = "The message could not be sent.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `an attachment entry with both kinds fails internal`() = runTest {
@@ -580,7 +581,7 @@ class RepositorySyncMessageSourceSlice4Test {
                 message = "The message could not be sent.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a sticker that cannot render fails send_failed`() = runTest {
@@ -604,7 +605,7 @@ class RepositorySyncMessageSourceSlice4Test {
                 message = "That sticker isn't available on the phone.",
             ),
         )
-        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
     }
 }
 

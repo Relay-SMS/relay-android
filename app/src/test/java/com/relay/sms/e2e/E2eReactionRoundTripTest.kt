@@ -149,7 +149,13 @@ class E2eReactionRoundTripTest {
             notices = E2eNoticeStore(noticeDao),
             mirror = mirror,
             messageDao = bobMessageDao,
-            conversationRepo = conversationRepo,
+            activityDeps = PeerActivityDeps(
+                typingManager = null,
+                conversationRepo = conversationRepo,
+                typingSyncSink = null,
+                presenceManager = null,
+                presenceSyncSink = null,
+            ),
             notifier = notifier,
             probeManager = bobProbeManager,
             handshakeHandler = handshakeHandler,
@@ -267,7 +273,7 @@ class E2eReactionRoundTripTest {
         // Bob folded the tapback onto the message whose body starts
         // with "Hello" — no new message row, no bubble.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 1) {
             harness.mirror.applyIncomingReaction(
@@ -301,7 +307,7 @@ class E2eReactionRoundTripTest {
 
         // The removal decodes as a removal and folds — still no bubble.
         coVerify(exactly = 0) {
-            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any())
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
         }
         coVerify(exactly = 1) {
             harness.mirror.applyIncomingReaction(
@@ -326,7 +332,9 @@ class E2eReactionRoundTripTest {
         coEvery {
             harness.mirror.applyIncomingReaction(any(), any(), any(), any(), any(), any(), any())
         } returns null
-        coEvery { harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any()) } returns 100L
+        coEvery {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns 100L
 
         harness.aliceReacts("Liked \"Hello\"")
 

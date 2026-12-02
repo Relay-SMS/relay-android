@@ -381,6 +381,33 @@ class ServerFrameParserTest {
         assertThat(frame).isEqualTo(ServerFrame.Malformed)
     }
 
+    // -- Display-settings sync: display_settings ------------------
+
+    @Test fun `display_settings parses with the three values`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"display_settings","show_avatars":false,"show_categories":true,"preview_lines":1}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.DisplaySettings::class.java)
+        val value = (frame as ServerFrame.DisplaySettings).value
+        assertThat(value.showAvatars).isFalse()
+        assertThat(value.showCategories).isTrue()
+        assertThat(value.previewLines).isEqualTo(1)
+    }
+
+    @Test fun `wrongly shaped display_settings frame is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"display_settings","show_avatars":true,"show_categories":true}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `display_settings with preview_lines outside 1 or 2 is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"display_settings","show_avatars":true,"show_categories":true,"preview_lines":3}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
     @Test fun `unknown type is Unknown not Malformed`() {
         val frame = ServerFrameParser.parse("""{"type":"future_frame","x":1}""")
         assertThat(frame).isEqualTo(ServerFrame.Unknown("future_frame"))

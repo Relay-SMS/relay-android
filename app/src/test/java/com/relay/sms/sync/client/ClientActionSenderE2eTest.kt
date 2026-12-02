@@ -136,6 +136,114 @@ class ClientActionSenderE2eTest {
         assertThat(deferred.await()).isEqualTo(Outcome.Failure(AppError.ClientOffline))
     }
 
+    // -- set_display_setting ----------------------------------------
+
+    @Test fun `setDisplaySetting sends a frame and completes on an ok action_result`() = runTest {
+        val h = harness()
+
+        val deferred = async {
+            h.sender.setDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("show_avatars", false),
+            )
+        }
+        runCurrent()
+        val frame = sentFrame(h)
+        assertThat(frame.actionType()).isEqualTo("set_display_setting")
+        assertThat(frame["setting"]?.jsonPrimitive?.content).isEqualTo("show_avatars")
+        assertThat(frame["value"]?.jsonPrimitive?.content).isEqualTo("false")
+
+        h.sender.onActionResult(
+            SyncProtocol.ActionResult(action = "set_display_setting", ok = true),
+        )
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Success(Unit))
+    }
+
+    @Test fun `setDisplaySetting sends preview_lines as a number`() = runTest {
+        val h = harness()
+
+        val deferred = async {
+            h.sender.setDisplaySetting(SyncProtocol.SetDisplaySetting.forPreviewLines(1))
+        }
+        runCurrent()
+        val frame = sentFrame(h)
+        assertThat(frame.actionType()).isEqualTo("set_display_setting")
+        assertThat(frame["setting"]?.jsonPrimitive?.content).isEqualTo("preview_lines")
+        assertThat(frame["value"]?.jsonPrimitive?.content).isEqualTo("1")
+
+        h.sender.onActionResult(
+            SyncProtocol.ActionResult(action = "set_display_setting", ok = true),
+        )
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Success(Unit))
+    }
+
+    @Test fun `a refused setDisplaySetting fails with the hub message`() = runTest {
+        val h = harness()
+
+        val deferred = async {
+            h.sender.setDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("carrier_pigeon", true),
+            )
+        }
+        runCurrent()
+        h.sender.onActionResult(
+            SyncProtocol.ActionResult(
+                action = "set_display_setting",
+                ok = false,
+                code = "unknown_setting",
+                message = "Unknown display setting.",
+            ),
+        )
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(
+            Outcome.Failure(AppError.Validation("Unknown display setting.")),
+        )
+    }
+
+    @Test fun `an offline setDisplaySetting fails fast without waiting`() = runTest {
+        val h = harness(channelOnline = false)
+
+        val result = h.sender.setDisplaySetting(
+            SyncProtocol.SetDisplaySetting.forToggle("show_avatars", false),
+        )
+
+        assertThat(result).isEqualTo(Outcome.Failure(AppError.ClientOffline))
+    }
+
+    @Test fun `a setDisplaySetting that hears nothing back times out`() = runTest {
+        val h = harness()
+
+        val deferred = async {
+            h.sender.setDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("show_avatars", false),
+            )
+        }
+        runCurrent()
+        advanceTimeBy(ClientActionSender.DISPLAY_SETTING_TIMEOUT_MS + 1)
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Failure(AppError.Network()))
+    }
+
+    @Test fun `a session end fails a pending setDisplaySetting offline`() = runTest {
+        val h = harness()
+
+        val deferred = async {
+            h.sender.setDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("show_avatars", false),
+            )
+        }
+        runCurrent()
+        h.sender.onSessionEnded()
+        advanceUntilIdle()
+
+        assertThat(deferred.await()).isEqualTo(Outcome.Failure(AppError.ClientOffline))
+    }
+
     // -- retry_e2e_probe --------------------------------------------
 
     @Test fun `retryE2eProbe sends a frame with the thread address and method`() = runTest {

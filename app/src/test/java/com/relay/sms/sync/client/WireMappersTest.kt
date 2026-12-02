@@ -121,6 +121,25 @@ class WireMappersTest {
         assertThat(data!!.replyToHubMessageId).isNull()
     }
 
+    @Test fun `message toData carries the reply snapshot verbatim`() {
+        val data = sampleMessage().copy(
+            replyQuoteSender = "+33622222222",
+            replyQuoteText = "the original text",
+        ).toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.replyQuoteSender).isEqualTo("+33622222222")
+        assertThat(data.replyQuoteText).isEqualTo("the original text")
+        // The resolved id still maps alongside the snapshot.
+        assertThat(data.replyToHubMessageId).isEqualTo(40L)
+    }
+
+    @Test fun `message toData defaults the reply snapshot to null`() {
+        val data = sampleMessage().toData()
+        assertThat(data).isNotNull()
+        assertThat(data!!.replyQuoteSender).isNull()
+        assertThat(data.replyQuoteText).isNull()
+    }
+
     @Test fun `conversation toData maps every field`() {
         val data = sampleConversation().toData()
         assertThat(data).isNotNull()

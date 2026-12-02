@@ -328,6 +328,34 @@ class RepositoryE2eSyncSourceSendTest {
         verify(exactly = 1) { harness.presence.sendPresence(ALICE, 3, false) }
     }
 
+    // -- Round 73: send_presence records the view ---------------------
+
+    @Test fun `sendPresence VIEWING records the view for the boot answer`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns
+            settingsWithPresence(true, defaultSubId = 3)
+        every { harness.presence.sendPresence(ALICE, 3, true) } returns true
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, true)
+
+        assertThat(sent).isTrue()
+        coVerify(exactly = 1) { harness.lastViewed.record(CONVERSATION_ID, any()) }
+    }
+
+    @Test fun `sendPresence STOP records nothing`() = runTest {
+        val harness = RepositoryE2eSyncSourceHarness()
+        oneToOneEncrypted(harness)
+        coEvery { harness.settings.hydratedOrNull() } returns
+            settingsWithPresence(true, defaultSubId = 3)
+        every { harness.presence.sendPresence(ALICE, 3, false) } returns true
+
+        val sent = harness.source.sendPresence(CONVERSATION_ID, false)
+
+        assertThat(sent).isTrue()
+        coVerify(exactly = 0) { harness.lastViewed.record(any(), any()) }
+    }
+
     @Test fun `sendPresence drops when the presence toggle is off`() = runTest {
         val harness = RepositoryE2eSyncSourceHarness()
         oneToOneEncrypted(harness)

@@ -19,6 +19,10 @@ import org.junit.jupiter.api.Test
  * the address (+ flag / method) ride the hub's own frame shapes,
  * and a null method is omitted (`encodeDefaults = false`), which
  * the hub reads as `"standard"`.
+ *
+ * Display-settings sync — the `set_display_setting` encoder:
+ * the setting key + the value (a boolean for the two toggles, 1
+ * or 2 for `preview_lines`) ride the hub's own frame shape.
  */
 class ClientFramesE2eTest {
 
@@ -58,5 +62,27 @@ class ClientFramesE2eTest {
         assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("retry_e2e_probe")
         assertThat(obj["address"]?.jsonPrimitive?.content).isEqualTo("+33612345678")
         assertThat(obj.containsKey("method")).isFalse()
+    }
+
+    // -- Display-settings sync: set_display_setting ------------------
+
+    @Test fun `encodeSetDisplaySetting carries type, setting and a toggle value`() {
+        val json = ClientFrames.encodeSetDisplaySetting(
+            SyncProtocol.SetDisplaySetting.forToggle("show_categories", false),
+        )
+        val obj: JsonObject = SyncProtocol.json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("set_display_setting")
+        assertThat(obj["setting"]?.jsonPrimitive?.content).isEqualTo("show_categories")
+        assertThat(obj["value"]?.jsonPrimitive?.content).isEqualTo("false")
+    }
+
+    @Test fun `encodeSetDisplaySetting carries preview_lines as a number`() {
+        val json = ClientFrames.encodeSetDisplaySetting(
+            SyncProtocol.SetDisplaySetting.forPreviewLines(1),
+        )
+        val obj: JsonObject = SyncProtocol.json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("set_display_setting")
+        assertThat(obj["setting"]?.jsonPrimitive?.content).isEqualTo("preview_lines")
+        assertThat(obj["value"]?.jsonPrimitive?.content).isEqualTo("1")
     }
 }

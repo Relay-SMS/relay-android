@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.conversations
 
+import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.sync.TelephonySyncManager
@@ -54,6 +55,14 @@ import org.junit.jupiter.api.Test
  * the custom path had zero coverage and silently no-op'd on a never-collected
  * `stateIn` map; the tests below pin the authoritative resolution for
  * both the custom and the built-in boxes, plus the pill's custom path.
+ *
+ * Item 8 — the pill path ([ConversationsViewModel.categoryActions] /
+ * [ConversationsViewModel.customCategoryActions]) gets the same
+ * authoritative resolution: the tests below invoke the delete WITHOUT
+ * collecting `state` first (the gap the round-62 tests did not cover —
+ * they all awaited `state.first { !it.isLoading }`, so they only
+ * exercised the populated path), and pin the snackbar events for the
+ * empty / deleted / failed outcomes.
  */
 class CategoryMenuTest {
 
@@ -207,6 +216,9 @@ class CategoryMenuTest {
                 every { observeAllBuiltinAssignments() } returns
                     flowOf<Map<Long, Set<MessageCategory>>>(emptyMap())
             }
+            // Item 8 — the pill's custom path resolves through the
+            // DAO query now, not the assignment flows.
+            coEvery { customRepo.conversationIdsForCategory(CUSTOM_ID) } returns listOf(OTP_ID)
             val harness = harness(
                 MutableStateFlow(listOf(personalConversation(), otpConversation())),
                 backgroundScope,
@@ -216,6 +228,168 @@ class CategoryMenuTest {
             harness.vm.customCategoryActions.deleteAllMessagesInCustomCategory(CUSTOM_ID)
             advanceUntilIdle()
             coVerify { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) }
+        }
+
+    // — ViewModel: Delete all messages WITHOUT collecting state (item 8) —
+
+    @Test
+    fun `deleteAllMessagesInCategory deletes without collecting state first`() =
+        runTest(dispatcher) {
+            val harness = harness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+                backgroundScope,
+            )
+            // Item 8 — deliberately NO `state.first { !it.isLoading }`:
+            // the pill path must resolve its ids with no UI collection.
+            harness.vm.categoryActions.deleteAllMessagesInCategory(MessageCategory.OTP)
+            advanceUntilIdle()
+            coVerify { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) }
+        }
+
+    @Test
+    fun `deleteAllMessagesInCustomCategory deletes without collecting state first`() =
+        runTest(dispatcher) {
+            val customRepo: CustomCategoryRepository = mockk(relaxed = true)
+            coEvery { customRepo.conversationIdsForCategory(CUSTOM_ID) } returns listOf(OTP_ID)
+            val harness = harness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+                backgroundScope,
+                customCategoryRepo = customRepo,
+            )
+            // Item 8 — deliberately NO `state.first { !it.isLoading }`.
+            harness.vm.customCategoryActions.deleteAllMessagesInCustomCategory(CUSTOM_ID)
+            advanceUntilIdle()
+            coVerify { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) }
+        }
+
+    @Test
+    fun `markCategoryAsRead marks read without collecting state first`() = runTest(dispatcher) {
+        val harness = harness(
+            MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            backgroundScope,
+        )
+        // Item 8 — mark-all-as-read shares the resolver lambda, so
+        // it gets the same no-collection guarantee.
+        harness.vm.categoryActions.markCategoryAsRead(MessageCategory.OTP)
+        advanceUntilIdle()
+        coVerify { harness.repo.markRead(OTP_ID) }
+        coVerify(exactly = 0) { harness.repo.markRead(PERSONAL_ID) }
+    }
+
+    // — ViewModel: Delete all messages feedback events (item 8) —
+
+    @Test
+    fun `deleteAllMessagesInCategory emits Empty for an empty category`() = runTest(dispatcher) {
+        val harness = harness(
+            MutableStateFlow(listOf(personalConversation(), otpConversation())),
+            backgroundScope,
+        )
+        harness.vm.events.test {
+            harness.vm.categoryActions.deleteAllMessagesInCategory(MessageCategory.TRANSACTIONS)
+            advanceUntilIdle()
+            assertThat(awaitItem())
+                .isEqualTo(ConversationsViewModel.Event.CategoryDeleteAllEmpty)
+            coVerify(exactly = 0) { harness.repo.deleteAllMessagesInConversations(any()) }
+        }
+    }
+
+    @Test
+    fun `deleteAllMessagesInCustomCategory emits Empty for an empty custom category`() =
+        runTest(dispatcher) {
+            val customRepo: CustomCategoryRepository = mockk(relaxed = true)
+            coEvery { customRepo.conversationIdsForCategory(CUSTOM_ID) } returns emptyList()
+            val harness = harness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+                backgroundScope,
+                customCategoryRepo = customRepo,
+            )
+            harness.vm.events.test {
+                harness.vm.customCategoryActions.deleteAllMessagesInCustomCategory(CUSTOM_ID)
+                advanceUntilIdle()
+                assertThat(awaitItem())
+                    .isEqualTo(ConversationsViewModel.Event.CategoryDeleteAllEmpty)
+                coVerify(exactly = 0) { harness.repo.deleteAllMessagesInConversations(any()) }
+            }
+        }
+
+    @Test
+    fun `deleteAllMessagesInCategory emits Deleted with the erased count`() =
+        runTest(dispatcher) {
+            val harness = harness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+                backgroundScope,
+            )
+            coEvery { harness.repo.deleteAllMessagesInConversations(listOf(OTP_ID)) } returns 3
+            harness.vm.events.test {
+                harness.vm.categoryActions.deleteAllMessagesInCategory(MessageCategory.OTP)
+                advanceUntilIdle()
+                assertThat(awaitItem()).isEqualTo(
+                    ConversationsViewModel.Event.CategoryDeleteAllDeleted(3),
+                )
+            }
+        }
+
+    @Test
+    fun `deleteAllMessagesInCategory emits Failed when the delete throws`() =
+        runTest(dispatcher) {
+            val harness = harness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+                backgroundScope,
+            )
+            coEvery { harness.repo.deleteAllMessagesInConversations(any()) } throws
+                RuntimeException("boom")
+            harness.vm.events.test {
+                harness.vm.categoryActions.deleteAllMessagesInCategory(MessageCategory.OTP)
+                advanceUntilIdle()
+                assertThat(awaitItem())
+                    .isEqualTo(ConversationsViewModel.Event.CategoryDeleteAllFailed)
+            }
+        }
+
+    // — Authoritative resolution, direct (item 8) —
+
+    @Test
+    fun `resolveBuiltinCategoryConversationIds resolves without collecting state`() =
+        runTest(dispatcher) {
+            val repo: ConversationRepository = mockk(relaxed = true) {
+                every { observeAll(any()) } returns
+                    flowOf(listOf(personalConversation(), otpConversation()))
+            }
+            assertThat(
+                resolveBuiltinCategoryConversationIds(repo, null, false, MessageCategory.OTP),
+            ).containsExactly(OTP_ID)
+        }
+
+    @Test
+    fun `resolveBuiltinCategoryConversationIds honours explicit assignments`() =
+        runTest(dispatcher) {
+            val customRepo: CustomCategoryRepository = mockk(relaxed = true) {
+                every { observeAllBuiltinAssignments() } returns
+                    flowOf(mapOf(PERSONAL_ID to setOf(MessageCategory.OTP)))
+                every { observeAllAssignments() } returns
+                    flowOf<Map<Long, List<Long>>>(emptyMap())
+            }
+            val repo: ConversationRepository = mockk(relaxed = true) {
+                every { observeAll(any()) } returns
+                    flowOf(listOf(personalConversation(), otpConversation()))
+            }
+            assertThat(
+                resolveBuiltinCategoryConversationIds(repo, customRepo, false, MessageCategory.OTP),
+            ).containsExactly(PERSONAL_ID, OTP_ID)
+        }
+
+    @Test
+    fun `resolveCustomCategoryConversationIds uses the DAO query`() = runTest(dispatcher) {
+        val customRepo: CustomCategoryRepository = mockk(relaxed = true)
+        coEvery { customRepo.conversationIdsForCategory(CUSTOM_ID) } returns listOf(OTP_ID)
+        assertThat(resolveCustomCategoryConversationIds(customRepo, CUSTOM_ID))
+            .containsExactly(OTP_ID)
+    }
+
+    @Test
+    fun `resolveCustomCategoryConversationIds is empty without a custom repo`() =
+        runTest(dispatcher) {
+            assertThat(resolveCustomCategoryConversationIds(null, CUSTOM_ID)).isEmpty()
         }
 
     // — Management screen: Delete all messages (round 72) —

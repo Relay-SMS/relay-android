@@ -19,6 +19,8 @@ import com.relay.sms.domain.settings.EncryptionSettings
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +81,15 @@ class BootStatusRequesterTest {
         val groupSessions = mockk<E2eGroupSessionManager>()
         val peers = E2ePeerRepository(peerDao)
 
+        // Round 73 — the presence manager the requester notes
+        // its requests in. A standalone scope: the note path
+        // never launches anything (no hydration without a store,
+        // no expiry without a receipt), so the test scope is
+        // not needed here.
+        val presenceManager = PresenceManager(
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+
         val requester = BootStatusRequester(
             peers = peers,
             conversationRepo = repo,
@@ -87,6 +98,7 @@ class BootStatusRequesterTest {
             conversationDao = conversationDao,
             groupSessions = groupSessions,
             groupStateProvider = E2eGroupStateProvider(peers, FakeBlockedRepo()),
+            presenceManager = presenceManager,
         )
 
         init {
@@ -112,9 +124,15 @@ class BootStatusRequesterTest {
             )
         }
 
-        /** A group conversation entity whose thread is [members], joined by `;`. */
-        fun groupConversation(vararg members: String): ConversationEntity {
+        /**
+         * A group conversation entity whose thread is [members], joined by `;`.
+         * Round 73 — the id is stubbed too: the requester notes
+         * each sent request under the group conversation id (see
+         * [PresenceManager.noteGroupBootRequested]).
+         */
+        fun groupConversation(vararg members: String, id: Long = 21L): ConversationEntity {
             val entity = mockk<ConversationEntity>()
+            every { entity.id } returns id
             every { entity.addressesCsv } returns members.joinToString(";")
             return entity
         }
@@ -136,6 +154,23 @@ class BootStatusRequesterTest {
         assertThat(BootStatusRequestPacket.decode(bobSend.data)).isEqualTo(
             BootStatusRequestPacket.Decoded(presenceRequested = true, readRequested = true),
         )
+    }
+
+    @Test
+    fun `a sent request is noted so its answer reads as a boot answer`() = runTest {
+        val harness = Harness()
+        harness.addPeer(BOB, E2ePeerState.ENCRYPTED)
+        harness.addPeer(CAROL, E2ePeerState.ENCRYPTED)
+
+        harness.requester.requestOnBoot()
+
+        // The note is stamped at send time: an answer arriving
+        // now is inside the window, for both peers — and for no
+        // peer that was never asked.
+        val nowMs = System.currentTimeMillis()
+        assertThat(harness.presenceManager.isBootAnswer(CONV_BOB, nowMs)).isTrue()
+        assertThat(harness.presenceManager.isBootAnswer(CONV_CAROL, nowMs)).isTrue()
+        assertThat(harness.presenceManager.isBootAnswer(999L, nowMs)).isFalse()
     }
 
     @Test

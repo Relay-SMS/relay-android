@@ -79,7 +79,7 @@ class ThreadViewModelDelayedSendTest {
         assertThat(harness.vm.state.value.delayedSend?.body).isEqualTo("hello")
         assertThat(harness.vm.state.value.draft).isEmpty()
         coVerify(exactly = 0) {
-            harness.envoyer.invoke(any(), any(), any(), any(), any(), any(), any())
+            harness.envoyer.invoke(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -117,7 +117,7 @@ class ThreadViewModelDelayedSendTest {
         runCurrent()
         assertThat(harness.vm.state.value.delayedSend).isNull()
         coVerify {
-            harness.envoyer.invoke(any(), any(), any(), any(), any(), any(), any())
+            harness.envoyer.invoke(any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
