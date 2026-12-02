@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import javax.inject.Inject
 
 /**
  * Round A — downloads a Signal sticker pack from Signal's CDN.
@@ -31,7 +32,7 @@ import java.net.URL
  * capped ([MAX_PACK_BYTES]) so a hostile link cannot fill the disk.
  * A Telegram link never reaches here (see [classifyPackLink]).
  */
-class SignalStickerPackDownloader {
+class SignalStickerPackDownloader @Inject constructor() {
 
     /** Outcome of a Signal pack download (before install). */
     sealed interface DownloadResult {

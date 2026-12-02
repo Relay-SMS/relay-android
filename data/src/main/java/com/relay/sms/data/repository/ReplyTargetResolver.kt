@@ -11,6 +11,7 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.domain.reply.PlainSmsReplyCodec
 import com.relay.sms.domain.reply.ReplyQuote
+import javax.inject.Inject
 
 /**
  * Resolves an incoming reply quote to a local row (item 7), by
@@ -41,7 +42,7 @@ import com.relay.sms.domain.reply.ReplyQuote
  * wrong twin. An empty excerpt never matches (a reply to a
  * photo or an empty message resolves by snapshot only).
  */
-class ReplyTargetResolver(
+class ReplyTargetResolver @Inject constructor(
     private val messageDao: MessageDao,
 ) {
     suspend fun resolve(
