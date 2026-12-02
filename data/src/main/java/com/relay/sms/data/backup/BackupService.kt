@@ -18,8 +18,10 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.core.result.runCatchingOutcome
 import com.relay.sms.data.local.db.AppDatabase
+import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.di.IoDispatcher
@@ -34,6 +36,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Base64
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,6 +60,7 @@ class BackupService @Inject constructor(
     private val database: AppDatabase,
     private val conversationDao: ConversationDao,
     private val messageDao: MessageDao,
+    private val attachmentDao: AttachmentDao,
     private val kdf: PasswordKdf,
     private val aead: AeadCipher,
     // v1.26.1 (audit C2) — nécessaire pour refuser l'export en session leurre, cf. [writeSmsbk].
@@ -122,17 +128,41 @@ class BackupService @Inject constructor(
         val sourceDeviceId: String? = null,
     )
 
+    /**
+     * One attachment in a v2 payload: the backed-up message id it
+     * belongs to, its metadata, and its bytes inline as base64
+     * (the `.notebk` shape). `localUri` / hub ids never travel:
+     * restore writes a fresh file under `filesDir/mms_attachments/`.
+     */
+    @Serializable
+    data class BackupAttachmentEntry(
+        val messageId: Long,
+        val mimeType: String,
+        val fileName: String?,
+        val sizeBytes: Long,
+        val width: Int?,
+        val height: Int?,
+        val durationMs: Long?,
+        val dataBase64: String,
+    )
+
     @Serializable
     data class BackupPayload(
         val header: BackupHeader,
         val conversations: List<ConversationEntity>,
         val messages: List<MessageEntity>,
+        // v2 — absent in a v1 payload, which therefore still parses
+        // (the strict parser refuses unknown keys, not absent ones).
+        val attachments: List<BackupAttachmentEntry> = emptyList(),
     )
 
     /**
      * Strict JSON parser: unknown keys are rejected to prevent forged-field injection (audit F9).
      */
-    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
+    private val json = Json {
+        encodeDefaults = true
+        ignoreUnknownKeys = false
+    }
 
     /**
      * Writes an encrypted `.smsbk` to [uri]. The [password] CharArray is wiped on return.
@@ -290,10 +320,38 @@ class BackupService @Inject constructor(
                     "$MAX_RESTORE_MESSAGES its own reader accepts",
             )
         }
+        if (payload.attachments.size > MAX_RESTORE_ATTACHMENTS) {
+            error(
+                "backup holds ${payload.attachments.size} attachments, above the " +
+                    "$MAX_RESTORE_ATTACHMENTS its own reader accepts",
+            )
+        }
     }
 
     private suspend fun buildPayload(): BackupPayload {
-        val (convs, msgs) = listSync()
+        val (convs, msgs, attachmentRows) = listSync()
+        // Attachment bytes are read OUTSIDE the snapshot transaction
+        // (file I/O must not hold the DB lock). A row whose file is
+        // already gone (or over the per-attachment cap) is skipped
+        // with a warning: the backup still succeeds, and restore
+        // reports the message in `messagesWithoutAttachments`
+        // instead of pretending the bytes were there.
+        val attachments = attachmentRows.mapNotNull { row ->
+            val bytes = readAttachmentBytes(row) ?: run {
+                Timber.w("BackupService: attachment %d unreadable, skipped", row.id)
+                return@mapNotNull null
+            }
+            BackupAttachmentEntry(
+                messageId = row.messageId,
+                mimeType = row.mimeType,
+                fileName = row.fileName,
+                sizeBytes = bytes.size.toLong(),
+                width = row.width,
+                height = row.height,
+                durationMs = row.durationMs,
+                dataBase64 = Base64.getEncoder().encodeToString(bytes),
+            )
+        }
         return BackupPayload(
             header = BackupHeader(
                 createdAt = System.currentTimeMillis(),
@@ -303,7 +361,26 @@ class BackupService @Inject constructor(
             ),
             conversations = convs,
             messages = msgs,
+            attachments = attachments,
         )
+    }
+
+    /**
+     * The bytes behind one attachment row: a durable file path, or
+     * a `content://` part URI read through the resolver. Null when
+     * blank, missing, unreadable, or over [MAX_ATTACHMENT_BYTES].
+     */
+    private fun readAttachmentBytes(row: AttachmentEntity): ByteArray? {
+        if (row.localUri.isBlank() || row.sizeBytes > MAX_ATTACHMENT_BYTES) return null
+        return runCatching {
+            val bytes = if (row.localUri.startsWith("content://")) {
+                context.contentResolver.openInputStream(Uri.parse(row.localUri))
+                    ?.use { it.readBytes() }
+            } else {
+                File(row.localUri).takeIf { it.isFile }?.readBytes()
+            }
+            bytes?.takeIf { it.size <= MAX_ATTACHMENT_BYTES }
+        }.getOrNull()
     }
 
     /**
@@ -339,7 +416,11 @@ class BackupService @Inject constructor(
      * Single-shot, transactional read of all conversations + all messages.
      * Fixes audit Q6 (was an N+1 with `Flow.first()` inside `flatMap`).
      */
-    private suspend fun listSync(): Pair<List<ConversationEntity>, List<MessageEntity>> =
+    private suspend fun listSync(): Triple<
+        List<ConversationEntity>,
+        List<MessageEntity>,
+        List<AttachmentEntity>,
+        > =
         // v1.22.x (audit) — réellement transactionnel : les deux lectures voient un instantané
         // cohérent. Sinon une écriture concurrente (ex. dédup au cold-start supprimant une
         // conversation entre les deux SELECT) produirait un `.smsbk` incohérent (conversation
@@ -347,7 +428,8 @@ class BackupService @Inject constructor(
         database.withTransaction {
             val convs = conversationDao.listAllIncludingArchived()
             val msgs = messageDao.listAll()
-            convs to msgs
+            val attachments = attachmentDao.listAll()
+            Triple(convs, msgs, attachments)
         }
 
     private fun intToBytesBE(value: Int): ByteArray = byteArrayOf(
@@ -501,7 +583,11 @@ class BackupService @Inject constructor(
             if (bytes[i] != magicBytes[i]) error("invalid magic — not a Relay backup")
         }
         val version = bytes[MAGIC.length].toInt() and 0xFF
-        if (version != VERSION) error("unsupported version $version (expected $VERSION)")
+        // v1 payloads (no attachments) restore exactly as before;
+        // anything newer than this build writes is refused.
+        if (version !in 1..VERSION) {
+            error("unsupported version $version (expected 1..$VERSION)")
+        }
         val salt = bytes.copyOfRange(MAGIC.length + 1, MAGIC.length + 1 + SALT_LEN)
         val iterOffset = MAGIC.length + 1 + SALT_LEN
         val iter = bytesBEToInt(bytes, iterOffset)
@@ -546,6 +632,17 @@ class BackupService @Inject constructor(
         }
         if (payload.messages.size > MAX_RESTORE_MESSAGES) {
             error("payload too large: ${payload.messages.size} messages")
+        }
+        if (payload.attachments.size > MAX_RESTORE_ATTACHMENTS) {
+            error("payload too large: ${payload.attachments.size} attachments")
+        }
+        for (attachment in payload.attachments) {
+            if (attachment.sizeBytes < 0 || attachment.sizeBytes > MAX_ATTACHMENT_BYTES) {
+                error("payload too large: attachment of ${attachment.sizeBytes} B")
+            }
+            if (attachment.dataBase64.length > MAX_ATTACHMENT_BASE64_LENGTH) {
+                error("payload too large: attachment base64 over the cap")
+            }
         }
         return payload
     }
@@ -601,181 +698,199 @@ class BackupService @Inject constructor(
 
     private suspend fun importPayload(payload: BackupPayload): RestoreResult {
         val aDesLignesDuCoffre = payload.conversations.any { it.inVault }
-        val importe = database.withTransaction {
-            var reused = 0
-            var created = 0
-            // Mapping ancien id Room du backup → nouvel id Room dans la DB cible.
-            val convIdMap = HashMap<Long, Long>(payload.conversations.size)
-            // v1.28.3 (F01) — les placeholders `thread_id` négatifs de l'audit SECU-M3 (v1.15.2)
-            // ont disparu : la colonne est désormais nullable, et `null` dit exactement ce que
-            // les négatifs simulaient — « aucun fil système connu ».
-            //
-            // Ce commentaire décrivait déjà, en v1.15.2, le mécanisme complet de F01 : index
-            // UNIQUE sur `thread_id`, sentinelle partagée, `REPLACE` qui « supprime
-            // silencieusement les précédentes ». Le constat était juste ; il n'a été appliqué
-            // qu'ici. La composition et la réception ont gardé la sentinelle `0L` pendant
-            // quatorze versions, jusqu'à ce que la relecture externe la reproduise. La leçon
-            // vaut plus que le correctif : un défaut compris sur un chemin doit être cherché
-            // sur tous ses jumeaux le jour même.
-            //
-            // On n'importe JAMAIS le `thread_id` de la sauvegarde, même à `sameDevice` : il
-            // désigne un fil du fournisseur de l'appareil SOURCE et peut, ici, pointer une
-            // autre conversation — c'est le défaut exact que la v1.27.11 a corrigé sur
-            // `telephony_uri`. `TelephonySyncWorker` réassignera le vrai fil à la resynchro.
-            for (backupConv in payload.conversations) {
-                // v1.26.1 (audit H12) — on ne réutilise une conversation existante que si elle a
-                // le MÊME statut de coffre que celle de la sauvegarde.
+        // v2 attachments: files written inside the transaction are
+        // tracked so a rollback does not orphan them (the notes
+        // backup's rule — a transaction cannot undo a file).
+        val writtenFiles = ArrayList<File>()
+        val importe = try {
+            database.withTransaction {
+                var reused = 0
+                var created = 0
+                // Mapping ancien id Room du backup → nouvel id Room dans la DB cible.
+                val convIdMap = HashMap<Long, Long>(payload.conversations.size)
+                // v1.28.3 (F01) — les placeholders `thread_id` négatifs de l'audit SECU-M3 (v1.15.2)
+                // ont disparu : la colonne est désormais nullable, et `null` dit exactement ce que
+                // les négatifs simulaient — « aucun fil système connu ».
                 //
-                // `findByAddressesCsv` ne filtre pas `in_vault`. Si la sauvegarde contenait
-                // « Marie » DANS le coffre et que la base cible avait déjà une « Marie » HORS
-                // coffre — cas courant après une réinstallation suivie d'une synchronisation
-                // système — les messages du coffre étaient insérés dans la conversation EN
-                // CLAIR : le contenu protégé réapparaissait dans la liste ordinaire, visible y
-                // compris en mode leurre. En cas de statut différent on crée une conversation
-                // distincte, qui conserve le `inVault` de la sauvegarde.
-                val existing = conversationDao.findByAddressesCsv(backupConv.addressesCsv)
-                    ?.takeIf { it.inVault == backupConv.inVault }
-                if (existing != null) {
-                    convIdMap[backupConv.id] = existing.id
-                    reused++
-                } else {
-                    val newId = conversationDao.insert(
-                        backupConv.copy(id = 0L, threadId = null),
-                    )
-                    convIdMap[backupConv.id] = newId
-                    created++
-                }
-            }
-            // v1.27.11 (revue externe GitLab !38458, constat 3) — la sauvegarde vient-elle de
-            // CET appareil ? Cf. [currentDeviceId] et le `copy` ci-dessous. Calcule une seule
-            // fois : `ANDROID_ID` ne change pas en cours de restauration.
-            val sameDevice = payload.header.sourceDeviceId != null &&
-                payload.header.sourceDeviceId == currentDeviceId()
-            var imported = 0
-            var skipped = 0
-            // v1.28.3 — cf. [RestoreResult.messagesWithoutAttachments].
-            var sansPiecesJointes = 0
-            // Audit SECU-M4 v1.15.2 — Remapping en 2 passes pour préserver les `replyToMessageId`
-            // (citations contextuelles). PASSE 1 : insert tous les messages, build map
-            // <backupMsgId → newMsgId>. PASSE 2 : UPDATE replyToMessageId pour les messages
-            // qui en avaient un dans le backup. Sans ce remapping, toutes les citations
-            // restaurées pointaient vers des ids morts → UI affichait "Message supprimé"
-            // pour chaque réponse, perte d'information utilisateur.
-            val msgIdMap = HashMap<Long, Long>(payload.messages.size)
-            for (backupMsg in payload.messages) {
-                val newConvId = convIdMap[backupMsg.conversationId]
-                if (newConvId == null) {
-                    // Message orphelin (conversation absente du backup malgré référence).
-                    // Skip défensif — ne pas créer une conv fantôme à partir d'un message.
-                    skipped++
-                    continue
-                }
-                // Reset à id=0 (auto), conversationId remappé, replyToMessageId temporairement
-                // null (passe 2 le remettra).
+                // Ce commentaire décrivait déjà, en v1.15.2, le mécanisme complet de F01 : index
+                // UNIQUE sur `thread_id`, sentinelle partagée, `REPLACE` qui « supprime
+                // silencieusement les précédentes ». Le constat était juste ; il n'a été appliqué
+                // qu'ici. La composition et la réception ont gardé la sentinelle `0L` pendant
+                // quatorze versions, jusqu'à ce que la relecture externe la reproduise. La leçon
+                // vaut plus que le correctif : un défaut compris sur un chemin doit être cherché
+                // sur tous ses jumeaux le jour même.
                 //
-                // v1.26.1 (audit M7) — `attachmentsCount` est REMIS À ZÉRO. La sauvegarde ne
-                // transporte que les conversations et les messages : ni la table `attachments`,
-                // ni les fichiers eux-mêmes. Le compteur était pourtant restauré tel quel, si
-                // bien qu'après restauration les bulles annonçaient N pièces jointes
-                // introuvables et s'affichaient vides. Mieux vaut une donnée honnête — le
-                // message reste lisible, il n'annonce simplement plus ce qu'il n'a pas.
-                // v1.27.11 (revue externe GitLab !38458, constat 3) — LES LIAISONS LOCALES A
-                // L'APPAREIL NE TRAVERSENT PLUS.
-                //
-                // Le `copy` remappait les identifiants Room et laissait passer `telephonyUri`,
-                // `mmsSystemId` et `subId` — des references au telephone SOURCE, qui devenaient
-                // des liaisons vivantes sur celui de DESTINATION. `content://sms/42` designe un
-                // message ici et un tout autre la-bas, d'ou deux consequences :
-                //
-                //   - a la restauration, l'index UNIQUE sur `telephony_uri` et le
-                //     `OnConflictStrategy.IGNORE` faisaient entrer en collision deux messages
-                //     sans rapport : celui de la sauvegarde etait ecarte en silence, expediteur
-                //     et contenu differents compris ;
-                //   - a la suppression, cet URI partait tel quel au fournisseur du systeme de la
-                //     destination, qui pouvait effacer la ligne de quelqu'un d'autre.
-                //
-                // Quand la sauvegarde vient du meme appareil, ces references sont exactes et on
-                // les garde : c'est le cas d'usage courant (reinstallation), et les priver de
-                // `telephonyUri` ferait re-importer chaque message en double a la
-                // resynchronisation suivante, `ConversationMirror` ne dedoublonnant que par cet
-                // index. Provenance etrangere ou inconnue : on coupe. Les lignes ainsi privees
-                // d'URI sont dedoublonnees par [MessageDao.findRestoreDuplicate] juste en
-                // dessous, chemin qui existait deja pour les MMS sortants.
-                val toInsert = toLocalRow(backupMsg, newConvId, sameDevice)
-                // v1.26.1 (audit M6) — repli de déduplication pour les lignes SANS
-                // `telephony_uri` : l'index UNIQUE ne les dédoublonne pas, SQLite traitant deux
-                // NULL comme distincts. Sans ce contrôle, restaurer deux fois la même sauvegarde
-                // dupliquait tous les MMS sortants — sans limite.
-                val existingId = if (toInsert.telephonyUri == null) {
-                    messageDao.findRestoreDuplicate(
-                        conversationId = newConvId,
-                        date = toInsert.date,
-                        direction = toInsert.direction,
-                        body = toInsert.body,
-                        // v1.28.3 (F25) — trois discriminants de plus. Voir le KDoc de la requete :
-                        // un MMS restaure a souvent un corps VIDE, et la cle d'origine confondait
-                        // alors deux messages distincts de la meme seconde.
-                        type = toInsert.type,
-                        dateSent = toInsert.dateSent,
-                        subId = toInsert.subId,
-                    )
-                } else {
-                    null
-                }
-                if (existingId != null) {
-                    skipped++
-                    msgIdMap[backupMsg.id] = existingId
-                    continue
-                }
-                val rowId = messageDao.insert(toInsert)
-                if (rowId == -1L) {
-                    skipped++
-                    // v1.28.3 (F24) — UNE COLLISION N'EST PAS UN ECHEC, c'est une RENCONTRE.
+                // On n'importe JAMAIS le `thread_id` de la sauvegarde, même à `sameDevice` : il
+                // désigne un fil du fournisseur de l'appareil SOURCE et peut, ici, pointer une
+                // autre conversation — c'est le défaut exact que la v1.27.11 a corrigé sur
+                // `telephony_uri`. `TelephonySyncWorker` réassignera le vrai fil à la resynchro.
+                for (backupConv in payload.conversations) {
+                    // v1.26.1 (audit H12) — on ne réutilise une conversation existante que si elle a
+                    // le MÊME statut de coffre que celle de la sauvegarde.
                     //
-                    // `insert` est en `OnConflictStrategy.IGNORE` : il rend `-1` quand l'index
-                    // UNIQUE sur `telephony_uri` designe deja cette ligne. On se contentait de
-                    // compter un « ignore » et de passer, sans rien inscrire dans `msgIdMap`.
-                    //
-                    // Or c'est le scenario NOMINAL, pas un cas limite : apres reinstallation, la
-                    // resynchronisation reimporte tout l'historique depuis `content://sms` AVANT
-                    // que l'utilisateur ne restaure. Chaque message de la sauvegarde entrait donc
-                    // en collision, `imported` valait 0, la carte restait vide — et la passe 2,
-                    // qui recolle les citations, sortait sur `?: continue` pour chacune d'elles.
-                    // Toutes les reponses citees affichaient « Message supprime ».
-                    //
-                    // La sauvegarde ne rendait alors RIEN de ce qu'elle seule transporte : ni les
-                    // citations, ni les favoris, ni les reactions — le fournisseur du systeme
-                    // n'en connait aucun. Elle devenait une operation sans effet, qui s'annoncait
-                    // reussie.
-                    val existant = toInsert.telephonyUri?.let { messageDao.findByTelephonyUri(it) }
-                    if (existant != null) {
-                        msgIdMap[backupMsg.id] = existant.id
-                        fusionnerDrapeauxLocaux(existant, toInsert)
+                    // `findByAddressesCsv` ne filtre pas `in_vault`. Si la sauvegarde contenait
+                    // « Marie » DANS le coffre et que la base cible avait déjà une « Marie » HORS
+                    // coffre — cas courant après une réinstallation suivie d'une synchronisation
+                    // système — les messages du coffre étaient insérés dans la conversation EN
+                    // CLAIR : le contenu protégé réapparaissait dans la liste ordinaire, visible y
+                    // compris en mode leurre. En cas de statut différent on crée une conversation
+                    // distincte, qui conserve le `inVault` de la sauvegarde.
+                    val existing = conversationDao.findByAddressesCsv(backupConv.addressesCsv)
+                        ?.takeIf { it.inVault == backupConv.inVault }
+                    if (existing != null) {
+                        convIdMap[backupConv.id] = existing.id
+                        reused++
+                    } else {
+                        val newId = conversationDao.insert(
+                            backupConv.copy(id = 0L, threadId = null),
+                        )
+                        convIdMap[backupConv.id] = newId
+                        created++
                     }
-                } else {
-                    imported++
-                    // Compte sur la ligne de la SAUVEGARDE, pas sur celle qu'on insere :
-                    // `toLocalRow` a deja remis le compteur a zero, et c'est precisement ce
-                    // qu'on veut signaler.
-                    if (backupMsg.attachmentsCount > 0) sansPiecesJointes++
-                    msgIdMap[backupMsg.id] = rowId
                 }
+                // v1.27.11 (revue externe GitLab !38458, constat 3) — la sauvegarde vient-elle de
+                // CET appareil ? Cf. [currentDeviceId] et le `copy` ci-dessous. Calcule une seule
+                // fois : `ANDROID_ID` ne change pas en cours de restauration.
+                val sameDevice = payload.header.sourceDeviceId != null &&
+                    payload.header.sourceDeviceId == currentDeviceId()
+                var imported = 0
+                var skipped = 0
+                // v1.28.3 — cf. [RestoreResult.messagesWithoutAttachments].
+                var sansPiecesJointes = 0
+                // Audit SECU-M4 v1.15.2 — Remapping en 2 passes pour préserver les `replyToMessageId`
+                // (citations contextuelles). PASSE 1 : insert tous les messages, build map
+                // <backupMsgId → newMsgId>. PASSE 2 : UPDATE replyToMessageId pour les messages
+                // qui en avaient un dans le backup. Sans ce remapping, toutes les citations
+                // restaurées pointaient vers des ids morts → UI affichait "Message supprimé"
+                // pour chaque réponse, perte d'information utilisateur.
+                val msgIdMap = HashMap<Long, Long>(payload.messages.size)
+                for (backupMsg in payload.messages) {
+                    val newConvId = convIdMap[backupMsg.conversationId]
+                    if (newConvId == null) {
+                        // Message orphelin (conversation absente du backup malgré référence).
+                        // Skip défensif — ne pas créer une conv fantôme à partir d'un message.
+                        skipped++
+                        continue
+                    }
+                    // Reset à id=0 (auto), conversationId remappé, replyToMessageId temporairement
+                    // null (passe 2 le remettra).
+                    //
+                    // v1.26.1 (audit M7) — `attachmentsCount` est REMIS À ZÉRO. La sauvegarde ne
+                    // transporte que les conversations et les messages : ni la table `attachments`,
+                    // ni les fichiers eux-mêmes. Le compteur était pourtant restauré tel quel, si
+                    // bien qu'après restauration les bulles annonçaient N pièces jointes
+                    // introuvables et s'affichaient vides. Mieux vaut une donnée honnête — le
+                    // message reste lisible, il n'annonce simplement plus ce qu'il n'a pas.
+                    // v1.27.11 (revue externe GitLab !38458, constat 3) — LES LIAISONS LOCALES A
+                    // L'APPAREIL NE TRAVERSENT PLUS.
+                    //
+                    // Le `copy` remappait les identifiants Room et laissait passer `telephonyUri`,
+                    // `mmsSystemId` et `subId` — des references au telephone SOURCE, qui devenaient
+                    // des liaisons vivantes sur celui de DESTINATION. `content://sms/42` designe un
+                    // message ici et un tout autre la-bas, d'ou deux consequences :
+                    //
+                    //   - a la restauration, l'index UNIQUE sur `telephony_uri` et le
+                    //     `OnConflictStrategy.IGNORE` faisaient entrer en collision deux messages
+                    //     sans rapport : celui de la sauvegarde etait ecarte en silence, expediteur
+                    //     et contenu differents compris ;
+                    //   - a la suppression, cet URI partait tel quel au fournisseur du systeme de la
+                    //     destination, qui pouvait effacer la ligne de quelqu'un d'autre.
+                    //
+                    // Quand la sauvegarde vient du meme appareil, ces references sont exactes et on
+                    // les garde : c'est le cas d'usage courant (reinstallation), et les priver de
+                    // `telephonyUri` ferait re-importer chaque message en double a la
+                    // resynchronisation suivante, `ConversationMirror` ne dedoublonnant que par cet
+                    // index. Provenance etrangere ou inconnue : on coupe. Les lignes ainsi privees
+                    // d'URI sont dedoublonnees par [MessageDao.findRestoreDuplicate] juste en
+                    // dessous, chemin qui existait deja pour les MMS sortants.
+                    val toInsert = toLocalRow(backupMsg, newConvId, sameDevice)
+                    // v1.26.1 (audit M6) — repli de déduplication pour les lignes SANS
+                    // `telephony_uri` : l'index UNIQUE ne les dédoublonne pas, SQLite traitant deux
+                    // NULL comme distincts. Sans ce contrôle, restaurer deux fois la même sauvegarde
+                    // dupliquait tous les MMS sortants — sans limite.
+                    val existingId = if (toInsert.telephonyUri == null) {
+                        messageDao.findRestoreDuplicate(
+                            conversationId = newConvId,
+                            date = toInsert.date,
+                            direction = toInsert.direction,
+                            body = toInsert.body,
+                            // v1.28.3 (F25) — trois discriminants de plus. Voir le KDoc de la requete :
+                            // un MMS restaure a souvent un corps VIDE, et la cle d'origine confondait
+                            // alors deux messages distincts de la meme seconde.
+                            type = toInsert.type,
+                            dateSent = toInsert.dateSent,
+                            subId = toInsert.subId,
+                        )
+                    } else {
+                        null
+                    }
+                    if (existingId != null) {
+                        skipped++
+                        msgIdMap[backupMsg.id] = existingId
+                        continue
+                    }
+                    val rowId = messageDao.insert(toInsert)
+                    if (rowId == -1L) {
+                        skipped++
+                        // v1.28.3 (F24) — UNE COLLISION N'EST PAS UN ECHEC, c'est une RENCONTRE.
+                        //
+                        // `insert` est en `OnConflictStrategy.IGNORE` : il rend `-1` quand l'index
+                        // UNIQUE sur `telephony_uri` designe deja cette ligne. On se contentait de
+                        // compter un « ignore » et de passer, sans rien inscrire dans `msgIdMap`.
+                        //
+                        // Or c'est le scenario NOMINAL, pas un cas limite : apres reinstallation, la
+                        // resynchronisation reimporte tout l'historique depuis `content://sms` AVANT
+                        // que l'utilisateur ne restaure. Chaque message de la sauvegarde entrait donc
+                        // en collision, `imported` valait 0, la carte restait vide — et la passe 2,
+                        // qui recolle les citations, sortait sur `?: continue` pour chacune d'elles.
+                        // Toutes les reponses citees affichaient « Message supprime ».
+                        //
+                        // La sauvegarde ne rendait alors RIEN de ce qu'elle seule transporte : ni les
+                        // citations, ni les favoris, ni les reactions — le fournisseur du systeme
+                        // n'en connait aucun. Elle devenait une operation sans effet, qui s'annoncait
+                        // reussie.
+                        val existant = toInsert.telephonyUri?.let { messageDao.findByTelephonyUri(it) }
+                        if (existant != null) {
+                            msgIdMap[backupMsg.id] = existant.id
+                            fusionnerDrapeauxLocaux(existant, toInsert)
+                        }
+                    } else {
+                        imported++
+                        msgIdMap[backupMsg.id] = rowId
+                    }
+                }
+                // Passe 2 — réécrit replyToMessageId pour les messages qui avaient une citation
+                // dans le backup et dont la cible a été elle-même importée (pas une cible orpheline).
+                for (backupMsg in payload.messages) {
+                    val replyTarget = backupMsg.replyToMessageId ?: continue
+                    val newId = msgIdMap[backupMsg.id] ?: continue
+                    val newReplyTarget = msgIdMap[replyTarget] ?: continue
+                    messageDao.setReplyTarget(newId, newReplyTarget)
+                }
+                // Passe 3 (v2) — les pieces jointes : fichiers + lignes,
+                // compteur reecrit sur le nombre reellement restaure.
+                val attachmentsImported = importAttachments(payload, msgIdMap, writtenFiles)
+                // Honest count: a message whose backup row announced
+                // attachments but which ends with fewer rows than that
+                // (v1 payload, skipped export, orphan entry) is reported.
+                for (backupMsg in payload.messages) {
+                    if (backupMsg.attachmentsCount <= 0) continue
+                    val newId = msgIdMap[backupMsg.id] ?: continue
+                    val have = attachmentDao.findForMessage(newId).size
+                    if (have < backupMsg.attachmentsCount) sansPiecesJointes++
+                }
+                RestoreResult(
+                    conversationsReused = reused,
+                    conversationsCreated = created,
+                    messagesImported = imported,
+                    messagesSkipped = skipped,
+                    messagesWithoutAttachments = sansPiecesJointes,
+                    attachmentsImported = attachmentsImported,
+                )
             }
-            // Passe 2 — réécrit replyToMessageId pour les messages qui avaient une citation
-            // dans le backup et dont la cible a été elle-même importée (pas une cible orpheline).
-            for (backupMsg in payload.messages) {
-                val replyTarget = backupMsg.replyToMessageId ?: continue
-                val newId = msgIdMap[backupMsg.id] ?: continue
-                val newReplyTarget = msgIdMap[replyTarget] ?: continue
-                messageDao.setReplyTarget(newId, newReplyTarget)
-            }
-            RestoreResult(
-                conversationsReused = reused,
-                conversationsCreated = created,
-                messagesImported = imported,
-                messagesSkipped = skipped,
-                messagesWithoutAttachments = sansPiecesJointes,
-            )
+        } catch (t: Throwable) {
+            writtenFiles.forEach { runCatching { it.delete() } }
+            throw t
         }
         // v1.28.5 (lecture ciblee, Q1) — lu APRES la transaction, et hors du verrou SQLite : c'est
         // l'etat du second facteur au moment ou le contenu devient lisible qui compte, pas celui
@@ -783,6 +898,99 @@ class BackupService @Inject constructor(
         return importe.copy(
             vaultRestoredWithoutSecondFactor = aDesLignesDuCoffre && vaultFactor.current() == VaultSecondFactor.NONE,
         )
+    }
+
+    /**
+     * v2 — restores the payload's attachments: each entry's bytes
+     * are base64-decoded, checked against the declared size
+     * (mismatch = forged/corrupt, fail-closed like `.notebk`),
+     * written to `filesDir/mms_attachments/backup-<uuid>.<ext>`,
+     * and inserted as a row on the remapped message. The message's
+     * `attachments_count` is rewritten to the real row count.
+     *
+     * Dedup: an entry already present on the target message (same
+     * mime + size + file name, counted with multiplicity) is
+     * skipped, so restoring twice — or restoring over a system
+     * re-import that already recreated the rows — does not double
+     * the attachments. Entries whose message did not land are
+     * skipped defensively. Returns the rows inserted.
+     */
+    private suspend fun importAttachments(
+        payload: BackupPayload,
+        msgIdMap: Map<Long, Long>,
+        writtenFiles: MutableList<File>,
+    ): Int {
+        if (payload.attachments.isEmpty()) return 0
+        val dir = File(context.filesDir, "mms_attachments").apply { mkdirs() }
+        var imported = 0
+        val touched = HashSet<Long>()
+        for ((backupMessageId, entries) in payload.attachments.groupBy { it.messageId }) {
+            val newMessageId = msgIdMap[backupMessageId] ?: continue
+            val existing = attachmentDao.findForMessage(newMessageId)
+            val present = existing
+                .groupingBy { Triple(it.mimeType, it.sizeBytes, it.fileName) }
+                .eachCount()
+                .toMutableMap()
+            for (entry in entries) {
+                val key = Triple(entry.mimeType, entry.sizeBytes, entry.fileName)
+                val already = present[key] ?: 0
+                if (already > 0) {
+                    present[key] = already - 1
+                    continue
+                }
+                val bytes = try {
+                    Base64.getDecoder().decode(entry.dataBase64)
+                } catch (e: IllegalArgumentException) {
+                    throw IllegalStateException("invalid payload: attachment is not valid base64", e)
+                }
+                if (bytes.size.toLong() != entry.sizeBytes) {
+                    error(
+                        "invalid payload: attachment decodes to ${bytes.size} B, " +
+                            "expected ${entry.sizeBytes} B",
+                    )
+                }
+                val file = File(dir, "backup-${UUID.randomUUID()}.${extensionFor(entry)}")
+                file.writeBytes(bytes)
+                writtenFiles += file
+                attachmentDao.insert(
+                    AttachmentEntity(
+                        messageId = newMessageId,
+                        mimeType = entry.mimeType,
+                        fileName = entry.fileName,
+                        sizeBytes = entry.sizeBytes,
+                        localUri = file.absolutePath,
+                        width = entry.width,
+                        height = entry.height,
+                        durationMs = entry.durationMs,
+                        hubAttachmentId = null,
+                    ),
+                )
+                touched += newMessageId
+                imported++
+            }
+        }
+        for (messageId in touched) {
+            messageDao.setAttachmentsCount(
+                messageId,
+                attachmentDao.findForMessage(messageId).size,
+            )
+        }
+        return imported
+    }
+
+    /** A safe file extension for a restored attachment (never path separators). */
+    private fun extensionFor(entry: BackupAttachmentEntry): String {
+        val fromName = entry.fileName
+            ?.substringAfterLast('.', "")
+            ?.lowercase()
+            ?.filter { it.isLetterOrDigit() }
+            ?.take(10)
+        if (!fromName.isNullOrEmpty()) return fromName
+        val fromMime = entry.mimeType.substringAfter('/', "")
+            .lowercase()
+            .filter { it.isLetterOrDigit() }
+            .take(10)
+        return fromMime.ifEmpty { "bin" }
     }
 
     /** Big-endian Int read at [offset] (4 bytes). Inverse de [intToBytesBE]. */
@@ -840,15 +1048,25 @@ class BackupService @Inject constructor(
         )
 
         const val MAGIC = "SMBK"
-        const val VERSION = 1
+
+        // v2: the payload carries attachments (bytes inline).
+        // v1 files still restore (see parseHeader).
+        const val VERSION = 2
         private const val APP_TAG = "Relay"
+
         // v1.15.2 — Cap de sécurité sur la taille d'un .smsbk à restaurer. 50 MB couvre des
         // archives très volumineuses (centaines de milliers de SMS) tout en bloquant un
         // fichier hostile qui tenterait un OOM. Lecture en streaming chunked (SECU-H1).
-        private const val MAX_RESTORE_BYTES = 50 * 1024 * 1024
+        // Raised with v2: attachment bytes ride inline as base64,
+        // like `.notebk` (100 MB there too).
+        private const val MAX_RESTORE_BYTES = 100 * 1024 * 1024
+        private const val MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+        private const val MAX_ATTACHMENT_BASE64_LENGTH =
+            (MAX_ATTACHMENT_BYTES + 2) / 3 * 4 + 4
         private const val READ_CHUNK_BYTES = 8 * 1024
         private const val SALT_LEN = 16
         private const val ITER_LEN = 4
+
         // v1.17.0 audit KOTLIN-L2 — Bornes header `.smsbk` alignées sur les constantes
         // canoniques [com.relay.sms.core.crypto.PasswordKdf]. Avant : duplicate ici
         // (10k..2M) divergeant des bornes PasswordKdf (210k..4M) → header avec iter=50k
@@ -857,6 +1075,7 @@ class BackupService @Inject constructor(
         // Désormais : single source of truth.
         private val KDF_ITER_MIN = com.relay.sms.core.crypto.PasswordKdf.MIN_ITERATIONS
         private val KDF_ITER_MAX = com.relay.sms.core.crypto.PasswordKdf.MAX_ITERATIONS
+
         // Audit SECU-M1 v1.15.2 — Caps dur sur le nombre d'objets désérialisés du JSON.
         // Un fichier de 50 MB compressé peut contenir des dizaines de millions d'entités si
         // chaque entité est minimaliste — DoS de boucle d'import. Caps généreux :
@@ -864,5 +1083,6 @@ class BackupService @Inject constructor(
         //  - 1 000 000 msgs = ~100 msgs/jour pendant 27 ans
         private const val MAX_RESTORE_CONVERSATIONS = 10_000
         private const val MAX_RESTORE_MESSAGES = 1_000_000
+        private const val MAX_RESTORE_ATTACHMENTS = 100_000
     }
 }

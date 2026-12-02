@@ -101,4 +101,5 @@ class ClientDisplaySeams @Inject constructor(
     val settingsSource: AppSettingsSource?,
     val ownProfileRepository: OwnProfileRepository?,
     val peerProfileStore: PeerProfileStore?,
+    val stickerPackMirror: ClientStickerPackMirror?,
 )

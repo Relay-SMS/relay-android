@@ -66,8 +66,9 @@ import javax.inject.Singleton
  * writes is always a backup it can read back. Nothing is ever silently dropped to fit:
  * an oversize attachment fails the export loudly.
  *
- * The vault second-factor gate does NOT apply here: notes are not vault content. The
- * panic-decoy refusal DOES apply, same guard as `.smsbk`.
+ * The vault second-factor gate applies when vault notes exist (notes can live
+ * in the Vault): same rule as `.smsbk` — refuse rather than silently omit them.
+ * The panic-decoy refusal also applies, same guard as `.smsbk`.
  */
 @Singleton
 class NotesBackupService @Inject constructor(
@@ -82,6 +83,8 @@ class NotesBackupService @Inject constructor(
     private val kdf: PasswordKdf,
     private val aead: AeadCipher,
     private val appLock: AppLockManager,
+    private val vaultSession: com.relay.sms.security.VaultSessionState,
+    private val vaultFactor: com.relay.sms.security.VaultSecondFactorPolicy,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : NotesBackupRestorer {
 
@@ -104,6 +107,12 @@ class NotesBackupService @Inject constructor(
         val pinned: Boolean,
         val archived: Boolean,
         val bubbleColorArgb: Int?,
+        // Note category/Vault — defaults so a backup written before
+        // these fields existed still parses (strict parser refuses
+        // unknown keys, not absent ones).
+        val inVault: Boolean = false,
+        val category: String? = null,
+        val customCategoryId: Long? = null,
     )
 
     @Serializable
@@ -153,12 +162,38 @@ class NotesBackupService @Inject constructor(
      * failure — the call site is the only place where an explicit user passphrase enters
      * the pipeline, so we keep the contract strict.
      */
+    /**
+     * What the user must prove before a notes export can succeed — the
+     * `.smsbk` rule, keyed on vault NOTES. `NONE` in a panic-decoy
+     * session (naming the Vault there would betray it; the export
+     * refuses generically above), when the vault session is already
+     * unlocked, or when no note is in the Vault.
+     */
+    suspend fun exportSecondFactor(): com.relay.sms.security.VaultSecondFactor =
+        withContext(io) {
+            when {
+                appLock.state.value is AppLockManager.LockState.PanicDecoy ->
+                    com.relay.sms.security.VaultSecondFactor.NONE
+                vaultSession.isUnlocked ->
+                    com.relay.sms.security.VaultSecondFactor.NONE
+                noteDao.countInVault() == 0 ->
+                    com.relay.sms.security.VaultSecondFactor.NONE
+                else -> vaultFactor.current()
+            }
+        }
+
     suspend fun writeNotesBackup(uri: Uri, password: CharArray): Outcome<Uri> = withContext(io) {
         // Same panic-decoy guard as `.smsbk`: a decoy session must not walk away with
         // the notes, decryptable off-device with a passphrase of its own choosing.
         // The password is wiped here: the `finally` below sits inside the block we do
         // not reach on this path.
         if (appLock.state.value is AppLockManager.LockState.PanicDecoy) {
+            password.wipe()
+            return@withContext Outcome.Failure(AppError.Locked())
+        }
+        // Vault notes are vault content: the second factor guards this
+        // export exactly like `.smsbk` (refuse, never silently omit).
+        if (exportSecondFactor() != com.relay.sms.security.VaultSecondFactor.NONE) {
             password.wipe()
             return@withContext Outcome.Failure(AppError.Locked())
         }
@@ -281,6 +316,9 @@ class NotesBackupService @Inject constructor(
                 pinned = note.pinned,
                 archived = note.archived,
                 bubbleColorArgb = note.bubbleColorArgb,
+                inVault = note.inVault,
+                category = note.category?.name,
+                customCategoryId = note.customCategoryId,
             )
         }
         val messageEntries = messages.map { message ->
@@ -617,6 +655,15 @@ class NotesBackupService @Inject constructor(
                 if (entry.archived) noteDao.setArchived(created.id, true, entry.updatedAt)
                 if (entry.bubbleColorArgb != null) {
                     noteDao.setBubbleColor(created.id, entry.bubbleColorArgb, entry.updatedAt)
+                }
+                if (entry.inVault) noteDao.setInVault(created.id, true, entry.updatedAt)
+                if (entry.category != null || entry.customCategoryId != null) {
+                    noteDao.setCategory(
+                        created.id,
+                        entry.category,
+                        entry.customCategoryId,
+                        entry.updatedAt,
+                    )
                 }
                 noteIds[entry.uuid] = created.id
                 tally.notesCreated++

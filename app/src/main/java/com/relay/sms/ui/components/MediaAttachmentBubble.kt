@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.ImageLoader
 import coil.compose.AsyncImage
-import coil.decode.GifDecoder
 import coil.decode.VideoFrameDecoder
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -64,6 +64,8 @@ import com.relay.sms.R
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
+import com.relay.sms.stickers.StickerImage
+import com.relay.sms.stickers.rememberStickerImageLoader
 import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
@@ -368,26 +370,47 @@ fun MediaAttachmentBubble(
             val overlayPillBottomPadding = overlayTimestampBottomPadding(
                 hasVisibleReaction = hasVisibleReaction,
                 hasBottomAvatar = hasBottomAvatar,
-                hasMoreAttachments = autres.isNotEmpty(),
+            )
+            // Joined image+caption bubble: with a caption on an
+            // image/video message the previews and the caption
+            // bar are ONE bubble the full image width (240dp) —
+            // the image's top corners rounded and its bottom
+            // square, the caption bar's top square and its
+            // bottom rounded, no gap between them. Incoming,
+            // outgoing and encrypted (which delegates here) all
+            // render through this same stack. A file attachment
+            // keeps the separate caption box below its tile.
+            val hasCaption = message.body.isNotBlank()
+            val joinedCaption = mediaCaptionJoined(
+                hasCaption = hasCaption,
+                attachments = listOf(attachment) + autres,
             )
             Box {
-                Column {
-                    BubbleReactionOverlay(
-                        reactionEmoji = message.reactionEmoji,
-                        isOutgoing = isOut,
-                        bubbleColor = bgColor,
-                        // Round 52 emoji fix — badge tap opens the reaction
-                        // picker (never removes); the callback rides
-                        // [BubbleMenuToggles] (see [MessageBubble]).
-                        onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
-                        // Round 71 — the sender's avatar on an incoming
-                        // group bubble (bottom-start corner, opposite
-                        // the badge).
-                        senderAvatar = senderAvatar,
+                // The reaction badge / group avatar overlay wraps
+                // the WHOLE media stack (previews + caption), so
+                // they hang off the bubble's real bottom edge —
+                // the caption bar's bottom on a joined bubble —
+                // and their bottom reserve never splits the image
+                // from its caption.
+                BubbleReactionOverlay(
+                    reactionEmoji = message.reactionEmoji,
+                    isOutgoing = isOut,
+                    bubbleColor = bgColor,
+                    // Round 52 emoji fix — badge tap opens the reaction
+                    // picker (never removes); the callback rides
+                    // [BubbleMenuToggles] (see [MessageBubble]).
+                    onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
+                    // Round 71 — the sender's avatar on an incoming
+                    // group bubble (bottom-start corner, opposite
+                    // the badge).
+                    senderAvatar = senderAvatar,
+                ) {
+                    Column(
+                        horizontalAlignment = if (isOut) Alignment.End else Alignment.Start,
                     ) {
                         MediaPreview(
                             attachment,
-                            shape,
+                            if (joinedCaption) joinedMediaShape() else shape,
                             bgColor,
                             isOut,
                             onLongClick = onLongPress,
@@ -397,23 +420,92 @@ fun MediaAttachmentBubble(
                             imageModel = previewOverrides?.imageModel,
                             outgoingTextColor = outgoingTextColor,
                         )
-                    }
-                    // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
-                    // propre tap-to-view. La réaction et la légende restent celles du message.
-                    autres.forEach { autre ->
-                        Spacer(Modifier.size(4.dp))
-                        MediaPreview(
-                            autre,
-                            shape,
-                            bgColor,
-                            isOut,
-                            onLongClick = onLongPress,
-                            onClick = { ouvrir(autre) },
-                            downloadState = downloadStates[autre.id],
-                            onRequestDownload = onRequestDownload,
-                            imageModel = previewOverrides?.imageModel,
-                            outgoingTextColor = outgoingTextColor,
-                        )
+                        // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
+                        // propre tap-to-view. La réaction et la légende restent celles du message.
+                        // On a joined bubble they stack flush (square
+                        // corners, no gap) so the stack stays one bubble.
+                        autres.forEach { autre ->
+                            if (!joinedCaption) {
+                                Spacer(Modifier.size(4.dp))
+                            }
+                            MediaPreview(
+                                autre,
+                                if (joinedCaption) RoundedCornerShape(0.dp) else shape,
+                                bgColor,
+                                isOut,
+                                onLongClick = onLongPress,
+                                onClick = { ouvrir(autre) },
+                                downloadState = downloadStates[autre.id],
+                                onRequestDownload = onRequestDownload,
+                                imageModel = previewOverrides?.imageModel,
+                                outgoingTextColor = outgoingTextColor,
+                            )
+                        }
+                        // v1.3.10 — caption text affiché EN DESSOUS de l'image / icône quand
+                        // l'utilisateur a saisi du texte avant d'envoyer un MMS image / vidéo /
+                        // fichier. Avant ce fix, MediaAttachmentBubble ignorait silencieusement
+                        // `message.body` au rendu — le texte était bien envoyé dans le PDU MMS
+                        // (donc visible côté destinataire) mais invisible localement, ce qui
+                        // donnait l'impression à l'utilisateur que son texte avait disparu.
+                        if (hasCaption) {
+                            if (!joinedCaption) {
+                                Spacer(Modifier.size(4.dp))
+                            }
+                            // The caption bar: caption left, time/status
+                            // right on the same line (bottom-aligned,
+                            // so the time sits beside the caption's
+                            // last line when it wraps). Joined: exactly
+                            // the image width, square top, rounded
+                            // bottom. Separate (file): the old box.
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                modifier = Modifier
+                                    .then(
+                                        if (joinedCaption) {
+                                            Modifier.width(240.dp)
+                                        } else {
+                                            Modifier.widthIn(max = 240.dp)
+                                        },
+                                    )
+                                    .clip(
+                                        if (joinedCaption) joinedCaptionShape() else shape,
+                                    )
+                                    .background(bgColor)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                // v1.3.11 (F4) — linkify the caption so phone
+                                // numbers + URLs inside an image / file /
+                                // video caption are tappable just like in a
+                                // plain SMS body.
+                                MessageTextWithLinks(
+                                    text = message.body,
+                                    messageId = message.id,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    // Round 47 — the bubble's resolved text
+                                    // colour (see [bgColor] above):
+                                    // [onBrandBlue] on the blue fill, white
+                                    // on the green fill and on a custom colour.
+                                    color = if (isOut) outgoingTextColor else cs.onSurface,
+                                    onPhoneClick = onPhoneClick,
+                                    // Round 53 — smart-action taps ride the
+                                    // toggles bundle (see [BubbleMenuToggles]).
+                                    onSmartAction = toggles?.onSmartAction ?: {},
+                                    searchHighlight = searchHighlight,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                BubbleTimestamp(
+                                    message = message,
+                                    showTimestamp = showTimestamp,
+                                    showStatus = showStatus,
+                                    textColor = if (isOut) {
+                                        outgoingTextColor
+                                    } else {
+                                        cs.onSurface
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
                 if (message.body.isBlank()) {
@@ -428,52 +520,6 @@ fun MediaAttachmentBubble(
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.Black.copy(alpha = 0.5f))
                             .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-            }
-            // v1.3.10 — caption text affiché EN DESSOUS de l'image / icône quand
-            // l'utilisateur a saisi du texte avant d'envoyer un MMS image / vidéo /
-            // fichier. Avant ce fix, MediaAttachmentBubble ignorait silencieusement
-            // `message.body` au rendu — le texte était bien envoyé dans le PDU MMS
-            // (donc visible côté destinataire) mais invisible localement, ce qui
-            // donnait l'impression à l'utilisateur que son texte avait disparu.
-            // Pattern WhatsApp / Google Messages : image en haut + caption en bas
-            // dans la même bulle, mêmes couleurs (cohérence visuelle).
-            if (message.body.isNotBlank()) {
-                Spacer(Modifier.size(4.dp))
-                // v1.3.11 (F4) — linkify the caption so phone numbers + URLs inside an
-                // image / file / video caption are tappable just like in a plain SMS body.
-                // Feedback round 4 — la légende porte l'heure (+ statut) DANS son
-                // fond, en bas à droite, comme une bulle texte.
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 240.dp)
-                        .clip(shape)
-                        .background(bgColor)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    MessageTextWithLinks(
-                        text = message.body,
-                        messageId = message.id,
-                        style = MaterialTheme.typography.bodyLarge,
-                        // Round 47 — the bubble's resolved text colour (see
-                        // [bgColor] above): [onBrandBlue] on the blue fill,
-                        // white on the green fill and on a custom colour.
-                        color = if (isOut) outgoingTextColor else cs.onSurface,
-                        onPhoneClick = onPhoneClick,
-                        // Round 53 — smart-action taps ride the toggles
-                        // bundle (see [BubbleMenuToggles]).
-                        onSmartAction = toggles?.onSmartAction ?: {},
-                        searchHighlight = searchHighlight,
-                    )
-                    BubbleTimestamp(
-                        message = message,
-                        showTimestamp = showTimestamp,
-                        showStatus = showStatus,
-                        textColor = if (isOut) outgoingTextColor else cs.onSurface,
-                        // Feedback round 5 — 12dp above the timestamp (was 2dp):
-                        // the time sat too close under the caption.
-                        modifier = Modifier.padding(top = 12.dp).align(Alignment.End),
                     )
                 }
             }
@@ -567,7 +613,7 @@ private fun MediaPreview(
         return
     }
     when {
-        attachment.isImage -> ImagePreview(
+        attachment.isImage || attachment.isTelegramSticker() -> ImagePreview(
             attachment = attachment,
             shape = shape,
             bgColor = bgColor,
@@ -750,39 +796,61 @@ internal fun imagePreviewShowsPlaceholderBackground(
  * Round 72 — the bottom padding of the caption-less overlay
  * timestamp pill ([BubbleTimestamp] over the thumbnail in
  * [MediaAttachmentBubble]): the pill anchors to the outer Box,
- * whose bottom edge sits BELOW the thumbnail whenever
+ * whose bottom edge sits BELOW the media stack whenever
  * [BubbleReactionOverlay] reserves room for the badge (20dp) or
  * the group avatar ([GROUP_AVATAR_BOTTOM_RESERVE], 10dp) hanging
  * off its bottom edge. Without compensation the pill was pushed
  * 20dp down with a reaction, landing 12dp BELOW the thumbnail in
  * the exact band the badge occupies, so the badge covered the
  * pill's right end (the lock — Kristin's round-71 screenshot,
- * the "8:02 PM 🔒 ❤️" pill floating below the "Dang looks sooo
- * good" bubble). The reserve only moves the pill when the overlay
- * Box is the bottom of the stack (a single attachment — with more,
- * the pill anchors to the last thumbnail, which carries no
- * reserve), so [hasMoreAttachments] keeps the usual 8dp there.
- * With a reaction the pill sits 4dp higher still, the same 8dp
- * clearance the text bubbles keep between their timestamp line
- * and the badge (the badge intrudes ~4dp above the thumbnail's
- * bottom edge).
+ * the timestamp pill floating below the "Dang looks sooo
+ * good" bubble). With a reaction the pill sits 4dp higher still,
+ * the same 8dp clearance the text bubbles keep between their
+ * timestamp line and the badge (the badge intrudes ~4dp above
+ * the thumbnail's bottom edge). The overlay wraps the whole
+ * stack (joined caption included), so the reserve is always at
+ * the stack's bottom — however many attachments it holds.
  */
 internal fun overlayTimestampBottomPadding(
     hasVisibleReaction: Boolean,
     hasBottomAvatar: Boolean,
-    hasMoreAttachments: Boolean,
-): Dp = if (!hasMoreAttachments) {
-    when {
-        // 20dp = the badge reserve, +4dp = the extra lift.
-        hasVisibleReaction -> 8.dp + 20.dp + 4.dp
-        // [GROUP_AVATAR_BOTTOM_RESERVE] = the avatar reserve: the
-        // pill keeps its usual 8dp spot over the thumbnail.
-        hasBottomAvatar -> 8.dp + GROUP_AVATAR_BOTTOM_RESERVE
-        else -> 8.dp
-    }
-} else {
-    8.dp
+): Dp = when {
+    // 20dp = the badge reserve, +4dp = the extra lift.
+    hasVisibleReaction -> 8.dp + 20.dp + 4.dp
+    // [GROUP_AVATAR_BOTTOM_RESERVE] = the avatar reserve: the
+    // pill keeps its usual 8dp spot over the thumbnail.
+    hasBottomAvatar -> 8.dp + GROUP_AVATAR_BOTTOM_RESERVE
+    else -> 8.dp
 }
+
+/**
+ * Joined image+caption bubble — whether the caption bar joins
+ * the previews into one bubble: only with a caption, and only
+ * when every attachment renders as a 240dp image/video tile
+ * (a file tile is a variable-width row, so its caption keeps
+ * the separate box). Pure, so the gate is unit-tested.
+ */
+internal fun mediaCaptionJoined(
+    hasCaption: Boolean,
+    attachments: List<Attachment>,
+): Boolean = hasCaption && attachments.isNotEmpty() &&
+    attachments.all { it.isImage || it.isVideo }
+
+/** The joined bubble's image shape: top corners rounded (24dp), bottom square. */
+internal fun joinedMediaShape(): RoundedCornerShape = RoundedCornerShape(
+    topStart = 24.dp,
+    topEnd = 24.dp,
+    bottomStart = 0.dp,
+    bottomEnd = 0.dp,
+)
+
+/** The joined bubble's caption-bar shape: top square, bottom corners rounded (24dp). */
+internal fun joinedCaptionShape(): RoundedCornerShape = RoundedCornerShape(
+    topStart = 0.dp,
+    topEnd = 0.dp,
+    bottomStart = 24.dp,
+    bottomEnd = 24.dp,
+)
 
 /**
  * Thumbnail image via Coil. Tap = ACTION_VIEW; round 22 — long-press opens
@@ -817,11 +885,8 @@ private fun ImagePreview(
     hasOverride: Boolean = false,
 ) {
     val context = LocalContext.current
-    val gifImageLoader = remember(context) {
-        ImageLoader.Builder(context)
-            .components { add(GifDecoder.Factory()) }
-            .build()
-    }
+    // The shared sticker loader: GIF + animated WebP (API 28+).
+    val gifImageLoader = rememberStickerImageLoader()
     // Round 36 — the bubble colour behind the image ONLY when no
     // image will render (see [imagePreviewShowsPlaceholderBackground]):
     // round 34 painted it unconditionally, which put a blue tile
@@ -842,7 +907,17 @@ private fun ImagePreview(
         // bitmap and scaling on the GPU. Without the cap, a thread with 10 photo MMS easily
         // allocates 120 MiB of Bitmap on the Java heap → OOM on Android Go (Redmi 9A, 2 GiB RAM).
         // 480 px ≈ 240 dp × 2 density factor (xxhdpi) — sharp on every device, ~230 KiB per image.
-        if (!hasOverride || modelOverride != null) {
+        if ((!hasOverride || modelOverride != null) && attachment.isAnimatedStickerCandidate()) {
+            // APNG / .tgs stickers animate through the own-code
+            // renderer; Coil alone would show a still (or nothing).
+            StickerImage(
+                model = modelOverride ?: attachment.modeleImage(),
+                contentDescription = attachment.fileName
+                    ?: stringResource(R.string.attachment_image_label),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(width = 240.dp, height = 240.dp),
+            )
+        } else if (!hasOverride || modelOverride != null) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(modelOverride ?: attachment.modeleImage())
@@ -1253,3 +1328,18 @@ private fun fileTypeIconRes(attachment: Attachment): Int {
  * decode here keeps a 12 MiB photo at ~230 KiB of bitmap memory — critical on Android Go.
  */
 private const val THUMBNAIL_PX: Int = 480
+
+/** True for a Telegram .tgs sticker attachment (by MIME type or file name). */
+internal fun Attachment.isTelegramSticker(): Boolean =
+    mimeType.equals("application/x-tgsticker", ignoreCase = true) ||
+        fileName?.endsWith(".tgs", ignoreCase = true) == true
+
+/**
+ * True when this attachment may be an animated sticker needing the
+ * own-code renderer (APNG / .tgs): sent stickers carry the
+ * `sticker-` file-name prefix, .tgs carries its extension. Ordinary
+ * photos stay on the plain Coil path.
+ */
+internal fun Attachment.isAnimatedStickerCandidate(): Boolean =
+    isTelegramSticker() ||
+        fileName?.startsWith("sticker-", ignoreCase = true) == true

@@ -7,6 +7,7 @@
 
 package com.relay.sms.sync
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -220,6 +221,19 @@ import kotlinx.serialization.serializer
  * partial `MessageUpdated`, carrying the peer's first-read time
  * for an outgoing message — never rewritten, omitted while
  * unread. The protocol version stays 1.
+ *
+ * Sticker Round B adds the sticker-pack sync types
+ * (`sticker_packs`, `sticker_pack_file_request`,
+ * `sticker_pack_file_chunk`, `sticker_pack_file_error`) in the
+ * same envelope: the hub sends its full custom-pack set
+ * (metadata only) after every snapshot and on any phone-side
+ * pack change, a linked device requests the pack files it is
+ * missing one by one, and the hub answers with 64 KiB chunks
+ * (the `attachment_chunk` shape) or one error frame. A pack
+ * sticker send is an upload entry carrying the
+ * `sticker_emoji` / `sticker_pack_id` / `sticker_file`
+ * markers next to its `upload_index` (see [SendAttachment]).
+ * The protocol version stays 1.
  */
 object SyncProtocol {
 
@@ -306,6 +320,30 @@ object SyncProtocol {
      * an upload without `kind` keeps the MMS cap.
      */
     const val UPLOAD_KIND_NOTE = "note"
+
+    /**
+     * Sticker Round B — the phone refuses to stream a pack file
+     * larger than this, and a linked device refuses to assemble
+     * one. A pack sticker is capped at 300 KB at import, so this
+     * is headroom against a corrupt pack dir, not a limit anyone
+     * should hit.
+     */
+    const val MAX_STICKER_PACK_FILE_BYTES = 4L * 1024 * 1024
+
+    /** Sticker Round B — the most packs one `sticker_packs` frame may list. */
+    const val MAX_SYNCED_STICKER_PACKS = 512
+
+    /** Sticker Round B — the most stickers one synced pack may list (the import cap). */
+    const val MAX_SYNCED_STICKERS_PER_PACK = 200
+
+    /** Sticker Round B — the longest synced pack title a receiver accepts. */
+    const val MAX_SYNCED_STICKER_PACK_TITLE_CHARS = 200
+
+    /** Sticker Round B — the sticker file extensions a synced pack may carry (the import set). */
+    val STICKER_FILE_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs")
+
+    /** Sticker Round B — one 64 KiB chunk as unpadded base64url, in chars (with slack). */
+    const val MAX_CHUNK_BASE64URL_CHARS = 90_000
 
     /** Lenient JSON: unknown fields are ignored, so a newer client stays readable. */
     val json = Json {
@@ -1096,11 +1134,21 @@ object SyncProtocol {
     /**
      * One entry of `send_message.attachments` (Slice 4): exactly one
      * of an upload reference ([uploadIndex] + [mimeType] + optional
-     * [fileName], [width], [height], [durationMs]) or a sticker
-     * ([stickerEmoji] — the phone renders it, no bytes cross). One
-     * flat data class with nullable fields, no polymorphic
-     * serializer: an entry with neither or both is a client bug and
-     * the send fails with `message_failed` `internal`.
+     * [fileName], [width], [height], [durationMs]) or a built-in
+     * sticker ([stickerEmoji] alone — the phone renders it, no
+     * bytes cross). Sticker Round B adds the third shape: a custom
+     * pack sticker is an upload reference that ALSO carries
+     * [stickerEmoji] (the sticker's mapped emoji) plus
+     * [stickerPackId] / [stickerFile] naming the pack file the
+     * uploaded bytes came from, so the phone applies its sticker
+     * send plan (first frame as PNG on plain MMS — animated WebP,
+     * APNG and `.tgs` included — the original file on an encrypted
+     * thread) instead of treating the upload as a generic file.
+     * One flat data class with nullable fields, no polymorphic
+     * serializer: an entry matching none of the three shapes is a
+     * client bug and the send fails with `message_failed`
+     * `internal`. The pack markers ride last so positional
+     * constructions of the older shapes keep working.
      */
     @Serializable
     data class SendAttachment(
@@ -1111,7 +1159,204 @@ object SyncProtocol {
         @SerialName("width") val width: Int? = null,
         @SerialName("height") val height: Int? = null,
         @SerialName("duration_ms") val durationMs: Long? = null,
+        @SerialName("sticker_pack_id") val stickerPackId: String? = null,
+        @SerialName("sticker_file") val stickerFile: String? = null,
     )
+
+    // -- Sticker Round B: sticker pack sync ---------------------------
+
+    /**
+     * Sticker Round B — whether [name] is safe as one pack path
+     * component (a pack id or a sticker file name): non-empty, at
+     * most 128 chars, no path separator, never `.` / `..`, never
+     * dot-leading. The same rule the desktop's pack store applies
+     * before a name touches its filesystem — a synced name must
+     * never escape the pack dir on either side.
+     */
+    fun isSafePackComponent(name: String): Boolean =
+        name.isNotEmpty() &&
+            name.length <= 128 &&
+            !name.contains('/') &&
+            !name.contains('\\') &&
+            name != "." &&
+            name != ".." &&
+            !name.startsWith(".")
+
+    /**
+     * Sticker Round B — server → client: the hub's FULL custom
+     * sticker-pack set (`sticker_packs` frame, sent after every
+     * snapshot and whenever a pack is installed or removed on
+     * the phone). Metadata only — the sticker bytes follow on
+     * request ([StickerPackFileRequest]). The phone is the
+     * source of truth for the packs it lists: a receiver merges
+     * the snapshot into its local store (a phone pack absent
+     * from the snapshot was removed on the phone; a pack the
+     * receiver installed itself is never touched, even on an id
+     * collision; removing a phone pack on the receiver is
+     * local-only and does not remove it on the phone). An empty
+     * list is a real state (no custom packs on the phone), so
+     * the frame always goes out. The built-in sticker set is
+     * not a pack and never appears here.
+     */
+    @Serializable
+    data class StickerPacks(
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("packs") val packs: List<SyncedStickerPack> = emptyList(),
+    ) {
+        /**
+         * Whether this frame is well-formed: a bounded pack
+         * count and every pack passing [SyncedStickerPack
+         * .isValid]. A bad pack makes the whole frame malformed
+         * for a receiver that gates on this — the hub only ever
+         * sends valid packs, so a bad entry means a corrupt
+         * frame, not a pack to drop silently. (The desktop's
+         * own parser drops bad entries instead — a desktop-only
+         * leniency, documented there.)
+         */
+        fun isValid(): Boolean = packs.size <= MAX_SYNCED_STICKER_PACKS && packs.all { it.isValid() }
+    }
+
+    /** Sticker Round B — one pack of the [StickerPacks] snapshot. */
+    @Serializable
+    data class SyncedStickerPack(
+        @SerialName("id") val id: String,
+        @SerialName("title") val title: String,
+        @SerialName("author") val author: String? = null,
+        @SerialName("cover_file") val coverFile: String,
+        @SerialName("created_at") val createdAt: Long,
+        @SerialName("stickers") val stickers: List<SyncedStickerPackItem> = emptyList(),
+    ) {
+        /**
+         * Whether this pack entry is well-formed: a safe id, a
+         * non-blank title, a safe cover name, and 1..200
+         * stickers (the import cap) each passing
+         * [SyncedStickerPackItem.isValid], with no duplicate
+         * file names.
+         */
+        fun isValid(): Boolean =
+            isSafePackComponent(id) &&
+                title.isNotBlank() &&
+                title.length <= MAX_SYNCED_STICKER_PACK_TITLE_CHARS &&
+                isSafePackComponent(coverFile) &&
+                stickers.isNotEmpty() &&
+                stickers.size <= MAX_SYNCED_STICKERS_PER_PACK &&
+                stickers.all { it.isValid() } &&
+                stickers.distinctBy { it.file }.size == stickers.size
+    }
+
+    /**
+     * Sticker Round B — one sticker of a [SyncedStickerPack]:
+     * its file name inside the pack dir, its mapped emoji, and
+     * the file's size + SHA-256 (hex) so a receiver can tell a
+     * missing or stale local copy from a current one without
+     * fetching it. [sha256] is optional on the wire (a receiver
+     * that has the file keeps it when no digest is claimed);
+     * the hub always sends it.
+     */
+    @Serializable
+    data class SyncedStickerPackItem(
+        @SerialName("file") val file: String,
+        @SerialName("emoji") val emoji: String,
+        @SerialName("size_bytes") val sizeBytes: Long = 0L,
+        @SerialName("sha256") val sha256: String? = null,
+    ) {
+        /**
+         * Whether this sticker entry is well-formed: a safe
+         * file name with a sticker extension (`webp` / `png` /
+         * `tgs` — the import set), a non-negative size within
+         * [MAX_STICKER_PACK_FILE_BYTES], and a 64-char lowercase
+         * hex digest when one is claimed.
+         */
+        fun isValid(): Boolean =
+            isSafePackComponent(file) &&
+                file.substringAfterLast('.', "").lowercase() in STICKER_FILE_EXTENSIONS &&
+                sizeBytes in 0..MAX_STICKER_PACK_FILE_BYTES &&
+                (sha256 == null || isSha256Hex(sha256))
+    }
+
+    /**
+     * Sticker Round B — client → server: fetch one pack file's
+     * bytes. The hub verifies the pack exists and [file] is one
+     * of its stickers — a linked device can only pull files the
+     * snapshot advertised — and answers with
+     * [StickerPackFileChunk] frames or one
+     * [StickerPackFileError]. One request per missing file; the
+     * next snapshot re-requests whatever is still missing, so a
+     * dropped request heals on reconnect.
+     */
+    @Serializable
+    data class StickerPackFileRequest(
+        @SerialName("pack_id") val packId: String,
+        @SerialName("file") val file: String,
+    )
+
+    /**
+     * Sticker Round B — server → client: one slice of a pack
+     * file's bytes — at most [ATTACHMENT_CHUNK_BYTES] raw bytes
+     * as base64url, [offset] the raw byte offset (chunks are
+     * sequential per file, so the receiver appends in arrival
+     * order and checks `offset` against the bytes accumulated
+     * so far). [sha256] (hex) and [sizeBytes] (actual bytes
+     * read) appear only on the final chunk: the hub hashes
+     * while streaming, so the digest is only known at the end.
+     * A file whose size is an exact multiple of the chunk size
+     * ends with one empty final chunk. The
+     * `attachment_chunk` shape, keyed by pack + file instead of
+     * an attachment id.
+     */
+    @Serializable
+    data class StickerPackFileChunk(
+        @SerialName("pack_id") val packId: String,
+        @SerialName("file") val file: String,
+        @SerialName("offset") val offset: Long,
+        @SerialName("data_base64url") val dataBase64Url: String,
+        @SerialName("final") val isFinal: Boolean,
+        @SerialName("sha256") val sha256: String? = null,
+        @SerialName("size_bytes") val sizeBytes: Long? = null,
+    ) {
+        /**
+         * Whether this chunk is well-formed: safe pack + file
+         * names, a non-negative offset within the pack-file
+         * cap, at most one chunk's worth of base64url, and a
+         * 64-char lowercase hex digest / in-cap size when
+         * claimed.
+         */
+        fun isValid(): Boolean =
+            isSafePackComponent(packId) &&
+                isSafePackComponent(file) &&
+                offset in 0..MAX_STICKER_PACK_FILE_BYTES &&
+                dataBase64Url.length <= MAX_CHUNK_BASE64URL_CHARS &&
+                (sha256 == null || isSha256Hex(sha256)) &&
+                (sizeBytes == null || sizeBytes in 0..MAX_STICKER_PACK_FILE_BYTES)
+    }
+
+    /** Sticker Round B — server → client: the pack file could not be served, instead of chunks. */
+    @Serializable
+    data class StickerPackFileError(
+        @SerialName("pack_id") val packId: String,
+        @SerialName("file") val file: String,
+        @SerialName("code") val code: String,
+        @SerialName("message") val message: String,
+    ) {
+        companion object {
+            /**
+             * No such pack, or the file is not one of its
+             * stickers (an unsafe name answers the same way) —
+             * one answer for all of them, so pack contents can't
+             * be probed beyond the snapshot.
+             */
+            const val UNKNOWN_STICKER_FILE = "unknown_sticker_file"
+
+            /** The pack lists the file, but its bytes don't read (file gone). */
+            const val STICKER_FILE_UNREADABLE = "sticker_file_unreadable"
+
+            /** Over the [MAX_STICKER_PACK_FILE_BYTES] cap. */
+            const val STICKER_FILE_TOO_LARGE = "sticker_file_too_large"
+
+            /** Anything else; [StickerPackFileError.message] stays generic, never a stack trace. */
+            const val INTERNAL = "internal"
+        }
+    }
 
     // -- Phase 2: scheduled sends (SYNC_PROTOCOL.md, Phase 2) ----------
 
@@ -1973,6 +2218,48 @@ object SyncProtocol {
         @SerialName("value") val value: Boolean,
     )
 
+    /** Client → server: move a note into / out of the Vault. Answered by `action_result`. */
+    @Serializable
+    data class SetNoteVault(
+        @SerialName("note_id") val noteId: String,
+        @SerialName("value") val value: Boolean,
+    )
+
+    /**
+     * Client → server: move a note to a category. [category] is the
+     * built-in wire key (`"personal"` … `"other"`) and
+     * [customCategoryId] the custom category id as a decimal string;
+     * at most one is non-null, both null/absent clears back to the
+     * Personal default. An unknown category key or an unparseable
+     * custom id answers `ok: false` (`invalid_request`). Answered by
+     * `action_result`; the applied row rides back on `note_updated`.
+     */
+    @Serializable
+    data class SetNoteCategory(
+        @SerialName("note_id") val noteId: String,
+        @SerialName("category") val category: String? = null,
+        @SerialName("custom_category_id") val customCategoryId: String? = null,
+    )
+
+    /**
+     * Server → client: one chunk of one note's FULL entry-id set,
+     * streamed on every (re)connect right after the `notes`
+     * snapshot batches (before the entry pages). The client
+     * accumulates the chunks until [hasMore] is false, then deletes
+     * every mirrored entry of the note whose hub id is absent from
+     * the set — the reconcile for entries deleted while the device
+     * was away (the live `note_message_deleted` only covers a
+     * connected session, and the delta only carries entries above
+     * the cursor). Optimistic entries with no hub id yet are never
+     * pruned. Ids are decimal strings, chunked at 500.
+     */
+    @Serializable
+    data class NoteMessageIds(
+        @SerialName("note_id") val noteId: String,
+        @SerialName("message_ids") val messageIds: List<String>,
+        @SerialName("has_more") val hasMore: Boolean,
+    )
+
     /**
      * Client → server: targeted fetch of one note's entries.
      * [beforeId] fetches entries with id strictly below it, newest
@@ -2250,6 +2537,10 @@ object SyncProtocol {
      */
     private fun isValidAvatarHash(hash: String): Boolean =
         hash.length == 16 && hash.all { it in '0'..'9' || it in 'a'..'f' }
+
+    /** Sticker Round B — a full SHA-256 as 64 lowercase hex chars. */
+    private fun isSha256Hex(hash: String): Boolean =
+        hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }
 
     /**
      * Round 74 — profile sync (hub → client): the phone's OWN
@@ -2547,6 +2838,7 @@ object SyncProtocol {
         data class CancelScheduledById(val value: SyncProtocol.CancelScheduledById) : Parsed
         data class ContactsRequest(val value: SyncProtocol.ContactsRequest) : Parsed
         data class AvatarRequest(val value: SyncProtocol.AvatarRequest) : Parsed
+        data class StickerPackFileRequest(val value: SyncProtocol.StickerPackFileRequest) : Parsed
         data class CreateConversation(val value: SyncProtocol.CreateConversation) : Parsed
         data class SetContactPhoto(val value: SyncProtocol.SetContactPhoto) : Parsed
 
@@ -2577,6 +2869,8 @@ object SyncProtocol {
         data class SetNotePin(val value: SyncProtocol.SetNotePin) : NotesCommand
         data class SetNotePinnedMessage(val value: SyncProtocol.SetNotePinnedMessage) : NotesCommand
         data class SetNoteArchived(val value: SyncProtocol.SetNoteArchived) : NotesCommand
+        data class SetNoteVault(val value: SyncProtocol.SetNoteVault) : NotesCommand
+        data class SetNoteCategory(val value: SyncProtocol.SetNoteCategory) : NotesCommand
         data class NoteMessagesRequest(val value: SyncProtocol.NoteMessagesRequest) : NotesCommand
 
         /**
@@ -2634,8 +2928,8 @@ object SyncProtocol {
      * The second half of [parse]: the Slice 3 write-back actions, the
      * Slice 4 attachment frames, the Phase 2 schedule frames, the
      * Slice 5 contact frames, the create-conversation frame, the
-     * round-3 contact-photo frame, and the live-calls dial and end-call
-     * frames. The settings frames live in [parseSettingsFrames] and
+     * round-3 contact-photo frame. The live-calls frames live in
+     * [parseCallFrames], the settings frames in [parseSettingsFrames] and
      * the note frames in [parseNoteFrames] — one more `when` arm here
      * would push this function over the Detekt complexity cap (40).
      * A well-formed message of an unknown type comes back as
@@ -2656,8 +2950,19 @@ object SyncProtocol {
         "cancel_scheduled_by_id" -> decode<CancelScheduledById>(obj)?.let(Parsed::CancelScheduledById) ?: Parsed.Malformed
         "contacts_request" -> decode<ContactsRequest>(obj)?.let(Parsed::ContactsRequest) ?: Parsed.Malformed
         "avatar_request" -> decode<AvatarRequest>(obj)?.let(Parsed::AvatarRequest) ?: Parsed.Malformed
+        // No isValid gate here: an unsafe pack/file name is
+        // answered with `sticker_pack_file_error`
+        // `unknown_sticker_file`, not a protocol violation — the
+        // requester may simply hold a stale snapshot.
+        "sticker_pack_file_request" -> decode<StickerPackFileRequest>(obj)
+            ?.let(Parsed::StickerPackFileRequest) ?: Parsed.Malformed
         "create_conversation" -> decode<CreateConversation>(obj)?.let(Parsed::CreateConversation) ?: Parsed.Malformed
         "set_contact_photo" -> decode<SetContactPhoto>(obj)?.let(Parsed::SetContactPhoto) ?: Parsed.Malformed
+        else -> parseCallFrames(type, obj)
+    }
+
+    /** The live-calls frames, split out of [parseRemaining] like the settings frames. */
+    private fun parseCallFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "dial_request" -> decode<DialRequest>(obj)?.let(Parsed::DialRequest) ?: Parsed.Malformed
         "end_call_request" -> decode<EndCallRequest>(obj)?.let(Parsed::EndCallRequest) ?: Parsed.Malformed
         else -> parseSettingsFrames(type, obj)
@@ -2690,6 +2995,8 @@ object SyncProtocol {
         "set_note_pinned_message" -> decode<SetNotePinnedMessage>(obj)?.let(Parsed::SetNotePinnedMessage)
             ?: Parsed.Malformed
         "set_note_archived" -> decode<SetNoteArchived>(obj)?.let(Parsed::SetNoteArchived) ?: Parsed.Malformed
+        "set_note_vault" -> decode<SetNoteVault>(obj)?.let(Parsed::SetNoteVault) ?: Parsed.Malformed
+        "set_note_category" -> decode<SetNoteCategory>(obj)?.let(Parsed::SetNoteCategory) ?: Parsed.Malformed
         "note_messages_request" -> decode<NoteMessagesRequest>(obj)?.let(Parsed::NoteMessagesRequest) ?: Parsed.Malformed
         else -> parseE2eFrames(type, obj)
     }
@@ -2876,6 +3183,9 @@ object SyncProtocol {
     fun encodeNoteMessageFailed(value: NoteMessageFailed): String =
         withType(value, "note_message_failed").toString()
 
+    fun encodeNoteMessageIds(value: NoteMessageIds): String =
+        withType(value, "note_message_ids").toString()
+
     // -- Round 42: E2E safety numbers + notices encoders -------------
 
     fun encodeE2eSafetyNumbers(value: E2eSafetyNumbers): String =
@@ -2899,6 +3209,18 @@ object SyncProtocol {
     /** Round 74 — encodes a `peer_profiles` frame (hub → client). */
     fun encodePeerProfiles(value: PeerProfiles): String =
         withType(value, "peer_profiles").toString()
+
+    /** Sticker Round B — encodes a `sticker_packs` frame (hub → client). */
+    fun encodeStickerPacks(value: StickerPacks): String =
+        withType(value, "sticker_packs").toString()
+
+    /** Sticker Round B — encodes a `sticker_pack_file_chunk` frame (hub → client). */
+    fun encodeStickerPackFileChunk(value: StickerPackFileChunk): String =
+        withType(value, "sticker_pack_file_chunk").toString()
+
+    /** Sticker Round B — encodes a `sticker_pack_file_error` frame (hub → client). */
+    fun encodeStickerPackFileError(value: StickerPackFileError): String =
+        withType(value, "sticker_pack_file_error").toString()
 
     /**
      * The `type` field is not part of the data classes (it is routing,

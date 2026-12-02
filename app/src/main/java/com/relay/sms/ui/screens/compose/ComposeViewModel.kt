@@ -128,7 +128,7 @@ class ComposeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val notes: StateFlow<List<Note>> = noteRepo.observeAllNotes()
-        .map { list -> list.filterNot { it.archived } }
+        .map { list -> list.filterNot { it.archived || it.inVault } }
         .flowOn(io)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 

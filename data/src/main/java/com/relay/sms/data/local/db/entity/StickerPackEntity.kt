@@ -21,8 +21,8 @@ import com.relay.sms.domain.stickers.StickerPackSource
  * id already exists reports "already installed" instead of duplicating.
  *
  * Files live in `filesDir/sticker_packs/<id>/` (sticker files +
- * `manifest.json`); this row carries metadata only. No pack sync to
- * linked devices in v1.
+ * `manifest.json`); this row carries metadata only. Sticker Round B
+ * mirrors the hub phone's packs to linked devices as PHONE rows.
  */
 @Entity(tableName = "sticker_packs")
 data class StickerPackEntity(
@@ -30,7 +30,7 @@ data class StickerPackEntity(
     @ColumnInfo(name = "title") val title: String,
     @ColumnInfo(name = "author") val author: String?,
     @ColumnInfo(name = "cover_file") val coverFile: String,
-    /** [StickerPackSource] name: BUILTIN / IMPORTED / RECEIVED. */
+    /** [StickerPackSource] name: BUILTIN / IMPORTED / RECEIVED / PHONE. */
     @ColumnInfo(name = "source") val source: String,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "sticker_count") val stickerCount: Int,

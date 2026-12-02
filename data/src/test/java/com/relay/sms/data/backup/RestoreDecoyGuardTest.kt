@@ -8,6 +8,7 @@ import com.relay.sms.core.crypto.PasswordKdf
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.db.AppDatabase
+import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.security.AppLockManager
@@ -44,6 +45,7 @@ class RestoreDecoyGuardTest {
         database = mockk<AppDatabase>(),
         conversationDao = mockk<ConversationDao>(),
         messageDao = mockk<MessageDao>(),
+        attachmentDao = mockk<AttachmentDao>(),
         kdf = mockk<PasswordKdf>(),
         aead = mockk<AeadCipher>(),
         appLock = appLock,

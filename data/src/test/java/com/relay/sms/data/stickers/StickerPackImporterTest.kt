@@ -11,6 +11,7 @@ import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.repository.StickerPackRepository.InstallRejection
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -69,8 +70,15 @@ class StickerPackImporterTest {
     }
 
     @Test
-    fun `121 images are rejected as too many`() {
-        val images = (0 until 121).associate { "img$it.webp" to webp512() }
+    fun `200 images assemble — the pack limit`() {
+        val images = (0 until 200).associate { "img$it.webp" to webp512() }
+        val result = importer.assembleFromImages(images, "Big", null)
+        assertThat(result).isInstanceOf(StickerPackImporter.AssembleResult.Ready::class.java)
+    }
+
+    @Test
+    fun `201 images are rejected as too many`() {
+        val images = (0 until 201).associate { "img$it.webp" to webp512() }
         val result = importer.assembleFromImages(images, "Big", null)
         assertThat(result).isEqualTo(
             StickerPackImporter.AssembleResult.Rejected(InstallRejection.TOO_MANY_STICKERS),
@@ -176,6 +184,78 @@ class StickerPackImporterTest {
     }
 
     @Test
+    fun `a Signal pack may contain opaque stickers and stores its pack key`() {
+        val manifest = SignalStickerCrypto.SignalManifest(
+            title = "Opaque",
+            author = null,
+            stickerIds = listOf(0),
+            emojiById = mapOf(0 to "😂"),
+            coverId = 0,
+        )
+        val result = importer.assembleFromSignal(
+            packId = "b676ec334ee2f771cadff5d095971e8c",
+            manifest = manifest,
+            stickerBytesById = mapOf(0 to png512(colourType = 2)),
+            packKeyHex = "c957a57000626a2dc3cb69bf0e79c91c6b196b74d4d6ca1cbb830d3ad0ad4e36",
+        )
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.signalPackKey)
+            .isEqualTo("c957a57000626a2dc3cb69bf0e79c91c6b196b74d4d6ca1cbb830d3ad0ad4e36")
+        assertThat(ready.pack.manifest.signalPackKey).isEqualTo(ready.pack.pack.signalPackKey)
+    }
+
+    @Test
+    fun `a Signal manifest over 200 stickers is rejected from the count alone`() {
+        val manifest = SignalStickerCrypto.SignalManifest(
+            title = "Huge",
+            author = null,
+            stickerIds = (0 until 201).toList(),
+            emojiById = emptyMap(),
+            coverId = null,
+        )
+        val result = importer.assembleFromSignal("b676ec334ee2f771cadff5d095971e8c", manifest, emptyMap())
+        assertThat(result).isEqualTo(
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.TOO_MANY_STICKERS),
+        )
+    }
+
+    @Test
+    fun `a zip of Telegram tgs stickers assembles`() {
+        val zip = zipBytes("cat.tgs" to tgs512(), "dog.tgs" to tgs512())
+        val result = importer.importZip(zip, "telegram.zip")
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.items.map { it.file }).containsExactly("0.tgs", "1.tgs").inOrder()
+    }
+
+    @Test
+    fun `a zip containing webm video stickers is refused clearly`() {
+        val zip = zipBytes("cat.webp" to webp512(), "dog.webm" to byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()))
+        assertThat(importer.importZip(zip, "video.zip")).isEqualTo(
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.UNSUPPORTED_WEBM),
+        )
+    }
+
+    @Test
+    fun `an in-spec animated WebP is preserved untouched`() {
+        val animated = animatedWebp512()
+        val result = importer.assembleFromImages(mapOf("wave.webp" to animated), "Wave", null)
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.stickerBytes.getValue("0.webp")).isEqualTo(animated)
+    }
+
+    @Test
+    fun `an out-of-spec animated WebP is refused instead of flattened`() {
+        val result = importer.assembleFromImages(
+            mapOf("wave.webp" to animatedWebp512(width = 256, height = 256)),
+            "Wave",
+            null,
+        )
+        assertThat(result).isEqualTo(
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.ANIMATED_NEEDS_RESIZE),
+        )
+    }
+
+    @Test
     fun `an exported zip re-imports with the same title and stickers`() {
         val assembled = importer.assembleFromImages(
             images = mapOf("cat.webp" to webp512(), "dog.png" to png512()),
@@ -226,6 +306,28 @@ class StickerPackImporterTest {
         out[25] = 0x01
         out[27] = 0xFF.toByte()
         out[28] = 0x01
+        return out
+    }
+
+    /** A gzipped Lottie JSON canvas of 512x512. */
+    private fun tgs512(): ByteArray {
+        val json = """{"v":"5.5.2","fr":60,"ip":0,"op":60,"w":512,"h":512,"layers":[{"ty":4}]}"""
+        val out = ByteArrayOutputStream()
+        GZIPOutputStream(out).use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        return out.toByteArray()
+    }
+
+    /** Minimal VP8X WebP header with alpha + animation flags. */
+    private fun animatedWebp512(width: Int = 512, height: Int = 512): ByteArray {
+        val out = ByteArray(30)
+        "RIFF".toByteArray(Charsets.US_ASCII).copyInto(out, 0)
+        "WEBP".toByteArray(Charsets.US_ASCII).copyInto(out, 8)
+        "VP8X".toByteArray(Charsets.US_ASCII).copyInto(out, 12)
+        out[20] = 0x12
+        out[24] = ((width - 1) and 0xFF).toByte()
+        out[25] = (((width - 1) ushr 8) and 0xFF).toByte()
+        out[27] = ((height - 1) and 0xFF).toByte()
+        out[28] = (((height - 1) ushr 8) and 0xFF).toByte()
         return out
     }
 

@@ -162,6 +162,7 @@ import com.relay.sms.e2e.E2eNoticesForItem
 import com.relay.sms.e2e.E2eThreadNotices
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.smartactions.SmartActionIntents
+import com.relay.sms.stickers.StickerPackOfferHost
 import com.relay.sms.stickers.StickerPackPickerHost
 import com.relay.sms.sync.client.ClientCallState
 import com.relay.sms.ui.appearance.ChatBackgroundStore
@@ -451,13 +452,12 @@ fun ThreadScreen(
 
     var detailsPanelOpen by remember { mutableStateOf(false) }
     // E2E — the safety-number verification sheet, opened from the
-    // details-panel encryption row or a key-change notice. One sheet
-    // for the thread: the peer is this 1:1 conversation's single
-    // address. Groups never open it (no single peer, no group
-    // safety sheet in v1) and a linked device never opens it
-    // either (no identity keys on a client — the panel hides the
-    // row there).
-    var e2eVerificationOpen by remember { mutableStateOf(false) }
+    // details-panel encryption row, a key-change notice, or an
+    // encrypted group member's label in the Details Members rows.
+    // The target is (address, display name): the 1:1 peer, or the
+    // tapped group member. On a linked device the sheet shows the
+    // hub-mirrored number (see E2eVerificationViewModel).
+    var e2eVerificationTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val e2ePeerAddress = state.conversation?.takeIf { !it.isGroup }?.firstAddress?.normalized
     // E2E — this thread encrypts: the composer placeholder, the send
     // icon, the composer button colours (round 48) and the timestamp
@@ -1476,7 +1476,9 @@ fun ThreadScreen(
                 onSmartAction = onSmartAction,
                 // E2E — a key-change notice tap opens the safety-number
                 // sheet for this thread's peer.
-                onE2eNoticeVerify = { e2eVerificationOpen = true },
+                onE2eNoticeVerify = {
+                    e2ePeerAddress?.let { e2eVerificationTarget = it to title }
+                },
             )
         }
         // v1.22.0 (double SIM) — résolveur SIM (subId → libellé) calculé une fois pour tout le
@@ -1620,7 +1622,9 @@ fun ThreadScreen(
                         E2eNoticeRow(
                             notice = notice,
                             contactName = title,
-                            onVerify = { e2eVerificationOpen = true },
+                            onVerify = {
+                                e2ePeerAddress?.let { e2eVerificationTarget = it to title }
+                            },
                                     memberNames = state.memberNames,
                         )
                     }
@@ -2128,7 +2132,6 @@ fun ThreadScreen(
             // glass over this background (see
             // [GlassBarBackground]), no solid surface.
             background = threadBackground,
-            backgroundImageFile = backgroundImageFile,
         )
             }
             AnimatedVisibility(
@@ -2171,8 +2174,7 @@ fun ThreadScreen(
                     // Round 72 — the search header floats
                     // like the thread header (same glass).
                     background = threadBackground,
-                    backgroundImageFile = backgroundImageFile,
-                )
+                        )
             }
         }
         // Client mode C3 — the composer is live on a linked
@@ -2207,7 +2209,7 @@ fun ThreadScreen(
             // panel takes its resting heights from the space below them.
             // Round 72 — floating composer: no solid panel
             // behind the reply chip / attachments / composer —
-            // the glass (blur + fading scrim) sits behind
+            // the gradient feather sits behind
             // them, over the thread's full-screen background.
             // The pill and the send/mic circle keep their own
             // solid backgrounds. The picker panel below keeps
@@ -2215,7 +2217,6 @@ fun ThreadScreen(
             Box {
                 GlassBarBackground(
                     background = threadBackground,
-                    imageFile = backgroundImageFile,
                     edge = GlassBarEdge.BOTTOM,
                     modifier = Modifier.matchParentSize(),
                 )
@@ -2419,6 +2420,10 @@ fun ThreadScreen(
             RelaySnackbarHost(snackbarHost)
         }
     }
+
+    // Pack sending, receiving side: a Signal pack link or a complete
+    // custom pack file in this thread offers the install.
+    StickerPackOfferHost(messages = state.messages)
 
     // Audit R3 (v1.14.8) — Dialog confirmation retry WATCHDOG_TIMEOUT (risque doublon).
     pendingRetryWatchdog?.let { msg ->
@@ -2726,7 +2731,9 @@ fun ThreadScreen(
                     !detailsConversation.isGroup
                 },
                 e2eVerified = state.e2eVerified,
-                onOpenE2eVerification = { e2eVerificationOpen = true },
+                onOpenE2eVerification = {
+                    e2ePeerAddress?.let { e2eVerificationTarget = it to title }
+                },
                 // Round 41 — manual probe retry from the Details
                 // panel: one probe now, bypassing the budget.
                 onRetryE2eProbe = { viewModel.retryE2eProbe() },
@@ -2805,23 +2812,31 @@ fun ThreadScreen(
                     e2eGroupState = state.e2eGroupState.takeIf {
                         detailsConversation.isGroup
                     },
+                    // E2E groups — the per-member labels + safety
+                    // tap for the Members rows (hub peer rows, or
+                    // the hub mirror on a linked device).
+                    memberE2eLabels = state.e2eMemberLabels,
+                    onMemberSafetyClick = { addr ->
+                        e2eVerificationTarget = addr to (
+                            state.memberNames[addr]
+                                ?: addr.formatPhoneNumberForDisplay()
+                            )
+                    },
                 ),
                 onDismiss = { detailsPanelOpen = false },
             )
         }
     }
     // E2E — the safety-number verification sheet: opened from the
-    // details-panel encryption row or a key-change notice. The peer
-    // is this 1:1 thread's single address; groups never open it.
-    if (e2eVerificationOpen) {
-        val e2eAddress = e2ePeerAddress
-        if (e2eAddress != null) {
-            E2eVerificationSheet(
-                address = e2eAddress,
-                contactName = title,
-                onDismissRequest = { e2eVerificationOpen = false },
-            )
-        }
+    // details-panel encryption row, a key-change notice, or an
+    // encrypted group member's label. The target carries whose
+    // number it is (the 1:1 peer or that member).
+    e2eVerificationTarget?.let { (e2eAddress, e2eName) ->
+        E2eVerificationSheet(
+            address = e2eAddress,
+            contactName = e2eName,
+            onDismissRequest = { e2eVerificationTarget = null },
+        )
     }
     // Round 55 — the first-map-tap sheet: choosing a provider saves it
     // and opens the pending map with it; dismissing opens the pending
@@ -3199,23 +3214,22 @@ private fun ThreadHeader(
     /** The ⋮ opens the details side panel directly (no overflow menu). */
     onMoreClick: () -> Unit,
     /**
-     * Round 72 — the glass behind the header: the thread's custom
-     * background (null = the default theme background) and its
-     * image file, for the floating header's blur + fading scrim
-     * (see [GlassBarBackground]). The header itself paints no
+     * Round 72 — the gradient behind the header: the thread's
+     * custom background (null = the default theme background),
+     * for the floating header's gradient feather (see
+     * [GlassBarBackground] — the same treatment whether or not
+     * a background image is set). The header itself paints no
      * surface any more — it floats over the background.
      */
     background: ConversationBackground? = null,
-    backgroundImageFile: File? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    // Round 72 — floating header: no solid surface — the glass
-    // (blur + fading scrim) sits behind the row, over the
-    // thread's full-screen background.
+    // Round 72 — floating header: no solid surface — the
+    // gradient feather sits behind the row, over the thread's
+    // full-screen background.
     Box {
         GlassBarBackground(
             background = background,
-            imageFile = backgroundImageFile,
             edge = GlassBarEdge.TOP,
             modifier = Modifier.matchParentSize(),
         )
@@ -3425,24 +3439,22 @@ private fun ThreadSearchHeader(
     onClose: () -> Unit,
     focusRequester: FocusRequester,
     /**
-     * Round 72 — the glass behind the search header, like the
-     * thread header's (see [ThreadHeader]): the thread's custom
-     * background and its image file, or nulls for the default
-     * theme background.
+     * Round 72 — the gradient behind the search header, like
+     * the thread header's (see [ThreadHeader]): the thread's
+     * custom background, or null for the default theme
+     * background.
      */
     background: ConversationBackground? = null,
-    backgroundImageFile: File? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     // Hoisted: stringResource is @Composable and cannot run inside .semantics {}.
     val closeLabel = stringResource(R.string.action_close)
-    // Round 72 — floating header: no solid surface — the glass
-    // (blur + fading scrim) sits behind the row, over the
-    // thread's full-screen background.
+    // Round 72 — floating header: no solid surface — the
+    // gradient feather sits behind the row, over the thread's
+    // full-screen background.
     Box {
         GlassBarBackground(
             background = background,
-            imageFile = backgroundImageFile,
             edge = GlassBarEdge.TOP,
             modifier = Modifier.matchParentSize(),
         )

@@ -184,12 +184,16 @@ fun EmojiPickerPanel(
     /** Round A — the pack 3-dot menu: remove the pack (confirmed). */
     onRemovePack: (StickerPack) -> Unit = {},
     /**
-     * Round A — when non-null, the search bar's LEADING slot is a
-     * plus icon ([PickerSearchAddButton]) opening the pack install
-     * flow, instead of the close button. The composer passes its
-     * install opener here; the reaction picker does NOT use this
-     * panel at all (it renders [EmojiPickerSearchBar] directly with
-     * the close button), so it keeps its close button untouched.
+     * Round A — when non-null, the STICKER tab's search bar
+     * LEADING slot is a plus icon ([PickerSearchAddButton])
+     * opening the pack install flow, instead of the close
+     * button; the emoji and GIF tabs keep the close button
+     * (installing a pack is a sticker-tab action, so the plus
+     * no longer rides their search boxes). The composer passes
+     * its install opener here; the reaction picker does NOT use
+     * this panel at all (it renders [EmojiPickerSearchBar]
+     * directly with the close button), so it keeps its close
+     * button untouched.
      */
     onAddPackClick: (() -> Unit)? = null,
     /**
@@ -508,6 +512,15 @@ fun EmojiPickerSearchBar(
 }
 
 /**
+ * Whether the picker search bar's leading slot is the sticker
+ * pack install plus: only on the sticker tab, and only when
+ * the host wired an install opener. The emoji and GIF tabs
+ * keep the close button. Pure, so the gate is unit-tested.
+ */
+internal fun pickerShowsAddButton(tab: EmojiPickerTab, hasAddAction: Boolean): Boolean =
+    hasAddAction && tab == EmojiPickerTab.STICKER
+
+/**
  * Round A — whether a drag release closes the panel: the height at
  * release is below [DRAG_CLOSE_FRACTION] of the midway height. Pure,
  * so the threshold is unit-tested without a composition.
@@ -547,12 +560,16 @@ fun PickerSearchCloseButton(
 
 /**
  * Round A — the composer's plus button: the SAME 40dp circle slot as
- * [PickerSearchCloseButton], but with a plus icon ([R.drawable.ic_add])
- * that opens the sticker-pack install flow. Composer ONLY: the
- * reaction picker never renders this panel — it calls
+ * [PickerSearchCloseButton], but with the message input bar's
+ * circled-plus icon ([R.drawable.ic_add_circle_outline] — the
+ * composer's attach glyph) opening the sticker-pack install
+ * flow. Sticker tab ONLY (see [PickerSearchBar]): the emoji and
+ * GIF search boxes show the close button instead. Composer
+ * ONLY: the reaction picker never renders this panel — it calls
  * [EmojiPickerSearchBar] directly with the close button — so the
- * reaction picker keeps its close button untouched. The panel itself
- * still closes via the keyboard button, drag-to-close, or back.
+ * reaction picker keeps its close button untouched. The panel
+ * itself still closes via the keyboard button, drag-to-close,
+ * or back.
  */
 @Composable
 fun PickerSearchAddButton(
@@ -567,7 +584,7 @@ fun PickerSearchAddButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_add),
+            painter = painterResource(R.drawable.ic_add_circle_outline),
             contentDescription = stringResource(R.string.sticker_pack_add_description),
             tint = cs.onSurfaceVariant,
             modifier = Modifier.size(24.dp),
@@ -585,11 +602,13 @@ fun PickerSearchAddButton(
  * — only an explicit tap on the field does. The pill itself is the shared
  * [EmojiPickerSearchBar] — the reaction picker renders the same bar.
  *
- * Round A — when [onAddPackClick] is non-null the leading slot is the
- * plus button ([PickerSearchAddButton]) instead of the close button:
- * the composer opens the pack install flow from there. The reaction
- * picker never passes this (it renders the shared bar directly), so
- * its close button is unaffected.
+ * Round A — when [onAddPackClick] is non-null AND the sticker
+ * tab is selected, the leading slot is the plus button
+ * ([PickerSearchAddButton]) instead of the close button: the
+ * composer opens the pack install flow from there. The emoji
+ * and GIF tabs keep the close button — no plus in their search
+ * boxes. The reaction picker never passes this (it renders the
+ * shared bar directly), so its close button is unaffected.
  */
 @Composable
 private fun PickerSearchBar(
@@ -609,8 +628,8 @@ private fun PickerSearchBar(
         onSearchSubmit = onSearchSubmit,
         modifier = modifier,
         leadingContent = {
-            if (onAddPackClick != null) {
-                PickerSearchAddButton(onClick = onAddPackClick)
+            if (pickerShowsAddButton(selectedTab, onAddPackClick != null)) {
+                PickerSearchAddButton(onClick = { onAddPackClick?.invoke() })
             } else {
                 PickerSearchCloseButton(onClick = onCloseClick)
             }

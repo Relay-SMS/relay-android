@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -110,6 +111,10 @@ internal fun ProfileSection(
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var badgeMenuOpen by remember { mutableStateOf(false) }
+    // True while a picked avatar is being resized/stored
+    // (off Main, in the repository): spinner centred in the
+    // avatar circle, badge inert until it finishes.
+    var avatarProcessing by remember { mutableStateOf(false) }
     // The name popup: opened by the edit icon, pre-filled with
     // the current name (or empty). Saving there is the only path
     // that calls [onSaveName] — the "Your name" placeholder
@@ -123,9 +128,14 @@ internal fun ProfileSection(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val result = onSaveAvatarUri(uri)
-            if (result is OwnProfileRepository.AvatarSaveResult.InvalidImage) {
-                onInvalidAvatarPick()
+            avatarProcessing = true
+            try {
+                val result = onSaveAvatarUri(uri)
+                if (result is OwnProfileRepository.AvatarSaveResult.InvalidImage) {
+                    onInvalidAvatarPick()
+                }
+            } finally {
+                avatarProcessing = false
             }
         }
     }
@@ -133,9 +143,14 @@ internal fun ProfileSection(
         contract = ActivityResultContracts.TakePicturePreview(),
     ) { bitmap: Bitmap? ->
         scope.launch {
-            val result = onSaveAvatarBitmap(bitmap)
-            if (result is OwnProfileRepository.AvatarSaveResult.InvalidImage) {
-                onInvalidAvatarPick()
+            avatarProcessing = true
+            try {
+                val result = onSaveAvatarBitmap(bitmap)
+                if (result is OwnProfileRepository.AvatarSaveResult.InvalidImage) {
+                    onInvalidAvatarPick()
+                }
+            } finally {
+                avatarProcessing = false
             }
         }
     }
@@ -151,13 +166,27 @@ internal fun ProfileSection(
                 size = 96.dp,
                 customUri = avatarFilePath,
             )
+            if (avatarProcessing) {
+                Box(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(CircleShape)
+                        .background(cs.scrim.copy(alpha = 0.35f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = cs.onPrimary,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(cs.surface)
-                    .clickable {
+                    .clickable(enabled = !avatarProcessing) {
                         if (avatarFilePath == null) {
                             galleryPicker.launch(
                                 PickVisualMediaRequest(
@@ -219,11 +248,19 @@ internal fun ProfileSection(
         // the Details panel's 4dp (same styles, number padded
         // 4dp under a 21dp name line). Here the pen overlays the
         // name line without adding height, so the gap matches
-        // Details exactly. The pen's center sits 30dp from the
-        // right edge (6dp end padding + a 24dp half-button) —
-        // shifted 2dp left of the chevron line per Kristin's
-        // device check. The name's 64dp side padding keeps a
-        // long name clear of the pen.
+        // Details exactly. The pen's centre lines up with the
+        // Settings rows' chevron centres, measured from the
+        // code: a chevron sits inside a group segment inset
+        // 16dp from the screen edge (RelayGroupItem), the row
+        // pads 16dp more (RelaySettingRow), and the 24dp
+        // chevron's centre is 12dp further in — 44dp from the
+        // right edge in all. The pen's 48dp IconButton is
+        // placed with a 20dp end offset, so its centre (and
+        // the 20dp pen glyph's centre) is 20 + 24 = 44dp from
+        // the edge, on the chevron line. (The old 6dp offset
+        // put the centre at 30dp, visibly right of the
+        // chevrons in Kristin's crop.) The name's 64dp side
+        // padding keeps a long name clear of the pen.
         Layout(
             modifier = Modifier.fillMaxWidth(),
             content = {
@@ -261,7 +298,7 @@ internal fun ProfileSection(
             layout(constraints.maxWidth, name.height) {
                 name.placeRelative((constraints.maxWidth - name.width) / 2, 0)
                 pen.placeRelative(
-                    constraints.maxWidth - 6.dp.roundToPx() - pen.width,
+                    constraints.maxWidth - 20.dp.roundToPx() - pen.width,
                     (name.height - pen.height) / 2,
                 )
             }

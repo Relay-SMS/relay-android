@@ -9,6 +9,7 @@ package com.relay.sms.stickers
 
 import com.relay.sms.data.stickers.SignalStickerCrypto
 import com.relay.sms.data.stickers.StickerPackImporter
+import com.relay.sms.data.stickers.StickerPackLimits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -72,6 +73,13 @@ class SignalStickerPackDownloader @Inject constructor() {
                 ?: return@withContext DownloadResult.Rejected(
                     com.relay.sms.domain.repository.StickerPackRepository.InstallRejection.INVALID_MANIFEST,
                 )
+            // Count check BEFORE downloading any sticker: an over-limit
+            // pack is refused from the manifest alone.
+            if (manifest.stickerIds.size > StickerPackLimits.MAX_STICKERS_PER_PACK) {
+                return@withContext DownloadResult.Rejected(
+                    com.relay.sms.domain.repository.StickerPackRepository.InstallRejection.TOO_MANY_STICKERS,
+                )
+            }
             val stickerBytesById = mutableMapOf<Int, ByteArray>()
             for (stickerId in manifest.stickerIds) {
                 val blob = fetchBytes("$CDN_BASE/$packId/full/$stickerId")
@@ -84,7 +92,12 @@ class SignalStickerPackDownloader @Inject constructor() {
                     )
                 stickerBytesById[stickerId] = bytes
             }
-            val assembled = StickerPackImporter().assembleFromSignal(packId, manifest, stickerBytesById)
+            val assembled = StickerPackImporter().assembleFromSignal(
+                packId,
+                manifest,
+                stickerBytesById,
+                packKeyHex = packKeyHex,
+            )
             when (assembled) {
                 is StickerPackImporter.AssembleResult.Ready -> DownloadResult.Ready(assembled)
                 is StickerPackImporter.AssembleResult.Rejected ->
@@ -128,8 +141,8 @@ class SignalStickerPackDownloader @Inject constructor() {
         private const val READ_TIMEOUT_MS = 30_000
         private const val BUFFER_BYTES = 8 * 1024
 
-        /** Whole-pack download cap: 120 stickers × 300 KB, with headroom. */
-        const val MAX_PACK_BYTES = 40 * 1024 * 1024
+        /** Per-file download cap: one sticker (300 KB) or the manifest, with headroom. */
+        const val MAX_PACK_BYTES = 2 * 1024 * 1024
         private const val USER_AGENT = "Relay/1.0 (Android)"
     }
 }

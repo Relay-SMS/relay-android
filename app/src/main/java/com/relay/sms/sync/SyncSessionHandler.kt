@@ -71,7 +71,10 @@ import java.util.Base64
  * The display-settings sync adds the display-setting frame
  * (`set_display_setting`) to the E2E group the same way,
  * answered with `action_result` (see
- * [SyncEngine.onSetDisplaySetting]).
+ * [SyncEngine.onSetDisplaySetting]). Sticker Round B adds the
+ * pack-file request frame (`sticker_pack_file_request`),
+ * dispatched through the session engine's sticker-pack engine
+ * the same way.
  *
  * @param send carries one outbound text frame to the client.
  * @param close closes the socket; [reason] is a short human-readable
@@ -134,6 +137,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.CancelScheduledById -> onCancelScheduledById(parsed.value)
             is SyncProtocol.Parsed.ContactsRequest -> onContactsRequest()
             is SyncProtocol.Parsed.AvatarRequest -> onAvatarRequest(parsed.value)
+            is SyncProtocol.Parsed.StickerPackFileRequest -> onStickerPackFileRequest(parsed.value)
             is SyncProtocol.Parsed.CreateConversation -> onCreateConversation(parsed.value)
             is SyncProtocol.Parsed.SetContactPhoto -> onSetContactPhoto(parsed.value)
             // Live-calls commands share one arm — the sub-interface
@@ -178,6 +182,8 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetNotePin -> onSetNotePin(parsed.value)
             is SyncProtocol.Parsed.SetNotePinnedMessage -> onSetNotePinnedMessage(parsed.value)
             is SyncProtocol.Parsed.SetNoteArchived -> onSetNoteArchived(parsed.value)
+            is SyncProtocol.Parsed.SetNoteVault -> onSetNoteVault(parsed.value)
+            is SyncProtocol.Parsed.SetNoteCategory -> onSetNoteCategory(parsed.value)
             is SyncProtocol.Parsed.NoteMessagesRequest -> onNoteMessagesRequest(parsed.value)
         }
     }
@@ -442,6 +448,43 @@ class SyncSessionHandler(
     }
 
     /**
+     * Sticker Round B — the pack-file request frame needs auth
+     * too: an unauthenticated request is a protocol violation,
+     * like an unauthenticated download. The pack engine runs it
+     * in its own job, never on the frame loop. A session
+     * without a pack source (tests) answers
+     * `sticker_pack_file_error` `unknown_sticker_file` — the
+     * contract's answer for a file the hub cannot serve — not
+     * silence.
+     */
+    private suspend fun onStickerPackFileRequest(request: SyncProtocol.StickerPackFileRequest) {
+        if (!isAuthenticated) {
+            onProtocolViolation()
+            return
+        }
+        val syncEngine = engine
+        if (syncEngine == null) {
+            send(SyncProtocol.encodeError("sync unavailable"))
+            return
+        }
+        val packEngine = syncEngine.stickerPackEngine
+        if (packEngine == null) {
+            send(
+                SyncProtocol.encodeStickerPackFileError(
+                    SyncProtocol.StickerPackFileError(
+                        packId = request.packId,
+                        file = request.file,
+                        code = SyncProtocol.StickerPackFileError.UNKNOWN_STICKER_FILE,
+                        message = "This sticker couldn't be found.",
+                    ),
+                ),
+            )
+            return
+        }
+        packEngine.onStickerPackFileRequest(request)
+    }
+
+    /**
      * Create conversation — the new-conversation frame needs auth
      * too: an unauthenticated create frame is a protocol violation,
      * like an unauthenticated send. The engine runs it in its own
@@ -523,6 +566,14 @@ class SyncSessionHandler(
 
     private suspend fun onSetNoteArchived(request: SyncProtocol.SetNoteArchived) {
         withEngine { it.noteEngine?.onSetNoteArchived(request) }
+    }
+
+    private suspend fun onSetNoteVault(request: SyncProtocol.SetNoteVault) {
+        withEngine { it.noteEngine?.onSetNoteVault(request) }
+    }
+
+    private suspend fun onSetNoteCategory(request: SyncProtocol.SetNoteCategory) {
+        withEngine { it.noteEngine?.onSetNoteCategory(request) }
     }
 
     private suspend fun onNoteMessagesRequest(request: SyncProtocol.NoteMessagesRequest) {

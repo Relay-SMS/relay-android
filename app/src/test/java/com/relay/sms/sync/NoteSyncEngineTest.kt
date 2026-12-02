@@ -172,6 +172,36 @@ class NoteSyncEngineTest {
             return actionResult
         }
 
+        override suspend fun setNoteInVault(noteId: Long, inVault: Boolean): ActionResult {
+            calls += "setNoteInVault:$noteId:$inVault"
+            notesFlow.value = notesFlow.value.map {
+                if (it.id.toLong() == noteId) it.copy(inVault = inVault) else it
+            }
+            return actionResult
+        }
+
+        override suspend fun setNoteCategory(
+            noteId: Long,
+            category: String?,
+            customCategoryId: Long?,
+        ): ActionResult {
+            calls += "setNoteCategory:$noteId:$category:$customCategoryId"
+            notesFlow.value = notesFlow.value.map {
+                if (it.id.toLong() == noteId) {
+                    it.copy(
+                        category = category,
+                        customCategoryId = customCategoryId?.toString(),
+                    )
+                } else {
+                    it
+                }
+            }
+            return actionResult
+        }
+
+        override suspend fun noteMessageIds(noteId: Long): List<Long> =
+            (messagesByNote[noteId] ?: emptyList()).map { it.id.toLong() }.sorted()
+
         override suspend fun openNoteAttachment(
             attachmentId: Long,
             messageId: Long,
@@ -205,17 +235,29 @@ class NoteSyncEngineTest {
 
             assertThat(sent.map { it.frameType() }).containsExactly(
                 "notes",
+                "note_message_ids",
+                "note_message_ids",
                 "note_messages_batch",
                 "note_messages_batch",
             ).inOrder()
             val snapshot = sent[0].asObject()
             assertThat(snapshot["has_more"]?.jsonPrimitive?.content).isEqualTo("false")
             assertThat(snapshot["notes"]?.jsonArray?.size).isEqualTo(2)
-            val firstPage = sent[1].asObject()
+            // The reconcile id sets: full sets, ascending, final chunk.
+            val firstIds = sent[1].asObject()
+            assertThat(firstIds["note_id"]?.jsonPrimitive?.content).isEqualTo("7")
+            assertThat(firstIds["message_ids"]?.jsonArray?.map { it.jsonPrimitive.content })
+                .containsExactly("41", "42").inOrder()
+            assertThat(firstIds["has_more"]?.jsonPrimitive?.content).isEqualTo("false")
+            val secondIds = sent[2].asObject()
+            assertThat(secondIds["note_id"]?.jsonPrimitive?.content).isEqualTo("8")
+            assertThat(secondIds["message_ids"]?.jsonArray?.map { it.jsonPrimitive.content })
+                .containsExactly("50")
+            val firstPage = sent[3].asObject()
             assertThat(firstPage["note_id"]?.jsonPrimitive?.content).isEqualTo("7")
             assertThat(firstPage["messages"]?.jsonArray?.map { it.jsonObject["id"]?.jsonPrimitive?.content })
                 .containsExactly("42", "41").inOrder()
-            val secondPage = sent[2].asObject()
+            val secondPage = sent[4].asObject()
             assertThat(secondPage["note_id"]?.jsonPrimitive?.content).isEqualTo("8")
         }
     }
@@ -237,26 +279,53 @@ class NoteSyncEngineTest {
             // the ENTRIES are the delta above the cursor.
             assertThat(sent.map { it.frameType() }).containsExactly(
                 "notes",
+                "note_message_ids",
+                "note_message_ids",
                 "note_messages_batch",
                 "note_messages_batch",
             ).inOrder()
-            val firstPage = sent[1].asObject()
+            val firstPage = sent[3].asObject()
             assertThat(firstPage["messages"]?.jsonArray?.map { it.jsonObject["id"]?.jsonPrimitive?.content })
                 .containsExactly("42")
-            val secondPage = sent[2].asObject()
+            val secondPage = sent[4].asObject()
             assertThat(secondPage["messages"]?.jsonArray?.map { it.jsonObject["id"]?.jsonPrimitive?.content })
                 .containsExactly("50")
         }
     }
 
-    @Test fun `streamNotesPhase in new_only streams the list only`() = runTest {
+    @Test fun `streamNotesPhase in new_only streams the list and id sets, no pages`() = runTest {
         val source = FakeNoteSyncSource()
         val notes = listOf(sampleNote(7))
         source.store(sampleNoteMessage(42, 7))
         runNoteEngine(source) { engine, sent ->
             engine.streamNotesPhase(SyncProtocol.SyncRequest(mode = "new_only"), notes)
 
-            assertThat(sent.map { it.frameType() }).containsExactly("notes")
+            // No entry pages in new_only, but the delete-reconcile
+            // id set still streams (mirrored entries may be stale).
+            assertThat(sent.map { it.frameType() }).containsExactly(
+                "notes",
+                "note_message_ids",
+            ).inOrder()
+            assertThat(
+                sent[1].asObject()["message_ids"]?.jsonArray
+                    ?.map { it.jsonPrimitive.content },
+            ).containsExactly("42")
+        }
+    }
+
+    @Test fun `an empty note streams one empty final id chunk`() = runTest {
+        val source = FakeNoteSyncSource()
+        runNoteEngine(source) { engine, sent ->
+            engine.streamNotesPhase(
+                SyncProtocol.SyncRequest(mode = "full"),
+                listOf(sampleNote(7)),
+            )
+
+            val ids = sent.filter { it.frameType() == "note_message_ids" }
+            assertThat(ids).hasSize(1)
+            assertThat(ids.single().asObject()["message_ids"]?.jsonArray?.size).isEqualTo(0)
+            assertThat(ids.single().asObject()["has_more"]?.jsonPrimitive?.content)
+                .isEqualTo("false")
         }
     }
 
@@ -481,6 +550,55 @@ class NoteSyncEngineTest {
             ).inOrder()
         }
     }
+
+    @Test fun `set_note_vault and set_note_category answer action_result`() = runTest {
+        val source = FakeNoteSyncSource()
+        source.notesFlow.value = listOf(sampleNote(7))
+        runNoteEngine(source) { engine, sent ->
+            engine.onSetNoteVault(SyncProtocol.SetNoteVault("7", true))
+            engine.onSetNoteCategory(
+                SyncProtocol.SetNoteCategory("7", category = "transactions"),
+            )
+            engine.onSetNoteCategory(
+                SyncProtocol.SetNoteCategory("7", customCategoryId = "3"),
+            )
+            engine.onSetNoteCategory(SyncProtocol.SetNoteCategory("7"))
+            advanceUntilIdle()
+
+            assertThat(sent.map { it.asObject()["action"]?.jsonPrimitive?.content })
+                .containsExactly(
+                    "set_note_vault",
+                    "set_note_category",
+                    "set_note_category",
+                    "set_note_category",
+                ).inOrder()
+            sent.forEach {
+                assertThat(it.asObject()["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            }
+            assertThat(source.calls).containsExactly(
+                "setNoteInVault:7:true",
+                "setNoteCategory:7:transactions:null",
+                "setNoteCategory:7:null:3",
+                "setNoteCategory:7:null:null",
+            ).inOrder()
+        }
+    }
+
+    @Test fun `set_note_category with an unparseable custom id answers invalid_request`() =
+        runTest {
+            val source = FakeNoteSyncSource()
+            runNoteEngine(source) { engine, sent ->
+                engine.onSetNoteCategory(
+                    SyncProtocol.SetNoteCategory("7", customCategoryId = "nope"),
+                )
+                advanceUntilIdle()
+
+                assertThat(sent).hasSize(1)
+                assertThat(sent.single().asObject()["ok"]?.jsonPrimitive?.content)
+                    .isEqualTo("false")
+                assertThat(source.calls).isEmpty()
+            }
+        }
 
     @Test fun `note_messages_request answers one page`() = runTest {
         val source = FakeNoteSyncSource()

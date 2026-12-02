@@ -101,7 +101,13 @@ data class CategoryTab(
  * a singleton registered in [com.relay.sms.MainApplication.onCreate] that listens on the
  * system `content://sms` URI. We just surface its [TelephonySyncManager.state] so the screen
  * can show a banner during the very first sync.
+ *
+ * LargeClass is suppressed: this is the single state holder for the
+ * whole list screen (conversations, notes, categories, selection,
+ * search), and splitting it would scatter one UiState across
+ * holders. Pure helpers live at top level below instead.
  */
+@Suppress("LargeClass")
 @HiltViewModel
 class ConversationsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -654,7 +660,34 @@ class ConversationsViewModel @Inject constructor(
         // Personal tab exists (and a stored Personal selection
         // stays effective) while notes exist in this view, even
         // with no Personal conversation.
-        val hasNotes = notes.any { it.archived == archivedFlag }
+        // Note category/Vault — vault notes never join the main
+        // list (the Vault screen lists them); the rest contribute
+        // their effective category to the tabs, so a category
+        // holding only notes still gets a tab and a stored
+        // selection on it stays effective.
+        // A dangling custom-category id (category deleted, or a
+        // backup restored from another install) reads as no
+        // category, so the note falls back to Personal instead of
+        // vanishing from every tab.
+        val knownCustomIds = customCategories.mapTo(HashSet()) { it.id }
+        val listNotes = notes
+            .filter { !it.inVault && it.archived == archivedFlag }
+            .map { note ->
+                if (note.customCategoryId != null &&
+                    note.customCategoryId !in knownCustomIds
+                ) {
+                    note.copy(customCategoryId = null)
+                } else {
+                    note
+                }
+            }
+        val hasNotes = listNotes.isNotEmpty()
+        val noteCategories = listNotes
+            .mapNotNull { noteEffectiveBuiltinCategory(it) }
+            .toSet()
+        val noteCustomCategoryIds = listNotes
+            .mapNotNull { it.customCategoryId }
+            .toSet()
         // Round 64 — the custom selection is effective only while its
         // category still exists and still holds a conversation; a stale
         // id (deleted / emptied category) falls back to All. While a
@@ -664,6 +697,7 @@ class ConversationsViewModel @Inject constructor(
             selectedCustom,
             customCategories,
             assignments,
+            noteCustomCategoryIds,
         )
         val effectiveSelected = if (effectiveSelectedCustom != null) {
             null
@@ -675,6 +709,7 @@ class ConversationsViewModel @Inject constructor(
                 hasNotes,
                 builtinAssignments,
                 explicitCustomIds,
+                noteCategories,
             )
         }
         // Round 64 — the custom tabs and their per-category ids, from
@@ -689,6 +724,7 @@ class ConversationsViewModel @Inject constructor(
                 customIds,
                 matched,
                 s.conversations.mutedCustomCategoryIds,
+                noteCustomCategoryIds,
             )
         } else {
             emptyList()
@@ -703,6 +739,7 @@ class ConversationsViewModel @Inject constructor(
             explicitCustomIds,
             orderedBuiltinCategories(s.conversations.categoryOrder),
             s.conversations.builtinCategoryNames,
+            noteCategories,
         )
         // Round 64 — a selected custom tab filters by assignment
         // instead of by the built-in classifier category.
@@ -729,15 +766,12 @@ class ConversationsViewModel @Inject constructor(
         // so a note and a conversation interleave by pinned + recency.
         // Round 64 — a selected custom tab hides the notes: they are
         // not assigned to custom categories.
-        val noteItems = if (effectiveSelectedCustom == null &&
-            notesVisibleInCategory(effectiveSelected)
-        ) {
-            notes
-                .filter { it.archived == archivedFlag && noteMatchesQuery(it, q) }
-                .map { ConversationListItem.NoteItem(it) }
-        } else {
-            emptyList()
-        }
+        val noteItems = listNotes
+            .filter {
+                noteVisibleInSelection(it, effectiveSelected, effectiveSelectedCustom) &&
+                    noteMatchesQuery(it, q)
+            }
+            .map { ConversationListItem.NoteItem(it) }
         val items = trierListItems(
             sorted.map { ConversationListItem.ConversationItem(it) } + noteItems,
             s.conversations.sortMode,
@@ -1127,35 +1161,6 @@ class ConversationsViewModel @Inject constructor(
     fun setQuery(q: String) { searchInput = q }
     fun clearQuery() { searchInput = "" }
 
-    private fun filterConversations(rows: List<Conversation>, q: String): List<Conversation> {
-        if (q.isBlank()) return rows
-        // Repli insensible casse + accents (« maite » trouve « Maïté ») calculé une fois pour la
-        // requête ; le repli par ligne se fait à la volée. `trim()` conservé (parité avec l'ancien
-        // `q.trim().lowercase()`) pour qu'un espace en tête/fin ne casse pas le match.
-        val needle = q.trim().foldForSearch()
-        val needleDigits = q.normalizePhone()
-        return rows.filter { c ->
-            // `||` court-circuite : le repli (coûteux) du preview n'est effectué que si le nom
-            // ne matche pas, et le match numéro que si l'utilisateur a tapé des chiffres.
-            c.displayName?.foldForSearch()?.contains(needle) == true ||
-                c.lastMessagePreview?.foldForSearch()?.contains(needle) == true ||
-                (needleDigits.isNotBlank() && c.addresses.any { it.normalized.contains(needleDigits) })
-        }
-    }
-
-    /**
-     * Notes — the list search over notes: TITLE only, same
-     * case/ accent-insensitive fold as [filterConversations]. Note
-     * CONTENT is not searched in phase 1 (no FTS table for
-     * `note_messages` — a data-layer follow-up, see the merged-list
-     * comment in [state]).
-     */
-    private fun noteMatchesQuery(note: Note, q: String): Boolean {
-        if (q.isBlank()) return true
-        val needle = q.trim().foldForSearch()
-        return note.title.foldForSearch().contains(needle)
-    }
-
     /** Persists the picked sort mode — observed by the conversations Flow which re-sorts. */
     fun setSortMode(mode: SortMode) = viewModelScope.launch {
         settings.update { it.copy(conversations = it.conversations.copy(sortMode = mode)) }
@@ -1373,6 +1378,20 @@ class ConversationsViewModel @Inject constructor(
         noteRepo.setArchived(note.id, !note.archived)
     }
 
+    /** Notes — moves a note into / out of the Vault. */
+    fun toggleNoteVault(note: Note) = viewModelScope.launch {
+        noteRepo.setInVault(note.id, !note.inVault)
+    }
+
+    /** Notes — moves a note to a built-in OR custom category (both null = Personal). */
+    fun setNoteCategory(
+        note: Note,
+        category: MessageCategory?,
+        customCategoryId: Long?,
+    ) = viewModelScope.launch {
+        noteRepo.setCategory(note.id, category, customCategoryId)
+    }
+
     /**
      * Notes — deletes a note: the repository cascades the rows and
      * deletes the attachment files. The list re-emits without it.
@@ -1538,11 +1557,14 @@ class ConversationsViewModel @Inject constructor(
         _events.trySend(
             when (outcome) {
                 is Outcome.Success<Int> -> {
-                    if (outcome.value > 0) Event.MovedToVault(count = outcome.value)
-                    else Event.MoveToVaultFailed(count = ids.size)
+                    if (outcome.value > 0) {
+                        Event.MovedToVault(count = outcome.value)
+                    } else {
+                        Event.MoveToVaultFailed(count = ids.size)
+                    }
                 }
                 is Outcome.Failure -> Event.MoveToVaultFailed(count = ids.size)
-            }
+            },
         )
     }
 
@@ -1597,8 +1619,10 @@ class ConversationsViewModel @Inject constructor(
          * élément local n'a pas pu être supprimé ou l'état de la conversation n'a pas pu être lu.
          */
         data class DeleteKept(val copieSysteme: Boolean) : Erreur
+
         /** v1.14.0 — Reset cooldown + SMS "Je vais bien" envoyé. */
         data class IAmOkDoneWithSms(val sent: Int, val failed: Int) : Event
+
         /** v1.14.0 — Reset cooldown effectué, pas de SMS (opt-in OFF). */
         data object IAmOkDoneNoSms : Event
 
@@ -1696,10 +1720,12 @@ internal fun effectiveSelectedCategory(
     hasNotes: Boolean = false,
     explicitBuiltins: Map<Long, Set<MessageCategory>> = emptyMap(),
     explicitCustomIds: Set<Long> = emptySet(),
+    noteCategories: Set<MessageCategory> = emptySet(),
 ): MessageCategory? {
     if (!showCategories || selected == null) return null
     val hasAny = rows.any { selected in effectiveBuiltinCategories(it, explicitBuiltins, explicitCustomIds) } ||
-        (hasNotes && selected == MessageCategory.PERSONAL)
+        (hasNotes && selected == MessageCategory.PERSONAL) ||
+        selected in noteCategories
     return if (hasAny) selected else null
 }
 
@@ -1763,6 +1789,7 @@ internal fun applyCategoryFilter(
     explicitCustomIds: Set<Long> = emptySet(),
     builtinOrder: List<MessageCategory> = MessageCategory.entries,
     displayNames: Map<MessageCategory, String> = emptyMap(),
+    noteCategories: Set<MessageCategory> = emptySet(),
 ): Pair<List<Conversation>, List<CategoryTab>> {
     // Round 12 — categories hidden: the full list, no tabs, no filter —
     // even if a category was selected before the toggle went off.
@@ -1784,6 +1811,7 @@ internal fun applyCategoryFilter(
         hasNotes,
         builtinOrder,
         displayNames,
+        noteCategories,
     )
     val visible = if (selected == null) matched else byCategory[selected].orEmpty()
     return visible to tabs
@@ -1809,12 +1837,14 @@ internal fun buildCategoryTabs(
     hasNotes: Boolean = false,
     builtinOrder: List<MessageCategory> = MessageCategory.entries,
     displayNames: Map<MessageCategory, String> = emptyMap(),
+    noteCategories: Set<MessageCategory> = emptySet(),
 ): List<CategoryTab> {
     val tabs = ArrayList<CategoryTab>(MessageCategory.entries.size + 1)
     tabs += CategoryTab(category = null, unreadCount = totalUnread, muted = false)
     for (category in builtinOrder) {
         val inCategory = byCategory[category].orEmpty()
-        val hasNoteItems = hasNotes && category == MessageCategory.PERSONAL
+        val hasNoteItems = (hasNotes && category == MessageCategory.PERSONAL) ||
+            category in noteCategories
         if (inCategory.isNotEmpty() || hasNoteItems) {
             tabs += CategoryTab(
                 category = category,
@@ -1825,4 +1855,39 @@ internal fun buildCategoryTabs(
         }
     }
     return tabs
+}
+
+/**
+ * List search over conversations and notes, extracted from
+ * [ConversationsViewModel] as pure top-level helpers (the class
+ * sits past Detekt's function-count cap): case- and
+ * accent-insensitive, client-side because the dataset stays modest.
+ */
+private fun filterConversations(rows: List<Conversation>, q: String): List<Conversation> {
+    if (q.isBlank()) return rows
+    // Repli insensible casse + accents (« maite » trouve « Maïté ») calculé une fois pour la
+    // requête ; le repli par ligne se fait à la volée. `trim()` conservé (parité avec l'ancien
+    // `q.trim().lowercase()`) pour qu'un espace en tête/fin ne casse pas le match.
+    val needle = q.trim().foldForSearch()
+    val needleDigits = q.normalizePhone()
+    return rows.filter { c ->
+        // `||` court-circuite : le repli (coûteux) du preview n'est effectué que si le nom
+        // ne matche pas, et le match numéro que si l'utilisateur a tapé des chiffres.
+        c.displayName?.foldForSearch()?.contains(needle) == true ||
+            c.lastMessagePreview?.foldForSearch()?.contains(needle) == true ||
+            (needleDigits.isNotBlank() && c.addresses.any { it.normalized.contains(needleDigits) })
+    }
+}
+
+/**
+ * Notes — the list search over notes: TITLE only, same
+ * case/ accent-insensitive fold as [filterConversations]. Note
+ * CONTENT is not searched in phase 1 (no FTS table for
+ * `note_messages` — a data-layer follow-up, see the merged-list
+ * comment in the ViewModel's `state`).
+ */
+private fun noteMatchesQuery(note: Note, q: String): Boolean {
+    if (q.isBlank()) return true
+    val needle = q.trim().foldForSearch()
+    return note.title.foldForSearch().contains(needle)
 }

@@ -408,6 +408,81 @@ class ServerFrameParserTest {
         assertThat(frame).isEqualTo(ServerFrame.Malformed)
     }
 
+    // -- Sticker Round B: pack sync -----------------------------------
+
+    @Test fun `sticker_packs parses the full pack set`() {
+        val sha = "a".repeat(64)
+        val frame = ServerFrameParser.parse(
+            """{"type":"sticker_packs","packs":[{"id":"pack-1","title":"Cats",
+               "cover_file":"0.webp","created_at":1732800000000,
+               "stickers":[{"file":"0.webp","emoji":"😀","size_bytes":41234,
+               "sha256":"$sha"}]}]}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.StickerPacks::class.java)
+        val pack = (frame as ServerFrame.StickerPacks).value.packs.single()
+        assertThat(pack.id).isEqualTo("pack-1")
+        assertThat(pack.title).isEqualTo("Cats")
+        assertThat(pack.author).isNull()
+        assertThat(pack.coverFile).isEqualTo("0.webp")
+        assertThat(pack.stickers.single().sha256).isEqualTo(sha)
+    }
+
+    @Test fun `an empty sticker_packs set parses`() {
+        val frame = ServerFrameParser.parse("""{"type":"sticker_packs","packs":[]}""")
+        assertThat(frame).isInstanceOf(ServerFrame.StickerPacks::class.java)
+        assertThat((frame as ServerFrame.StickerPacks).value.packs).isEmpty()
+    }
+
+    @Test fun `a sticker_packs frame with an unsafe pack id is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"sticker_packs","packs":[{"id":"../escape","title":"Cats",
+               "cover_file":"0.webp","created_at":1,
+               "stickers":[{"file":"0.webp","emoji":"😀","size_bytes":10}]}]}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `sticker_pack_file_chunk parses`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"sticker_pack_file_chunk","pack_id":"pack-1","file":"0.webp",
+               "offset":0,"data_base64url":"AAEC","final":false}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.StickerPackFileChunk::class.java)
+        val value = (frame as ServerFrame.StickerPackFileChunk).value
+        assertThat(value.packId).isEqualTo("pack-1")
+        assertThat(value.file).isEqualTo("0.webp")
+        assertThat(value.isFinal).isFalse()
+    }
+
+    @Test fun `a sticker_pack_file_chunk with a negative offset is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"sticker_pack_file_chunk","pack_id":"pack-1","file":"0.webp",
+               "offset":-1,"data_base64url":"AAEC","final":false}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `sticker_pack_file_error parses`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"sticker_pack_file_error","pack_id":"pack-1","file":"0.webp",
+               "code":"unknown_sticker_file","message":"gone"}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.StickerPackFileError::class.java)
+        val value = (frame as ServerFrame.StickerPackFileError).value
+        assertThat(value.code).isEqualTo("unknown_sticker_file")
+    }
+
+    @Test fun `encodeStickerPackFileRequest carries type pack and file`() {
+        val json = ClientFrames.encodeStickerPackFileRequest(
+            SyncProtocol.StickerPackFileRequest(packId = "pack-1", file = "0.webp"),
+        )
+        val obj: JsonObject = SyncProtocol.json.parseToJsonElement(json).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_pack_file_request")
+        assertThat(obj["pack_id"]?.jsonPrimitive?.content).isEqualTo("pack-1")
+        assertThat(obj["file"]?.jsonPrimitive?.content).isEqualTo("0.webp")
+    }
+
     @Test fun `unknown type is Unknown not Malformed`() {
         val frame = ServerFrameParser.parse("""{"type":"future_frame","x":1}""")
         assertThat(frame).isEqualTo(ServerFrame.Unknown("future_frame"))

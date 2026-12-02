@@ -8,6 +8,7 @@
 package com.relay.sms.domain.repository
 
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.NoteMessage
@@ -51,6 +52,9 @@ interface NoteRepository {
      * The conversation list merges this with the conversations flow.
      */
     fun observeAllNotes(): Flow<List<Note>>
+
+    /** Vault notes only (the Vault screen's list), same order as [observeAllNotes]. */
+    fun observeVaultNotes(): Flow<List<Note>>
 
     fun observeNote(noteId: Long): Flow<Note?>
 
@@ -131,6 +135,20 @@ interface NoteRepository {
 
     /** Chat color (ARGB); null restores the default brand blue. */
     suspend fun setBubbleColor(noteId: Long, colorArgb: Int?)
+
+    /** Moves the note into / out of the Vault. */
+    suspend fun setInVault(noteId: Long, inVault: Boolean)
+
+    /**
+     * Moves the note to a category: a built-in [category] OR a
+     * [customCategoryId] (at most one non-null; both null = back to
+     * the Personal default).
+     */
+    suspend fun setCategory(
+        noteId: Long,
+        category: MessageCategory?,
+        customCategoryId: Long?,
+    )
 
     // ------------------------------------------------------------------ messages
 
@@ -269,4 +287,17 @@ interface NoteRepository {
      * tombstone feed). Local (hub-mode) notes are never pruned. Returns the pruned count.
      */
     suspend fun pruneSyncedNotes(keepHubIds: Set<Long>): Int
+
+    /**
+     * Note-entry delete reconcile: deletes every mirrored entry of
+     * the note [hubNoteId] whose hub id is absent from
+     * [keepHubMessageIds] (the hub's full entry-id set for the note,
+     * streamed on (re)connect). Entries with no hub id (optimistic
+     * local saves not yet acked) are never pruned. Returns the
+     * pruned count.
+     */
+    suspend fun pruneSyncedMessages(
+        hubNoteId: Long,
+        keepHubMessageIds: Set<Long>,
+    ): Int
 }

@@ -38,6 +38,7 @@ import androidx.room.PrimaryKey
         Index(value = ["client_note_id"], unique = true),
         Index(value = ["pinned", "last_message_at"]),
         Index(value = ["archived"]),
+        Index(value = ["in_vault"]),
     ],
 )
 data class NoteEntity(
@@ -81,4 +82,28 @@ data class NoteEntity(
      */
     @ColumnInfo(name = "pinned_message_id") val pinnedMessageId: Long? = null,
     @ColumnInfo(name = "pinned_message_at") val pinnedMessageAt: Long? = null,
+    /**
+     * Note category/Vault (schema v39) — the note lives in the Vault:
+     * hidden from the main list, listed in the Vault screen. Unlike a
+     * vault conversation (never synced), a vault note DOES sync with
+     * this flag (see SYNC_PROTOCOL.md, Notes sync).
+     */
+    @ColumnInfo(name = "in_vault", defaultValue = "0") val inVault: Boolean = false,
+    /**
+     * Note category/Vault (schema v39) — the built-in category the user
+     * moved the note to, by [com.relay.sms.domain.categories.MessageCategory]
+     * name (the `sticky_category` storage form). Null = no explicit
+     * built-in: the note shows in Personal, as notes always have.
+     * Mutually exclusive with [customCategoryId] (the repository
+     * setter clears the other half).
+     */
+    @ColumnInfo(name = "category") val category: String? = null,
+    /**
+     * Note category/Vault (schema v39) — the custom category the user
+     * moved the note to (`custom_categories.id`; on a linked tablet the
+     * hub's ids land verbatim, so the value syncs as-is). Null = none.
+     * No FK: deleting a category must only unassign its notes, and the
+     * list filter treats a dangling id as no category.
+     */
+    @ColumnInfo(name = "custom_category_id") val customCategoryId: Long? = null,
 )

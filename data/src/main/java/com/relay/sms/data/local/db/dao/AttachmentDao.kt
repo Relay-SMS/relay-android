@@ -125,6 +125,10 @@ interface AttachmentDao {
     )
     fun observeFilesForConversation(conversationId: Long): Flow<List<AttachmentWithMessage>>
 
+    /** Every attachment row, by id — the `.smsbk` v2 export snapshot. */
+    @Query("SELECT * FROM attachments ORDER BY id ASC")
+    suspend fun listAll(): List<AttachmentEntity>
+
     @Query("DELETE FROM attachments WHERE message_id = :messageId")
     suspend fun deleteForMessage(messageId: Long)
 

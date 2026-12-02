@@ -139,6 +139,22 @@ interface NoteSyncSource {
     /** Applies `set_note_archived`. */
     suspend fun setNoteArchived(noteId: Long, archived: Boolean): ActionResult
 
+    /** Applies `set_note_vault`. */
+    suspend fun setNoteInVault(noteId: Long, inVault: Boolean): ActionResult
+
+    /**
+     * Applies `set_note_category`: [category] is the built-in wire
+     * key, [customCategoryId] the custom id; at most one non-null.
+     */
+    suspend fun setNoteCategory(
+        noteId: Long,
+        category: String?,
+        customCategoryId: Long?,
+    ): ActionResult
+
+    /** Every entry id of [noteId], ascending (the `note_message_ids` set). */
+    suspend fun noteMessageIds(noteId: Long): List<Long>
+
     /**
      * Opens one note attachment's bytes for download, DECRYPTED
      * from the hub's envelope. [Unknown] when the attachment

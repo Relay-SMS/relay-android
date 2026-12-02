@@ -17,6 +17,7 @@ import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.mms.RelayMediaFilename
+import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
@@ -34,6 +35,7 @@ import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.repository.SetReactionResult
+import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
@@ -49,6 +51,8 @@ import com.relay.sms.domain.usecase.UnblockNumberUseCase
 import com.relay.sms.e2e.E2eMediaResolver
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.withMediaKey
+import com.relay.sms.stickers.CustomStickerSendFileResult
+import com.relay.sms.stickers.customStickerSendFile
 import com.relay.sms.sync.ActionResult
 import com.relay.sms.sync.AttachmentData
 import com.relay.sms.sync.AttachmentOpenResult
@@ -241,6 +245,11 @@ class RepositorySyncMessageSource @Inject constructor(
     // tests (which never sync custom categories — the frame then
     // carries an empty state, never a crash).
     private val customCategoryRepo: CustomCategoryRepository? = null,
+    // Sticker Round B — the pack store, or null in tests (which
+    // never resolve a desktop pack sticker against the phone's
+    // own packs — the uploaded bytes are then the source, and
+    // the sticker send plan still applies to them).
+    private val stickerPackRepository: StickerPackRepository? = null,
 ) : SyncMessageSource {
 
     /** Serializes all send handling — see the class KDoc. */
@@ -730,7 +739,7 @@ class RepositorySyncMessageSource @Inject constructor(
             // (the desktop re-uploads, then re-sends, same key),
             // never as a half-built MMS.
             val payloads = if (!attachments.isNullOrEmpty()) {
-                when (val mapped = mapAttachments(clientMessageId, attachments)) {
+                when (val mapped = mapAttachments(clientMessageId, conversation, attachments)) {
                     is AttachmentMapping.Ok -> mapped.payloads
                     is AttachmentMapping.Failed ->
                         return@withLock SendResult.Failed(mapped.code, mapped.message)
@@ -1269,17 +1278,37 @@ class RepositorySyncMessageSource @Inject constructor(
     /**
      * Maps one media send's entries to MMS payloads, after the dedup
      * check and before the router call. Upload entries read their
-     * staged file (missing → `upload_expired`); sticker entries are
-     * rendered by the phone and copied to a staging temp file. An
-     * entry with neither or both kinds is a client bug.
+     * staged file (missing → `upload_expired`); built-in sticker
+     * entries are rendered by the phone and copied to a staging
+     * temp file; a pack-sticker entry (upload + pack markers,
+     * Sticker Round B) goes through the phone's sticker send
+     * plan ([packStickerPayload]). An entry matching none of
+     * the three shapes is a client bug.
      */
     private suspend fun mapAttachments(
         clientMessageId: String,
+        conversation: Conversation,
         inputs: List<SendAttachmentInput>,
     ): AttachmentMapping {
         val payloads = mutableListOf<SendMediaMmsUseCase.AttachmentPayload>()
+        // The thread's encrypted state decides the pack-sticker
+        // plan (original vs first frame); read it only when a
+        // pack entry actually needs it.
+        var encrypted: Boolean? = null
+        var failure: AttachmentMapping.Failed? = null
         for ((position, input) in inputs.withIndex()) {
+            if (failure != null) break
             when {
+                input.uploadIndex != null && input.stickerPackId != null && input.stickerFile != null -> {
+                    val isEncrypted = encrypted
+                        ?: isEncryptedConversation(conversation).also { encrypted = it }
+                    when (
+                        val mapped = packStickerPayload(clientMessageId, position, input, isEncrypted)
+                    ) {
+                        is AttachmentMapping.Ok -> payloads += mapped.payloads
+                        is AttachmentMapping.Failed -> failure = mapped
+                    }
+                }
                 input.uploadIndex != null && input.stickerEmoji == null -> {
                     // The staged name is recomputed from the wire
                     // fields, so no in-memory map is needed — a
@@ -1289,39 +1318,43 @@ class RepositorySyncMessageSource @Inject constructor(
                         stagedFileName(input.uploadIndex, input.fileName, input.mimeType),
                     )
                     if (!file.exists() || file.length() == 0L) {
-                        return AttachmentMapping.Failed(
+                        failure = AttachmentMapping.Failed(
                             SyncProtocol.MessageFailed.UPLOAD_EXPIRED,
                             "The photo didn't reach the phone — send it again.",
                         )
+                    } else {
+                        payloads += SendMediaMmsUseCase.AttachmentPayload(
+                            file = file,
+                            mimeType = input.mimeType ?: "application/octet-stream",
+                            width = input.width,
+                            height = input.height,
+                            durationMs = input.durationMs,
+                            // Item 9 — the wire `file_name` is the
+                            // original name: the durable copy keeps it.
+                            displayName = input.fileName,
+                        )
                     }
-                    payloads += SendMediaMmsUseCase.AttachmentPayload(
-                        file = file,
-                        mimeType = input.mimeType ?: "application/octet-stream",
-                        width = input.width,
-                        height = input.height,
-                        durationMs = input.durationMs,
-                        // Item 9 — the wire `file_name` is the
-                        // original name: the durable copy keeps it.
-                        displayName = input.fileName,
-                    )
                 }
                 input.stickerEmoji != null && input.uploadIndex == null -> {
                     val payload = stickerPayload(clientMessageId, position, input.stickerEmoji)
-                        ?: return AttachmentMapping.Failed(
+                    if (payload == null) {
+                        failure = AttachmentMapping.Failed(
                             SyncProtocol.MessageFailed.SEND_FAILED,
                             "That sticker isn't available on the phone.",
                         )
-                    payloads += payload
+                    } else {
+                        payloads += payload
+                    }
                 }
                 else -> {
-                    return AttachmentMapping.Failed(
+                    failure = AttachmentMapping.Failed(
                         SyncProtocol.MessageFailed.INTERNAL,
                         "The message could not be sent.",
                     )
                 }
             }
         }
-        return AttachmentMapping.Ok(payloads)
+        return failure ?: AttachmentMapping.Ok(payloads)
     }
 
     /**
@@ -1363,6 +1396,130 @@ class RepositorySyncMessageSource @Inject constructor(
             displayName = "sticker-$position.png",
         )
     }
+
+    /**
+     * Sticker Round B — one desktop pack sticker: an upload
+     * entry carrying `sticker_emoji` / `sticker_pack_id` /
+     * `sticker_file` markers. The phone applies its sticker
+     * send plan ([customStickerSendFile]) itself — first frame
+     * as PNG on plain MMS (animated WebP, APNG and `.tgs`
+     * included), the original file (`image/webp` / `image/png`
+     * / `application/x-tgsticker`, `sticker-*.tgs` name kept)
+     * on an encrypted thread — instead of treating the upload
+     * as a generic file. The desktop already renders a
+     * plain-MMS WebP / `.tgs` to PNG, but sends a plain APNG
+     * as-is; the plan here makes every shape correct.
+     *
+     * The source bytes are the phone's own pack file when the
+     * markers resolve to a pack this phone holds (the hub is
+     * where the desktop's synced packs came from, so the
+     * original is here even when the desktop uploaded a
+     * first-frame PNG); a desktop-local pack the phone never
+     * held falls back to the uploaded bytes. Either way the
+     * staged upload must exist first — a missing staging file
+     * is `upload_expired`, exactly like a photo, so the
+     * desktop's re-upload retry keeps its meaning.
+     */
+    private suspend fun packStickerPayload(
+        clientMessageId: String,
+        position: Int,
+        input: SendAttachmentInput,
+        encrypted: Boolean,
+    ): AttachmentMapping {
+        val uploadIndex = input.uploadIndex ?: return AttachmentMapping.Failed(
+            SyncProtocol.MessageFailed.INTERNAL,
+            "The message could not be sent.",
+        )
+        val staged = File(
+            uploadDir(context.cacheDir, clientMessageId),
+            stagedFileName(uploadIndex, input.fileName, input.mimeType),
+        )
+        if (!staged.exists() || staged.length() == 0L) {
+            return AttachmentMapping.Failed(
+                SyncProtocol.MessageFailed.UPLOAD_EXPIRED,
+                "The photo didn't reach the phone — send it again.",
+            )
+        }
+        val packBytes = phonePackStickerBytes(input.stickerPackId, input.stickerFile)
+        val sourceBytes = packBytes ?: withContext(Dispatchers.IO) {
+            runCatching { staged.readBytes() }.getOrNull()
+        } ?: return AttachmentMapping.Failed(
+            SyncProtocol.MessageFailed.SEND_FAILED,
+            "That sticker isn't available on the phone.",
+        )
+        val sourceFileName = if (packBytes != null) {
+            input.stickerFile.orEmpty()
+        } else {
+            input.fileName ?: input.stickerFile.orEmpty()
+        }
+        val targetDir = File(uploadDir(context.cacheDir, clientMessageId), "pack-sticker-$position")
+        return when (
+            val result = customStickerSendFile(sourceBytes, sourceFileName, encrypted, targetDir)
+        ) {
+            is CustomStickerSendFileResult.Ready -> AttachmentMapping.Ok(
+                listOf(
+                    SendMediaMmsUseCase.AttachmentPayload(
+                        file = result.file,
+                        mimeType = result.mimeType,
+                        width = input.width,
+                        height = input.height,
+                        // The staged sticker name is the display
+                        // name: the durable copy keeps the
+                        // `sticker-` prefix (and the `.tgs`
+                        // extension on an encrypted send).
+                        displayName = result.file.name,
+                    ),
+                ),
+            )
+            CustomStickerSendFileResult.TooLarge -> AttachmentMapping.Failed(
+                SyncProtocol.MessageFailed.SEND_FAILED,
+                "That sticker is too big to send.",
+            )
+            CustomStickerSendFileResult.Failed -> AttachmentMapping.Failed(
+                SyncProtocol.MessageFailed.SEND_FAILED,
+                "That sticker isn't available on the phone.",
+            )
+        }
+    }
+
+    /**
+     * The phone's own bytes for a pack sticker, when the
+     * markers resolve to a pack this phone holds and the file
+     * is one of its stickers; null otherwise (a desktop-local
+     * pack, unsafe markers, a missing file — the caller falls
+     * back to the uploaded bytes). The safe-component check
+     * runs before any path is built from wire names.
+     */
+    private suspend fun phonePackStickerBytes(packId: String?, file: String?): ByteArray? {
+        val repository = stickerPackRepository
+        if (repository == null || packId == null || file == null) return null
+        if (!SyncProtocol.isSafePackComponent(packId) || !SyncProtocol.isSafePackComponent(file)) {
+            return null
+        }
+        val pack = repository.findById(packId)
+            ?.takeIf { candidate -> candidate.items.any { it.file == file } }
+            ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                StickerPackFiles.stickerFile(context, pack.id, file)
+                    .takeIf { it.isFile && it.length() > 0L }
+                    ?.readBytes()
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * Whether [conversation] currently sends encrypted — the
+     * same computation the conversation snapshot's `encrypted`
+     * flag uses ([Conversation.isEncrypted] over the peer
+     * repository's sets), so the pack-sticker plan and the
+     * desktop's own preparation agree on the thread state.
+     */
+    private suspend fun isEncryptedConversation(conversation: Conversation): Boolean =
+        conversation.isEncrypted(
+            e2ePeerRepository?.encryptedAddresses().orEmpty(),
+            groupEncryptedAddresses(),
+        )
 
     override suspend fun markRead(conversationId: Long): ActionResult {
         if (resolveActionTarget(conversationId) == null) return unknownConversation()
@@ -1987,6 +2144,7 @@ private fun extensionForMime(mimeType: String?): String? = when (mimeType?.lower
     "audio/mp4" -> "m4a"
     "audio/3gpp" -> "3gp"
     "audio/amr" -> "amr"
+    "application/x-tgsticker" -> "tgs"
     "application/pdf" -> "pdf"
     "text/plain" -> "txt"
     else -> null
@@ -2052,21 +2210,33 @@ private fun sha256Hex(file: File): String? = try {
  * 46 left unreachable — matching one would flag a thread
  * encrypted whose messages go out plain.
  */
+/**
+ * Whether this conversation currently sends encrypted: a 1:1
+ * whose peer is in [encryptedAddresses], or a group whose
+ * every member is in [groupEncryptedAddresses]. Shared by the
+ * snapshot's `encrypted` flag and the pack-sticker send plan,
+ * so both read the same thread state.
+ */
+private fun Conversation.isEncrypted(
+    encryptedAddresses: Set<String>,
+    groupEncryptedAddresses: Set<String>,
+): Boolean = if (isGroup) {
+    // An empty group never flags encrypted — `all` on an empty
+    // list is vacuously true, so the non-empty check is
+    // load-bearing.
+    addresses.isNotEmpty() &&
+        addresses.all { it.normalized.canonicalPhone() in groupEncryptedAddresses }
+} else {
+    val single = addresses.singleOrNull()
+    single != null && single.normalized.canonicalPhone() in encryptedAddresses
+}
+
 private fun Conversation.toSynced(
     messageCount: Int,
     encryptedAddresses: Set<String> = emptySet(),
     groupEncryptedAddresses: Set<String> = emptySet(),
 ): SyncedConversation {
-    val encrypted = if (isGroup) {
-        // An empty group never flags encrypted — `all` on an empty
-        // list is vacuously true, so the non-empty check is
-        // load-bearing.
-        addresses.isNotEmpty() &&
-            addresses.all { it.normalized.canonicalPhone() in groupEncryptedAddresses }
-    } else {
-        val single = addresses.singleOrNull()
-        single != null && single.normalized.canonicalPhone() in encryptedAddresses
-    }
+    val encrypted = isEncrypted(encryptedAddresses, groupEncryptedAddresses)
     return SyncedConversation(
         id = id.toString(),
         threadId = threadId,

@@ -1253,6 +1253,26 @@ object Migrations {
         }
     }
 
+    /**
+     * Note category/Vault — three columns on `notes`: `in_vault`
+     * (INTEGER NOT NULL DEFAULT 0), `category` (TEXT, the built-in
+     * category name) and `custom_category_id` (INTEGER), plus the
+     * `in_vault` index. Strictly additive: existing rows project
+     * not-in-vault / no category (Personal, as before).
+     */
+    val MIGRATION_38_39: Migration = object : Migration(38, 39) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `notes` ADD COLUMN `in_vault` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL("ALTER TABLE `notes` ADD COLUMN `category` TEXT")
+            db.execSQL("ALTER TABLE `notes` ADD COLUMN `custom_category_id` INTEGER")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_notes_in_vault` ON `notes` (`in_vault`)",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1292,5 +1312,6 @@ object Migrations {
         MIGRATION_35_36,
         MIGRATION_36_37,
         MIGRATION_37_38,
+        MIGRATION_38_39,
     )
 }

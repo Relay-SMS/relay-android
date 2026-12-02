@@ -121,6 +121,25 @@ sealed interface ServerFrame {
      * still shows the face.
      */
     data class PeerProfiles(val value: SyncProtocol.PeerProfiles) : ServerFrame
+
+    /**
+     * Sticker Round B — the hub's full custom sticker-pack set
+     * (after every snapshot, and live whenever a pack is
+     * installed or removed on the phone). The tablet merges it
+     * into its local pack store and requests the files it is
+     * missing, exactly like the desktop.
+     */
+    data class StickerPacks(val value: SyncProtocol.StickerPacks) : ServerFrame
+
+    /** Sticker Round B — one chunk of a synced pack file the tablet requested. */
+    data class StickerPackFileChunk(val value: SyncProtocol.StickerPackFileChunk) : ServerFrame
+
+    /**
+     * Sticker Round B — a pack file the hub could not serve:
+     * the sticker keeps its placeholder; the next snapshot
+     * re-requests it. Nothing user-facing to do.
+     */
+    data class StickerPackFileError(val value: SyncProtocol.StickerPackFileError) : ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
     data class NoteMessagesBatch(val value: SyncProtocol.NoteMessagesBatch) : ServerFrame
     data class NoteCreated(val value: SyncProtocol.NoteCreated) : ServerFrame
@@ -132,6 +151,7 @@ sealed interface ServerFrame {
     data class NoteMessageUpdated(val value: SyncProtocol.NoteMessageUpdated) : ServerFrame
     data class NoteMessageSaved(val value: SyncProtocol.NoteMessageSaved) : ServerFrame
     data class NoteMessageFailed(val value: SyncProtocol.NoteMessageFailed) : ServerFrame
+    data class NoteMessageIds(val value: SyncProtocol.NoteMessageIds) : ServerFrame
     data class Unknown(val type: String?) : ServerFrame
     data object Malformed : ServerFrame
 }
@@ -275,6 +295,8 @@ object ServerFrameParser {
             ?.let(ServerFrame::NoteMessageSaved) ?: ServerFrame.Malformed
         "note_message_failed" -> decode<SyncProtocol.NoteMessageFailed>(obj)
             ?.let(ServerFrame::NoteMessageFailed) ?: ServerFrame.Malformed
+        "note_message_ids" -> decode<SyncProtocol.NoteMessageIds>(obj)
+            ?.let(ServerFrame::NoteMessageIds) ?: ServerFrame.Malformed
         else -> parseCallFrames(type, obj)
     }
 
@@ -333,6 +355,18 @@ object ServerFrameParser {
         "peer_profiles" -> decode<SyncProtocol.PeerProfiles>(obj)
             ?.takeIf { it.isValid() }
             ?.let(ServerFrame::PeerProfiles) ?: ServerFrame.Malformed
+        // Sticker Round B — pack sync: the hub only ever sends
+        // a well-formed snapshot / chunk (safe names, bounded
+        // counts and sizes) — a frame that fails the DTO's own
+        // `isValid()` is malformed, not a pack set to merge.
+        "sticker_packs" -> decode<SyncProtocol.StickerPacks>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::StickerPacks) ?: ServerFrame.Malformed
+        "sticker_pack_file_chunk" -> decode<SyncProtocol.StickerPackFileChunk>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::StickerPackFileChunk) ?: ServerFrame.Malformed
+        "sticker_pack_file_error" -> decode<SyncProtocol.StickerPackFileError>(obj)
+            ?.let(ServerFrame::StickerPackFileError) ?: ServerFrame.Malformed
         else -> ServerFrame.Unknown(type)
     }
 
@@ -582,6 +616,15 @@ object ClientFrames {
     fun encodeSetProfile(value: SyncProtocol.SetProfile): String =
         withType(value, "set_profile").toString()
 
+    /**
+     * Sticker Round B — encodes a `sticker_pack_file_request`
+     * (one pack file the tablet is missing). The hub answers
+     * with `sticker_pack_file_chunk` frames or one
+     * `sticker_pack_file_error`.
+     */
+    fun encodeStickerPackFileRequest(value: SyncProtocol.StickerPackFileRequest): String =
+        withType(value, "sticker_pack_file_request").toString()
+
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =
         withType(value, "attachment_upload_start").toString()
@@ -627,6 +670,14 @@ object ClientFrames {
     /** Encodes a `set_note_archived`. */
     fun encodeSetNoteArchived(value: SyncProtocol.SetNoteArchived): String =
         withType(value, "set_note_archived").toString()
+
+    /** Encodes a `set_note_vault`. */
+    fun encodeSetNoteVault(value: SyncProtocol.SetNoteVault): String =
+        withType(value, "set_note_vault").toString()
+
+    /** Encodes a `set_note_category`. */
+    fun encodeSetNoteCategory(value: SyncProtocol.SetNoteCategory): String =
+        withType(value, "set_note_category").toString()
 
     /** Encodes a `note_messages_request` (one page of one note's entries). */
     fun encodeNoteMessagesRequest(value: SyncProtocol.NoteMessagesRequest): String =

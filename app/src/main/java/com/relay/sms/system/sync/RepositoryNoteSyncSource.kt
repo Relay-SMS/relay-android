@@ -15,6 +15,7 @@ import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
 import com.relay.sms.data.local.db.mapper.toDomain
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.notes.NoteAttachmentResolver
@@ -355,6 +356,33 @@ class RepositoryNoteSyncSource @Inject constructor(
         return noteActionResult(true)
     }
 
+    override suspend fun setNoteInVault(noteId: Long, inVault: Boolean): ActionResult {
+        if (noteRepository.findNoteById(noteId) == null) {
+            return noteActionResult(false, SyncProtocol.NoteMessageFailed.UNKNOWN_NOTE)
+        }
+        noteRepository.setInVault(noteId, inVault)
+        return noteActionResult(true)
+    }
+
+    override suspend fun setNoteCategory(
+        noteId: Long,
+        category: String?,
+        customCategoryId: Long?,
+    ): ActionResult {
+        if (noteRepository.findNoteById(noteId) == null) {
+            return noteActionResult(false, SyncProtocol.NoteMessageFailed.UNKNOWN_NOTE)
+        }
+        val builtin = MessageCategory.fromWireKey(category)
+        if (category != null && builtin == null) {
+            return noteActionResult(false, SyncProtocol.MessageFailed.INVALID_REQUEST)
+        }
+        noteRepository.setCategory(noteId, builtin, customCategoryId)
+        return noteActionResult(true)
+    }
+
+    override suspend fun noteMessageIds(noteId: Long): List<Long> =
+        withContext(Dispatchers.IO) { noteMessageDao.listIdsForNote(noteId) }
+
     override suspend fun openNoteAttachment(
         attachmentId: Long,
         messageId: Long,
@@ -421,6 +449,9 @@ private fun NoteEntity.toSynced(messageCount: Int): SyncedNote = SyncedNote(
     messageCount = messageCount,
     pinnedMessageId = pinnedMessageId?.toString(),
     pinnedMessageAt = pinnedMessageAt,
+    inVault = inVault,
+    category = MessageCategory.entries.firstOrNull { it.name == category }?.wireKey,
+    customCategoryId = customCategoryId?.toString(),
 )
 
 private fun Note.toSynced(messageCount: Int): SyncedNote =
@@ -436,6 +467,9 @@ private fun Note.toSynced(messageCount: Int): SyncedNote =
         messageCount = messageCount,
         pinnedMessageId = pinnedMessageId?.toString(),
         pinnedMessageAt = pinnedMessageAt,
+        inVault = inVault,
+        category = category?.wireKey,
+        customCategoryId = customCategoryId?.toString(),
     )
 
 private fun NoteMessageEntity.toSynced(attachments: List<Attachment>): SyncedNoteMessage =

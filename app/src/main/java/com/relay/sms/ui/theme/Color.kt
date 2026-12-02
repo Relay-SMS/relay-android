@@ -28,6 +28,17 @@ internal val BrandBlue = Color(0xFF1E4FD8)
 internal val LocalUseDynamicColors = compositionLocalOf { false }
 
 /**
+ * Glass bars — whether the thread header/composer paint the
+ * gradient feather (true, the default) or a solid bar
+ * background with no feather (false). Provided by
+ * [RelayTheme] from `Appearance.glassBars` (Settings →
+ * Appearance, local-only); read by `GlassBarBackground`, so
+ * every glass call site (thread, notes, tablet client mode)
+ * follows the one switch with no parameter threading.
+ */
+internal val LocalGlassBarsEnabled = compositionLocalOf { true }
+
+/**
  * Round 20 — the brand blue, dynamic-aware. When dynamic colours are on, the
  * brand surfaces (outgoing bubbles, primary buttons, FAB, send circles,
  * pinned banner, progress bars, radio accents) follow the wallpaper palette

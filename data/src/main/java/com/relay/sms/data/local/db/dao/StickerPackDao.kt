@@ -28,8 +28,8 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface StickerPackDao {
 
-    /** Every installed pack, newest first. */
-    @Query("SELECT * FROM sticker_packs ORDER BY created_at DESC, id ASC")
+    /** Every installed pack, alphabetical by title (case-insensitive). */
+    @Query("SELECT * FROM sticker_packs ORDER BY title COLLATE NOCASE ASC, created_at ASC, id ASC")
     fun observeAllPacks(): Flow<List<StickerPackEntity>>
 
     /** Every item of every pack, for the joined observation below. */
@@ -39,6 +39,14 @@ interface StickerPackDao {
     /** One-shot snapshot of every installed pack id, for dedup. */
     @Query("SELECT id FROM sticker_packs")
     suspend fun allPackIds(): List<String>
+
+    /** One-shot snapshot of every pack row (Sticker Round B mirror merge). */
+    @Query("SELECT * FROM sticker_packs")
+    suspend fun allPacks(): List<StickerPackEntity>
+
+    /** One-shot snapshot of every item row (Sticker Round B mirror merge). */
+    @Query("SELECT * FROM sticker_pack_items ORDER BY pack_id ASC, sort_order ASC")
+    suspend fun allItems(): List<StickerPackItemEntity>
 
     @Query("SELECT * FROM sticker_packs WHERE id = :id LIMIT 1")
     suspend fun findPackById(id: String): StickerPackEntity?
@@ -59,6 +67,20 @@ interface StickerPackDao {
      */
     @Transaction
     suspend fun insertPackWithItems(pack: StickerPackEntity, items: List<StickerPackItemEntity>) {
+        insertPack(pack)
+        insertItems(items)
+    }
+
+    /**
+     * Replaces a pack and its items in one transaction (Sticker
+     * Round B mirror upsert): the old row goes (items follow via
+     * cascade), the snapshot's row + items land — a reader never
+     * sees the pack with the old items under the new metadata,
+     * or missing entirely.
+     */
+    @Transaction
+    suspend fun replacePackWithItems(pack: StickerPackEntity, items: List<StickerPackItemEntity>) {
+        deletePackById(pack.id)
         insertPack(pack)
         insertItems(items)
     }

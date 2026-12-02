@@ -1075,6 +1075,7 @@ private fun NavGraphBuilder.vaultDestination(nav: NavController) {
             onNewNote = { nav.navigate(Compose(note = true)) },
             onOpenArchived = { nav.navigate(Conversations(archived = true)) },
             onOpenSettings = { nav.navigate(Settings) },
+            onOpenNote = { id -> nav.navigate(NoteThread(id)) { launchSingleTop = true } },
         )
     }
 }

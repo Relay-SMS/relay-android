@@ -43,6 +43,18 @@ class StickerSendPlanTest {
     }
 
     @Test
+    fun `a plain tgs sticker sends its first frame as PNG`() {
+        assertThat(decideStickerSend(StickerImageFormat.TGS, encrypted = false, 50_000, "0.tgs"))
+            .isEqualTo(StickerSendPlan.SendAsPng("sticker-0.png"))
+    }
+
+    @Test
+    fun `an E2E tgs sticker sends the original`() {
+        assertThat(decideStickerSend(StickerImageFormat.TGS, encrypted = true, 50_000, "0.tgs"))
+            .isEqualTo(StickerSendPlan.SendOriginal("sticker-0.tgs", "application/x-tgsticker"))
+    }
+
+    @Test
     fun `an over-cap sticker is refused plain`() {
         assertThat(decideStickerSend(StickerImageFormat.WEBP, encrypted = false, 300_000, "0.webp"))
             .isEqualTo(StickerSendPlan.RefusedTooLarge)

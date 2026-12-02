@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,9 +60,11 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.settings.LockMode
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2ePeerRepository
@@ -81,6 +84,7 @@ import com.relay.sms.ui.components.bottomMenuSelectAction
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.screens.conversations.MainMenuViewModel
 import com.relay.sms.ui.screens.conversations.isConversationEncrypted
+import com.relay.sms.ui.screens.notes.NoteRow
 import com.relay.sms.ui.security.StrongBiometrics
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
@@ -128,9 +132,32 @@ class VaultViewModel @Inject constructor(
     private val contacts: ContactRepository? = null,
     private val e2ePeers: E2ePeerRepository? = null,
     private val blockedRepo: BlockedNumberRepository? = null,
+    /**
+     * Note category/Vault — the vault notes. Nullable with a null
+     * default so existing tests keep compiling; Hilt provides the
+     * real repository.
+     */
+    private val noteRepo: NoteRepository? = null,
 ) : ViewModel() {
     val state: StateFlow<List<Conversation>> =
         repo.observeVault().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /**
+     * Note category/Vault — the notes in the Vault, empty while
+     * the vault session is closed (the same data-layer gate
+     * `observeVault` applies to conversations: the screen's reveal
+     * gate is the second barrier, not the only one).
+     */
+    val vaultNotes: StateFlow<List<Note>> = combine(
+        noteRepo?.observeVaultNotes() ?: flowOf(emptyList()),
+        vault.unlockedInSession,
+    ) { notes, open -> if (open) notes else emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /** Note category/Vault — moves one note out of the Vault. */
+    fun moveNoteOutOfVault(noteId: Long) {
+        viewModelScope.launch { noteRepo?.setInVault(noteId, false) }
+    }
 
     /**
      * Round 62 — contact photos for the vault rows, same shape as
@@ -401,11 +428,14 @@ class VaultViewModel @Inject constructor(
         _events.trySend(
             when (outcome) {
                 is Outcome.Success<Int> -> {
-                    if (outcome.value > 0) Event.MovedOut(count = outcome.value)
-                    else Event.MoveOutFailed(count = ids.size)
+                    if (outcome.value > 0) {
+                        Event.MovedOut(count = outcome.value)
+                    } else {
+                        Event.MoveOutFailed(count = ids.size)
+                    }
                 }
                 is Outcome.Failure -> Event.MoveOutFailed(count = ids.size)
-            }
+            },
         )
     }
 }
@@ -424,12 +454,14 @@ fun VaultScreen(
     // the main screen): navigation callbacks for its items.
     onComposeGroup: () -> Unit = {},
     onNewNote: () -> Unit = {},
+    onOpenNote: (Long) -> Unit = {},
     onOpenArchived: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     viewModel: VaultViewModel = hiltViewModel(),
     mainMenuViewModel: MainMenuViewModel = hiltViewModel(),
 ) {
     val rows by viewModel.state.collectAsStateWithLifecycle()
+    val vaultNotes by viewModel.vaultNotes.collectAsStateWithLifecycle()
     // Round 62 — the vault rows' avatars + lock badges (see the
     // ViewModel): photos resolved like the list's, badges from the
     // same encrypted-address sets.
@@ -443,7 +475,6 @@ fun VaultScreen(
     // v1.13.0 — sélection multiple bulk move-out.
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     val selectionMode by viewModel.selectionMode.collectAsStateWithLifecycle()
-    val cs = MaterialTheme.colorScheme
 
     /*
      * v1.25.4 — le Coffre ne réagit qu'une fois sa destination réellement au premier plan.
@@ -594,104 +625,16 @@ fun VaultScreen(
     // PinEntryDialog. onError = ce qu'on fait si l'user annule ou si une erreur
     // matérielle se produit (différencié : LaunchedEffect → onBack ; bouton
     // dialog → garder le dialog ouvert pour retentative PIN/pass).
-    val gateScope = androidx.compose.runtime.rememberCoroutineScope()
-    // v1.25.4 — mêmes deux gardes que [com.relay.sms.ui.screens.lock.LockScreen], absents ici
-    // alors que la v1.25.3 y a introduit la même fenêtre asynchrone (`prepareBiometricGate` est
-    // suspend et touche le matériel sécurisé avant que le prompt ne parte). Le coffre garde des
-    // conversations : il n'a aucune raison d'être moins protégé que l'écran de verrouillage.
-    val promptInFlight = remember { mutableStateOf(false) }
-    val triggerBiometric: (onError: () -> Unit) -> Unit = remember(gateScope, navEntryOwner) {
-        fun(onError: () -> Unit) {
-            val activity = ctx.findVaultActivity()
-            if (activity == null) {
-                onError()
-            } else if (!promptInFlight.value) {
-                // Un prompt déjà en vol fait tomber l'appel dans l'absence de branche `else` :
-                // on l'ignore en silence, sans `onError`. Celui-ci ramène en arrière ou rouvre le
-                // dialogue PIN, ce qui saborderait le prompt effectivement affiché.
-                //
-                // Le drapeau se lève **ici**, avant le `launch` : `prepareBiometricGate()` est
-                // suspend, donc le lever à l'intérieur laisserait deux appels rapprochés franchir
-                // le garde pendant la préparation. Contrairement au `LaunchedEffect` de
-                // [com.relay.sms.ui.screens.lock.LockScreen], que le changement de clé annule
-                // avant de le relancer, ce lambda est appelable depuis deux endroits (l'effet
-                // d'entrée et le bouton du dialogue PIN) et rien ne sérialise ses invocations.
-                promptInFlight.value = true
-                gateScope.launch {
-                    // `handedOff` distingue « le prompt est parti, les callbacks ont la main » de
-                    // « on a renoncé avant » — seul ce second cas doit rabaisser le drapeau.
-                    var handedOff = false
-                    try {
-                        // v1.25.3 — clé Keystore adossée à la biométrie, préparée hors thread
-                        // principal. `Invalidated` est traité comme une indisponibilité : c'est
-                        // [LockScreen] qui désarme le réglage au prochain déverrouillage de l'app,
-                        // le coffre n'ayant pas autorité sur le mode de verrouillage global.
-                        val prepared = viewModel.prepareBiometricGate()
-                        val gateCipher = when (prepared) {
-                            is com.relay.sms.ui.security.BiometricGate.Prepared.Ready -> prepared.cipher
-                            else -> {
-                                onError()
-                                return@launch
-                            }
-                        }
-                        val executor = androidx.core.content.ContextCompat.getMainExecutor(activity)
-                        val prompt = androidx.biometric.BiometricPrompt(
-                            activity,
-                            executor,
-                            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
-                                override fun onAuthenticationSucceeded(
-                                    result: androidx.biometric.BiometricPrompt.AuthenticationResult,
-                                ) {
-                                    promptInFlight.value = false
-                                    // Sans `doFinal` accepté par le Keystore, le succès annoncé
-                                    // n'est adossé à aucune clé : on refuse l'ouverture du coffre.
-                                    if (viewModel.confirmBiometricGate(result.cryptoObject?.cipher)) {
-                                        vaultPinPassed = true
-                                        viewModel.markUnlocked()
-                                        unlocked = true
-                                    } else {
-                                        onError()
-                                    }
-                                }
-
-                                override fun onAuthenticationError(
-                                    errorCode: Int,
-                                    errString: CharSequence,
-                                ) {
-                                    promptInFlight.value = false
-                                    onError()
-                                }
-                            },
-                        )
-                        val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
-                            .setTitle(ctx.getString(R.string.vault_biometric_title))
-                            .setSubtitle(ctx.getString(R.string.vault_biometric_subtitle))
-                            .setNegativeButtonText(ctx.getString(R.string.action_cancel))
-                            .setAllowedAuthenticators(StrongBiometrics.AUTHENTICATORS)
-                            .setConfirmationRequired(false)
-                            .build()
-                        // v1.25.4 — `withResumed` : passé `onSaveInstanceState`, androidx.biometric
-                        // 1.1.0 renonce silencieusement (test `isStateSaved()`, journalisation puis
-                        // retour) et n'appelle **aucun** callback. Le coffre restait alors sans
-                        // prompt et sans repli, `onError` n'étant jamais atteint — il fallait sortir
-                        // au bouton retour. On attend le premier plan au lieu de renoncer.
-                        navEntryOwner.lifecycle.withResumed {
-                            prompt.authenticate(
-                                info,
-                                androidx.biometric.BiometricPrompt.CryptoObject(gateCipher),
-                            )
-                            handedOff = true
-                        }
-                    } finally {
-                        // Renoncement avant l'envoi (clé indisponible, annulation pendant
-                        // l'attente) : aucun callback ne viendra rabaisser le drapeau, et le
-                        // laisser levé condamnerait toute tentative ultérieure.
-                        if (!handedOff) promptInFlight.value = false
-                    }
-                }
-            }
-        }
-    }
+    val triggerBiometric = rememberVaultBiometricTrigger(
+        ctx = ctx,
+        viewModel = viewModel,
+        navEntryOwner = navEntryOwner,
+        onBiometricSuccess = {
+            vaultPinPassed = true
+            viewModel.markUnlocked()
+            unlocked = true
+        },
+    )
 
     // v1.11.0 audit S1 — key = Unit (pas lockMode) pour éviter qu'un changement
     // de lockMode pendant que le prompt est en vol re-déclenche un second
@@ -768,15 +711,21 @@ fun VaultScreen(
     // sheet reprend la UX "appui long → action rapide" attendue par les utilisateurs,
     // sur le sheet partagé du design system.
     var vaultSheetTarget by remember { mutableStateOf<Long?>(null) }
+    var vaultNoteSheetTarget by remember { mutableStateOf<Long?>(null) }
     val snackbarHost = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
                 is VaultViewModel.Event.MovedOut -> {
-                    val msg = if (event.count <= 1) ctx.getString(R.string.vault_move_out_done)
-                    else ctx.resources.getQuantityString(
-                        R.plurals.vault_bulk_move_out_done, event.count, event.count,
-                    )
+                    val msg = if (event.count <= 1) {
+                        ctx.getString(R.string.vault_move_out_done)
+                    } else {
+                        ctx.resources.getQuantityString(
+                            R.plurals.vault_bulk_move_out_done,
+                            event.count,
+                            event.count,
+                        )
+                    }
                     snackbarHost.showSnackbar(msg)
                 }
                 is VaultViewModel.Event.MoveOutFailed ->
@@ -787,6 +736,16 @@ fun VaultScreen(
 
     // Round 72 — the top search pill (see [rememberVaultSearch]).
     val vaultSearch = rememberVaultSearch(rows)
+    // Note category/Vault — vault notes under the same search pill
+    // (title match, like the main list's note search).
+    val visibleVaultNotes = remember(vaultSearch.query, vaultNotes) {
+        val q = vaultSearch.query.trim()
+        if (q.isEmpty()) {
+            vaultNotes
+        } else {
+            vaultNotes.filter { it.title.contains(q, ignoreCase = true) }
+        }
+    }
 
     Scaffold(
         topBar = topBar@{
@@ -881,7 +840,7 @@ fun VaultScreen(
                     )
                 }
                 else -> {
-                    if (vaultSearch.visibleRows.isEmpty()) {
+                    if (vaultSearch.visibleRows.isEmpty() && visibleVaultNotes.isEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.Center,
@@ -932,6 +891,13 @@ fun VaultScreen(
                                     onShowActions = { vaultSheetTarget = it },
                                 )
                             }
+                            items(visibleVaultNotes, key = { "n-${it.id}" }) { note ->
+                                NoteRow(
+                                    note = note,
+                                    onClick = { onOpenNote(note.id) },
+                                    onLongClick = { vaultNoteSheetTarget = note.id },
+                                )
+                            }
                         }
                     }
                 }
@@ -958,28 +924,10 @@ fun VaultScreen(
     // parasite corrigé en v1.25.4. Omise à la première écriture de ce correctif, rattrapée à la
     // relecture.
     if (biometricUnavailable && navEntryResumed) {
-        RelayDialog(
-            onDismissRequest = {
+        VaultBiometricUnavailableDialog(
+            onDismiss = {
                 biometricUnavailable = false
                 lockedOnBack()
-            },
-            title = stringResource(R.string.vault_biometric_unavailable_title),
-            content = {
-                Text(
-                    text = stringResource(R.string.vault_biometric_unavailable_body),
-                    style = RelayText.Preview,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_confirm),
-                    onClick = {
-                        biometricUnavailable = false
-                        lockedOnBack()
-                    },
-                    confirm = true,
-                )
             },
         )
     }
@@ -1005,7 +953,9 @@ fun VaultScreen(
                         // PIN/pass ou cancel pour sortir.
                     }
                 }
-            } else null,
+            } else {
+                null
+            },
         )
     }
 
@@ -1013,53 +963,30 @@ fun VaultScreen(
     // ce sheet avec (a) action rapide "Sortir du coffre" pour la conv ciblée,
     // (b) entrée en mode sélection multiple si l'user veut batch. Restaure le
     // pattern v1.12 attendu (appui long = action rapide) sans perdre le multi.
+    val pendingNoteSheet = vaultNoteSheetTarget
+    if (pendingNoteSheet != null) {
+        VaultActionsSheet(
+            onDismiss = { vaultNoteSheetTarget = null },
+            onMoveOut = {
+                viewModel.moveNoteOutOfVault(pendingNoteSheet)
+                vaultNoteSheetTarget = null
+            },
+        )
+    }
+
     val pendingSheet = vaultSheetTarget
     if (pendingSheet != null) {
-        RelaySheet(onDismissRequest = { vaultSheetTarget = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(bottom = 12.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.vault_actions_title),
-                    style = RelayText.ConvoName,
-                    color = cs.onSurface,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                )
-                RelayRow(
-                    title = stringResource(R.string.vault_move_out),
-                    onClick = {
-                        viewModel.moveOutOfVault(pendingSheet)
-                        vaultSheetTarget = null
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.LockOpen,
-                            contentDescription = null,
-                            tint = brandBlue(),
-                            modifier = Modifier.size(22.dp),
-                        )
-                    },
-                )
-                RelayRow(
-                    title = stringResource(R.string.bulk_select_multiple),
-                    onClick = {
-                        viewModel.toggleSelection(pendingSheet)
-                        vaultSheetTarget = null
-                    },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_checkmark),
-                            contentDescription = null,
-                            tint = brandBlue(),
-                            modifier = Modifier.size(22.dp),
-                        )
-                    },
-                )
-            }
-        }
+        VaultActionsSheet(
+            onDismiss = { vaultSheetTarget = null },
+            onMoveOut = {
+                viewModel.moveOutOfVault(pendingSheet)
+                vaultSheetTarget = null
+            },
+            onBulkSelect = {
+                viewModel.toggleSelection(pendingSheet)
+                vaultSheetTarget = null
+            },
+        )
     }
 }
 
@@ -1152,6 +1079,200 @@ private fun VaultConversationRowItem(
                     tint = cs.onPrimary,
                     modifier = Modifier.size(18.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The biometric-unavailable explanation dialog, extracted from
+ * [VaultScreen] so the screen stays under Detekt's LongMethod
+ * ceiling. Dismissing it leaves the Vault (see the call site).
+ */
+@Composable
+private fun VaultBiometricUnavailableDialog(onDismiss: () -> Unit) {
+    RelayDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.vault_biometric_unavailable_title),
+        content = {
+            Text(
+                text = stringResource(R.string.vault_biometric_unavailable_body),
+                style = RelayText.Preview,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_confirm),
+                onClick = onDismiss,
+                confirm = true,
+            )
+        },
+    )
+}
+
+/**
+ * The long-press actions sheet for a vault row (conversation or
+ * note), extracted from [VaultScreen] so the screen stays under
+ * Detekt's LongMethod ceiling. [onBulkSelect] is the conversation
+ * sheet's extra "select multiple" row; notes pass null.
+ */
+@Composable
+private fun VaultActionsSheet(
+    onDismiss: () -> Unit,
+    onMoveOut: () -> Unit,
+    onBulkSelect: (() -> Unit)? = null,
+) {
+    RelaySheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.vault_actions_title),
+                style = RelayText.ConvoName,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+            RelayRow(
+                title = stringResource(R.string.vault_move_out),
+                onClick = onMoveOut,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.LockOpen,
+                        contentDescription = null,
+                        tint = brandBlue(),
+                        modifier = Modifier.size(22.dp),
+                    )
+                },
+            )
+            if (onBulkSelect != null) {
+                RelayRow(
+                    title = stringResource(R.string.bulk_select_multiple),
+                    onClick = onBulkSelect,
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_checkmark),
+                            contentDescription = null,
+                            tint = brandBlue(),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The vault biometric prompt trigger, extracted from [VaultScreen]
+ * so the screen stays under Detekt's LongMethod ceiling.
+ * [onBiometricSuccess] flips the screen's gate state once the
+ * Keystore-backed confirmation passes.
+ */
+@Composable
+private fun rememberVaultBiometricTrigger(
+    ctx: android.content.Context,
+    viewModel: VaultViewModel,
+    navEntryOwner: androidx.lifecycle.LifecycleOwner,
+    onBiometricSuccess: () -> Unit,
+): (onError: () -> Unit) -> Unit {
+    val currentOnBiometricSuccess by rememberUpdatedState(onBiometricSuccess)
+    val gateScope = androidx.compose.runtime.rememberCoroutineScope()
+    // v1.25.4 — mêmes deux gardes que [com.relay.sms.ui.screens.lock.LockScreen], absents ici
+    // alors que la v1.25.3 y a introduit la même fenêtre asynchrone (`prepareBiometricGate` est
+    // suspend et touche le matériel sécurisé avant que le prompt ne parte). Le coffre garde des
+    // conversations : il n'a aucune raison d'être moins protégé que l'écran de verrouillage.
+    val promptInFlight = remember { mutableStateOf(false) }
+    return remember(gateScope, navEntryOwner) {
+        fun(onError: () -> Unit) {
+            val activity = ctx.findVaultActivity()
+            if (activity == null) {
+                onError()
+            } else if (!promptInFlight.value) {
+                // Un prompt déjà en vol fait tomber l'appel dans l'absence de branche `else` :
+                // on l'ignore en silence, sans `onError`. Celui-ci ramène en arrière ou rouvre le
+                // dialogue PIN, ce qui saborderait le prompt effectivement affiché.
+                //
+                // Le drapeau se lève **ici**, avant le `launch` : `prepareBiometricGate()` est
+                // suspend, donc le lever à l'intérieur laisserait deux appels rapprochés franchir
+                // le garde pendant la préparation. Contrairement au `LaunchedEffect` de
+                // [com.relay.sms.ui.screens.lock.LockScreen], que le changement de clé annule
+                // avant de le relancer, ce lambda est appelable depuis deux endroits (l'effet
+                // d'entrée et le bouton du dialogue PIN) et rien ne sérialise ses invocations.
+                promptInFlight.value = true
+                gateScope.launch {
+                    // `handedOff` distingue « le prompt est parti, les callbacks ont la main » de
+                    // « on a renoncé avant » — seul ce second cas doit rabaisser le drapeau.
+                    var handedOff = false
+                    try {
+                        // v1.25.3 — clé Keystore adossée à la biométrie, préparée hors thread
+                        // principal. `Invalidated` est traité comme une indisponibilité : c'est
+                        // [LockScreen] qui désarme le réglage au prochain déverrouillage de l'app,
+                        // le coffre n'ayant pas autorité sur le mode de verrouillage global.
+                        val prepared = viewModel.prepareBiometricGate()
+                        val gateCipher = when (prepared) {
+                            is com.relay.sms.ui.security.BiometricGate.Prepared.Ready -> prepared.cipher
+                            else -> {
+                                onError()
+                                return@launch
+                            }
+                        }
+                        val executor = androidx.core.content.ContextCompat.getMainExecutor(activity)
+                        val prompt = androidx.biometric.BiometricPrompt(
+                            activity,
+                            executor,
+                            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(
+                                    result: androidx.biometric.BiometricPrompt.AuthenticationResult,
+                                ) {
+                                    promptInFlight.value = false
+                                    // Sans `doFinal` accepté par le Keystore, le succès annoncé
+                                    // n'est adossé à aucune clé : on refuse l'ouverture du coffre.
+                                    if (viewModel.confirmBiometricGate(result.cryptoObject?.cipher)) {
+                                        currentOnBiometricSuccess()
+                                    } else {
+                                        onError()
+                                    }
+                                }
+
+                                override fun onAuthenticationError(
+                                    errorCode: Int,
+                                    errString: CharSequence,
+                                ) {
+                                    promptInFlight.value = false
+                                    onError()
+                                }
+                            },
+                        )
+                        val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                            .setTitle(ctx.getString(R.string.vault_biometric_title))
+                            .setSubtitle(ctx.getString(R.string.vault_biometric_subtitle))
+                            .setNegativeButtonText(ctx.getString(R.string.action_cancel))
+                            .setAllowedAuthenticators(StrongBiometrics.AUTHENTICATORS)
+                            .setConfirmationRequired(false)
+                            .build()
+                        // v1.25.4 — `withResumed` : passé `onSaveInstanceState`, androidx.biometric
+                        // 1.1.0 renonce silencieusement (test `isStateSaved()`, journalisation puis
+                        // retour) et n'appelle **aucun** callback. Le coffre restait alors sans
+                        // prompt et sans repli, `onError` n'étant jamais atteint — il fallait sortir
+                        // au bouton retour. On attend le premier plan au lieu de renoncer.
+                        navEntryOwner.lifecycle.withResumed {
+                            prompt.authenticate(
+                                info,
+                                androidx.biometric.BiometricPrompt.CryptoObject(gateCipher),
+                            )
+                            handedOff = true
+                        }
+                    } finally {
+                        // Renoncement avant l'envoi (clé indisponible, annulation pendant
+                        // l'attente) : aucun callback ne viendra rabaisser le drapeau, et le
+                        // laisser levé condamnerait toute tentative ultérieure.
+                        if (!handedOff) promptInFlight.value = false
+                    }
+                }
             }
         }
     }

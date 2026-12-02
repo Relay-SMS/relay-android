@@ -18,7 +18,13 @@ import kotlinx.coroutines.flow.Flow
  * DAO for [NoteEntity]. All note writes go through
  * [com.relay.sms.data.notes.NoteRepositoryImpl] — never call this DAO from the UI layer
  * directly (preview maintenance and attachment-file lifecycle live in the repository).
+ *
+ * TooManyFunctions is suppressed like [NoteMessageDao]: the vault
+ * and category sections put this DAO past the 20-function interface
+ * threshold, and a DAO is one seam by definition — splitting it
+ * would split the table.
  */
+@Suppress("TooManyFunctions")
 @Dao
 interface NoteDao {
 
@@ -90,6 +96,38 @@ interface NoteDao {
 
     @Query("UPDATE notes SET bubble_color_argb = :colorArgb, updated_at = :updatedAt WHERE id = :id")
     suspend fun setBubbleColor(id: Long, colorArgb: Int?, updatedAt: Long)
+
+    /** Vault notes only, same order as [observeAll] (the Vault screen's list). */
+    @Query(
+        """
+        SELECT * FROM notes WHERE in_vault = 1
+        ORDER BY pinned DESC, COALESCE(last_message_at, created_at) DESC
+        """,
+    )
+    fun observeVault(): Flow<List<NoteEntity>>
+
+    /** How many notes live in the Vault (the notes-export second-factor gate). */
+    @Query("SELECT COUNT(*) FROM notes WHERE in_vault = 1")
+    suspend fun countInVault(): Int
+
+    @Query("UPDATE notes SET in_vault = :inVault, updated_at = :updatedAt WHERE id = :id")
+    suspend fun setInVault(id: Long, inVault: Boolean, updatedAt: Long)
+
+    /**
+     * Replaces the note's category wholesale: [category] is the
+     * built-in name, [customCategoryId] the custom id — at most one
+     * non-null (both null = back to the Personal default).
+     */
+    @Query(
+        "UPDATE notes SET category = :category, " +
+            "custom_category_id = :customCategoryId, updated_at = :updatedAt WHERE id = :id",
+    )
+    suspend fun setCategory(
+        id: Long,
+        category: String?,
+        customCategoryId: Long?,
+        updatedAt: Long,
+    )
 
     /**
      * Rewrites the denormalized preview. Called by the repository after every

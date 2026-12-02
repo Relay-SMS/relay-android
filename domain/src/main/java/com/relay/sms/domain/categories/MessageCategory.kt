@@ -26,4 +26,26 @@ enum class MessageCategory {
     PROMOTIONAL,
     TRANSACTIONS,
     OTHER,
+    ;
+
+    /**
+     * The sync wire key (`"personal"` … `"other"`) — the same
+     * alphabet as the `custom_categories` frame's `builtin:` keys.
+     * Explicit, never `name.lowercase()`: the wire alphabet is
+     * fixed even if an entry is renamed in code.
+     */
+    val wireKey: String
+        get() = when (this) {
+            PERSONAL -> "personal"
+            OTP -> "otp"
+            PROMOTIONAL -> "promotional"
+            TRANSACTIONS -> "transactions"
+            OTHER -> "other"
+        }
+
+    companion object {
+        /** The category for a wire key, or null when unknown (dropped, never a crash). */
+        fun fromWireKey(key: String?): MessageCategory? =
+            entries.firstOrNull { it.wireKey == key }
+    }
 }

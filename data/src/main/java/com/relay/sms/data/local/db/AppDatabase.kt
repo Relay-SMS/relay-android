@@ -321,6 +321,11 @@ abstract class AppDatabase : RoomDatabase() {
         //   `filesDir/sticker_packs/<id>/`. Strictly additive: both
         //   tables are born empty; the built-in "Relay" pack stays a
         //   hardcoded list, never a row.
-        const val SCHEMA_VERSION = 38
+        // v39 (note category/Vault): three columns on `notes` —
+        //   `in_vault` INTEGER NOT NULL DEFAULT 0, `category` TEXT
+        //   (built-in category name), `custom_category_id` INTEGER —
+        //   plus the `in_vault` index. Strictly additive: existing
+        //   rows project not-in-vault / no category.
+        const val SCHEMA_VERSION = 39
     }
 }

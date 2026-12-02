@@ -51,8 +51,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 57 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(57)
+    fun `total item count is 58 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(58)
     }
 
     @Test
@@ -70,6 +70,7 @@ class SettingsSectionsTest {
                 SettingsItem.APPEARANCE_THEME_MODE,
                 SettingsItem.APPEARANCE_DYNAMIC_COLORS,
                 SettingsItem.APPEARANCE_AMOLED_TRUE_BLACK,
+                SettingsItem.APPEARANCE_GLASS_BARS,
                 SettingsItem.APPEARANCE_TEXT_SCALE,
                 SettingsItem.APPEARANCE_SHOW_AVATARS,
                 SettingsItem.APPEARANCE_SHOW_DUPLICATE_NUMBER,

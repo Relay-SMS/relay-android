@@ -242,7 +242,7 @@
     <string name="e2e_settings_presence_title">Présence et dernière activité</string>
     <string name="e2e_settings_presence_subtitle">Permettre aux autres de voir quand vous êtes actif et quand vous étiez actif pour la dernière fois.</string>
     <string name="e2e_settings_read_receipts_title">Accusés de lecture</string>
-    <string name="e2e_settings_read_receipts_subtitle">Afficher quand l’autre personne a lu vos messages, et lui montrer quand vous avez lu les siens.</string>
+    <string name="e2e_settings_read_receipts_subtitle">Permettez aux autres utilisateurs de Relay de voir quand vous avez lu leurs messages.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -266,7 +266,6 @@
     <string name="group_presence_last_seen">%1$s · %2$s</string>
     <string name="e2e_settings_verified_count">%1$d contacts</string>
     <string name="e2e_settings_no_verified">Aucun contact vérifié pour l’instant</string>
-    <string name="e2e_settings_attribution">Le chiffrement de bout en bout de Relay utilise vodozemac, la bibliothèque de chiffrement open source de Matrix, auditée de manière indépendante par Least Authority en 2022.</string>
     <string name="thread_compose_emoji">Emoji</string>
     <string name="thread_status_pending">Envoi…</string>
     <string name="thread_status_sent">Envoyé</string>
@@ -1164,8 +1163,8 @@
     <string name="sticker_pack_error_no_valid">Aucun autocollant utilisable trouvé.</string>
     <string name="sticker_pack_error_not_transparent">Un autocollant de ce pack n\'a pas de fond transparent.</string>
     <string name="sticker_pack_error_too_large">Un autocollant de ce pack dépasse 300 KB.</string>
-    <string name="sticker_pack_error_too_many">Ce pack contient plus de 120 autocollants.</string>
-    <string name="sticker_pack_error_unsupported">Un autocollant de ce pack n\'est ni au format WebP ni au format PNG.</string>
+    <string name="sticker_pack_error_too_many">Ce pack contient plus de 200 autocollants.</string>
+    <string name="sticker_pack_error_unsupported">Un autocollant de ce pack n\'est ni au format WebP, ni PNG, ni Telegram (.tgs).</string>
     <string name="sticker_pack_gate_refused">L\'ajout de nouveaux packs nécessite Relay Pro.</string>
     <string name="sticker_pack_images_emoji_hint">Touchez un emoji pour le modifier</string>
     <string name="sticker_pack_images_name_hint">Nom du pack</string>
@@ -1186,6 +1185,22 @@
     <string name="sticker_pack_remove_title">Supprimer le pack ?</string>
     <string name="sticker_pack_share">Partager le pack</string>
     <string name="sticker_pack_view">Voir le pack</string>
+    <string name="sticker_pack_remove_short">Supprimer</string>
+    <string name="sticker_pack_error_animated_resize">Un autocollant animé de ce pack dépasse 300 KB ou ne mesure pas 512 px sur son côté le plus long ; il ne peut pas être ajouté sans perdre l\'animation.</string>
+    <string name="sticker_pack_error_webm_unsupported">Ce pack contient des autocollants vidéo (.webm), que Relay ne peut pas encore utiliser.</string>
+    <string name="sticker_pack_send_title">Envoyer le pack</string>
+    <string name="sticker_pack_send_relay_only">Les packs ne peuvent être envoyés qu\'à des contacts Relay.</string>
+    <string name="sticker_pack_send_not_relay">%1$s · pas sur Relay</string>
+    <string name="sticker_pack_send_parts_body">Ce pack sera envoyé en %1$d messages.</string>
+    <string name="sticker_pack_send_sent">Pack envoyé.</string>
+    <string name="sticker_pack_send_failed">Impossible d\'envoyer ce pack.</string>
+    <string name="sticker_pack_send_too_large">Ce pack est trop volumineux pour être envoyé.</string>
+    <string name="sticker_pack_offer_title">Pack d\'autocollants reçu</string>
+    <string name="sticker_pack_offer_body">Vous avez reçu un pack d\'autocollants. L\'ajouter à vos autocollants ?</string>
+    <string name="sticker_pack_offer_body_named">Vous avez reçu le pack d\'autocollants « %1$s ». L\'ajouter à vos autocollants ?</string>
+    <string name="sticker_pack_offer_install">Ajouter le pack</string>
+    <string name="sticker_pack_offer_not_now">Pas maintenant</string>
+    <string name="sticker_pack_offer_failed">Impossible d\'ajouter ce pack. Réessayez.</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
     <string name="sticker_too_large">Cet autocollant est trop volumineux pour être envoyé (plus de 280 KB).</string>
     <string name="thread_schedule_action">Programmer…</string>
@@ -1610,4 +1625,11 @@
     <string name="note_empty_photos">Les photos enregistrées dans cette note s\'afficheront ici.</string>
     <string name="note_empty_videos">Les vidéos enregistrées dans cette note s\'afficheront ici.</string>
     <string name="note_empty_files">Les fichiers enregistrés dans cette note s\'afficheront ici.</string>
+    <string name="settings_glass_bars">Barres en verre</string>
+    <string name="settings_glass_bars_subtitle">Barre supérieure et barre de message en dégradé sur le fond de la discussion</string>
+    <string name="e2e_member_encrypted">Chiffré</string>
+    <string name="e2e_member_checking">Vérification…</string>
+    <string name="e2e_member_not_on_relay">Pas sur Relay</string>
+    <string name="e2e_member_not_checked">Non vérifié</string>
+    <string name="note_move_to_category">Déplacer vers une catégorie</string>
 </resources>

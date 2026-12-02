@@ -9,6 +9,7 @@ package com.relay.sms.domain.clientmode
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.categories.MessageCategory
 
 /**
  * Client mode C3 — one write-back action a linked device sends to the hub
@@ -97,6 +98,21 @@ sealed interface ClientAction {
 
     /** Phase 2 — archives or unarchives a note (`set_note_archived`). */
     data class SetNoteArchived(val localNoteId: Long, val value: Boolean) : ClientAction
+
+    /** Moves a note into / out of the Vault (`set_note_vault`). */
+    data class SetNoteVault(val localNoteId: Long, val value: Boolean) : ClientAction
+
+    /**
+     * Moves a note to a category (`set_note_category`): a built-in
+     * [category] OR a [customCategoryId] (hub category ids land
+     * verbatim on a tablet, so the local id IS the wire id); both
+     * null clears back to the Personal default.
+     */
+    data class SetNoteCategory(
+        val localNoteId: Long,
+        val category: MessageCategory?,
+        val customCategoryId: Long?,
+    ) : ClientAction
 
     /** Phase 2 — renames a note (`rename_note`). */
     data class RenameNote(val localNoteId: Long, val title: String) : ClientAction

@@ -38,6 +38,12 @@ data class RelayPackManifest(
     val author: String? = null,
     /** Cover file name; null → first sticker. */
     val cover: String? = null,
+    /**
+     * For a Signal-origin pack, the hex pack key from its install
+     * link, so the pack can be sent on as that link. Absent in
+     * custom packs and in manifests written before keys were stored.
+     */
+    val signalPackKey: String? = null,
     val stickers: List<RelayPackSticker>,
 )
 

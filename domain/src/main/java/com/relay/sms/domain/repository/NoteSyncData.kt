@@ -7,6 +7,8 @@
 
 package com.relay.sms.domain.repository
 
+import com.relay.sms.domain.categories.MessageCategory
+
 /**
  * Phase 2 (notes sync) — the parsed wire data the client mirror
  * hands to [NoteRepository]: ids as Longs, never decimal strings,
@@ -40,6 +42,12 @@ data class SyncedNoteData(
      */
     val pinnedMessageHubId: Long? = null,
     val pinnedMessageAt: Long? = null,
+    /** The note lives in the Vault (hidden from the main list). */
+    val inVault: Boolean = false,
+    /** The built-in category, or null (Personal default / custom). */
+    val category: MessageCategory? = null,
+    /** The custom category id (hub ids land verbatim on a tablet). */
+    val customCategoryId: Long? = null,
 )
 
 /** One synced note entry, parsed from the wire. */

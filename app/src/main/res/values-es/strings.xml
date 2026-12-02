@@ -248,7 +248,7 @@
     <string name="e2e_settings_presence_title">Presencia y última vez</string>
     <string name="e2e_settings_presence_subtitle">Permite que los demás vean cuándo estás activo y cuándo estuviste activo por última vez.</string>
     <string name="e2e_settings_read_receipts_title">Recibos de lectura</string>
-    <string name="e2e_settings_read_receipts_subtitle">Mostrar cuando la otra persona ha leído tus mensajes y permitir que vea cuando tú has leído los suyos.</string>
+    <string name="e2e_settings_read_receipts_subtitle">Permite que otros usuarios de Relay vean cuándo has leído sus mensajes.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -272,7 +272,6 @@
     <string name="group_presence_last_seen">%1$s · %2$s</string>
     <string name="e2e_settings_verified_count">%1$d contactos</string>
     <string name="e2e_settings_no_verified">Aún no hay contactos verificados</string>
-    <string name="e2e_settings_attribution">El cifrado de extremo a extremo de Relay usa vodozemac, la biblioteca de cifrado de código abierto de Matrix, auditada de forma independiente por Least Authority en 2022.</string>
     <string name="thread_compose_emoji">Emoji</string>
     <string name="thread_status_pending">Enviando…</string>
     <string name="thread_status_sent">Enviado</string>
@@ -1179,8 +1178,8 @@
     <string name="sticker_pack_error_no_valid">No se han encontrado pegatinas utilizables.</string>
     <string name="sticker_pack_error_not_transparent">Una pegatina de este paquete no tiene fondo transparente.</string>
     <string name="sticker_pack_error_too_large">Una pegatina de este paquete supera los 300 KB.</string>
-    <string name="sticker_pack_error_too_many">Este paquete contiene más de 120 pegatinas.</string>
-    <string name="sticker_pack_error_unsupported">Una pegatina de este paquete no es WebP ni PNG.</string>
+    <string name="sticker_pack_error_too_many">Este paquete contiene más de 200 pegatinas.</string>
+    <string name="sticker_pack_error_unsupported">Una pegatina de este paquete no es WebP, PNG ni Telegram (.tgs).</string>
     <string name="sticker_pack_gate_refused">Para añadir paquetes nuevos se necesita Relay Pro.</string>
     <string name="sticker_pack_images_emoji_hint">Toque un emoji para cambiarlo</string>
     <string name="sticker_pack_images_name_hint">Nombre del paquete</string>
@@ -1201,6 +1200,22 @@
     <string name="sticker_pack_remove_title">¿Eliminar el paquete?</string>
     <string name="sticker_pack_share">Compartir el paquete</string>
     <string name="sticker_pack_view">Ver el paquete</string>
+    <string name="sticker_pack_remove_short">Eliminar</string>
+    <string name="sticker_pack_error_animated_resize">Una pegatina animada de este paquete supera los 300 KB o no mide 512 px en su lado más largo, así que no se puede añadir sin perder la animación.</string>
+    <string name="sticker_pack_error_webm_unsupported">Este paquete contiene pegatinas de vídeo (.webm), que Relay aún no puede usar.</string>
+    <string name="sticker_pack_send_title">Enviar paquete</string>
+    <string name="sticker_pack_send_relay_only">Los paquetes solo se pueden enviar a contactos de Relay.</string>
+    <string name="sticker_pack_send_not_relay">%1$s · no está en Relay</string>
+    <string name="sticker_pack_send_parts_body">Este paquete se enviará en %1$d mensajes.</string>
+    <string name="sticker_pack_send_sent">Paquete enviado.</string>
+    <string name="sticker_pack_send_failed">No se ha podido enviar este paquete.</string>
+    <string name="sticker_pack_send_too_large">Este paquete es demasiado grande para enviarlo.</string>
+    <string name="sticker_pack_offer_title">Paquete de pegatinas recibido</string>
+    <string name="sticker_pack_offer_body">Ha recibido un paquete de pegatinas. ¿Añadirlo a sus pegatinas?</string>
+    <string name="sticker_pack_offer_body_named">Ha recibido el paquete de pegatinas «%1$s». ¿Añadirlo a sus pegatinas?</string>
+    <string name="sticker_pack_offer_install">Añadir paquete</string>
+    <string name="sticker_pack_offer_not_now">Ahora no</string>
+    <string name="sticker_pack_offer_failed">No se ha podido añadir este paquete. Inténtelo de nuevo.</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
     <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla (más de 280 KB).</string>
     <string name="thread_schedule_action">Programar…</string>
@@ -1635,4 +1650,11 @@
     <string name="note_empty_photos">Las fotos guardadas en esta nota se mostrarán aquí.</string>
     <string name="note_empty_videos">Los vídeos guardados en esta nota se mostrarán aquí.</string>
     <string name="note_empty_files">Los archivos guardados en esta nota se mostrarán aquí.</string>
+    <string name="settings_glass_bars">Barras de cristal</string>
+    <string name="settings_glass_bars_subtitle">Barra superior y de mensajes con degradado sobre el fondo del chat</string>
+    <string name="e2e_member_encrypted">Cifrado</string>
+    <string name="e2e_member_checking">Comprobando…</string>
+    <string name="e2e_member_not_on_relay">No está en Relay</string>
+    <string name="e2e_member_not_checked">Sin comprobar</string>
+    <string name="note_move_to_category">Mover a categoría</string>
 </resources>

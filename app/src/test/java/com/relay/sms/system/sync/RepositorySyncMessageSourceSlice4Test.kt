@@ -25,6 +25,7 @@ import com.relay.sms.domain.usecase.RetrySendUseCase
 import com.relay.sms.domain.usecase.ScheduleMessageUseCase
 import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.UnblockNumberUseCase
+import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.SendAttachmentInput
 import com.relay.sms.sync.SendResult
@@ -50,7 +51,12 @@ import java.security.MessageDigest
  * The `content://` download branch needs a `ContentResolver` and is
  * device-only, like the sticker render (which returns null here, so
  * only its failure mapping is pinned).
+ *
+ * LargeClass is suppressed: the tests share one fixture (the glue
+ * plus its mocks and temp cacheDir) for one behavior area, and
+ * splitting the class would duplicate that fixture per file.
  */
+@Suppress("LargeClass")
 class RepositorySyncMessageSourceSlice4Test {
 
     @TempDir
@@ -573,6 +579,210 @@ class RepositorySyncMessageSourceSlice4Test {
             "Hi",
             null,
             listOf(SendAttachmentInput(uploadIndex = 0, stickerEmoji = "😂")),
+        )
+
+        assertThat(result).isEqualTo(
+            SendResult.Failed(
+                code = SyncProtocol.MessageFailed.INTERNAL,
+                message = "The message could not be sent.",
+            ),
+        )
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    // -- Sticker Round B: pack-sticker send -----------------------------
+
+    /** PNG signature + filler: a static PNG as far as the plan reads. */
+    private val pngStickerBytes: ByteArray =
+        byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
+            ByteArray(256) { (it % 251).toByte() }
+
+    /** Gzip magic + filler: a `.tgs` as far as the plan reads. */
+    private val tgsStickerBytes: ByteArray =
+        byteArrayOf(0x1F, 0x8B.toByte()) + ByteArray(256) { (it % 251).toByte() }
+
+    @Test fun `a plain pack sticker send dispatches the PNG under the sticker name`() = runTest {
+        assertThat(
+            stageUpload(
+                bytes = pngStickerBytes,
+                mimeType = "image/png",
+                fileName = "sticker-0.png",
+            ),
+        ).isEqualTo(UploadResult.Ok)
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
+        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        stubRouter(Outcome.Success(report()))
+
+        val result = source.sendMessage(
+            CLIENT_KEY,
+            123L,
+            "",
+            null,
+            listOf(
+                SendAttachmentInput(
+                    uploadIndex = 0,
+                    mimeType = "image/png",
+                    fileName = "sticker-0.png",
+                    width = 512,
+                    height = 512,
+                    stickerEmoji = "😀",
+                    stickerPackId = "pack-1",
+                    stickerFile = "0.webp",
+                ),
+            ),
+        )
+
+        assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
+        coVerify(exactly = 1) {
+            envoyer.invoke(
+                any(),
+                "",
+                match { payloads ->
+                    payloads.size == 1 &&
+                        payloads[0].mimeType == "image/png" &&
+                        payloads[0].displayName == "sticker-0.png" &&
+                        payloads[0].file.readBytes().contentEquals(pngStickerBytes)
+                },
+                null,
+                null,
+                any(),
+                CLIENT_KEY,
+            )
+        }
+    }
+
+    @Test fun `an encrypted pack sticker send keeps the original tgs`() = runTest {
+        assertThat(
+            stageUpload(
+                bytes = tgsStickerBytes,
+                mimeType = "application/x-tgsticker",
+                fileName = "sticker-0.tgs",
+            ),
+        ).isEqualTo(UploadResult.Ok)
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
+        coEvery { repository.findMessageById(789L) } returns message(status = Message.Status.PENDING)
+        stubRouter(Outcome.Success(report()))
+        // The conversation peer (+15551234567) is encrypted:
+        // canonical form strips the leading 1.
+        val e2ePeers = mockk<E2ePeerRepository>()
+        coEvery { e2ePeers.encryptedAddresses() } returns setOf("5551234567")
+        coEvery { e2ePeers.groupEncryptedAddresses() } returns emptySet()
+        val encryptedSource: SyncMessageSource = RepositorySyncMessageSource(
+            context = context,
+            repository = repository,
+            defaultSmsAppChecker = defaultSmsAppChecker,
+            envoyerMessage = envoyer,
+            retrySend = retrySend,
+            sendReaction = sendReaction,
+            settings = settings,
+            scheduledMessageRepository = scheduledMessages,
+            scheduleMessageUseCase = scheduleUseCase,
+            deleteScheduledMessage = deleteScheduled,
+            contactsRepository = contactsRepository,
+            blockNumber = blockNumber,
+            unblockNumber = unblockNumber,
+            e2ePeerRepository = e2ePeers,
+        )
+
+        val result = encryptedSource.sendMessage(
+            CLIENT_KEY,
+            123L,
+            "",
+            null,
+            listOf(
+                SendAttachmentInput(
+                    uploadIndex = 0,
+                    mimeType = "application/x-tgsticker",
+                    fileName = "sticker-0.tgs",
+                    width = 512,
+                    height = 512,
+                    stickerEmoji = "😀",
+                    stickerPackId = "pack-1",
+                    stickerFile = "0.tgs",
+                ),
+            ),
+        )
+
+        assertThat(result).isEqualTo(SendResult.Sent(messageId = 789L, status = "pending"))
+        coVerify(exactly = 1) {
+            envoyer.invoke(
+                any(),
+                "",
+                match { payloads ->
+                    payloads.size == 1 &&
+                        payloads[0].mimeType == "application/x-tgsticker" &&
+                        payloads[0].displayName == "sticker-0.tgs" &&
+                        payloads[0].file.readBytes().contentEquals(tgsStickerBytes)
+                },
+                null,
+                null,
+                any(),
+                CLIENT_KEY,
+            )
+        }
+    }
+
+    @Test fun `a tgs upload without a file name stages with the tgs extension`() = runTest {
+        assertThat(
+            stageUpload(
+                bytes = tgsStickerBytes,
+                mimeType = "application/x-tgsticker",
+                fileName = null,
+            ),
+        ).isEqualTo(UploadResult.Ok)
+        assertThat(stagedFile(CLIENT_KEY, "attachment-0.tgs").exists()).isTrue()
+    }
+
+    @Test fun `a pack sticker send with a missing staging file fails upload_expired`() = runTest {
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
+
+        val result = source.sendMessage(
+            CLIENT_KEY,
+            123L,
+            "",
+            null,
+            listOf(
+                SendAttachmentInput(
+                    uploadIndex = 0,
+                    mimeType = "image/png",
+                    fileName = "sticker-0.png",
+                    stickerEmoji = "😀",
+                    stickerPackId = "pack-1",
+                    stickerFile = "0.webp",
+                ),
+            ),
+        )
+
+        assertThat(result).isEqualTo(
+            SendResult.Failed(
+                code = SyncProtocol.MessageFailed.UPLOAD_EXPIRED,
+                message = "The photo didn't reach the phone — send it again.",
+            ),
+        )
+        coVerify(exactly = 0) { envoyer.invoke(any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `a pack sticker entry missing one marker fails internal`() = runTest {
+        coEvery { repository.findById(123L) } returns conversation()
+        coEvery { repository.findMessageByClientMessageId(CLIENT_KEY) } returns null
+
+        val result = source.sendMessage(
+            CLIENT_KEY,
+            123L,
+            "",
+            null,
+            listOf(
+                SendAttachmentInput(
+                    uploadIndex = 0,
+                    mimeType = "image/png",
+                    fileName = "sticker-0.png",
+                    stickerEmoji = "😀",
+                    stickerPackId = "pack-1",
+                ),
+            ),
         )
 
         assertThat(result).isEqualTo(

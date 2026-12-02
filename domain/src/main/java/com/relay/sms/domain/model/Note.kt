@@ -7,10 +7,13 @@
 
 package com.relay.sms.domain.model
 
+import com.relay.sms.domain.categories.MessageCategory
+
 /**
  * A note: a local-only thread of entries, stored in Relay's own database and never in the
  * system SMS store. Notes look like conversations in the list (same row, sorted by recency)
- * but are not SMS: no addresses, no unread state, no mute/block/vault.
+ * but are not SMS: no addresses, no unread state, no mute/block. A note can
+ * live in the Vault and in a category, like a conversation.
  *
  * The text of a note is encrypted at rest by the whole-database SQLCipher envelope; its
  * attachment files carry their own AES-256-GCM envelope (see
@@ -49,4 +52,14 @@ data class Note(
      */
     val pinnedMessageId: Long? = null,
     val pinnedMessageAt: Long? = null,
+    /** In the Vault: hidden from the main list, listed in the Vault screen. */
+    val inVault: Boolean = false,
+    /**
+     * The built-in category the user moved the note to; null = no
+     * explicit category (the note shows in Personal). Mutually
+     * exclusive with [customCategoryId].
+     */
+    val category: MessageCategory? = null,
+    /** The custom category the user moved the note to; null = none. */
+    val customCategoryId: Long? = null,
 )

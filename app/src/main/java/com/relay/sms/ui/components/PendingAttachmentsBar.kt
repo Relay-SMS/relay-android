@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.relay.sms.R
+import com.relay.sms.stickers.StickerImage
 import java.io.File
 
 /**
@@ -118,6 +119,13 @@ private fun AttachmentChip(
             contentAlignment = Alignment.Center,
         ) {
             when {
+                chip.displayName.startsWith("sticker-", ignoreCase = true) ||
+                    chip.file.extension.equals("tgs", ignoreCase = true) -> StickerImage(
+                    model = chip.file,
+                    contentDescription = chip.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(shape),
+                )
                 isImage -> AsyncImage(
                     model = ImageRequest.Builder(context).data(chip.file).crossfade(true).build(),
                     contentDescription = chip.displayName,

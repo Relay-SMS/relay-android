@@ -246,7 +246,7 @@
     <string name="e2e_settings_presence_title">Presence and last seen</string>
     <string name="e2e_settings_presence_subtitle">Let others see when you are active and when you were last active.</string>
     <string name="e2e_settings_read_receipts_title">Read receipts</string>
-    <string name="e2e_settings_read_receipts_subtitle">Show when the other person has read your messages, and let them see when you have read theirs.</string>
+    <string name="e2e_settings_read_receipts_subtitle">Let other Relay users see when you\'ve read their messages.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -271,7 +271,6 @@
     <string name="group_presence_last_seen">%1$s · %2$s</string>
     <string name="e2e_settings_verified_count">%1$d contacts</string>
     <string name="e2e_settings_no_verified">No verified contacts yet</string>
-    <string name="e2e_settings_attribution">Relay\'s end-to-end encryption uses vodozemac, the open-source encryption library from Matrix, independently audited by Least Authority in 2022.</string>
     <string name="thread_compose_emoji">Emoji</string>
     <string name="thread_status_pending">Sending…</string>
     <string name="thread_status_sent">Sent</string>
@@ -1617,16 +1616,39 @@
     <string name="sticker_pack_images_emoji_hint">Tap an emoji to change it</string>
     <string name="sticker_pack_error_invalid">This doesn\'t look like a sticker pack.</string>
     <string name="sticker_pack_error_empty">This pack has no stickers.</string>
-    <string name="sticker_pack_error_too_many">This pack has more than 120 stickers.</string>
+    <string name="sticker_pack_error_too_many">This pack has more than 200 stickers.</string>
     <string name="sticker_pack_error_no_valid">No usable stickers found.</string>
     <string name="sticker_pack_error_too_large">A sticker in this pack is over 300 KB.</string>
     <string name="sticker_pack_error_not_transparent">A sticker in this pack has no transparent background.</string>
     <string name="sticker_pack_error_bad_dimensions">A sticker in this pack isn\'t 512 px on its longest side.</string>
-    <string name="sticker_pack_error_unsupported">A sticker in this pack isn\'t WebP or PNG.</string>
+    <string name="sticker_pack_error_unsupported">A sticker in this pack isn\'t WebP, PNG or Telegram (.tgs).</string>
     <string name="sticker_pack_error_download">Couldn\'t download this pack. Check your connection and try again.</string>
     <string name="sticker_pack_error_decrypt">Couldn\'t open this Signal pack. The link may be wrong or expired.</string>
     <string name="sticker_pack_error_io">Something went wrong while adding this pack.</string>
     <string name="sticker_pack_gate_refused">Adding new packs needs Relay Pro.</string>
+    <string name="sticker_pack_remove_short">Remove</string>
+    <string name="sticker_pack_error_animated_resize">An animated sticker in this pack is over 300 KB or isn\'t 512 px on its longest side, so it can\'t be added without flattening the animation.</string>
+    <string name="sticker_pack_error_webm_unsupported">This pack contains video stickers (.webm), which Relay can\'t use yet.</string>
+    <string name="sticker_pack_send_title">Send pack</string>
+    <string name="sticker_pack_send_relay_only">Packs can only be sent to Relay contacts.</string>
+    <string name="sticker_pack_send_not_relay">%1$s · not on Relay</string>
+    <string name="sticker_pack_send_parts_body">This pack will be sent as %1$d messages.</string>
+    <string name="sticker_pack_send_sent">Pack sent.</string>
+    <string name="sticker_pack_send_failed">Couldn\'t send this pack.</string>
+    <string name="sticker_pack_send_too_large">This pack is too large to send.</string>
+    <string name="sticker_pack_offer_title">Sticker pack received</string>
+    <string name="sticker_pack_offer_body">You received a sticker pack. Add it to your stickers?</string>
+    <string name="sticker_pack_offer_body_named">You received the sticker pack “%1$s”. Add it to your stickers?</string>
+    <string name="sticker_pack_offer_install">Add pack</string>
+    <string name="sticker_pack_offer_not_now">Not now</string>
+    <string name="sticker_pack_offer_failed">Couldn\'t add this pack. Try again.</string>
     <string name="sticker_too_large">This sticker is too large to send (over 280 KB).</string>
     <string name="sticker_send_failed">Couldn\'t send this sticker.</string>
+    <string name="settings_glass_bars">Glass bars</string>
+    <string name="settings_glass_bars_subtitle">Feathered header and message bar over the chat background</string>
+    <string name="e2e_member_encrypted">Encrypted</string>
+    <string name="e2e_member_checking">Checking…</string>
+    <string name="e2e_member_not_on_relay">Not on Relay</string>
+    <string name="e2e_member_not_checked">Not checked</string>
+    <string name="note_move_to_category">Move to category</string>
 </resources>

@@ -90,3 +90,25 @@ fun parseSignalLink(text: String): PackLink.Signal? {
     if (!validId || !validKey) return null
     return PackLink.Signal(packId = packId.lowercase(), packKeyHex = packKey.lowercase())
 }
+
+/** The shareable Signal link for a pack installed from one. */
+fun signalPackLink(packId: String, packKeyHex: String): String =
+    "https://signal.art/addstickers/#pack_id=$packId&pack_key=$packKeyHex"
+
+/**
+ * Finds a Signal pack link anywhere inside [text] (a received
+ * message body may carry words around the link), or null. The
+ * candidate runs from the link start to the next whitespace.
+ */
+fun findSignalPackLink(text: String): PackLink.Signal? {
+    val lower = text.lowercase()
+    val starts = listOf(
+        "https://signal.art/addstickers/",
+        "http://signal.art/addstickers/",
+        "signal.art/addstickers/",
+        "sgnl://addstickers/",
+    ).mapNotNull { marker -> lower.indexOf(marker).takeIf { it >= 0 } }
+    val start = starts.minOrNull() ?: return null
+    val candidate = text.substring(start).takeWhile { !it.isWhitespace() }
+    return parseSignalLink(candidate)
+}

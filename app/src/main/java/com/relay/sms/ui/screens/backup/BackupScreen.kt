@@ -122,8 +122,8 @@ class BackupViewModel @Inject constructor(
         data class RestoreFailed(val kind: RestoreFailureKind) : Event
 
         // Notes backup (.notebk) — same shapes as the `.smsbk` events above, kept
-        // separate so the screen can show notes-specific strings. No vault-locked
-        // variant: the vault second-factor gate does not apply to notes.
+        // separate so the screen can show notes-specific strings. A vault-locked
+        // refusal reuses ExportVaultLocked (vault notes are vault content).
         data class NotesExportDone(val uri: android.net.Uri) : Event
         data object NotesExportFailed : Event
         data class NotesRestoreDone(val result: RestoreNotesResult) : Event
@@ -159,6 +159,10 @@ class BackupViewModel @Inject constructor(
      */
     suspend fun exportSecondFactor(): com.relay.sms.security.VaultSecondFactor =
         backupService.exportSecondFactor()
+
+    /** Same pre-check for the notes export (vault notes gate it too). */
+    suspend fun notesExportSecondFactor(): com.relay.sms.security.VaultSecondFactor =
+        notesBackupService.exportSecondFactor()
 
     /** v1.27.13 — meme verification que la porte du coffre, temporisation comprise. */
     suspend fun verifyVaultPin(candidate: CharArray): com.relay.sms.security.PinVerdict =
@@ -265,15 +269,29 @@ class BackupViewModel @Inject constructor(
 
     /**
      * Triggers an encrypted `.notebk` notes export. The [passphrase] CharArray is
-     * consumed (wiped) by [NotesBackupService.writeNotesBackup]. No vault gate: notes
-     * are not vault content, so there is no second factor to prove first.
+     * consumed (wiped) by [NotesBackupService.writeNotesBackup]. Vault notes gate
+     * the export like vault conversations gate `.smsbk`: a proven second factor
+     * borrows the vault session for the write only.
      */
     fun exportNotes(uri: android.net.Uri, passphrase: CharArray) {
         viewModelScope.launch {
-            val r = notesBackupService.writeNotesBackup(uri, passphrase)
+            val borrowed = vaultProofGranted
+            if (borrowed) vaultSession.markUnlocked()
+            val r = try {
+                notesBackupService.writeNotesBackup(uri, passphrase)
+            } finally {
+                if (borrowed) {
+                    vaultSession.lock()
+                    vaultProofGranted = false
+                }
+            }
             _events.tryEmit(
-                when (r) {
-                    is Outcome.Success -> Event.NotesExportDone(uri)
+                when {
+                    r is Outcome.Success -> Event.NotesExportDone(uri)
+                    r is Outcome.Failure && r.error is AppError.Locked &&
+                        appLock.state.value !is
+                        com.relay.sms.security.AppLockManager.LockState.PanicDecoy ->
+                        Event.ExportVaultLocked
                     else -> Event.NotesExportFailed
                 },
             )
@@ -329,6 +347,8 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
     // v1.27.13 — la sauvegarde ne peut pas aboutir tant que le coffre est ferme ; on le dit
     // avant d'ouvrir le selecteur de fichier, pas apres la saisie de la passphrase.
     var askingVaultPin by remember { mutableStateOf(false) }
+    // Which export the vault PIN proof is for (smsbk vs notes).
+    var pendingNotesExport by remember { mutableStateOf(false) }
     var vaultBiometricOnlyDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -413,37 +433,21 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
                 // un MMS sans legende restaure n'apparait meme dans aucun fil. Une perte enoncee
                 // vaut infiniment mieux qu'une perte muette.
                 is BackupViewModel.Event.RestoreDone -> snackbarHost.showSnackbar(
-                    buildString {
-                        append(
-                            restoreSuccessFmt.format(
-                                ev.result.totalConversationsInBackup,
-                                ev.result.conversationsCreated,
-                                ev.result.messagesImported,
-                                ev.result.messagesSkipped,
-                            ),
-                        )
-                        if (ev.result.messagesWithoutAttachments > 0) {
-                            append(' ')
-                            append(sansPiecesJointesFmt.format(ev.result.messagesWithoutAttachments))
-                        }
-                        // v1.28.5 — un coffre restaure sans second facteur ici : dit, pas tu.
-                        if (ev.result.vaultRestoredWithoutSecondFactor) {
-                            append(' ')
-                            append(coffreSansFacteurMsg)
-                        }
-                    },
+                    restoreDoneMessage(
+                        restoreSuccessFmt,
+                        sansPiecesJointesFmt,
+                        coffreSansFacteurMsg,
+                        ev.result,
+                    ),
                 )
-                is BackupViewModel.Event.RestoreFailed -> {
-                    val msg = when (ev.kind) {
-                        BackupViewModel.RestoreFailureKind.WRONG_PASSPHRASE_OR_CORRUPTED ->
-                            restoreWrongPassMsg
-                        BackupViewModel.RestoreFailureKind.INVALID_FORMAT ->
-                            restoreInvalidFormatMsg
-                        BackupViewModel.RestoreFailureKind.STORAGE ->
-                            restoreStorageMsg
-                    }
-                    snackbarHost.showError(msg)
-                }
+                is BackupViewModel.Event.RestoreFailed -> snackbarHost.showError(
+                    restoreFailureMessage(
+                        ev.kind,
+                        restoreWrongPassMsg,
+                        restoreInvalidFormatMsg,
+                        restoreStorageMsg,
+                    ),
+                )
                 is BackupViewModel.Event.NotesExportDone -> snackbarHost.showSnackbar(notesExportSuccessMsg)
                 BackupViewModel.Event.NotesExportFailed -> snackbarHost.showError(notesExportFailedMsg)
                 is BackupViewModel.Event.NotesRestoreDone -> snackbarHost.showSnackbar(
@@ -454,20 +458,17 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
                         ev.result.messagesSkipped,
                     ),
                 )
-                is BackupViewModel.Event.NotesRestoreFailed -> {
-                    // Same failure strings as the `.smsbk` restore: the meanings are
-                    // identical ("wrong passphrase or corrupted file", "not a valid
-                    // Relay backup file", "could not read the file").
-                    val msg = when (ev.kind) {
-                        BackupViewModel.RestoreFailureKind.WRONG_PASSPHRASE_OR_CORRUPTED ->
-                            restoreWrongPassMsg
-                        BackupViewModel.RestoreFailureKind.INVALID_FORMAT ->
-                            restoreInvalidFormatMsg
-                        BackupViewModel.RestoreFailureKind.STORAGE ->
-                            restoreStorageMsg
-                    }
-                    snackbarHost.showError(msg)
-                }
+                // Same failure strings as the `.smsbk` restore: the meanings are
+                // identical ("wrong passphrase or corrupted file", "not a valid
+                // Relay backup file", "could not read the file").
+                is BackupViewModel.Event.NotesRestoreFailed -> snackbarHost.showError(
+                    restoreFailureMessage(
+                        ev.kind,
+                        restoreWrongPassMsg,
+                        restoreInvalidFormatMsg,
+                        restoreStorageMsg,
+                    ),
+                )
             }
         }
     }
@@ -579,9 +580,22 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
             NotesBackupSections(
                 isRestoringNotes = isRestoringNotes,
                 onExportNotes = {
-                    // No vault gate for notes: the vault second factor does
-                    // not apply, so the picker opens directly.
-                    notesLauncher.launch("relay_notes_${System.currentTimeMillis()}.notebk")
+                    // Vault notes gate the notes export like vault
+                    // conversations gate `.smsbk`: prove first, picker after.
+                    scope.launch {
+                        when (viewModel.notesExportSecondFactor()) {
+                            com.relay.sms.security.VaultSecondFactor.NONE ->
+                                notesLauncher.launch(
+                                    "relay_notes_${System.currentTimeMillis()}.notebk",
+                                )
+                            com.relay.sms.security.VaultSecondFactor.PIN -> {
+                                pendingNotesExport = true
+                                askingVaultPin = true
+                            }
+                            com.relay.sms.security.VaultSecondFactor.BIOMETRIC ->
+                                vaultBiometricOnlyDialog = true
+                        }
+                    }
                 },
                 onRestoreNotes = { notesRestoreLauncher.launch(arrayOf("*/*")) },
             )
@@ -627,9 +641,17 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
             onVerified = {
                 askingVaultPin = false
                 viewModel.grantVaultProof()
-                launcher.launch("smsrelay_${System.currentTimeMillis()}.smsbk")
+                if (pendingNotesExport) {
+                    pendingNotesExport = false
+                    notesLauncher.launch("relay_notes_${System.currentTimeMillis()}.notebk")
+                } else {
+                    launcher.launch("smsrelay_${System.currentTimeMillis()}.smsbk")
+                }
             },
-            onCancel = { askingVaultPin = false },
+            onCancel = {
+                askingVaultPin = false
+                pendingNotesExport = false
+            },
         )
     }
 
@@ -683,6 +705,47 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
             },
         )
     }
+}
+
+/**
+ * The `.smsbk` restore snackbar text, extracted from [BackupScreen]
+ * so the screen stays under the Detekt long-method limit.
+ */
+private fun restoreDoneMessage(
+    restoreSuccessFmt: String,
+    sansPiecesJointesFmt: String,
+    coffreSansFacteurMsg: String,
+    result: RestoreResult,
+): String = buildString {
+    append(
+        restoreSuccessFmt.format(
+            result.totalConversationsInBackup,
+            result.conversationsCreated,
+            result.messagesImported,
+            result.messagesSkipped,
+        ),
+    )
+    if (result.messagesWithoutAttachments > 0) {
+        append(' ')
+        append(sansPiecesJointesFmt.format(result.messagesWithoutAttachments))
+    }
+    // v1.28.5 — un coffre restaure sans second facteur ici : dit, pas tu.
+    if (result.vaultRestoredWithoutSecondFactor) {
+        append(' ')
+        append(coffreSansFacteurMsg)
+    }
+}
+
+/** The typed restore-failure string, shared by both restore flows. */
+private fun restoreFailureMessage(
+    kind: BackupViewModel.RestoreFailureKind,
+    wrongPassMsg: String,
+    invalidFormatMsg: String,
+    storageMsg: String,
+): String = when (kind) {
+    BackupViewModel.RestoreFailureKind.WRONG_PASSPHRASE_OR_CORRUPTED -> wrongPassMsg
+    BackupViewModel.RestoreFailureKind.INVALID_FORMAT -> invalidFormatMsg
+    BackupViewModel.RestoreFailureKind.STORAGE -> storageMsg
 }
 
 /**
@@ -901,7 +964,11 @@ private fun PassphraseDialog(
         dismissButton = {
             RelayTextButton(
                 text = stringResource(R.string.action_cancel),
-                onClick = { pw = ""; pw2 = ""; onDismiss() },
+                onClick = {
+                    pw = ""
+                    pw2 = ""
+                    onDismiss()
+                },
             )
         },
     )
@@ -997,7 +1064,10 @@ private fun RestorePassphraseDialog(
         dismissButton = {
             RelayTextButton(
                 text = stringResource(R.string.action_cancel),
-                onClick = { pw = ""; onDismiss() },
+                onClick = {
+                    pw = ""
+                    onDismiss()
+                },
             )
         },
     )

@@ -69,6 +69,16 @@ data class Appearance(
     val textScale: TextScale = TextScale.MEDIUM,
     val density: ListDensity = ListDensity.STANDARD,
     val amoledTrueBlack: Boolean = false,
+    /**
+     * Glass bars — the gradient-feathered header/composer bars
+     * over the thread background. ON by default; OFF paints the
+     * bars solid with no feather. Local-only: like
+     * the theme and AMOLED choices it is never synced to a
+     * linked device (each device keeps its own look). Set in
+     * Settings → Appearance. Persisted
+     * (`appearance.glassBars`).
+     */
+    val glassBars: Boolean = true,
 )
 
 /**

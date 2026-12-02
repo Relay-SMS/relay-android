@@ -113,11 +113,12 @@ enum class SettingsItem(
     val key: String,
     val section: SettingsSection,
 ) {
-    // Appearance — the theme swatches, the two colour toggles, text size,
+    // Appearance — the theme swatches, the colour/glass toggles, text size,
     // and the Conversations rows that moved here in feedback round 8.
     APPEARANCE_THEME_MODE("appearance.themeMode", SettingsSection.APPEARANCE),
     APPEARANCE_DYNAMIC_COLORS("appearance.dynamicColors", SettingsSection.APPEARANCE),
     APPEARANCE_AMOLED_TRUE_BLACK("appearance.amoledTrueBlack", SettingsSection.APPEARANCE),
+    APPEARANCE_GLASS_BARS("appearance.glassBars", SettingsSection.APPEARANCE),
     APPEARANCE_TEXT_SCALE("appearance.textScale", SettingsSection.APPEARANCE),
     APPEARANCE_SHOW_AVATARS("conversations.showAvatars", SettingsSection.APPEARANCE),
     APPEARANCE_SHOW_DUPLICATE_NUMBER(

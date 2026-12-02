@@ -173,6 +173,9 @@ fun SyncedNote.toData(): SyncedNoteData? {
         archived = archived,
         pinnedMessageHubId = pinnedMessageId?.let(::parseHubId),
         pinnedMessageAt = pinnedMessageAt,
+        inVault = inVault,
+        category = com.relay.sms.domain.categories.MessageCategory.fromWireKey(category),
+        customCategoryId = customCategoryId?.let(::parseHubId),
     )
 }
 

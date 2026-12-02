@@ -40,6 +40,8 @@ data class RestoreResult(
      * de le laisser croire qu'un contenu protege sur l'ancien telephone l'est encore ici.
      */
     val vaultRestoredWithoutSecondFactor: Boolean = false,
+    /** Attachment rows restored from a v2 `.smsbk` (0 for a v1 backup). */
+    val attachmentsImported: Int = 0,
 ) {
     val totalConversationsInBackup: Int get() = conversationsReused + conversationsCreated
     val totalMessagesInBackup: Int get() = messagesImported + messagesSkipped

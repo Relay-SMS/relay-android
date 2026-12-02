@@ -40,12 +40,22 @@ sealed interface StickerImageError {
     data object BadDimensions : StickerImageError
     data object NotTransparent : StickerImageError
     data object Unreadable : StickerImageError
+
+    /**
+     * An animated sticker (WebP / APNG) that is over the byte cap or
+     * not 512px: resizing it would flatten the animation into a
+     * still, so it is refused with its own message instead.
+     */
+    data object AnimatedNeedsResize : StickerImageError
 }
 
 /** The detected format of a sticker file, from its magic bytes. */
 enum class StickerImageFormat(val extension: String, val mimeType: String) {
     WEBP("webp", "image/webp"),
     PNG("png", "image/png"),
+
+    /** Telegram animated sticker: gzipped Lottie JSON. */
+    TGS("tgs", "application/x-tgsticker"),
 }
 
 /**
@@ -53,9 +63,13 @@ enum class StickerImageFormat(val extension: String, val mimeType: String) {
  * the first failing rule (checked in this order: format → size →
  * dimensions → transparency header).
  */
-fun validateStickerImage(bytes: ByteArray): Result<StickerImageFormat, StickerImageError> {
+fun validateStickerImage(
+    bytes: ByteArray,
+    /** Signal imports only: opaque stickers are allowed there (see the importer). */
+    allowOpaque: Boolean = false,
+): Result<StickerImageFormat, StickerImageError> {
     val format = detectStickerFormat(bytes) ?: return Result.failure(StickerImageError.UnsupportedFormat)
-    val error = stickerError(bytes, format)
+    val error = stickerError(bytes, format, allowOpaque)
     return if (error == null) Result.success(format) else Result.failure(error)
 }
 
@@ -64,23 +78,35 @@ fun validateStickerImage(bytes: ByteArray): Result<StickerImageFormat, StickerIm
  * in this order: size → dimensions → transparency header), or
  * null when the bytes pass every rule.
  */
-private fun stickerError(bytes: ByteArray, format: StickerImageFormat): StickerImageError? {
-    if (bytes.size.toLong() > StickerPackLimits.MAX_STICKER_BYTES) return StickerImageError.TooLarge
+private fun stickerError(
+    bytes: ByteArray,
+    format: StickerImageFormat,
+    allowOpaque: Boolean,
+): StickerImageError? {
+    val animated = format == StickerImageFormat.TGS || isAnimatedSticker(bytes)
+    if (bytes.size.toLong() > StickerPackLimits.MAX_STICKER_BYTES) {
+        return if (animated) StickerImageError.AnimatedNeedsResize else StickerImageError.TooLarge
+    }
     val dimensions = when (format) {
         StickerImageFormat.PNG -> probePngDimensions(ByteArrayInputStream(bytes))
         StickerImageFormat.WEBP -> probeWebpDimensions(ByteArrayInputStream(bytes))
+        StickerImageFormat.TGS -> parseTelegramSticker(bytes)?.let { it.width to it.height }
     }
     return when {
         dimensions == null -> StickerImageError.Unreadable
         maxOf(dimensions.first, dimensions.second) != StickerPackLimits.STICKER_SIDE_PX ||
             minOf(dimensions.first, dimensions.second) > StickerPackLimits.STICKER_SIDE_PX ->
-            StickerImageError.BadDimensions
-        !headerHasAlpha(bytes, format) -> StickerImageError.NotTransparent
+            if (animated) StickerImageError.AnimatedNeedsResize else StickerImageError.BadDimensions
+        // .tgs (Lottie) has no baked-in background to reject, and
+        // Signal imports allow opaque stickers; every other path
+        // keeps the transparency rule.
+        !allowOpaque && format != StickerImageFormat.TGS && !headerHasAlpha(bytes, format) ->
+            StickerImageError.NotTransparent
         else -> null
     }
 }
 
-/** Detects WebP vs PNG from magic bytes; `null` for anything else. */
+/** Detects WebP vs PNG vs .tgs (gzip) from magic bytes; `null` for anything else. */
 fun detectStickerFormat(bytes: ByteArray): StickerImageFormat? {
     if (bytes.size >= 12 &&
         bytes.copyOfRange(0, 4).contentEquals("RIFF".toByteArray(Charsets.US_ASCII)) &&
@@ -95,6 +121,7 @@ fun detectStickerFormat(bytes: ByteArray): StickerImageFormat? {
     ) {
         return StickerImageFormat.PNG
     }
+    if (isTelegramStickerBytes(bytes)) return StickerImageFormat.TGS
     return null
 }
 
@@ -108,6 +135,8 @@ fun detectStickerFormat(bytes: ByteArray): StickerImageFormat? {
 fun headerHasAlpha(bytes: ByteArray, format: StickerImageFormat): Boolean = when (format) {
     StickerImageFormat.PNG -> pngHeaderHasAlpha(bytes)
     StickerImageFormat.WEBP -> webpHeaderHasAlpha(bytes)
+    // Lottie draws on transparency; there is no alpha header to check.
+    StickerImageFormat.TGS -> true
 }
 
 private fun pngHeaderHasAlpha(bytes: ByteArray): Boolean {

@@ -296,12 +296,13 @@ class SendSmsUseCase @Inject constructor(
 
         // E2E groups (design §13) — the encryption decision for a
         // group text send, taken BEFORE the fan-out like the 1:1
-        // decision above. A refusal (over the cap) or an encrypt
-        // failure returns here, before any row is written or the
-        // radio touched — the plaintext NEVER goes out instead (an
-        // encrypt failure leaves a FAILED echo in the group thread,
-        // written by the plan itself — see [groupSendPlan]).
-        val groupFragments = when (
+        // decision above. A refusal (over the cap) returns here,
+        // before any row is written or the radio touched. An
+        // encrypted group TEXT writes its echo PENDING before
+        // encrypting (the optimistic bubble — see [groupSendPlan]),
+        // so an encrypt failure returns with that echo FAILED; the
+        // plaintext NEVER goes out instead either way.
+        val groupPlan = when (
             val plan = groupSendPlan(
                 recipients = recipients,
                 finalBody = finalBody,
@@ -318,7 +319,13 @@ class SendSmsUseCase @Inject constructor(
             is Outcome.Success -> plan.value
             is Outcome.Failure -> return Outcome.Failure(plan.error)
         }
+        val groupFragments = groupPlan?.fragments
         val groupEncrypted = groupFragments != null
+        // The optimistic echo [groupSendPlan] already wrote for an
+        // encrypted group text (null on every other path): the
+        // fan-out's echo step promotes it instead of inserting a
+        // second echo.
+        val earlyEchoId = groupPlan?.earlyEchoId
         val outcome = envoi.parDestinataire(
             recipients = recipients,
             sansRemise = "no message dispatched",
@@ -421,16 +428,26 @@ class SendSmsUseCase @Inject constructor(
             // local vide, filtré à l'affichage).
             echoDeGroupe = if (echoInGroup && localMirrorBody != "") {
                 { statut ->
-                    mirror.upsertGroupEcho(
-                        addresses = recipients,
-                        body = localMirrorBody ?: finalBody,
-                        date = now,
-                        subId = effectiveSubId,
-                        status = statut,
-                        replyToMessageId = replyToMessageId,
-                        clientMessageId = cleSurEcho,
-                        encrypted = groupEncrypted,
-                    )
+                    // Encrypted group text: the echo already exists
+                    // (PENDING, written before encrypting) — promote
+                    // it to the frozen whole-send status. Every
+                    // other group send inserts its echo here, as
+                    // before.
+                    if (earlyEchoId != null) {
+                        mirror.updateOutgoingStatus(earlyEchoId, statut)
+                        earlyEchoId
+                    } else {
+                        mirror.upsertGroupEcho(
+                            addresses = recipients,
+                            body = localMirrorBody ?: finalBody,
+                            date = now,
+                            subId = effectiveSubId,
+                            status = statut,
+                            replyToMessageId = replyToMessageId,
+                            clientMessageId = cleSurEcho,
+                            encrypted = groupEncrypted,
+                        )
+                    }
                 }
             } else {
                 null
@@ -465,10 +482,19 @@ class SendSmsUseCase @Inject constructor(
      * not a group send — each recipient gets a private SMS, no
      * echo — and any other reaction stays plain.
      *
-     * - [Outcome.Success] with a fragment list: the group is
+     * - [Outcome.Success] with a [GroupSendPlan]: the group is
      *   encrypted — the caller fans the SAME fragments out to
      *   every member as individual SMS (the group MMS path has no
-     *   encrypted-text channel).
+     *   encrypted-text channel). For a group TEXT the plan also
+     *   carries the echo row this method already wrote PENDING
+     *   BEFORE encrypting — the optimistic bubble: encrypting
+     *   (sender-key distribution included) and fanning out to
+     *   every member used to finish before any visible row
+     *   existed, so the bubble lagged the tap. The caller
+     *   promotes that echo to the frozen whole-send status
+     *   instead of inserting a second one. A group REACTION
+     *   writes no echo (it is not a bubble), so its plan carries
+     *   no echo id.
      * - [Outcome.Success] with null: plain — the members get a
      *   background probe (sending to the thread is intent to
      *   talk; the exchange that flips the group to encrypted
@@ -477,15 +503,15 @@ class SendSmsUseCase @Inject constructor(
      *   manager gates the duplicate (24-hour spacing), so no
      *   member is probed twice for one send.
      * - [Outcome.Failure]: a refusal (over the 8,000-character
-     *   cap) or an encrypt failure — nothing is sent, and for an
-     *   encrypt failure the group thread gets a FAILED echo row
-     *   (written here, since the caller has not written any row
-     *   yet) so the user sees the failure where they sent it.
-     *   The plaintext NEVER goes out instead. A REACTION failure
-     *   writes NO echo: the tapback text (`Liked "…"`) must never
-     *   paint as a failed bubble in the group thread — the caller
-     *   surfaces the failure (snack / SEND_FAILED) and the local
-     *   badge stays set.
+     *   cap — before any row is written) or an encrypt failure —
+     *   nothing is sent, and for an encrypt failure the
+     *   optimistic echo is promoted to FAILED so the user sees
+     *   the failure where they sent it. The plaintext NEVER goes
+     *   out instead. A REACTION failure writes NO echo: the
+     *   tapback text (`Liked "…"`) must never paint as a failed
+     *   bubble in the group thread — the caller surfaces the
+     *   failure (snack / SEND_FAILED) and the local badge stays
+     *   set.
      */
     private suspend fun groupSendPlan(
         recipients: List<PhoneAddress>,
@@ -504,7 +530,7 @@ class SendSmsUseCase @Inject constructor(
         clientMessageId: String?,
         replyToMessageId: Long?,
         payloadType: E2ePayloadType,
-    ): Outcome<List<String>?> {
+    ): Outcome<GroupSendPlan?> {
         // A group reaction carries no mirror body (""), but its
         // REACTION payload still qualifies it as a group send.
         val qualifiesAsGroupSend = localMirrorBody == null ||
@@ -515,6 +541,23 @@ class SendSmsUseCase @Inject constructor(
         val memberAddresses = recipients.map { it.raw }
         return when (groupGate.decideGroupSend(memberAddresses, wireBody)) {
             E2eGroupSendGate.Decision.Encrypted -> {
+                // The optimistic bubble: a group TEXT echo lands
+                // PENDING before encrypting (see the KDoc above).
+                // A REACTION writes no echo at all.
+                val earlyEchoId = if (payloadType != E2ePayloadType.REACTION) {
+                    mirror.upsertGroupEcho(
+                        addresses = recipients,
+                        body = finalBody,
+                        date = now,
+                        subId = effectiveSubId,
+                        status = MessageStatus.PENDING,
+                        replyToMessageId = replyToMessageId,
+                        clientMessageId = clientMessageId,
+                        encrypted = true,
+                    )
+                } else {
+                    null
+                }
                 when (
                     val encrypted = groupGate.encryptGroupMessage(
                         memberAddresses,
@@ -524,28 +567,19 @@ class SendSmsUseCase @Inject constructor(
                         payloadType,
                     )
                 ) {
-                    is Outcome.Success -> Outcome.Success(encrypted.value.fragments)
+                    is Outcome.Success -> Outcome.Success(
+                        GroupSendPlan(encrypted.value.fragments, earlyEchoId),
+                    )
                     is Outcome.Failure -> {
                         // The encrypt failed (no own number, no key):
-                        // the group thread gets a FAILED echo — never
-                        // a plain send — and the caller reports the
+                        // the optimistic echo goes FAILED — never a
+                        // plain send — and the caller reports the
                         // failure. No per-recipient rows: nothing went
                         // out to anyone, so there is nothing to track.
-                        // A REACTION failure writes NO echo: the
-                        // tapback text must never paint as a failed
-                        // bubble in the group thread (see the KDoc
-                        // above — the caller surfaces the failure and
-                        // the local badge stays set).
-                        if (payloadType != E2ePayloadType.REACTION) {
-                            mirror.upsertGroupEcho(
-                                addresses = recipients,
-                                body = finalBody,
-                                date = now,
-                                subId = effectiveSubId,
-                                status = MessageStatus.FAILED,
-                                replyToMessageId = replyToMessageId,
-                                clientMessageId = clientMessageId,
-                                encrypted = true,
+                        if (earlyEchoId != null) {
+                            mirror.updateOutgoingStatus(
+                                earlyEchoId,
+                                MessageStatus.FAILED,
                             )
                         }
                         Outcome.Failure(encrypted.error)
@@ -605,12 +639,15 @@ class SendSmsUseCase @Inject constructor(
      * and the `SendReport.failed` list name the member) without
      * painting a message.
      *
-     * Each fragment is written to the system sent box first (the
-     * ciphertext SMS is stored like any SMS, design §3.1). A
-     * fragment the radio refuses fails the member's send at once;
-     * later fragments are not attempted — a partial set is
-     * undecryptable anyway, and the row's FAILED status is the
-     * signal to retry the whole send.
+     * The dispatched fragments are written to the system sent
+     * box in ONE batch (the ciphertext SMS are stored like any
+     * SMS, design §3.1) instead of one provider insert per
+     * fragment. A fragment the radio refuses fails the member's
+     * send at once; later fragments are not attempted — a
+     * partial set is undecryptable anyway, and the row's FAILED
+     * status is the signal to retry the whole send. Only the
+     * fragments the radio accepted land in the sent box, exactly
+     * the set the per-fragment inserts used to leave there.
      */
     private fun sendGroupFragments(
         localMessageId: Long,
@@ -620,8 +657,8 @@ class SendSmsUseCase @Inject constructor(
         subId: Int?,
         requestDeliveryReport: Boolean,
     ): Outcome<Unit> {
+        val dispatched = ArrayList<String>(fragments.size)
         for ((index, fragment) in fragments.withIndex()) {
-            sentSmsRecorder.insertSentSms(destination, fragment, date, subId = subId)
             val result = sender.sendFragment(
                 localMessageId = localMessageId,
                 destination = destination,
@@ -631,8 +668,24 @@ class SendSmsUseCase @Inject constructor(
                 subId = subId,
                 requestDeliveryReport = requestDeliveryReport,
             )
-            if (result is Outcome.Failure) return result
+            if (result is Outcome.Failure) {
+                sentSmsRecorder.insertSentSmsBatch(destination, dispatched, date, subId)
+                return result
+            }
+            dispatched += fragment
         }
+        sentSmsRecorder.insertSentSmsBatch(destination, dispatched, date, subId)
         return Outcome.Success(Unit)
     }
+
+    /**
+     * An encrypted group send ready to fan out: the fragment set
+     * plus, for a group text, the optimistic echo row already
+     * written PENDING (see [groupSendPlan]). [earlyEchoId] is
+     * null for a group reaction, which has no echo.
+     */
+    private data class GroupSendPlan(
+        val fragments: List<String>,
+        val earlyEchoId: Long?,
+    )
 }

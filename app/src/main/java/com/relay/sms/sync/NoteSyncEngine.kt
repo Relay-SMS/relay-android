@@ -111,12 +111,45 @@ class NoteSyncEngine(
      */
     suspend fun streamNotesPhase(request: SyncProtocol.SyncRequest, notes: List<SyncedNote>) {
         streamNotes(send, notes)
+        // Entry-delete reconcile: the full entry-id set per note,
+        // on every (re)connect and in every mode (a NEW_ONLY run
+        // still holds mirrored entries that may have been deleted
+        // while the device was away). Before the entry pages, so
+        // the prune lands before any delta upsert.
+        streamNoteMessageIds(notes)
         if (request.mode != SyncProtocol.SyncRequest.FULL) return
         val sinceNoteId = request.sinceNoteMessageId?.toLongOrNull() ?: 0L
         if (sinceNoteId > 0L) {
             streamNoteDelta(notes, sinceNoteId)
         } else {
             streamAllNoteMessages(notes)
+        }
+    }
+
+    /** Streams each note's full entry-id set in [NOTE_MESSAGE_IDS_CHUNK] chunks. */
+    private suspend fun streamNoteMessageIds(notes: List<SyncedNote>) {
+        for (note in notes) {
+            val noteId = note.id.toLongOrNull() ?: continue
+            val ids = source.noteMessageIds(noteId)
+            if (ids.isEmpty()) {
+                send(
+                    SyncProtocol.encodeNoteMessageIds(
+                        SyncProtocol.NoteMessageIds(note.id, emptyList(), hasMore = false),
+                    ),
+                )
+            }
+            val chunks = ids.chunked(NOTE_MESSAGE_IDS_CHUNK)
+            chunks.forEachIndexed { index, chunk ->
+                send(
+                    SyncProtocol.encodeNoteMessageIds(
+                        SyncProtocol.NoteMessageIds(
+                            noteId = note.id,
+                            messageIds = chunk.map { it.toString() },
+                            hasMore = index < chunks.lastIndex,
+                        ),
+                    ),
+                )
+            }
         }
     }
 
@@ -379,6 +412,32 @@ class NoteSyncEngine(
         scope.launch {
             runNoteAction("set_note_archived", request.noteId, null) { noteId ->
                 source.setNoteArchived(noteId, request.value)
+            }
+        }
+    }
+
+    /** Handles a `set_note_vault`, answered with `action_result`. */
+    fun onSetNoteVault(request: SyncProtocol.SetNoteVault) {
+        scope.launch {
+            runNoteAction("set_note_vault", request.noteId, null) { noteId ->
+                source.setNoteInVault(noteId, request.value)
+            }
+        }
+    }
+
+    /** Handles a `set_note_category`, answered with `action_result`. */
+    fun onSetNoteCategory(request: SyncProtocol.SetNoteCategory) {
+        scope.launch {
+            runNoteAction("set_note_category", request.noteId, null) { noteId ->
+                val customId = request.customCategoryId?.toLongOrNull()
+                if (request.customCategoryId != null && customId == null) {
+                    ActionResult(
+                        ok = false,
+                        code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                    )
+                } else {
+                    source.setNoteCategory(noteId, request.category, customId)
+                }
             }
         }
     }
@@ -657,11 +716,9 @@ class NoteSyncEngine(
      * first emission is the baseline — recorded, not pushed
      * (the initial stream sends the snapshot itself, and an
      * entry deleted before this session connected is not this
-     * collector's to report: there is no tombstone feed, so a
-     * deletion that happened while a device was away cannot
-     * be reconciled on reconnect — the delta only carries
-     * entries above the client's cursor, and the hub cannot
-     * enumerate ids it no longer holds).
+     * collector's to report: that deletion is reconciled by the
+     * `note_message_ids` set streamed on (re)connect, which the
+     * client prunes against).
      *
      * A disappeared entry whose NOTE is also gone sends
      * nothing: deleting a whole note cascades its entries,
@@ -719,6 +776,9 @@ class NoteSyncEngine(
 
         /** Entries per `note_messages_batch` page. */
         const val NOTE_MESSAGE_BATCH_SIZE = 200
+
+        /** Entry ids per `note_message_ids` chunk. */
+        const val NOTE_MESSAGE_IDS_CHUNK = 500
     }
 }
 

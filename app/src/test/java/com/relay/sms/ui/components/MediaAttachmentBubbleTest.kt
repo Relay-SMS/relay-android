@@ -7,8 +7,10 @@
 
 package com.relay.sms.ui.components
 
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.model.Attachment
 import org.junit.jupiter.api.Test
 
 /**
@@ -52,9 +54,8 @@ class MediaAttachmentBubbleTest {
      * pill's right end (the lock). The padding below compensates
      * the reserve, so the pill keeps its spot over the thumbnail —
      * 4dp higher still with a reaction, the same 8dp clearance the
-     * text bubbles keep. With more attachments the pill anchors to
-     * the last thumbnail, which carries no reserve, so it keeps the
-     * usual 8dp whatever hangs off the first one.
+     * text bubbles keep. The overlay wraps the whole stack, so
+     * the reserve is always at its bottom.
      */
     @Test
     fun `overlay pill keeps its 8dp spot with no reaction and no avatar`() {
@@ -62,7 +63,6 @@ class MediaAttachmentBubbleTest {
             overlayTimestampBottomPadding(
                 hasVisibleReaction = false,
                 hasBottomAvatar = false,
-                hasMoreAttachments = false,
             ),
         ).isEqualTo(8.dp)
     }
@@ -73,7 +73,6 @@ class MediaAttachmentBubbleTest {
             overlayTimestampBottomPadding(
                 hasVisibleReaction = true,
                 hasBottomAvatar = false,
-                hasMoreAttachments = false,
             ),
         ).isEqualTo(32.dp)
     }
@@ -84,7 +83,6 @@ class MediaAttachmentBubbleTest {
             overlayTimestampBottomPadding(
                 hasVisibleReaction = false,
                 hasBottomAvatar = true,
-                hasMoreAttachments = false,
             ),
         ).isEqualTo(18.dp)
     }
@@ -95,26 +93,54 @@ class MediaAttachmentBubbleTest {
             overlayTimestampBottomPadding(
                 hasVisibleReaction = true,
                 hasBottomAvatar = true,
-                hasMoreAttachments = false,
             ),
         ).isEqualTo(32.dp)
     }
 
     @Test
-    fun `overlay pill keeps 8dp with more attachments whatever hangs off the first thumbnail`() {
+    fun `joined caption only for captioned image or video stacks`() {
+        fun attachment(mime: String) = Attachment(
+            id = 1L,
+            messageId = 1L,
+            mimeType = mime,
+            fileName = null,
+            sizeBytes = 0L,
+            localUri = "file",
+            width = null,
+            height = null,
+            durationMs = null,
+        )
+        assertThat(mediaCaptionJoined(true, listOf(attachment("image/jpeg")))).isTrue()
+        assertThat(mediaCaptionJoined(true, listOf(attachment("video/mp4")))).isTrue()
         assertThat(
-            overlayTimestampBottomPadding(
-                hasVisibleReaction = true,
-                hasBottomAvatar = true,
-                hasMoreAttachments = true,
+            mediaCaptionJoined(
+                true,
+                listOf(attachment("image/jpeg"), attachment("image/png")),
             ),
-        ).isEqualTo(8.dp)
+        ).isTrue()
+        // No caption, a file tile, or a mixed stack: separate box.
+        assertThat(mediaCaptionJoined(false, listOf(attachment("image/jpeg")))).isFalse()
+        assertThat(mediaCaptionJoined(true, listOf(attachment("application/pdf")))).isFalse()
         assertThat(
-            overlayTimestampBottomPadding(
-                hasVisibleReaction = false,
-                hasBottomAvatar = true,
-                hasMoreAttachments = true,
+            mediaCaptionJoined(
+                true,
+                listOf(attachment("image/jpeg"), attachment("application/pdf")),
             ),
-        ).isEqualTo(8.dp)
+        ).isFalse()
+        assertThat(mediaCaptionJoined(true, emptyList())).isFalse()
+    }
+
+    @Test
+    fun `joined shapes round only the outer corners`() {
+        val media = joinedMediaShape()
+        assertThat(media.topStart).isEqualTo(CornerSize(24.dp))
+        assertThat(media.topEnd).isEqualTo(CornerSize(24.dp))
+        assertThat(media.bottomStart).isEqualTo(CornerSize(0.dp))
+        assertThat(media.bottomEnd).isEqualTo(CornerSize(0.dp))
+        val caption = joinedCaptionShape()
+        assertThat(caption.topStart).isEqualTo(CornerSize(0.dp))
+        assertThat(caption.topEnd).isEqualTo(CornerSize(0.dp))
+        assertThat(caption.bottomStart).isEqualTo(CornerSize(24.dp))
+        assertThat(caption.bottomEnd).isEqualTo(CornerSize(24.dp))
     }
 }

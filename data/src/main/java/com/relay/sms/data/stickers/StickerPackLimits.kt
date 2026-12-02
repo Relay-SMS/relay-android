@@ -9,7 +9,8 @@ package com.relay.sms.data.stickers
 
 /**
  * Round A — the pack-format limits, one source for the importer, the
- * validators and the tests. Static stickers only in v1 (no animated).
+ * validators and the tests. Animated WebP / APNG / Telegram .tgs
+ * stickers are supported; animated video stickers (.webm) are not.
  */
 object StickerPackLimits {
 
@@ -20,10 +21,13 @@ object StickerPackLimits {
     const val MAX_STICKER_BYTES = 300L * 1024L
 
     /** Max stickers per pack. */
-    const val MAX_STICKERS_PER_PACK = 120
+    const val MAX_STICKERS_PER_PACK = 200
 
     /** Accepted sticker file extensions (lowercase, without the dot). */
-    val SUPPORTED_EXTENSIONS: Set<String> = setOf("webp", "png")
+    val SUPPORTED_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs")
+
+    /** Cap on a .tgs sticker's decompressed Lottie JSON (zip-bomb guard). */
+    const val MAX_TGS_JSON_BYTES = 2L * 1024L * 1024L
 
     /** The pack zip's manifest file name. */
     const val MANIFEST_FILE_NAME = "manifest.json"

@@ -45,8 +45,10 @@ import org.junit.jupiter.api.Test
  * - Plain → the members are probed and the send goes out exactly
  *   as it did before encrypted groups existed.
  * - RefuseOverCap → the send is refused BEFORE any row is written.
- * - Encrypt failure → the group thread gets a FAILED echo, never
- *   a plain send, and nothing goes out on the radio — except for a
+ * - Encrypt failure → the optimistic PENDING echo (written before
+ *   encrypting, so the bubble does not wait for the fan-out) goes
+ *   FAILED, never a plain send, and nothing goes out on the
+ *   radio — except for a
  *   group REACTION, which writes NO echo (the tapback text must
  *   never paint as a failed bubble).
  * - A group reaction (REACTION payload, empty local mirror body)
@@ -75,6 +77,9 @@ class SendSmsGroupE2eTest {
         val encryptedPayloadTypes = mutableListOf<E2ePayloadType>()
         val activatedFor = mutableListOf<List<String>>()
 
+        /** Runs inside [encryptGroupMessage] — lets a test snapshot the mirror mid-encrypt. */
+        var onEncrypt: (() -> Unit)? = null
+
         override suspend fun decideGroupSend(
             memberAddresses: List<String>,
             body: String,
@@ -92,6 +97,7 @@ class SendSmsGroupE2eTest {
         ): Outcome<E2eGroupSendGate.EncryptedGroupMessage> {
             encryptedFor += memberAddresses
             encryptedPayloadTypes += payloadType
+            onEncrypt?.invoke()
             val error = encryptError
             return if (error != null) {
                 Outcome.Failure(error)
@@ -211,6 +217,8 @@ class SendSmsGroupE2eTest {
     fun `encrypted group mirrors hidden tracking rows and an encrypted echo`() {
         val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
         val mirror = NoopMirror()
+        var echosAtEncrypt = -1
+        gate.onEncrypt = { echosAtEncrypt = mirror.echos.size }
 
         val outcome = sendGroup(groupGate = gate, mirror = mirror)
 
@@ -228,13 +236,18 @@ class SendSmsGroupE2eTest {
         assertThat(mirror.lignes.all { it.encrypted }).isTrue()
         assertThat(mirror.lignes.all { it.telephonyUri == null }).isTrue()
         assertThat(mirror.lignes.all { it.corpsMiroir == "" }).isTrue()
-        // The group echo carries the flag too, with the frozen
-        // whole-send status — and it is the ONLY row carrying the
-        // plaintext.
+        // The group echo carries the flag too — and it is the ONLY
+        // row carrying the plaintext. It was written PENDING
+        // BEFORE encrypting (the optimistic bubble: the echo
+        // already existed when the gate encrypted), then promoted
+        // to the frozen whole-send status after the fan-out.
+        assertThat(echosAtEncrypt).isEqualTo(1)
         assertThat(mirror.echos).hasSize(1)
         assertThat(mirror.echos.single().encrypted).isTrue()
-        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.SENT)
+        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.PENDING)
         assertThat(mirror.echos.single().corps).isEqualTo(BODY)
+        assertThat(mirror.statuts.map { it.second })
+            .containsExactly(MessageStatus.SENT)
     }
 
     @Test
@@ -263,13 +276,19 @@ class SendSmsGroupE2eTest {
         // radio failure must not paint the group text into the
         // 1:1 threads either.
         assertThat(mirror.lignes.all { it.corpsMiroir == "" }).isTrue()
+        // Both member rows fail, then the optimistic echo is
+        // promoted to the frozen FAILED status.
         assertThat(mirror.statuts.map { it.second })
-            .containsExactly(MessageStatus.FAILED, MessageStatus.FAILED)
-        // The echo still carries the flag, with the frozen FAILED
-        // status — the user sees the failure where they sent it.
+            .containsExactly(
+                MessageStatus.FAILED,
+                MessageStatus.FAILED,
+                MessageStatus.FAILED,
+            )
+        // The echo still carries the flag — the user sees the
+        // failure where they sent it.
         assertThat(mirror.echos).hasSize(1)
         assertThat(mirror.echos.single().encrypted).isTrue()
-        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.FAILED)
+        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.PENDING)
         // No member's fragments dispatched, so no activation notice.
         assertThat(gate.activatedFor).isEmpty()
     }
@@ -385,13 +404,15 @@ class SendSmsGroupE2eTest {
         assertThat(sender.fragments).isEmpty()
         assertThat(recorder.adressesEcrites).isEmpty()
         assertThat(mirror.lignes).isEmpty()
-        assertThat(mirror.statuts).isEmpty()
-        // The group thread gets a FAILED echo, carrying the flag, so
-        // the user sees the failure where they sent it.
+        // The optimistic echo (PENDING, written before encrypting)
+        // is promoted to FAILED, carrying the flag, so the user
+        // sees the failure where they sent it.
         assertThat(mirror.echos).hasSize(1)
         assertThat(mirror.echos.single().encrypted).isTrue()
-        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.FAILED)
+        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.PENDING)
         assertThat(mirror.echos.single().corps).isEqualTo(BODY)
+        assertThat(mirror.statuts.map { it.second })
+            .containsExactly(MessageStatus.FAILED)
         assertThat(gate.activatedFor).isEmpty()
     }
 

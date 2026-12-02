@@ -8,7 +8,9 @@
 package com.relay.sms.domain.repository
 
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackInstallSource
+import com.relay.sms.domain.stickers.SyncedStickerPack
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -20,11 +22,13 @@ import kotlinx.coroutines.flow.Flow
  * directly (the dedup check, the file-dir write and the Room insert
  * must land together, and removal must delete rows AND files).
  *
- * No pack sync to linked devices in v1.
+ * Sticker Round B adds the linked-device mirror
+ * ([applyPhoneSyncedPacks] / [storeSyncedStickerFile]): the hub
+ * phone's pack set merges into the same store as PHONE packs.
  */
 interface StickerPackRepository {
 
-    /** Every installed pack, newest first, with its items. */
+    /** Every installed pack, alphabetical by title (case-insensitive), with its items. */
     fun observeAll(): Flow<List<StickerPack>>
 
     /** One-shot snapshot of every installed pack id, for dedup. */
@@ -56,6 +60,8 @@ interface StickerPackRepository {
         NOT_TRANSPARENT,
         BAD_DIMENSIONS,
         UNSUPPORTED_FORMAT,
+        ANIMATED_NEEDS_RESIZE,
+        UNSUPPORTED_WEBM,
         DOWNLOAD_FAILED,
         DECRYPT_FAILED,
         IO_ERROR,
@@ -78,9 +84,46 @@ interface StickerPackRepository {
      * Removes a pack: deletes the Room rows and the whole
      * `filesDir/sticker_packs/<id>/` dir. Already-sent stickers are
      * unaffected — a sent sticker is a copy in the MMS store, never a
-     * reference to the pack dir.
+     * reference to the pack dir. Sticker Round B — removing a
+     * PHONE pack on a linked device is local-only: a tombstone
+     * keeps the hub's next snapshot from resurrecting it (the
+     * pack stays on the phone; installing the same pack locally
+     * clears the tombstone).
      */
     suspend fun removePack(id: String)
+
+    /**
+     * Sticker Round B — merges the hub phone's full pack set
+     * into this device's store (the linked-tablet mirror; the
+     * desktop merge rules, same contract):
+     * - a snapshot pack upserts as a PHONE pack, unless the
+     *   user removed it on this device (tombstone — a local
+     *   removal must not resurrect on the next snapshot);
+     * - a local PHONE pack absent from the snapshot was
+     *   removed on the phone: its rows and files leave too;
+     * - a locally imported pack is never touched, even on an
+     *   id collision (the same pack imported on both sides
+     *   stays the local copy).
+     *
+     * Metadata lands first; the returned refs are the files
+     * this device still needs (missing on disk, or present
+     * with a different SHA-256 than the snapshot claims) for
+     * the caller to request from the hub one by one. An
+     * invalid snapshot entry (unsafe name, no stickers, a
+     * non-sticker extension) is skipped, never stored.
+     */
+    suspend fun applyPhoneSyncedPacks(packs: List<SyncedStickerPack>): List<StickerPackFileRef>
+
+    /**
+     * Sticker Round B — stores one fetched pack file's bytes
+     * (the answer to a file request the mirror made). Only a
+     * PHONE pack's own sticker file is accepted — anything
+     * else (unknown pack, a locally imported pack, a file the
+     * pack does not list, an unsafe name) answers false and
+     * writes nothing. The caller verifies size + SHA-256
+     * before calling; this only writes.
+     */
+    suspend fun storeSyncedStickerFile(packId: String, file: String, bytes: ByteArray): Boolean
 
     /**
      * Builds the shareable `.zip` for a pack (Relay manifest +

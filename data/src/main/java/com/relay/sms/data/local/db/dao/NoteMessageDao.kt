@@ -185,6 +185,18 @@ interface NoteMessageDao {
     suspend fun countsByNote(): List<NoteMessageCount>
 
     /**
+     * Every entry id of one note, ascending — the hub's
+     * `note_message_ids` reconcile set, streamed on (re)connect so
+     * a device that was away prunes entries deleted meanwhile.
+     */
+    @Query("SELECT id FROM note_messages WHERE note_id = :noteId ORDER BY id ASC")
+    suspend fun listIdsForNote(noteId: Long): List<Long>
+
+    /** The mirror's prune input: every entry of one note (hub id null = optimistic). */
+    @Query("SELECT * FROM note_messages WHERE note_id = :noteId")
+    suspend fun listForNote(noteId: Long): List<NoteMessageEntity>
+
+    /**
      * Phase 2 — the hub's live push: every entry strictly above
      * [afterId], oldest first, across all notes.
      */

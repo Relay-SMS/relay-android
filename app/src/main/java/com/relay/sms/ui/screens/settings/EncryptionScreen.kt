@@ -44,7 +44,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.relay.sms.BuildMarker
 import com.relay.sms.R
 import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.ui.components.E2eVerificationSheet
@@ -63,8 +62,7 @@ import com.relay.sms.ui.security.copyToClipboardSensitive
  * expandable list; tapping one opens its safety-number sheet,
  * where unverify lives), the discovery toggle (round 40 —
  * automatic Relay discovery, outbound probing only, default ON;
- * GAP 11 — hidden on a linked device, the hub owns probing),
- * and the vodozemac attribution.
+ * GAP 11 — hidden on a linked device, the hub owns probing).
  *
  * When the identity fails to load, the fingerprint row is
  * replaced by an "Encryption unavailable" row carrying the
@@ -289,22 +287,6 @@ fun EncryptionScreen(
                     )
                 }
             }
-            // Attribution — the exact §7.1 wording, naming vodozemac.
-            Text(
-                text = stringResource(R.string.e2e_settings_attribution),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
-            )
-            // Build marker — the short commit + build type + date, so
-            // a screenshot of this screen proves which build is
-            // installed. Same muted style as the attribution above.
-            Text(
-                text = BuildMarker.current(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 32.dp, end = 32.dp, bottom = 16.dp),
-            )
         }
     }
 

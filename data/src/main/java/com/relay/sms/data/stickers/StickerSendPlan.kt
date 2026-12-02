@@ -15,7 +15,10 @@ import com.relay.sms.core.mms.MmsConstants
  *
  * - Plain MMS: carriers expect `image/png` and non-Relay apps may not
  *   render WebP in MMS — a WebP sticker is converted to PNG at send
- *   time (see `customStickerSendUri`, app module). A PNG goes as-is.
+ *   time (see `customStickerSendUri`, app module). A still PNG goes
+ *   as-is. Animated stickers (animated WebP, APNG, Telegram .tgs)
+ *   send their FIRST FRAME as PNG on plain MMS — the animation only
+ *   travels Relay-to-Relay.
  * - E2E (Relay-to-Relay, encrypted 1:1 or group): the original WebP
  *   goes through the existing E2E media path (per-file AES-256-GCM,
  *   format-agnostic — see `E2eMediaGate`), so no conversion and no
@@ -70,3 +73,17 @@ fun stickerSendFileName(fileName: String, forcePng: Boolean = false): String {
     val ext = if (forcePng) "png" else base.substringAfterLast('.', "").ifEmpty { "png" }
     return "${MmsConstants.STICKER_FILENAME_PREFIX}$stem.$ext"
 }
+
+/**
+ * The MIME type a sticker file name implies, or null for other
+ * names. Staging needs this for `.tgs`: the content resolver has no
+ * type for it, and the photo fallback would mislabel the sticker
+ * `image/jpeg` on the wire and in the stored row.
+ */
+fun stickerMimeTypeForFileName(fileName: String?): String? =
+    when (fileName?.substringAfterLast('.', "")?.lowercase()) {
+        "tgs" -> StickerImageFormat.TGS.mimeType
+        "webp" -> StickerImageFormat.WEBP.mimeType
+        "png" -> StickerImageFormat.PNG.mimeType
+        else -> null
+    }

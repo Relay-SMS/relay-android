@@ -665,9 +665,14 @@ data class AttachmentData(val sizeBytes: Long, val stream: InputStream)
 /**
  * Slice 4 — one entry of a media send: an upload reference
  * ([uploadIndex] + [mimeType] + optional [fileName], [width],
- * [height], [durationMs]), or a sticker ([stickerEmoji] — the phone
- * renders it, no bytes cross). Exactly one of [uploadIndex] /
- * [stickerEmoji] must be set; anything else is a client bug.
+ * [height], [durationMs]), or a built-in sticker ([stickerEmoji]
+ * alone — the phone renders it, no bytes cross). Sticker Round
+ * B adds the third shape: a custom pack sticker is an upload
+ * reference that also carries [stickerEmoji] plus
+ * [stickerPackId] / [stickerFile], so the phone applies its
+ * sticker send plan to the uploaded bytes (see
+ * [SyncProtocol.SendAttachment]). An entry matching none of
+ * the three shapes is a client bug.
  */
 data class SendAttachmentInput(
     val uploadIndex: Int? = null,
@@ -677,6 +682,8 @@ data class SendAttachmentInput(
     val width: Int? = null,
     val height: Int? = null,
     val durationMs: Long? = null,
+    val stickerPackId: String? = null,
+    val stickerFile: String? = null,
 )
 
 /** Slice 4 — what an upload step did: the ready/done/error payload. Codes are [SyncProtocol.AttachmentUploadError]'s. */
@@ -906,6 +913,28 @@ data class SyncedNote(
     @SerialName("message_count") val messageCount: Int,
     @SerialName("pinned_message_id") val pinnedMessageId: String? = null,
     @SerialName("pinned_message_at") val pinnedMessageAt: Long? = null,
+    /**
+     * Note category/Vault — the note lives in the Vault. Unlike a
+     * vault conversation (excluded from sync entirely), a vault note
+     * syncs WITH this flag: the tablet lists it in its Vault screen,
+     * the desktop (no Vault view) hides it from the list. Defaults
+     * false so a frame from an older hub still parses.
+     */
+    @SerialName("in_vault") val inVault: Boolean = false,
+    /**
+     * Note category/Vault — the built-in category as its wire key
+     * (`"personal"` / `"otp"` / `"promotional"` / `"transactions"` /
+     * `"other"`, the `custom_categories` builtin alphabet), or null
+     * for no explicit built-in (Personal default, or a custom
+     * category). Unknown strings are dropped at apply time.
+     */
+    @SerialName("category") val category: String? = null,
+    /**
+     * Note category/Vault — the custom category id as a decimal
+     * string (the hub's `custom_categories.id`; a tablet mirrors hub
+     * category ids verbatim, so it lands as-is), or null.
+     */
+    @SerialName("custom_category_id") val customCategoryId: String? = null,
 )
 
 /**

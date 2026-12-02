@@ -31,9 +31,10 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  *   Plain. A state-read failure fails OPEN to Plain — the mirror write
  *   that follows would fail on the same broken database anyway.
  * - [sendEncrypted] encrypts with the peer's current session, fragments
- *   via [E2eWireFormat], writes each fragment to the system sent box
- *   (ciphertext SMS are stored like any SMS), and dispatches each
- *   fragment as its own single-part send with per-fragment
+ *   via [E2eWireFormat], dispatches each fragment as its own
+ *   single-part send, and writes the dispatched fragments to the
+ *   system sent box in one batch (ciphertext SMS are stored like
+ *   any SMS), with per-fragment
  *   sent/delivery intents. The session is re-pickled right after
  *   encrypting: the ratchet advanced, and the stored pickle must not
  *   lag behind the sent message.
@@ -123,10 +124,13 @@ class E2eSendManager @Inject constructor(
             runCatching { messageDao.setCiphertext(localMessageId, plan.base64) }
                 .onFailure { Timber.w(it, "E2E: could not store outgoing ciphertext") }
         }
+        // The dispatched fragments land in the system sent box in
+        // ONE batch (the ciphertext SMS are stored like any SMS,
+        // design §3.1) instead of a provider insert per fragment.
+        // Only radio-accepted fragments are stored — the same set
+        // the per-fragment inserts used to leave there.
+        val dispatched = ArrayList<String>(plan.fragments.size)
         for ((index, fragment) in plan.fragments.withIndex()) {
-            // The ciphertext SMS is stored like any SMS (design §3.1):
-            // the system store holds what went out on the air.
-            recorder.insertSentSms(address, fragment, date, subId = subId)
             val result = sender.sendFragment(
                 localMessageId = localMessageId,
                 destination = address,
@@ -137,8 +141,13 @@ class E2eSendManager @Inject constructor(
                 requestDeliveryReport = requestDeliveryReport,
                 attempt = attempt,
             )
-            if (result is Outcome.Failure) return result
+            if (result is Outcome.Failure) {
+                recorder.insertSentSmsBatch(address, dispatched, date, subId)
+                return result
+            }
+            dispatched += fragment
         }
+        recorder.insertSentSmsBatch(address, dispatched, date, subId)
         Timber.i("E2E: encrypted send dispatched (%d fragment(s))", plan.fragments.size)
         return Outcome.Success(Unit)
     }
@@ -286,8 +295,8 @@ class E2eSendManager @Inject constructor(
         date: Long,
         subId: Int?,
     ): Outcome<Unit> {
+        val dispatched = ArrayList<String>(fragments.size)
         for (fragment in fragments) {
-            recorder.insertSentSms(address, fragment, date, subId = subId)
             val sent = dataSmsSender.sendTextMessage(
                 address = address,
                 subId = subId,
@@ -295,12 +304,15 @@ class E2eSendManager @Inject constructor(
                 kind = DataSmsKind.GROUP_MEDIA_KEY,
             )
             if (!sent) {
+                recorder.insertSentSmsBatch(address, dispatched, date, subId)
                 Timber.w("E2E: group media key fragment refused by the radio")
                 return Outcome.Failure(
                     AppError.Telephony("group media key message could not be sent"),
                 )
             }
+            dispatched += fragment
         }
+        recorder.insertSentSmsBatch(address, dispatched, date, subId)
         Timber.i("E2E: group media key sent (%d fragment(s))", fragments.size)
         return Outcome.Success(Unit)
     }
@@ -337,10 +349,10 @@ class E2eSendManager @Inject constructor(
             is Resolution.Ready -> resolution.plan
             is Resolution.Failed -> return Outcome.Failure(resolution.error)
         }
+        // One batch sent-box insert for the dispatched fragments
+        // (see [sendEncrypted]).
+        val dispatched = ArrayList<String>(plan.fragments.size)
         for (fragment in plan.fragments) {
-            // The ciphertext SMS is stored like any SMS (design §3.1):
-            // the system store holds what went out on the air.
-            recorder.insertSentSms(address, fragment, date, subId = subId)
             val sent = dataSmsSender.sendTextMessage(
                 address = address,
                 subId = subId,
@@ -348,12 +360,15 @@ class E2eSendManager @Inject constructor(
                 kind = kind,
             )
             if (!sent) {
+                recorder.insertSentSmsBatch(address, dispatched, date, subId)
                 Timber.w("E2E: %s fragment refused by the radio", logLabel)
                 return Outcome.Failure(
                     AppError.Telephony("$logLabel message could not be sent"),
                 )
             }
+            dispatched += fragment
         }
+        recorder.insertSentSmsBatch(address, dispatched, date, subId)
         Timber.i("E2E: %s sent (%d fragment(s))", logLabel, plan.fragments.size)
         return Outcome.Success(Unit)
     }

@@ -74,6 +74,11 @@ class StickerPackImporter(
      */
     fun importZip(zipBytes: ByteArray, zipFileName: String): AssembleResult {
         val entries = readZipEntries(zipBytes) ?: return AssembleResult.Rejected(InstallRejection.IO_ERROR)
+        // Video stickers (.webm) are not supported yet: refuse the
+        // pack clearly instead of silently dropping those stickers.
+        if (entries.keys.any { it.substringAfterLast('.', "").lowercase() == "webm" }) {
+            return AssembleResult.Rejected(InstallRejection.UNSUPPORTED_WEBM)
+        }
         val manifestBytes = entries[StickerPackLimits.MANIFEST_FILE_NAME]
         if (manifestBytes != null) return importRelayZip(manifestBytes, entries)
         return assembleFromImages(
@@ -107,6 +112,9 @@ class StickerPackImporter(
         author: String?,
         emojis: Map<String, String> = emptyMap(),
     ): AssembleResult {
+        if (images.keys.any { it.substringAfterLast('.', "").lowercase() == "webm" }) {
+            return AssembleResult.Rejected(InstallRejection.UNSUPPORTED_WEBM)
+        }
         val cleanTitle = title.trim().ifEmpty { "Stickers" }
         val sorted = images.entries
             .filter { (name, _) ->
@@ -146,7 +154,12 @@ class StickerPackImporter(
         packId: String,
         manifest: SignalStickerCrypto.SignalManifest,
         stickerBytesById: Map<Int, ByteArray>,
+        /** The hex pack key from the install link, stored for send-as-link. */
+        packKeyHex: String? = null,
     ): AssembleResult {
+        if (manifest.stickerIds.size > StickerPackLimits.MAX_STICKERS_PER_PACK) {
+            return AssembleResult.Rejected(InstallRejection.TOO_MANY_STICKERS)
+        }
         val stickers = mutableListOf<RelayPackSticker>()
         val stickerBytes = mutableMapOf<String, ByteArray>()
         for (id in manifest.stickerIds) {
@@ -176,16 +189,21 @@ class StickerPackImporter(
             author = manifest.author,
             cover = coverFile,
             stickers = stickers,
+            signalPackKey = packKeyHex?.takeIf { it.isNotBlank() },
         )
-        return validateAndAssemble(relayManifest, stickerBytes)
+        // Signal packs may contain opaque stickers (full-bleed art
+        // is common there): the transparency rule applies to
+        // own-image / zip imports only, never to Signal imports.
+        return validateAndAssemble(relayManifest, stickerBytes, allowOpaque = true)
     }
 
     /** Validates every sticker's bytes, then returns the installable pack. */
     private fun validateAndAssemble(
         manifest: RelayPackManifest,
         stickerBytes: Map<String, ByteArray>,
+        allowOpaque: Boolean = false,
     ): AssembleResult {
-        val outcome = normalizeStickers(stickerBytes)
+        val outcome = normalizeStickers(stickerBytes, allowOpaque)
         val normalizedBytes = when (outcome) {
             is NormalizeOutcome.Rejected -> return AssembleResult.Rejected(outcome.reason)
             is NormalizeOutcome.Ready -> outcome.bytes
@@ -206,6 +224,7 @@ class StickerPackImporter(
             items = updatedManifest.stickers.mapIndexed { index, sticker ->
                 StickerPackItem(file = sticker.file, emoji = sticker.emoji, sortOrder = index)
             },
+            signalPackKey = updatedManifest.signalPackKey,
         )
         return AssembleResult.Ready(ParsedPack(updatedManifest.copy(id = packId), normalizedBytes, pack))
     }
@@ -227,7 +246,10 @@ class StickerPackImporter(
      * [NormalizeOutcome.Ready.renames] so the manifest follows). The
      * first sticker that cannot be made valid rejects the whole pack.
      */
-    private fun normalizeStickers(stickerBytes: Map<String, ByteArray>): NormalizeOutcome {
+    private fun normalizeStickers(
+        stickerBytes: Map<String, ByteArray>,
+        allowOpaque: Boolean,
+    ): NormalizeOutcome {
         val normalizedBytes = mutableMapOf<String, ByteArray>()
         val renames = mutableMapOf<String, String>()
         val takenNames = stickerBytes.keys.toMutableSet()
@@ -235,7 +257,7 @@ class StickerPackImporter(
             if (file.contains('/') || file.contains('\\')) {
                 return NormalizeOutcome.Rejected(InstallRejection.INVALID_MANIFEST)
             }
-            val rejection = normalizeOne(file, bytes, takenNames, normalizedBytes, renames)
+            val rejection = normalizeOne(file, bytes, takenNames, normalizedBytes, renames, allowOpaque)
             if (rejection != null) return NormalizeOutcome.Rejected(rejection)
         }
         return NormalizeOutcome.Ready(normalizedBytes, renames)
@@ -253,10 +275,11 @@ class StickerPackImporter(
         takenNames: MutableSet<String>,
         out: MutableMap<String, ByteArray>,
         renames: MutableMap<String, String>,
+        allowOpaque: Boolean,
     ): InstallRejection? {
-        return when (val checked = validateStickerImage(bytes)) {
+        return when (val checked = validateStickerImage(bytes, allowOpaque)) {
             is Result.Success -> {
-                if (failsTransparencyScan(bytes)) {
+                if (!allowOpaque && failsTransparencyScan(bytes)) {
                     InstallRejection.NOT_TRANSPARENT
                 } else {
                     out[file] = bytes
@@ -269,7 +292,7 @@ class StickerPackImporter(
                 when (val rechecked = validateStickerImage(normalized.bytes)) {
                     is Result.Failure -> rechecked.error.toRejection()
                     is Result.Success -> {
-                        if (failsTransparencyScan(normalized.bytes)) {
+                        if (!allowOpaque && failsTransparencyScan(normalized.bytes)) {
                             InstallRejection.NOT_TRANSPARENT
                         } else {
                             val newFile = renamedFile(file, normalized.format, takenNames)
@@ -295,7 +318,11 @@ class StickerPackImporter(
         bytes: ByteArray,
         error: StickerImageError,
     ): StickerImageNormalizer.NormalizedSticker? = when (error) {
-        StickerImageError.TooLarge, StickerImageError.BadDimensions -> StickerImageNormalizer.normalize(bytes)
+        // Animated stickers never reach here out-of-spec (validation
+        // reports AnimatedNeedsResize), and this guard keeps it so:
+        // resizing would flatten the animation into a still.
+        StickerImageError.TooLarge, StickerImageError.BadDimensions ->
+            if (isAnimatedSticker(bytes)) null else StickerImageNormalizer.normalize(bytes)
         else -> null
     }
 
@@ -322,7 +349,7 @@ class StickerPackImporter(
         return renamed
     }
 
-    /** Reads a zip fully into memory (packs are small: ≤120 × 300 KB). */
+    /** Reads a zip fully into memory (packs are small: ≤200 × 300 KB). */
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray>? = runCatching {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
@@ -352,6 +379,7 @@ class StickerPackImporter(
                 author = pack.author,
                 cover = pack.coverFile,
                 stickers = pack.items.map { RelayPackSticker(file = it.file, emoji = it.emoji) },
+                signalPackKey = pack.signalPackKey,
             )
             val out = ByteArrayOutputStream()
             ZipOutputStream(out).use { zip ->
@@ -387,4 +415,5 @@ private fun StickerImageError.toRejection(): InstallRejection = when (this) {
     StickerImageError.BadDimensions -> InstallRejection.BAD_DIMENSIONS
     StickerImageError.NotTransparent -> InstallRejection.NOT_TRANSPARENT
     StickerImageError.Unreadable -> InstallRejection.UNSUPPORTED_FORMAT
+    StickerImageError.AnimatedNeedsResize -> InstallRejection.ANIMATED_NEEDS_RESIZE
 }

@@ -189,6 +189,14 @@ import java.util.concurrent.ConcurrentHashMap
  * background, so a reconnecting device picks the current
  * backgrounds up.
  *
+ * Sticker Round B adds the sticker-pack sync, through
+ * [stickerPackEngine] (its own per-session engine, like the
+ * note engine): the full pack set after every snapshot and on
+ * any phone-side pack change, plus the pack-file request
+ * handler. The pack sync is gated on the sticker-pack source
+ * being present (null in tests): without it, no pack frame is
+ * sent.
+ *
  * The engine holds no state beyond the session: cursors live on the
  * desktop. The per-conversation "max sent id" tracking exists only
  * to keep the live path from re-pushing whole threads.
@@ -223,6 +231,13 @@ import java.util.concurrent.ConcurrentHashMap
  * (tests): a successfully applied `set_chat_background` is
  * forwarded through it, so the other linked devices learn the
  * new background without waiting for the next (re)connect.
+ * @param stickerPackSource the sticker-pack store seam, or
+ * null when the session has none (tests): no `sticker_packs`
+ * frame is sent and a pack-file request answers
+ * `sticker_pack_file_error` `unknown_sticker_file` instead of
+ * crashing. Sticker Round B: the full pack set rides after
+ * every snapshot (last, after the chat backgrounds) and on
+ * any phone-side pack change, through [stickerPackEngine].
  */
 class SyncEngine(
     private val source: SyncMessageSource,
@@ -233,6 +248,7 @@ class SyncEngine(
     private val noteSource: NoteSyncSource? = null,
     private val e2eSource: E2eSyncSource? = null,
     private val broadcastFrame: (suspend (String) -> Unit)? = null,
+    stickerPackSource: StickerPackSyncSource? = null,
 ) {
     private val engineJob = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + engineJob)
@@ -244,6 +260,15 @@ class SyncEngine(
      */
     val noteEngine: NoteSyncEngine? =
         noteSource?.let { NoteSyncEngine(it, parentScope, send) }
+
+    /**
+     * Sticker Round B — the sticker-pack engine for this
+     * session, or null when the session has no pack source.
+     * Public so the session handler can dispatch pack-file
+     * requests through it.
+     */
+    val stickerPackEngine: StickerPackSyncEngine? =
+        stickerPackSource?.let { StickerPackSyncEngine(it, parentScope, send) }
 
     private var streamJob: Job? = null
 
@@ -296,6 +321,7 @@ class SyncEngine(
         scope.launch { collectPeerProfiles() }
         scope.launch { collectMediaKeyArrivals() }
         noteEngine?.start()
+        stickerPackEngine?.start()
     }
 
     /**
@@ -1003,6 +1029,7 @@ class SyncEngine(
         streamJob?.cancel()
         streamJob = null
         noteEngine?.stop()
+        stickerPackEngine?.stop()
         engineJob.cancel()
     }
 
@@ -1155,12 +1182,19 @@ class SyncEngine(
         send(SyncProtocol.encodeCustomCategories(source.customCategories()))
         // Round 72 — chat backgrounds: one `set_chat_background`
         // per conversation with a non-default background rides
-        // last, after the custom categories, so a fresh connection
+        // after the custom categories, so a fresh connection
         // learns the phone's backgrounds without waiting for a
         // change — the backfill for the live frames it missed
         // while it was away. A failure here must never fail the
         // message sync (see [sendChatBackgroundSnapshot]).
         sendChatBackgroundSnapshot()
+        // Sticker Round B — the full sticker-pack set rides
+        // last, after the chat backgrounds, so a fresh
+        // connection learns the phone's packs without waiting
+        // for a change and can pull the files it is missing. A
+        // failure here must never fail the message sync (see
+        // [StickerPackSyncEngine.sendSnapshot]).
+        stickerPackEngine?.sendSnapshot()
     }
 
     /**
@@ -1930,6 +1964,8 @@ private fun SyncProtocol.SendAttachment.toInput(): SendAttachmentInput = SendAtt
     width = width,
     height = height,
     durationMs = durationMs,
+    stickerPackId = stickerPackId,
+    stickerFile = stickerFile,
 )
 
 /** Lowercase hex, no separators — the wire's SHA-256 shape. */

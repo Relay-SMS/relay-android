@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.notes
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.expandHorizontally
@@ -115,6 +116,12 @@ fun NoteComposerBar(
      * up): the screen closes the picker panel, like the thread.
      */
     onTextFieldFocused: () -> Unit,
+    /**
+     * Image paste (rich content): pasted image URIs stage as note
+     * attachments, the thread composer's `onPasteImages` pattern.
+     * Null disables the paste handler (text paste still works).
+     */
+    onPasteImages: ((List<Uri>) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     // The thread's rule: the mic shows only while there is nothing
@@ -157,6 +164,7 @@ fun NoteComposerBar(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         textStyle = MaterialTheme.typography.bodyLarge,
                         focusRequester = composerFocus,
+                        onPasteImages = onPasteImages,
                         leadingIcon = {
                             // Round 36 — the smiley toggles the
                             // picker panel (the thread's round 14

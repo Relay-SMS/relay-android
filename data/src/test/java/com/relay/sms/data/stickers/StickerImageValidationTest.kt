@@ -118,6 +118,32 @@ class StickerImageValidationTest {
             .isEqualTo(Result.failure(StickerImageError.BadDimensions))
     }
 
+    @Test
+    fun `an opaque PNG validates when opaque is allowed — Signal imports only`() {
+        assertThat(validateStickerImage(pngHeader(512, 512, colourType = 2), allowOpaque = true))
+            .isEqualTo(Result.success(StickerImageFormat.PNG))
+    }
+
+    @Test
+    fun `an animated WebP is detected and an in-spec one validates`() {
+        val animated = webpVp8x(512, 512, alpha = true).also { it[20] = 0x12 }
+        assertThat(isAnimatedWebP(animated)).isTrue()
+        assertThat(isAnimatedSticker(animated)).isTrue()
+        assertThat(validateStickerImage(animated)).isEqualTo(Result.success(StickerImageFormat.WEBP))
+    }
+
+    @Test
+    fun `an out-of-spec animated WebP needs resize, never flattening`() {
+        val animated = webpVp8x(256, 256, alpha = true).also { it[20] = 0x12 }
+        assertThat(validateStickerImage(animated))
+            .isEqualTo(Result.failure(StickerImageError.AnimatedNeedsResize))
+    }
+
+    @Test
+    fun `a still WebP is not animated`() {
+        assertThat(isAnimatedWebP(webpVp8x(512, 512, alpha = true))).isFalse()
+    }
+
     /** Minimal PNG: signature + IHDR (+ tRNS when asked), no pixel data. */
     private fun pngHeader(width: Int, height: Int, colourType: Int, withTrns: Boolean = false): ByteArray {
         val out = mutableListOf<Byte>()

@@ -436,6 +436,7 @@ class ThreadViewModelReadReceiptTest {
         }
         coEvery { receiptSender.sendGroupReadReceipt(any(), any(), any()) } returns true
         val peerRepository: E2ePeerRepository = mockk {
+            every { observeAllPeers() } returns flowOf(emptyList())
             every { observePeer(any()) } returns flowOf(
                 E2ePeerEntity(address = "+33612345678", state = E2ePeerState.ENCRYPTED, updatedAt = 0L),
             )

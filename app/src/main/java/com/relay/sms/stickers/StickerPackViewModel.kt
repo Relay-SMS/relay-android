@@ -12,14 +12,26 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.stickers.PackLink
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.data.stickers.classifyPackLink
+import com.relay.sms.data.stickers.signalPackLink
+import com.relay.sms.data.stickers.splitStickerPackZip
+import com.relay.sms.data.stickers.stickerPackChunkFileName
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.repository.ContactRepository
+import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackInstallSource
+import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
+import com.relay.sms.domain.usecase.SendMediaMmsUseCase
+import com.relay.sms.e2e.E2ePeerRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -32,6 +44,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -49,11 +62,15 @@ import javax.inject.Inject
 class StickerPackViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: StickerPackRepository,
+    private val contactRepository: ContactRepository,
+    private val conversationRepository: ConversationRepository,
+    private val peerRepository: E2ePeerRepository,
+    private val envoyer: EnvoyerMessageUseCase,
     private val signalDownloader: SignalStickerPackDownloader = SignalStickerPackDownloader(),
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : ViewModel() {
 
-    /** Every installed pack, newest first, with its items. */
+    /** Every installed pack, alphabetical by title, with its items. */
     val packs: StateFlow<List<StickerPack>> = repository.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -165,11 +182,7 @@ class StickerPackViewModel @Inject constructor(
         assembled: StickerPackImporter.AssembleResult.Ready,
         source: StickerPackInstallSource,
     ) {
-        val result = repository.installAssembledPack(
-            pack = assembled.pack.pack,
-            stickerBytes = assembled.pack.stickerBytes,
-            source = source,
-        )
+        val result = installReadyResult(assembled, source)
         _installState.update {
             when (result) {
                 is StickerPackRepository.InstallResult.Installed ->
@@ -181,6 +194,170 @@ class StickerPackViewModel @Inject constructor(
                 StickerPackRepository.InstallResult.GateRefused ->
                     InstallUiState.GateRefused
             }
+        }
+    }
+
+    private suspend fun installReadyResult(
+        assembled: StickerPackImporter.AssembleResult.Ready,
+        source: StickerPackInstallSource,
+    ): StickerPackRepository.InstallResult = repository.installAssembledPack(
+        pack = assembled.pack.pack,
+        stickerBytes = assembled.pack.stickerBytes,
+        source = source,
+    )
+
+    /**
+     * Installs a pack file received from a Relay contact (the
+     * install prompt in the thread). Ungated, like every received
+     * pack. True when installed or already installed.
+     */
+    suspend fun installReceivedPackBytes(zipBytes: ByteArray): Boolean = withContext(io) {
+        when (val assembled = importer.importZip(zipBytes, "sticker-pack.zip")) {
+            is StickerPackImporter.AssembleResult.Ready -> when (
+                installReadyResult(assembled, StickerPackInstallSource.RECEIVED_PACK)
+            ) {
+                is StickerPackRepository.InstallResult.Installed,
+                is StickerPackRepository.InstallResult.AlreadyInstalled,
+                -> true
+                else -> false
+            }
+            is StickerPackImporter.AssembleResult.Rejected -> false
+        }
+    }
+
+    /**
+     * Installs a Signal pack from a link received from a Relay
+     * contact (the install prompt in the thread). Ungated. True
+     * when installed or already installed.
+     */
+    suspend fun installReceivedSignalLink(link: PackLink.Signal): Boolean =
+        when (val downloaded = signalDownloader.download(link.packId, link.packKeyHex)) {
+            is SignalStickerPackDownloader.DownloadResult.Ready -> when (
+                installReadyResult(downloaded.assembled, StickerPackInstallSource.RECEIVED_PACK)
+            ) {
+                is StickerPackRepository.InstallResult.Installed,
+                is StickerPackRepository.InstallResult.AlreadyInstalled,
+                -> true
+                else -> false
+            }
+            is SignalStickerPackDownloader.DownloadResult.Rejected -> false
+        }
+
+    /**
+     * The send-to-contact choices: every contact (plus encrypted
+     * peers who are not saved contacts), Relay contacts first.
+     * Only [RelayContactChoice.isRelay] rows are selectable — a
+     * pack is only ever sent Relay-to-Relay.
+     */
+    suspend fun loadSendChoices(): List<RelayContactChoice> = withContext(io) {
+        val peers = runCatching { peerRepository.allPeers() }.getOrDefault(emptyList())
+        val relayAddresses = peers
+            .filter { it.state == E2ePeerState.ENCRYPTED }
+            .map { it.address.canonicalPhone() }
+            .toSet()
+        val choices = linkedMapOf<String, RelayContactChoice>()
+        val contacts = runCatching { contactRepository.listAll() }.getOrDefault(emptyList())
+        for (contact in contacts) {
+            for (phone in contact.phones) {
+                val canonical = phone.raw.canonicalPhone()
+                if (canonical.isEmpty() || canonical in choices) continue
+                choices[canonical] = RelayContactChoice(
+                    name = contact.displayName?.takeIf { it.isNotBlank() } ?: phone.raw,
+                    address = phone.raw,
+                    isRelay = canonical in relayAddresses,
+                )
+            }
+        }
+        for (peer in peers) {
+            val canonical = peer.address.canonicalPhone()
+            if (peer.state == E2ePeerState.ENCRYPTED && canonical !in choices) {
+                choices[canonical] = RelayContactChoice(
+                    name = peer.address,
+                    address = peer.address,
+                    isRelay = true,
+                )
+            }
+        }
+        choices.values.sortedWith(
+            compareByDescending<RelayContactChoice> { it.isRelay }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+        )
+    }
+
+    /**
+     * How many messages sending [pack] takes: 1 for a Signal link,
+     * the chunk count for a custom pack file, null when the pack
+     * file is too large to send at all.
+     */
+    suspend fun packSendMessageCount(pack: StickerPack): Int? = withContext(io) {
+        if (pack.signalPackKey != null) {
+            1
+        } else {
+            repository.exportPackZip(pack.id)?.let { splitStickerPackZip(it)?.size }
+        }
+    }
+
+    /**
+     * Sends [pack] to a Relay contact: a Signal-origin pack as its
+     * link, a custom pack as its zip file in numbered chunk
+     * messages (see StickerPackOffer). The recipient gets the
+     * install prompt in their thread.
+     */
+    suspend fun sendPackTo(pack: StickerPack, choice: RelayContactChoice): PackSendResult {
+        if (!choice.isRelay) return PackSendResult.Failed
+        val conversation = when (
+            val created = conversationRepository.findOrCreate(
+                listOf(PhoneAddress.of(choice.address)),
+            )
+        ) {
+            is Outcome.Success -> created.value
+            is Outcome.Failure -> return PackSendResult.Failed
+        }
+        val recipients = listOf(PhoneAddress.of(choice.address))
+        val signalKey = pack.signalPackKey
+        if (signalKey != null) {
+            val outcome = envoyer.invoke(
+                recipients,
+                signalPackLink(pack.id, signalKey),
+                conversationId = conversation.id,
+            )
+            return if (outcome is Outcome.Success) PackSendResult.Sent else PackSendResult.Failed
+        }
+        return sendPackFile(pack, recipients, conversation.id)
+    }
+
+    /** Sends a custom pack's zip as chunk attachments, one message per chunk. */
+    private suspend fun sendPackFile(
+        pack: StickerPack,
+        recipients: List<PhoneAddress>,
+        conversationId: Long,
+    ): PackSendResult = withContext(io) {
+        val zipBytes = repository.exportPackZip(pack.id) ?: return@withContext PackSendResult.Failed
+        val chunks = splitStickerPackZip(zipBytes) ?: return@withContext PackSendResult.TooLarge
+        val transferId = UUID.randomUUID().toString().replace("-", "")
+        val dir = File(context.cacheDir, "sticker_pack_send/$transferId").apply { mkdirs() }
+        try {
+            for ((index, chunk) in chunks.withIndex()) {
+                val name = stickerPackChunkFileName(transferId, index + 1, chunks.size)
+                val file = File(dir, name)
+                file.outputStream().use { it.write(chunk) }
+                val outcome = envoyer.invoke(
+                    recipients,
+                    "",
+                    attachments = listOf(
+                        SendMediaMmsUseCase.AttachmentPayload(
+                            file = file,
+                            mimeType = "application/octet-stream",
+                            displayName = name,
+                        ),
+                    ),
+                    conversationId = conversationId,
+                )
+                if (outcome is Outcome.Failure) return@withContext PackSendResult.Failed
+            }
+            PackSendResult.Sent
+        } finally {
+            runCatching { dir.deleteRecursively() }
         }
     }
 
@@ -222,4 +399,19 @@ sealed interface InstallUiState {
 
     /** A Telegram link: convertible elsewhere, not importable here. */
     data class TelegramLink(val url: String) : InstallUiState
+}
+
+/** One row of the Relay-only send picker. */
+data class RelayContactChoice(
+    val name: String,
+    val address: String,
+    /** True only for a known Relay (encrypted) peer — the only selectable rows. */
+    val isRelay: Boolean,
+)
+
+/** Outcome of sending a pack to a Relay contact. */
+sealed interface PackSendResult {
+    data object Sent : PackSendResult
+    data object TooLarge : PackSendResult
+    data object Failed : PackSendResult
 }

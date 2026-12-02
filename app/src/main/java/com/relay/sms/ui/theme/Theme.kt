@@ -110,6 +110,10 @@ fun RelayTheme(
         // palette. Same flag as the scheme choice above, so the two can
         // never disagree.
         LocalUseDynamicColors provides useDynamic,
+        // Glass bars (Settings → Appearance, local-only): the
+        // header/composer gradient reads this in
+        // `GlassBarBackground`; off = solid bars, no feather.
+        LocalGlassBarsEnabled provides appearance.glassBars,
     ) {
         MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes, content = content)
     }

@@ -10,6 +10,7 @@ package com.relay.sms.data.local.db.mapper
 import com.relay.sms.data.local.db.entity.NoteAttachmentEntity
 import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.NoteMessage
@@ -30,6 +31,13 @@ fun NoteEntity.toDomain(): Note = Note(
     bubbleColorArgb = bubbleColorArgb,
     pinnedMessageId = pinnedMessageId,
     pinnedMessageAt = pinnedMessageAt,
+    inVault = inVault,
+    // Stored by enum name; an unknown name (a future category read by
+    // an older build) projects as no category, never a crash.
+    category = category?.let { name ->
+        MessageCategory.entries.firstOrNull { it.name == name }
+    },
+    customCategoryId = customCategoryId,
 )
 
 fun NoteMessageEntity.toDomain(attachments: List<Attachment> = emptyList()): NoteMessage =

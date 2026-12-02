@@ -195,6 +195,17 @@ class ClientSyncEngineTest {
             prunedWith = keepHubIds
             return pruneResult
         }
+
+        var prunedMessagesWith: Pair<Long, Set<Long>>? = null
+        var pruneMessagesResult = 0
+
+        override suspend fun pruneSyncedMessages(
+            hubNoteId: Long,
+            keepHubMessageIds: Set<Long>,
+        ): Int {
+            prunedMessagesWith = hubNoteId to keepHubMessageIds
+            return pruneMessagesResult
+        }
     }
 
     private class FakeStateStore : SyncStateStore {
@@ -396,6 +407,7 @@ class ClientSyncEngineTest {
                 settingsSource = settingsSource,
                 ownProfileRepository = null,
                 peerProfileStore = null,
+                stickerPackMirror = null,
             ),
         )
         engine.stallWatchdogTimeoutMs = 0L
@@ -3034,6 +3046,38 @@ class ClientSyncEngineTest {
 
         assertThat(h.noteMirror.deletedNotes).containsExactly(7L)
         assertThat(h.noteMirror.deletedMessages).containsExactly(42L)
+    }
+
+    @Test fun `note_message_ids accumulates chunks and prunes on the final one`() = runTest {
+        val h = harness()
+        runCurrent()
+
+        h.channel.emit(
+            ServerFrame.NoteMessageIds(
+                SyncProtocol.NoteMessageIds(
+                    noteId = "7",
+                    messageIds = listOf("41"),
+                    hasMore = true,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        // No prune until the set is whole.
+        assertThat(h.noteMirror.prunedMessagesWith).isNull()
+
+        h.channel.emit(
+            ServerFrame.NoteMessageIds(
+                SyncProtocol.NoteMessageIds(
+                    noteId = "7",
+                    messageIds = listOf("42"),
+                    hasMore = false,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertThat(h.noteMirror.prunedMessagesWith?.first).isEqualTo(7L)
+        assertThat(h.noteMirror.prunedMessagesWith?.second).containsExactly(41L, 42L)
     }
 
     @Test fun `note_message_saved and note_message_failed route to the send manager`() = runTest {

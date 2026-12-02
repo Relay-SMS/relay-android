@@ -120,6 +120,10 @@ Slice 2 — no bytes cross the channel yet.
 | Client → server | `set_display_setting` | `{"type":"set_display_setting","setting":"preview_lines","value":1}` |
 | Client → server | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 | Server → client | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
+| Server → client | `sticker_packs` | `{"type":"sticker_packs","packs":[{"id":"3f2a…","title":"Cats","author":"…","cover_file":"0.webp","created_at":1732800000000,"stickers":[{"file":"0.webp","emoji":"😀","size_bytes":41234,"sha256":"ab12…"}]}]}` |
+| Client → server | `sticker_pack_file_request` | `{"type":"sticker_pack_file_request","pack_id":"3f2a…","file":"0.webp"}` |
+| Server → client | `sticker_pack_file_chunk` | `{"type":"sticker_pack_file_chunk","pack_id":"3f2a…","file":"0.webp","offset":0,"data_base64url":"…","final":false}` |
+| Server → client | `sticker_pack_file_error` | `{"type":"sticker_pack_file_error","pack_id":"3f2a…","file":"0.webp","code":"unknown_sticker_file","message":"…"}` |
 
 Flow: the desktop sends `sync_request` after auth. The phone answers
 `sync_started` (totals + the current max message id as the cursor),
@@ -808,10 +812,16 @@ stays generic, never a stack trace).
 `send_message` gains one optional field; a text send is
 byte-identical to Slice 3. Each entry of `attachments` is exactly
 one of an upload reference (`upload_index` + `mime_type` + optional
-`file_name`, `width`, `height`, `duration_ms`) or a sticker
-(`sticker_emoji` — the phone renders it from the emoji, no bytes
-cross at all). An entry with neither or both is a client bug and
-the send fails with `message_failed` `internal`. The phone maps
+`file_name`, `width`, `height`, `duration_ms`), a built-in sticker
+(`sticker_emoji` alone — the phone renders it from the emoji, no
+bytes cross at all), or — Sticker Round B — a custom pack sticker:
+an upload reference that also carries `sticker_emoji` (the
+sticker's mapped emoji) plus `sticker_pack_id` / `sticker_file`
+naming the pack file the uploaded bytes came from, so the phone
+applies its sticker send plan instead of treating the upload as a
+generic file (see "Sticker pack sync" below). An entry matching
+none of the three shapes is a client bug and the send fails with
+`message_failed` `internal`. The phone maps
 the entries to MMS payloads and calls the same send router as a
 text send, with the same `client_message_id` — the router decides
 group MMS vs per-recipient MMS, and the 300 KB payload cap, the
@@ -1913,7 +1923,18 @@ Wire shapes (per `notes-feature-design.md` §4.1):
   mobile mirror drops it — the list shows the preview only),
   `pinned_message_id?`, `pinned_message_at?` (round 63 — the
   note's pinned entry, hub Room id as a decimal string, and the
-  pin date; older hubs omit both, which reads as "no pin").
+  pin date; older hubs omit both, which reads as "no pin"), and
+  the placement fields `in_vault` (bool, default false),
+  `category?` (built-in category wire key: `personal`, `otp`,
+  `promotional`, `transactions`, `other`), and
+  `custom_category_id?` (hub custom-category id, decimal string).
+  At most one of `category` / `custom_category_id` is set; both
+  absent/null = the default Personal filing. Older hubs omit all
+  three, which reads as not-in-Vault / Personal; older clients
+  ignore them. NOTE: unlike vault conversations (excluded from
+  sync entirely), vault notes DO sync, flagged `in_vault` — a
+  linked device files them in its Vault view (tablet) or hides
+  them from the main list (desktop Vault list).
 - `SyncedNoteMessage`: `id`, `note_id`, `body`, `date`,
   `attachments` (a list of `SyncedAttachment`, as in
   `messages_batch`), `client_message_id?`, and `edited`
@@ -1928,6 +1949,7 @@ Wire shapes (per `notes-feature-design.md` §4.1):
 |---|---|---|
 | Server → client | `notes` | `{"type":"notes","notes":[…],"has_more":false}` |
 | Server → client | `note_messages_batch` | `{"type":"note_messages_batch","note_id":"7","messages":[…],"has_more":false,"next_before_id":"42"}` |
+| Server → client | `note_message_ids` | `{"type":"note_message_ids","note_id":"7","message_ids":["42","43"],"has_more":false}` |
 | Server → client | `note_created` | `{"type":"note_created","note":{…}}` |
 | Server → client | `note_new` | `{"type":"note_new","note":{…}}` |
 | Server → client | `note_updated` | `{"type":"note_updated","note":{…}}` |
@@ -1946,14 +1968,18 @@ Wire shapes (per `notes-feature-design.md` §4.1):
 | Client → server | `set_note_pin` | `{"type":"set_note_pin","note_id":"7","value":true}` |
 | Client → server | `set_note_pinned_message` | `{"type":"set_note_pinned_message","note_id":"7","message_id":"42"}` |
 | Client → server | `set_note_archived` | `{"type":"set_note_archived","note_id":"7","value":true}` |
+| Client → server | `set_note_vault` | `{"type":"set_note_vault","note_id":"7","value":true}` |
+| Client → server | `set_note_category` | `{"type":"set_note_category","note_id":"7","category":"transactions"}` or `{"type":"set_note_category","note_id":"7","custom_category_id":"3"}` (both absent/null clears to Personal) |
 | Client → server | `note_messages_request` | `{"type":"note_messages_request","note_id":"7","before_id":"42","limit":200}` |
 
 ### Stream order + cursors
 
 The notes phase runs inside `runStream` after conversations and
 before `messages_batch`: the note snapshot in 100-note batches
-(`notes`), then — in FULL mode — the per-note entry pages
-(`note_messages_batch`, 200 per page, newest first). `sync_request`
+(`notes`), then each note's full entry-id set
+(`note_message_ids`, 500 ids per chunk — see below), then — in
+FULL mode — the per-note entry pages (`note_messages_batch`,
+200 per page, newest first). `sync_request`
 gains `since_note_message_id` (the note cursor, same rule as the
 message cursor: absent on a first sync); `sync_started` and
 `sync_complete` gain `cursor_note_message_id` (+ `total_notes` on
@@ -2007,9 +2033,13 @@ codes: `unknown_note`, `unknown_message`, `message_too_long`,
 `internal`. Editing is text-only entries only.
 
 `rename_note`, `delete_note`, `delete_note_message`,
-`set_note_pin`, `set_note_pinned_message`, `set_note_archived`
-are answered by `action_result` (the hub note id echoed in the
+`set_note_pin`, `set_note_pinned_message`, `set_note_archived`,
+`set_note_vault`, `set_note_category` are answered by
+`action_result` (the hub note id echoed in the
 `conversation_id` slot, the hub entry id in `message_id`).
+`set_note_category` with an unknown built-in key or an
+unparseable `custom_category_id` answers `invalid_request`; the
+applied row rides back to every session as `note_updated`.
 `set_note_pinned_message` pins one entry of the note; a null /
 absent `message_id` unpins. Failure codes: `unknown_note`,
 `unknown_message`, `internal`. `note_messages_request`
@@ -2020,11 +2050,20 @@ Live entry deletions: when an entry is deleted on the phone
 (or by a linked device's `delete_note_message`) while a session
 is connected, the hub pushes `note_message_deleted` to every
 session. Deleting a whole note sends only `note_deleted` — its
-entries cascade with it, so no per-entry frames follow. There
-is no tombstone feed: an entry deleted while a device was away
-is NOT reconciled on reconnect (the delta carries only entries
-above the client's cursor, and the hub cannot enumerate ids it
-no longer holds).
+entries cascade with it, so no per-entry frames follow.
+
+Entry-delete reconcile on (re)connect: after the `notes`
+snapshot batches and before any entry pages/delta, the hub
+streams every note's full entry-id set as `note_message_ids`
+chunks (500 ids per chunk, `has_more: true` on all but the
+last; an empty note sends one empty final chunk). This runs in
+every sync mode, NEW_ONLY included. The client accumulates the
+chunks per note and, on the final chunk, deletes mirrored
+entries whose hub id is absent from the set — so deletions made
+while the device was away converge. Optimistic local entries
+with no hub id yet are never pruned. Older clients ignore the
+unknown frame type; older hubs never send it (no reconcile,
+the previous behavior).
 
 ### Note attachments
 
@@ -2060,6 +2099,117 @@ Desktop note: the `SYNC_MESSAGE_TYPES` allowlist in
 `note_message_deleted`, `note_message_updated`,
 `note_message_saved`, `note_message_failed`) — a missing type is
 silently dropped.
+
+## Sticker pack sync (Sticker Round B, protocol version 1)
+
+Sticker Round B syncs the hub phone's custom sticker packs to
+linked devices (desktop + tablet in client mode), so the phone's
+packs appear in every picker. Same JSON envelope, same `type`
+field, same rules. No protocol bump: every addition is additive —
+an older client ignores `sticker_packs` (unknown type) and never
+sends `sticker_pack_file_request`; a newer client talking to an
+older phone gets `error` for the request and keeps its local
+packs. The built-in sticker set is not a pack and never syncs.
+
+| Direction | Message | Shape |
+|---|---|---|
+| Server → client | `sticker_packs` | `{"type":"sticker_packs","packs":[{"id":"3f2a…","title":"Cats","author":"…","cover_file":"0.webp","created_at":1732800000000,"stickers":[{"file":"0.webp","emoji":"😀","size_bytes":41234,"sha256":"ab12…"}]}]}` |
+| Client → server | `sticker_pack_file_request` | `{"type":"sticker_pack_file_request","pack_id":"3f2a…","file":"0.webp"}` |
+| Server → client | `sticker_pack_file_chunk` | `{"type":"sticker_pack_file_chunk","pack_id":"3f2a…","file":"0.webp","offset":0,"data_base64url":"…","final":true,"sha256":"ab12…","size_bytes":41234}` |
+| Server → client | `sticker_pack_file_error` | `{"type":"sticker_pack_file_error","pack_id":"3f2a…","file":"0.webp","code":"unknown_sticker_file","message":"…"}` |
+
+**Snapshot.** `sticker_packs` is the hub's FULL custom-pack set,
+metadata only, sent after every snapshot (last, after the chat
+backgrounds) and live whenever a pack is installed or removed on
+the phone. `author` is omitted when the pack has none;
+`created_at` is the install time on the phone in epoch millis;
+each sticker carries its `size_bytes` and `sha256` (lowercase
+hex) so a receiver can tell a missing or stale local copy from a
+current one without fetching it. A sticker whose file no longer
+reads on the phone is left out of its pack (the cover falls back
+to the first readable sticker, and a pack left with none is left
+out entirely) — advertising a file the hub cannot serve would
+make the receiver re-request it on every snapshot. An empty
+`packs` list is a real state (no custom packs on the phone), so
+the frame always goes out; a failed read skips the frame instead
+(an empty set would wrongly clear the receiver's packs) and the
+next change or reconnect re-sends it.
+
+**Merge rules (receiver).** The phone is the source of truth for
+the packs it lists. A snapshot pack upserts as a phone pack,
+unless the user removed it on the receiving device — a local
+removal is tombstoned and must not resurrect on the next
+snapshot, and it never removes the pack on the phone (there is
+no client→hub pack protocol in this round; a pack installed on
+the desktop or tablet does not upload). A local phone pack
+absent from the snapshot was removed on the phone: it leaves
+the receiver too, files included. A locally imported pack is
+never touched, even on an id collision (the same pack imported
+on both sides stays the local copy). Pack ids and file names are
+single path components (non-empty, ≤ 128 chars, no `/` or `\`,
+never `.` / `..`, never dot-leading) and sticker files carry a
+`webp` / `png` / `tgs` extension — a receiver must refuse
+anything else before a name touches its filesystem.
+
+**File fetch.** After merging, the receiver requests each file
+it is missing (or whose local SHA-256 differs from the
+snapshot's) with one `sticker_pack_file_request` per file. The
+phone verifies the pack exists and `file` is one of its stickers
+— a linked device can only pull files the snapshot advertised —
+and answers with `sticker_pack_file_chunk` frames (one per
+64 KiB of raw bytes, base64url, sequential `offset`, the final
+chunk carrying `sha256` + `size_bytes`; a file whose size is an
+exact multiple of 64 KiB ends with one empty final chunk — the
+`attachment_chunk` shape, keyed by pack + file) or one
+`sticker_pack_file_error`. The receiver appends in offset order,
+verifies size + digest on the final chunk before the file enters
+its store, and discards the assembly on a gap or mismatch. The
+phone refuses to stream a file over 4 MB (a pack sticker is
+capped at 300 KB at import — a guard against a corrupt pack dir,
+not a limit anyone should hit) and serves requests concurrently,
+chunks interleaving on the wire. There is no resume: a dropped
+request or a discarded assembly heals on the next snapshot,
+which re-requests whatever is still missing.
+
+`sticker_pack_file_error` codes: `unknown_sticker_file` (no such
+pack, or the file is not one of its stickers — an unsafe name
+answers the same way, so pack contents can't be probed beyond
+the snapshot), `sticker_file_unreadable` (the pack lists the
+file, but its bytes don't read), `sticker_file_too_large` (over
+the 4 MB cap), `internal` (anything else; the message stays
+generic, never a stack trace). The receiver keeps the sticker's
+placeholder and does nothing user-facing.
+
+**Pack-sticker send.** A pack sticker sent from a linked device
+is an upload entry carrying the markers next to its
+`upload_index`: `{"upload_index":0,"mime_type":"image/png",
+"file_name":"sticker-0.png","width":512,"height":512,
+"sticker_emoji":"😀","sticker_pack_id":"3f2a…",
+"sticker_file":"0.webp"}`. The bytes upload through the Slice 4
+staging exactly like a photo (280 KB cap included). The phone
+then applies its sticker send plan itself: on a plain MMS thread
+the first frame goes as PNG (animated WebP, APNG and Telegram
+`.tgs` included — the desktop already renders a plain WebP /
+`.tgs` to PNG before upload, but sends a plain APNG as-is, so
+the phone's plan is what makes every shape correct); on an
+encrypted thread the ORIGINAL file goes untouched — `image/webp`,
+`image/png` (APNG animation included) or `application/x-tgsticker`
+with its `sticker-*.tgs` name — through the E2E media path. When
+the markers resolve to a pack the phone itself holds, the phone
+sends from its own pack file (the original, even when the
+desktop uploaded a first-frame PNG); a desktop-local pack the
+phone never held falls back to the uploaded bytes. A sticker over
+the 280 KB MMS cap is refused (`message_failed` `send_failed`),
+never JPEG-compressed — transparency is the point. The staged
+upload must exist either way: a missing staging file is
+`upload_expired`, exactly like a photo.
+
+Desktop note: the `SYNC_MESSAGE_TYPES` allowlist in
+`channel.rs` must include `sticker_packs`,
+`sticker_pack_file_chunk` and `sticker_pack_file_error` — a
+missing type is silently dropped. The
+`sticker_pack_file_request` travels client→server through the
+desktop's own command, not the allowlist.
 
 ## VPN / tunnel (protocol version 1)
 
@@ -2224,5 +2374,13 @@ thin, explicit glue:
    wakelock binding — so a future port re-binds two interfaces and
    lifts the package as-is.
 
-A future port re-wires those five points and lifts the `sync` package
+6. **The sticker-pack seam** (`sync/StickerPackSyncSource.kt`,
+   Sticker Round B): the interface the pack engine calls; the
+   implementation (`system/sync/RepositoryStickerPackSyncSource.kt`)
+   maps the installed packs + pack files to the wire DTOs and is
+   bound and injected the same way as point 4. The pack-sticker
+   send plan the glue applies lives with the stickers feature
+   (`stickers/CustomStickerSend.kt`), outside the sync package.
+
+A future port re-wires those points and lifts the `sync` package
 as-is.

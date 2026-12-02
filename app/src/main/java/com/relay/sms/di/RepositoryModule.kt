@@ -55,6 +55,7 @@ import com.relay.sms.security.AppLockManager
 import com.relay.sms.security.VaultManager
 import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.NoteSyncSource
+import com.relay.sms.sync.StickerPackSyncSource
 import com.relay.sms.sync.SyncMessageSource
 import com.relay.sms.system.clipboard.ClipboardCleanerImpl
 import com.relay.sms.system.emergency.IAmOkMessageProviderImpl
@@ -65,6 +66,7 @@ import com.relay.sms.system.safety.AndroidSafetyMessageTexts
 import com.relay.sms.system.scheduler.ScheduledMessageSchedulerImpl
 import com.relay.sms.system.sync.RepositoryE2eSyncSource
 import com.relay.sms.system.sync.RepositoryNoteSyncSource
+import com.relay.sms.system.sync.RepositoryStickerPackSyncSource
 import com.relay.sms.system.sync.RepositorySyncMessageSource
 import dagger.Binds
 import dagger.Module
@@ -90,6 +92,10 @@ abstract class RepositoryModule {
     /** Round 42 — the engine's E2E store (SYNC_PROTOCOL.md, E2E safety numbers + notices). */
     @Binds @Singleton
     abstract fun bindE2eSyncSource(impl: RepositoryE2eSyncSource): E2eSyncSource
+
+    /** Sticker Round B — the pack engine's pack store (SYNC_PROTOCOL.md, Sticker pack sync). */
+    @Binds @Singleton
+    abstract fun bindStickerPackSyncSource(impl: RepositoryStickerPackSyncSource): StickerPackSyncSource
 
     /**
      * v1.28.1 — l'effacement de la copie systeme d'un message. Interface pour que le contrat

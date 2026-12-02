@@ -43,4 +43,20 @@ class EmojiPickerDragCloseTest {
     fun `a release at full height does not close`() {
         assertThat(shouldCloseOnDragEnd(800f, 400f)).isFalse()
     }
+
+    @Test
+    fun `the install plus shows only on the sticker tab`() {
+        // Installing a pack is a sticker-tab action: the emoji
+        // and GIF search boxes keep the close button.
+        assertThat(pickerShowsAddButton(EmojiPickerTab.STICKER, hasAddAction = true)).isTrue()
+        assertThat(pickerShowsAddButton(EmojiPickerTab.EMOJI, hasAddAction = true)).isFalse()
+        assertThat(pickerShowsAddButton(EmojiPickerTab.GIF, hasAddAction = true)).isFalse()
+    }
+
+    @Test
+    fun `no install opener means no plus on any tab`() {
+        assertThat(pickerShowsAddButton(EmojiPickerTab.STICKER, hasAddAction = false)).isFalse()
+        assertThat(pickerShowsAddButton(EmojiPickerTab.EMOJI, hasAddAction = false)).isFalse()
+        assertThat(pickerShowsAddButton(EmojiPickerTab.GIF, hasAddAction = false)).isFalse()
+    }
 }

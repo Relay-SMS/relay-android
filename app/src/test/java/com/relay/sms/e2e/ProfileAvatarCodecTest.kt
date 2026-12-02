@@ -78,4 +78,30 @@ class ProfileAvatarCodecTest {
         assertThat(ProfileAvatarCodec.normalizeDisplayName("   ")).isNull()
         assertThat(ProfileAvatarCodec.normalizeDisplayName(null)).isNull()
     }
+
+    @Test
+    fun `decodeSampleSize downsamples a multi-megapixel pick toward the target`() {
+        // 8000 px longest side, target 1024: sample 4 → ~2000 px decoded.
+        assertThat(ProfileAvatarCodec.decodeSampleSize(8000, 6000, 1024)).isEqualTo(4)
+        assertThat(ProfileAvatarCodec.decodeSampleSize(4032, 3024, 1024)).isEqualTo(2)
+        assertThat(ProfileAvatarCodec.decodeSampleSize(2048, 2048, 1024)).isEqualTo(2)
+        // Already at or under target: no sampling, never upscale.
+        assertThat(ProfileAvatarCodec.decodeSampleSize(1024, 768, 1024)).isEqualTo(1)
+        assertThat(ProfileAvatarCodec.decodeSampleSize(512, 512, 1024)).isEqualTo(1)
+        // Undecodable bounds fall back to 1.
+        assertThat(ProfileAvatarCodec.decodeSampleSize(0, 0, 1024)).isEqualTo(1)
+        assertThat(ProfileAvatarCodec.decodeSampleSize(-1, 100, 1024)).isEqualTo(1)
+    }
+
+    @Test
+    fun `quality ladders start at the standard quality and only step down`() {
+        assertThat(ProfileAvatarCodec.STORED_QUALITY_LADDER.first())
+            .isEqualTo(ProfileAvatarCodec.STORED_JPEG_QUALITY)
+        assertThat(ProfileAvatarCodec.THUMBNAIL_QUALITY_LADDER.first())
+            .isEqualTo(ProfileAvatarCodec.THUMBNAIL_JPEG_QUALITY)
+        assertThat(ProfileAvatarCodec.STORED_QUALITY_LADDER)
+            .isEqualTo(ProfileAvatarCodec.STORED_QUALITY_LADDER.sortedDescending())
+        assertThat(ProfileAvatarCodec.THUMBNAIL_QUALITY_LADDER)
+            .isEqualTo(ProfileAvatarCodec.THUMBNAIL_QUALITY_LADDER.sortedDescending())
+    }
 }

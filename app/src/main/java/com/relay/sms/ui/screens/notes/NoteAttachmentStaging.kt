@@ -75,14 +75,18 @@ class NoteAttachmentStaging(
                 null
             }
             val source = carte?.uri ?: uri
-            val mime = carte?.mime ?: cr.getType(uri) ?: when (kind) {
+            val displayName = carte?.nomDeFichier
+                ?: resolveDisplayName(io, context.contentResolver, uri)
+                ?: context.getString(R.string.attachment_generic_name)
+            // A .tgs sticker has no resolver MIME type; the photo
+            // fallback would mislabel it image/jpeg.
+            val mime = carte?.mime
+                ?: com.relay.sms.data.stickers.stickerMimeTypeForFileName(displayName)
+                ?: cr.getType(uri) ?: when (kind) {
                 AttachmentKind.PHOTO -> "image/jpeg"
                 AttachmentKind.VIDEO -> "video/mp4"
                 else -> "application/octet-stream"
             }
-            val displayName = carte?.nomDeFichier
-                ?: resolveDisplayName(io, context.contentResolver, uri)
-                ?: context.getString(R.string.attachment_generic_name)
             val file = copyToStaging(source, mime)
             if (file == null) {
                 emitEvent(

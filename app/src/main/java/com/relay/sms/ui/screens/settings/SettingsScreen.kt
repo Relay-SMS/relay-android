@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -1183,6 +1184,20 @@ private fun AppearanceSectionContent(
                 title = stringResource(R.string.settings_amoled),
                 checked = appearance.amoledTrueBlack,
                 onCheckedChange = { v -> onUpdate { it.copy(appearance = it.appearance.copy(amoledTrueBlack = v)) } },
+            )
+        }
+        // Glass bars — gradient-feathered header/composer over
+        // the chat background, ON by default. Local-only (never
+        // synced, unlike the display rows below): it routes
+        // through the plain local write, so a linked tablet
+        // keeps its own choice. Off = solid bars, no feather.
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.BlurOn,
+                title = stringResource(R.string.settings_glass_bars),
+                subtitle = stringResource(R.string.settings_glass_bars_subtitle),
+                checked = appearance.glassBars,
+                onCheckedChange = { v -> onUpdate { it.copy(appearance = it.appearance.copy(glassBars = v)) } },
             )
         }
         // 2026-10-29 — taille du texte des messages, cf. [com.relay.sms.ui.theme.MessageTextSize].

@@ -11,6 +11,7 @@ import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.model.Note
 
 /**
  * Round 67 — the built-in categories a conversation EFFECTIVELY
@@ -79,10 +80,12 @@ internal fun effectiveSelectedCustomCategory(
     selectedId: Long?,
     categories: List<CustomCategory>,
     assignments: Map<Long, List<Long>>,
+    noteCustomCategoryIds: Set<Long> = emptySet(),
 ): Long? {
     if (selectedId == null) return null
     val exists = categories.any { it.id == selectedId }
-    val hasAny = assignments[selectedId].orEmpty().isNotEmpty()
+    val hasAny = assignments[selectedId].orEmpty().isNotEmpty() ||
+        selectedId in noteCustomCategoryIds
     return if (exists && hasAny) selectedId else null
 }
 
@@ -140,12 +143,17 @@ internal fun buildCustomCategoryTabs(
     categoryConversationIds: Map<Long, List<Long>>,
     matched: List<Conversation>,
     mutedIds: Set<Long>,
+    noteCustomCategoryIds: Set<Long> = emptySet(),
 ): List<CustomCategoryTab> {
-    if (categories.isEmpty() || categoryConversationIds.isEmpty()) return emptyList()
+    if (categories.isEmpty()) return emptyList()
+    if (categoryConversationIds.isEmpty() && noteCustomCategoryIds.isEmpty()) {
+        return emptyList()
+    }
     val byId = matched.associateBy { it.id }
     return categories.mapNotNull { category ->
         val ids = categoryConversationIds[category.id].orEmpty()
-        if (ids.isEmpty()) return@mapNotNull null
+        // A category holding only notes still gets its tab.
+        if (ids.isEmpty() && category.id !in noteCustomCategoryIds) return@mapNotNull null
         CustomCategoryTab(
             id = category.id,
             name = category.name,
@@ -154,4 +162,31 @@ internal fun buildCustomCategoryTabs(
             muted = category.id in mutedIds,
         )
     }
+}
+
+/**
+ * Note category/Vault — the built-in category a note effectively
+ * belongs to: its explicit built-in, or Personal when it has no
+ * category at all (notes have always lived in Personal). Null when
+ * the note sits in a CUSTOM category: like a conversation assigned
+ * only to customs, it shows in no built-in tab.
+ */
+internal fun noteEffectiveBuiltinCategory(note: Note): MessageCategory? =
+    if (note.customCategoryId != null) null else note.category ?: MessageCategory.PERSONAL
+
+/**
+ * Note category/Vault — whether [note] shows under the current tab
+ * selection: All (both null) shows every non-vault note; a custom
+ * tab shows exactly its notes; a built-in tab shows the notes whose
+ * effective built-in it is. Vault notes never show in the main list.
+ */
+internal fun noteVisibleInSelection(
+    note: Note,
+    selected: MessageCategory?,
+    selectedCustomCategoryId: Long?,
+): Boolean = when {
+    note.inVault -> false
+    selectedCustomCategoryId != null -> note.customCategoryId == selectedCustomCategoryId
+    selected == null -> true
+    else -> noteEffectiveBuiltinCategory(note) == selected
 }

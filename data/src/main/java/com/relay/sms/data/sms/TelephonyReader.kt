@@ -249,24 +249,63 @@ class TelephonyReader @Inject constructor(
         threadId: Long?,
         subId: Int?,
     ): String? {
-        val cv = ContentValues().apply {
-            put(Telephony.Sms.ADDRESS, address)
-            put(Telephony.Sms.BODY, body)
-            put(Telephony.Sms.DATE, date)
-            put(Telephony.Sms.DATE_SENT, date)
-            put(Telephony.Sms.READ, 1)
-            put(Telephony.Sms.SEEN, 1)
-            put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
-            threadId?.let { put(Telephony.Sms.THREAD_ID, it) }
-            subId?.let { put(Telephony.Sms.SUBSCRIPTION_ID, it) }
-        }
         // v1.27.11 — on enregistre la forme CANONIQUE, pas celle que rend le fournisseur.
         // Voir [canonicalTelephonyUri] : selon la version d'Android, `insert` rend ici
         // `content://sms/sent/<id>` ou `content://sms/<id>`, et la premiere est a la fois
         // refusee en suppression et invisible pour la deduplication de l'import.
-        return resolver.insert(Telephony.Sms.Sent.CONTENT_URI, cv)
+        return resolver.insert(
+            Telephony.Sms.Sent.CONTENT_URI,
+            sentValues(address, body, date, threadId, subId),
+        )
             ?.toString()
             ?.let(::canonicalTelephonyUri)
+    }
+
+    /**
+     * One bulk insert for an encrypted fragment set, instead of a
+     * provider round-trip per fragment. A provider that refuses
+     * the bulk call falls back to the per-row inserts — the rows
+     * still land, just at the old cost. (A bulk call that throws
+     * after inserting some rows would duplicate those rows on the
+     * fallback; the system provider's bulk insert is transactional,
+     * so a throw means nothing landed.)
+     */
+    override fun insertSentSmsBatch(
+        address: String,
+        bodies: List<String>,
+        date: Long,
+        subId: Int?,
+    ) {
+        if (bodies.isEmpty()) return
+        val values = bodies.map { body ->
+            sentValues(address, body, date, threadId = null, subId = subId)
+        }.toTypedArray()
+        val inserted = runCatching {
+            resolver.bulkInsert(Telephony.Sms.Sent.CONTENT_URI, values)
+        }.onFailure { Timber.w(it, "bulk sent-box insert failed; falling back per row") }
+            .getOrNull()
+        if (inserted == null || inserted == 0) {
+            bodies.forEach { body -> insertSentSms(address, body, date, subId = subId) }
+        }
+    }
+
+    /** The system sent-box row for one outgoing SMS. */
+    private fun sentValues(
+        address: String,
+        body: String,
+        date: Long,
+        threadId: Long?,
+        subId: Int?,
+    ): ContentValues = ContentValues().apply {
+        put(Telephony.Sms.ADDRESS, address)
+        put(Telephony.Sms.BODY, body)
+        put(Telephony.Sms.DATE, date)
+        put(Telephony.Sms.DATE_SENT, date)
+        put(Telephony.Sms.READ, 1)
+        put(Telephony.Sms.SEEN, 1)
+        put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+        threadId?.let { put(Telephony.Sms.THREAD_ID, it) }
+        subId?.let { put(Telephony.Sms.SUBSCRIPTION_ID, it) }
     }
 
     /** Insert an incoming SMS into the system inbox. Required from SmsDeliverReceiver. */

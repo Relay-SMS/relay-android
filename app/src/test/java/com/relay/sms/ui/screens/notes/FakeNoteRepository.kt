@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.notes
 
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.NoteMessage
@@ -20,6 +21,7 @@ import com.relay.sms.domain.repository.SyncedNoteResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 
 /**
  * Notes — an in-memory [NoteRepository] for the note thread tests:
@@ -67,6 +69,9 @@ class FakeNoteRepository(
     )
 
     override fun observeAllNotes(): Flow<List<Note>> = allNotesFlow
+
+    override fun observeVaultNotes(): Flow<List<Note>> =
+        allNotesFlow.map { notes -> notes.filter { it.inVault } }
 
     override fun observeNote(noteId: Long): Flow<Note?> = noteFlow
 
@@ -155,6 +160,36 @@ class FakeNoteRepository(
 
     override suspend fun setArchived(noteId: Long, archived: Boolean) {
         noteFlow.value = noteFlow.value?.copy(archived = archived)
+    }
+
+    val vaultCalls = mutableListOf<Pair<Long, Boolean>>()
+    val categoryCalls = mutableListOf<Triple<Long, MessageCategory?, Long?>>()
+
+    override suspend fun setInVault(noteId: Long, inVault: Boolean) {
+        vaultCalls += noteId to inVault
+        noteFlow.value = noteFlow.value?.copy(inVault = inVault)
+        allNotesFlow.value = allNotesFlow.value.map {
+            if (it.id == noteId) it.copy(inVault = inVault) else it
+        }
+    }
+
+    override suspend fun setCategory(
+        noteId: Long,
+        category: MessageCategory?,
+        customCategoryId: Long?,
+    ) {
+        categoryCalls += Triple(noteId, category, customCategoryId)
+        noteFlow.value = noteFlow.value?.copy(
+            category = category,
+            customCategoryId = customCategoryId,
+        )
+        allNotesFlow.value = allNotesFlow.value.map {
+            if (it.id == noteId) {
+                it.copy(category = category, customCategoryId = customCategoryId)
+            } else {
+                it
+            }
+        }
     }
 
     override suspend fun setDraft(noteId: Long, draft: String?) {
@@ -457,5 +492,23 @@ class FakeNoteRepository(
             }
         }
         return pruned.size
+    }
+
+    var prunedMessagesWith: Pair<Long, Set<Long>>? = null
+
+    override suspend fun pruneSyncedMessages(
+        hubNoteId: Long,
+        keepHubMessageIds: Set<Long>,
+    ): Int {
+        prunedMessagesWith = hubNoteId to keepHubMessageIds
+        val localNoteId = hubNoteIdsByLocal.entries
+            .firstOrNull { it.value == hubNoteId }?.key ?: return 0
+        val stale = messagesFlow.value.filter { message ->
+            message.noteId == localNoteId &&
+                hubMessageIdsByLocal[message.id]?.let { it !in keepHubMessageIds } == true
+        }
+        messagesFlow.value = messagesFlow.value - stale.toSet()
+        stale.forEach { hubMessageIdsByLocal.remove(it.id) }
+        return stale.size
     }
 }

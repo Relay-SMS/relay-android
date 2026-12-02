@@ -714,6 +714,26 @@ class ClientActionSender @Inject constructor(
         ) { id, v ->
             ClientFrames.encodeSetNoteArchived(SyncProtocol.SetNoteArchived(id, v))
         }
+        is ClientAction.SetNoteVault -> flagNoteAction(
+            action.localNoteId,
+            action.value,
+            ACTION_SET_NOTE_VAULT,
+        ) { id, v ->
+            ClientFrames.encodeSetNoteVault(SyncProtocol.SetNoteVault(id, v))
+        }
+        is ClientAction.SetNoteCategory -> {
+            val hubNoteId = hubNoteId(action.localNoteId) ?: return null
+            EncodedAction(
+                ClientFrames.encodeSetNoteCategory(
+                    SyncProtocol.SetNoteCategory(
+                        hubNoteId.toString(),
+                        action.category?.wireKey,
+                        action.customCategoryId?.toString(),
+                    ),
+                ),
+                ActionKey(ACTION_SET_NOTE_CATEGORY, hubNoteId.toString(), null),
+            )
+        }
         is ClientAction.RenameNote -> {
             val hubNoteId = hubNoteId(action.localNoteId) ?: return null
             EncodedAction(
@@ -803,6 +823,8 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_SET_NOTE_PIN = "set_note_pin"
         private const val ACTION_SET_NOTE_PINNED_MESSAGE = "set_note_pinned_message"
         private const val ACTION_SET_NOTE_ARCHIVED = "set_note_archived"
+        private const val ACTION_SET_NOTE_VAULT = "set_note_vault"
+        private const val ACTION_SET_NOTE_CATEGORY = "set_note_category"
         private const val ACTION_RENAME_NOTE = "rename_note"
         private const val ACTION_EDIT_NOTE_MESSAGE = "edit_note_message"
     }

@@ -74,6 +74,18 @@ class StickerPackLinkTest {
     }
 
     @Test
+    fun `a Signal link inside a message body is found`() {
+        val body = "here is that pack https://signal.art/addstickers/#pack_id=$packId&pack_key=$packKey enjoy"
+        assertThat(findSignalPackLink(body)).isEqualTo(PackLink.Signal(packId, packKey))
+    }
+
+    @Test
+    fun `the built Signal link round-trips`() {
+        assertThat(parseSignalLink(signalPackLink(packId, packKey)))
+            .isEqualTo(PackLink.Signal(packId, packKey))
+    }
+
+    @Test
     fun `uppercase hex in a Signal link normalises to lowercase`() {
         val link = parseSignalLink(
             "https://signal.art/addstickers/#pack_id=${packId.uppercase()}&pack_key=${packKey.uppercase()}",

@@ -1035,6 +1035,49 @@ class SyncSessionHandlerTest {
         }
     }
 
+    // -- Sticker Round B: pack file requests ---------------------------
+
+    @Test fun `an unauthenticated sticker_pack_file_request fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"sticker_pack_file_request","pack_id":"pack-1","file":"0.webp"}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
+    @Test fun `an authenticated sticker_pack_file_request with no pack source answers unknown`() = runTest {
+        // The engine exists but was built without a pack source:
+        // the request is answered with a sticker_pack_file_error,
+        // never silence (the desktop would wait forever).
+        val source = FakeSyncMessageSource()
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(source, this, send = { engineSent += it }, wakelock = NoOpSyncWakelock)
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+            assertThat(harness.handler.isAuthenticated).isTrue()
+
+            harness.handler.onText(
+                """{"type":"sticker_pack_file_request","pack_id":"pack-1","file":"0.webp"}""",
+            )
+            advanceUntilIdle()
+            val error = Json.parseToJsonElement(harness.sent.last()).jsonObject
+            assertThat(error["type"]?.jsonPrimitive?.content)
+                .isEqualTo("sticker_pack_file_error")
+            assertThat(error["pack_id"]?.jsonPrimitive?.content).isEqualTo("pack-1")
+            assertThat(error["file"]?.jsonPrimitive?.content).isEqualTo("0.webp")
+            assertThat(error["code"]?.jsonPrimitive?.content)
+                .isEqualTo("unknown_sticker_file")
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
     // -- Create conversation --------------------------------------------
 
     @Test fun `an unauthenticated create_conversation fails with protocol and closes`() = runTest {

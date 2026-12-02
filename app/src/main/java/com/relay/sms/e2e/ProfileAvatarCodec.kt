@@ -74,6 +74,46 @@ object ProfileAvatarCodec {
     const val MAX_DISPLAY_NAME_CHARS: Int = 50
 
     /**
+     * Decode target for a picked image: the repository decodes
+     * with a power-of-two sample size toward this many px on
+     * the longest side (2× [MAX_AVATAR_PX], so the square crop
+     * still has pixels to spare) instead of decoding a
+     * multi-megapixel photo at full size — a 5 MB / 8000 px
+     * pick must never allocate a full-res bitmap.
+     */
+    const val DECODE_TARGET_PX: Int = 2 * MAX_AVATAR_PX
+
+    /**
+     * JPEG quality ladder for the stored avatar: start at
+     * [STORED_JPEG_QUALITY] and step down until the file fits
+     * [MAX_STORED_BYTES] — re-encode smaller, never reject a
+     * valid pick for size and never truncate mid-JPEG.
+     */
+    val STORED_QUALITY_LADDER: List<Int> = listOf(STORED_JPEG_QUALITY, 70, 50, 30)
+
+    /** JPEG quality ladder for the thumbnail, until it fits [MAX_THUMBNAIL_BYTES]. */
+    val THUMBNAIL_QUALITY_LADDER: List<Int> = listOf(THUMBNAIL_JPEG_QUALITY, 50, 30)
+
+    /**
+     * The power-of-two `inSampleSize` that brings a
+     * [srcWidth]×[srcHeight] image's longest side to at most
+     * about [targetPx] (BitmapFactory semantics: the decoded
+     * size is the source divided by the sample size, rounded
+     * up). Never below 1 (no upscaling), and a non-positive
+     * source dimension (undecodable bounds) yields 1. Pure.
+     */
+    fun decodeSampleSize(srcWidth: Int, srcHeight: Int, targetPx: Int): Int {
+        if (srcWidth <= 0 || srcHeight <= 0 || targetPx <= 0) return 1
+        var sample = 1
+        var longest = maxOf(srcWidth, srcHeight)
+        while (longest / 2 >= targetPx) {
+            longest /= 2
+            sample *= 2
+        }
+        return sample
+    }
+
+    /**
      * Whether [bytes] look like an image we will store or
      * transmit: a JPEG (FFD8), PNG, or WebP magic, and within
      * the pick cap ([MAX_PICK_BYTES]). The magic check is the

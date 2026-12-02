@@ -14,11 +14,14 @@ import android.net.Uri
 import com.relay.sms.data.local.datastore.OwnProfileStore
 import com.relay.sms.e2e.ProfileAvatarCodec
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -103,11 +106,28 @@ class OwnProfileRepository @Inject constructor(
      * .InvalidImage] when the bytes are not a usable image, and
      * keeps the previous avatar in that case. Never throws.
      */
-    suspend fun setAvatarFromUri(uri: Uri): AvatarSaveResult {
+    suspend fun setAvatarFromUri(uri: Uri): AvatarSaveResult = withContext(Dispatchers.IO) {
+        // Bounded read: stop at the pick cap instead of
+        // pulling an unbounded file into memory. A pick over
+        // the cap is refused; a normal multi-MB photo is
+        // accepted and downscaled by the sampled decode.
         val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        }.getOrNull() ?: return AvatarSaveResult.InvalidImage
-        return setAvatarFromBytes(bytes)
+            context.contentResolver.openInputStream(uri)?.use { readCapped(it) }
+        }.getOrNull() ?: return@withContext AvatarSaveResult.InvalidImage
+        setAvatarFromBytes(bytes)
+    }
+
+    /** Reads at most [ProfileAvatarCodec.MAX_PICK_BYTES] + 1 bytes (the +1 proves oversize). */
+    private fun readCapped(input: InputStream): ByteArray {
+        val cap = ProfileAvatarCodec.MAX_PICK_BYTES + 1
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (out.size() < cap) {
+            val read = input.read(buffer, 0, minOf(buffer.size, cap - out.size()))
+            if (read < 0) break
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     /**
@@ -115,13 +135,16 @@ class OwnProfileRepository @Inject constructor(
      * avatar: JPEG-encodes it first, then follows the same path
      * as [setAvatarFromBytes]. A null bitmap is an invalid pick.
      */
-    suspend fun setAvatarFromBitmap(bitmap: Bitmap?): AvatarSaveResult {
-        if (bitmap == null) return AvatarSaveResult.InvalidImage
-        val bytes = ByteArrayOutputStream().also { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-        }.toByteArray()
-        return setAvatarFromBytes(bytes)
-    }
+    suspend fun setAvatarFromBitmap(bitmap: Bitmap?): AvatarSaveResult =
+        withContext(Dispatchers.IO) {
+            if (bitmap == null) return@withContext AvatarSaveResult.InvalidImage
+            val bytes = runCatching {
+                ByteArrayOutputStream().also { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                }.toByteArray()
+            }.getOrNull() ?: return@withContext AvatarSaveResult.InvalidImage
+            setAvatarFromBytes(bytes)
+        }
 
     /**
      * Stores raw image [bytes] as the avatar (the shared path
@@ -129,13 +152,37 @@ class OwnProfileRepository @Inject constructor(
      * magic bytes, decodes, center-crops to a square, resizes,
      * and writes both files. Never throws.
      */
-    suspend fun setAvatarFromBytes(bytes: ByteArray): AvatarSaveResult {
-        if (!ProfileAvatarCodec.isValidImageBytes(bytes)) return AvatarSaveResult.InvalidImage
-        val decoded = runCatching {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull() ?: return AvatarSaveResult.InvalidImage
-        return encodeAndStore(decoded)
-    }
+    suspend fun setAvatarFromBytes(bytes: ByteArray): AvatarSaveResult =
+        withContext(Dispatchers.IO) {
+            if (!ProfileAvatarCodec.isValidImageBytes(bytes)) {
+                return@withContext AvatarSaveResult.InvalidImage
+            }
+            val decoded = decodeSampled(bytes)
+                ?: return@withContext AvatarSaveResult.InvalidImage
+            encodeAndStore(decoded)
+        }
+
+    /**
+     * Decodes [bytes] downsampled toward
+     * [ProfileAvatarCodec.DECODE_TARGET_PX] — bounds first,
+     * then a power-of-two sample size — so a multi-megapixel
+     * pick never allocates a full-res bitmap. Every Bitmap
+     * call is guarded end to end (even `BitmapFactory
+     * .Options()` throws Stub! on plain JVM); null on any
+     * failure.
+     */
+    private fun decodeSampled(bytes: ByteArray): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = ProfileAvatarCodec.decodeSampleSize(
+                bounds.outWidth,
+                bounds.outHeight,
+                ProfileAvatarCodec.DECODE_TARGET_PX,
+            )
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }.getOrNull()
 
     /** Center-crops, resizes, writes the avatar files and records the hash. Never throws. */
     private suspend fun encodeAndStore(decoded: Bitmap): AvatarSaveResult {
@@ -145,27 +192,26 @@ class OwnProfileRepository @Inject constructor(
             val stored = resize(square, ProfileAvatarCodec.MAX_AVATAR_PX)
             val thumb = resize(square, ProfileAvatarCodec.THUMBNAIL_PX)
             if (stored !== square) square.recycle()
-            val storedBytes = jpegBytes(stored, ProfileAvatarCodec.STORED_JPEG_QUALITY)
-            var thumbBytes = jpegBytes(thumb, ProfileAvatarCodec.THUMBNAIL_JPEG_QUALITY)
-            if (storedBytes.size > ProfileAvatarCodec.MAX_STORED_BYTES) {
-                stored.recycle()
-                thumb.recycle()
-                return AvatarSaveResult.InvalidImage
-            }
-            if (thumbBytes.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) {
-                // A pathological thumbnail (noise at 96 px still
-                // over 8 KB): re-encode it harder rather than
-                // shipping an oversize transfer — never truncate
-                // mid-JPEG. The thumb bitmap is still alive here.
-                thumbBytes = jpegBytes(thumb, 50)
-                if (thumbBytes.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) {
-                    stored.recycle()
-                    thumb.recycle()
-                    return AvatarSaveResult.InvalidImage
-                }
-            }
+            // Re-encode down the quality ladder until each
+            // file fits its cap — a valid pick is never
+            // rejected for size, and bytes are never truncated
+            // mid-JPEG. The final guard only trips if even the
+            // lowest quality is oversize (pathological noise).
+            val storedBytes = jpegBytesFitting(
+                stored,
+                ProfileAvatarCodec.STORED_QUALITY_LADDER,
+                ProfileAvatarCodec.MAX_STORED_BYTES,
+            )
+            val thumbBytes = jpegBytesFitting(
+                thumb,
+                ProfileAvatarCodec.THUMBNAIL_QUALITY_LADDER,
+                ProfileAvatarCodec.MAX_THUMBNAIL_BYTES,
+            )
             stored.recycle()
             thumb.recycle()
+            if (storedBytes == null || thumbBytes == null) {
+                return AvatarSaveResult.InvalidImage
+            }
             writeFiles(storedBytes, thumbBytes)
             val hash = ProfileAvatarCodec.avatarHashHex(thumbBytes)
             store.setAvatarHash(hash, System.currentTimeMillis())
@@ -291,6 +337,15 @@ class OwnProfileRepository @Inject constructor(
         ByteArrayOutputStream().also { out ->
             bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
         }.toByteArray()
+
+    /** First ladder quality whose JPEG fits [maxBytes], or null if none does. */
+    private fun jpegBytesFitting(bitmap: Bitmap, ladder: List<Int>, maxBytes: Int): ByteArray? {
+        for (quality in ladder) {
+            val bytes = jpegBytes(bitmap, quality)
+            if (bytes.size <= maxBytes) return bytes
+        }
+        return null
+    }
 
     /** The outcome of an avatar save: the stored thumbnail's hash, or a soft failure. */
     sealed interface AvatarSaveResult {

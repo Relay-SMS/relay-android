@@ -13,13 +13,12 @@ import com.relay.sms.ui.theme.ConversationBackground
 import org.junit.jupiter.api.Test
 
 /**
- * Round 72 — the floating bars' glass: the scrim's veil colour
- * and gradient stops are pure decisions, so they are locked here
- * on plain JVM. The blur itself (a [BlurEffect] over a second
- * copy of the background image) and the rendered gradient are
- * Compose drawing, not unit-testable — they need a device check
- * (background showing behind the header/composer, bars fading
- * into the thread, text staying readable).
+ * Round 72 — the floating bars' gradient feather: the scrim's
+ * veil colour and gradient stops are pure decisions, so they
+ * are locked here on plain JVM. The rendered gradient is
+ * Compose drawing, not unit-testable — it needs a device check
+ * (content showing through behind the header/composer, bars
+ * fading into the thread, text staying readable).
  */
 class GlassBarBackgroundTest {
 
@@ -27,118 +26,92 @@ class GlassBarBackgroundTest {
 
     @Test
     fun `no background veils with the theme background`() {
-        assertThat(glassVeilColor(null, hasImage = false, isDark = true, themeBackground))
+        assertThat(glassVeilColor(null, themeBackground)).isEqualTo(themeBackground)
+        assertThat(glassVeilColor(ConversationBackground(), themeBackground))
             .isEqualTo(themeBackground)
-        assertThat(
-            glassVeilColor(
-                ConversationBackground(),
-                hasImage = false,
-                isDark = false,
-                themeBackground,
-            ),
-        ).isEqualTo(themeBackground)
     }
 
     @Test
     fun `solid colour background veils with its own colour`() {
         val solid = ConversationBackground(colorArgb = 0xFF1E4FD8.toInt())
-        assertThat(glassVeilColor(solid, hasImage = false, isDark = true, themeBackground))
-            .isEqualTo(Color(0xFF1E4FD8.toInt()))
-        assertThat(glassVeilColor(solid, hasImage = false, isDark = false, themeBackground))
+        assertThat(glassVeilColor(solid, themeBackground))
             .isEqualTo(Color(0xFF1E4FD8.toInt()))
     }
 
     @Test
-    fun `image background veils black in dark theme and white in light theme`() {
+    fun `image background veils exactly like no background`() {
+        // Kristin, 2026-12-02: one gradient treatment for every
+        // chat — a background image gets the same theme-colour
+        // feather as no background, never a black/white veil or
+        // a blurred copy of the image.
         val image = ConversationBackground(imagePath = "chat-backgrounds/bg_7.jpg")
-        assertThat(glassVeilColor(image, hasImage = true, isDark = true, themeBackground))
-            .isEqualTo(Color.Black)
-        assertThat(glassVeilColor(image, hasImage = true, isDark = false, themeBackground))
-            .isEqualTo(Color.White)
+        assertThat(glassVeilColor(image, themeBackground)).isEqualTo(themeBackground)
+        assertThat(glassVeilColor(image, themeBackground))
+            .isEqualTo(glassVeilColor(null, themeBackground))
     }
 
     @Test
-    fun `image path with a missing file veils as the default background`() {
-        // The caller passes hasImage = false when the stored file
-        // is gone (the thread then renders the theme background):
-        // a black/white veil there would tint the bars for nothing.
-        val image = ConversationBackground(imagePath = "chat-backgrounds/gone.jpg")
-        assertThat(glassVeilColor(image, hasImage = false, isDark = true, themeBackground))
-            .isEqualTo(themeBackground)
-        assertThat(glassVeilColor(image, hasImage = false, isDark = false, themeBackground))
-            .isEqualTo(themeBackground)
+    fun `header feather is long and footer reach clears the resting bubble`() {
+        // Header: a long dissolve into the list (88-112dp).
+        assertThat(glassFeatherReachDp(GlassBarEdge.TOP)).isAtLeast(88f)
+        assertThat(glassFeatherReachDp(GlassBarEdge.TOP)).isAtMost(112f)
+        assertThat(glassFeatherFadeDp(GlassBarEdge.TOP))
+            .isEqualTo(glassFeatherReachDp(GlassBarEdge.TOP))
+        // Footer: the fade reaches only a short way above the
+        // bar (the latest bubble rests 24dp above it and must
+        // not be darkened), but the total fade is longer —
+        // shifted down into the bar so it still dissolves.
+        assertThat(glassFeatherReachDp(GlassBarEdge.BOTTOM)).isAtMost(24f)
+        assertThat(glassFeatherFadeDp(GlassBarEdge.BOTTOM))
+            .isGreaterThan(glassFeatherReachDp(GlassBarEdge.BOTTOM))
     }
 
     @Test
-    fun `top scrim holds full strength then feathers to transparent at the inner edge`() {
-        // The feather: full strength through the bar, then a
-        // soft falloff over the feather strip instead of a fade
-        // across the whole bar.
-        val feather = 0.15f
-        val stops = glassScrimStops(GlassBarEdge.TOP, feather)
-        assertThat(stops.first().first).isEqualTo(0f)
-        assertThat(stops.first().second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
-        assertThat(stops.last().first).isEqualTo(1f)
-        assertThat(stops.last().second).isEqualTo(0f)
-        // The hold: full strength until the feather starts.
-        assertThat(stops[1].first).isEqualTo(1f - feather)
-        assertThat(stops[1].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
-        // The feather: a smooth ramp to transparent.
-        assertThat(stops[2].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA * 0.5f)
-        // Monotonically fading toward the middle, fractions in order.
+    fun `top scrim holds full strength then feathers multi-stop to transparent`() {
+        // A header fade starting before the midpoint (the
+        // feather is longer than half the extended layer): no
+        // 0.5 clamp may shorten it.
+        val stops = glassScrimStops(GlassBarEdge.TOP, 0.4f, 1f)
+        assertThat(stops.first()).isEqualTo(0f to GLASS_SCRIM_PEAK_ALPHA)
+        assertThat(stops[1]).isEqualTo(0.4f to GLASS_SCRIM_PEAK_ALPHA)
+        assertThat(stops.last()).isEqualTo(1f to 0f)
+        // Multi-stop smoothstep: quarter steps through the fade.
+        assertThat(stops.size).isAtLeast(6)
         val fractions = stops.map { it.first }
         assertThat(fractions).isInOrder()
         val alphas = stops.map { it.second }
         assertThat(alphas).isInOrder(Comparator.reverseOrder<Float>())
+        // The midpoint of the fade is half strength.
+        val mid = stops.first { kotlin.math.abs(it.first - 0.7f) < 0.001f }
+        assertThat(mid.second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA * 0.5f)
     }
 
     @Test
-    fun `bottom scrim feathers in from the inner edge then holds full strength to the very bottom`() {
-        val feather = 0.15f
-        val stops = glassScrimStops(GlassBarEdge.BOTTOM, feather)
-        assertThat(stops.first().first).isEqualTo(0f)
-        assertThat(stops.first().second).isEqualTo(0f)
-        assertThat(stops.last().first).isEqualTo(1f)
-        assertThat(stops.last().second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
-        // The feather: a smooth ramp from transparent over the first 15%.
-        assertThat(stops[1].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA * 0.5f)
-        assertThat(stops[2].first).isEqualTo(feather)
-        assertThat(stops[2].second).isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
-        // Monotonically strengthening toward the bottom, fractions in order.
+    fun `bottom scrim feathers in then holds full strength to the very bottom`() {
+        val stops = glassScrimStops(GlassBarEdge.BOTTOM, 0f, 0.45f)
+        assertThat(stops.first()).isEqualTo(0f to 0f)
+        assertThat(stops.last()).isEqualTo(1f to GLASS_SCRIM_PEAK_ALPHA)
+        assertThat(stops.size).isAtLeast(6)
         val fractions = stops.map { it.first }
         assertThat(fractions).isInOrder()
         val alphas = stops.map { it.second }
         assertThat(alphas).isInOrder()
+        // Full strength is reached where the fade ends (inside
+        // the bar) and held from there to the bottom.
+        assertThat(stops.first { it.first == 0.45f }.second)
+            .isEqualTo(GLASS_SCRIM_PEAK_ALPHA)
     }
 
     @Test
-    fun `both scrims share the same peak and mirror each other's feather`() {
-        val feather = 0.15f
-        val top = glassScrimStops(GlassBarEdge.TOP, feather)
-        val bottom = glassScrimStops(GlassBarEdge.BOTTOM, feather)
-        assertThat(top.map { it.second }).contains(GLASS_SCRIM_PEAK_ALPHA)
-        assertThat(bottom.map { it.second }).contains(GLASS_SCRIM_PEAK_ALPHA)
-        // No stop is ever stronger than the peak.
-        assertThat(top.map { it.second }.all { it <= GLASS_SCRIM_PEAK_ALPHA }).isTrue()
-        assertThat(bottom.map { it.second }.all { it <= GLASS_SCRIM_PEAK_ALPHA }).isTrue()
-        // The ramp midpoints mirror each other: the top feather's
-        // half-strength point sits at 1 - feather/2, the bottom's
-        // at feather/2 — the falloff is the same width on both bars.
-        val topMid = top.first { it.second == GLASS_SCRIM_PEAK_ALPHA * 0.5f }.first
-        val bottomMid = bottom.first { it.second == GLASS_SCRIM_PEAK_ALPHA * 0.5f }.first
-        assertThat(topMid).isEqualTo(1f - feather / 2f)
-        assertThat(bottomMid).isEqualTo(feather / 2f)
-    }
-
-    @Test
-    fun `explicit peak alpha drives every stop`() {
-        // Flat backgrounds veil stronger than the frosted-blur
-        // peak; the stops must follow the caller's peak, never
-        // exceed it, and still feather to transparent.
-        val stops = glassScrimStops(GlassBarEdge.TOP, 0.4f, GLASS_FLAT_PEAK_ALPHA)
-        assertThat(stops.first().second).isEqualTo(GLASS_FLAT_PEAK_ALPHA)
-        assertThat(stops.map { it.second }.all { it <= GLASS_FLAT_PEAK_ALPHA }).isTrue()
+    fun `explicit peak alpha drives every stop and is never exceeded`() {
+        val stops = glassScrimStops(GlassBarEdge.TOP, 0.4f, 1f, 0.5f)
+        assertThat(stops.first().second).isEqualTo(0.5f)
+        assertThat(stops.map { it.second }.all { it <= 0.5f }).isTrue()
         assertThat(stops.last().second).isEqualTo(0f)
-        assertThat(GLASS_SCRIM_PEAK_ALPHA).isLessThan(GLASS_FLAT_PEAK_ALPHA)
+        // The one peak for every chat: strong enough to keep
+        // the bar text readable over what shows through, short
+        // of opaque so the content still shows.
+        assertThat(GLASS_SCRIM_PEAK_ALPHA).isGreaterThan(0.6f)
+        assertThat(GLASS_SCRIM_PEAK_ALPHA).isLessThan(0.85f)
     }
 }

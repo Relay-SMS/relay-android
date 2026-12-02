@@ -17,6 +17,7 @@ import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerSendPlan
 import com.relay.sms.data.stickers.decideStickerSend
 import com.relay.sms.data.stickers.detectStickerFormat
+import com.relay.sms.data.stickers.isApng
 import com.relay.sms.data.stickers.stickerSendFileName
 import com.relay.sms.domain.stickers.StickerPackItem
 import kotlinx.coroutines.Dispatchers
@@ -41,9 +42,13 @@ import java.io.File
  *   import check verified survives (PNG keeps the alpha channel;
  *   the JPEG compressor in `onAttachmentPicked` is skipped for
  *   `sticker-` files for the same reason).
+ * - Animated stickers (animated WebP, APNG, Telegram .tgs) send
+ *   their first frame as PNG on plain MMS; the animation itself
+ *   only travels Relay-to-Relay.
  * - E2E (Relay-to-Relay): the ORIGINAL file is staged untouched —
- *   WebP or PNG — and the existing E2E media path encrypts it
- *   per-file (AES-256-GCM, format-agnostic).
+ *   WebP, PNG/APNG or .tgs — and the existing E2E media path
+ *   encrypts it per-file (AES-256-GCM, format-agnostic). Notes
+ *   keep the original too (no MMS cap there).
  * - A sticker over the 280 KB MMS cap is refused ([TooLarge]):
  *   never JPEG-compressed, never silently shrunk.
  * - No pack offer rides on a single send in v1.
@@ -58,59 +63,103 @@ suspend fun customStickerSendUri(
 ): CustomStickerSendResult = withContext(Dispatchers.IO) {
     val source = StickerPackFiles.stickerFile(context, packId, item.file)
     if (!source.exists() || source.length() == 0L) return@withContext CustomStickerSendResult.Failed
-    val header = runCatching {
-        source.inputStream().use { input ->
-            val buffer = ByteArray(32)
-            val read = input.read(buffer)
-            if (read < 0) ByteArray(0) else buffer.copyOf(read)
-        }
-    }.getOrNull()
-    // Only WebP/PNG ever land in a pack dir (import validation); an
-    // unreadable or foreign header fails the send instead of guessing.
-    val format = header?.let { detectStickerFormat(it) }
+    val sourceBytes = runCatching { source.readBytes() }.getOrNull()
         ?: return@withContext CustomStickerSendResult.Failed
-    val sizeForCap = if (enforceMmsCap) source.length() else 0L
-    when (decideStickerSend(format, encrypted, sizeForCap, item.file)) {
-        StickerSendPlan.RefusedTooLarge -> CustomStickerSendResult.TooLarge
+    val targetDir = File(context.cacheDir, "mms_outgoing").apply { mkdirs() }
+    when (val result = customStickerSendFile(sourceBytes, item.file, encrypted, targetDir, enforceMmsCap)) {
+        is CustomStickerSendFileResult.Ready -> CustomStickerSendResult.Ready(
+            uri = fileProviderUri(context, result.file),
+            mimeType = result.mimeType,
+        )
+        CustomStickerSendFileResult.TooLarge -> CustomStickerSendResult.TooLarge
+        CustomStickerSendFileResult.Failed -> CustomStickerSendResult.Failed
+    }
+}
+
+/**
+ * Sticker Round B — the sticker send plan applied to sticker
+ * [sourceBytes] staged as a file in [targetDir]: plain MMS
+ * sends the first frame as PNG (animated WebP, APNG and
+ * Telegram `.tgs` included — a still PNG goes as-is), an
+ * encrypted thread sends the ORIGINAL bytes untouched (WebP,
+ * PNG/APNG or `.tgs` with `application/x-tgsticker`), and a
+ * sticker over the 280 KB MMS cap is refused, never
+ * JPEG-compressed. [fileName] is the pack file name (or the
+ * `sticker-` send name a linked device uploaded under); the
+ * staged file always carries the `sticker-` prefix.
+ *
+ * The sync send path uses this for a desktop pack-sticker
+ * upload: the desktop already renders a plain-MMS WebP / `.tgs`
+ * to PNG itself, but it sends a plain APNG as-is and the
+ * original on an encrypted thread — applying the plan here, on
+ * the phone, makes the send correct whatever the linked
+ * device prepared.
+ */
+suspend fun customStickerSendFile(
+    sourceBytes: ByteArray,
+    fileName: String,
+    encrypted: Boolean,
+    targetDir: File,
+    /** Notes save stickers into the note, never as MMS: no MMS cap there. */
+    enforceMmsCap: Boolean = true,
+): CustomStickerSendFileResult = withContext(Dispatchers.IO) {
+    if (sourceBytes.isEmpty()) return@withContext CustomStickerSendFileResult.Failed
+    // Only WebP/PNG/.tgs ever land in a pack dir (import validation);
+    // an unreadable or foreign header fails the send instead of guessing.
+    val format = detectStickerFormat(sourceBytes)
+        ?: return@withContext CustomStickerSendFileResult.Failed
+    val sizeForCap = if (enforceMmsCap) sourceBytes.size.toLong() else 0L
+    // Notes keep the original bytes (animation included): no MMS
+    // conversion and no cap on that path.
+    val keepOriginal = encrypted || !enforceMmsCap
+    when (decideStickerSend(format, keepOriginal, sizeForCap, fileName)) {
+        StickerSendPlan.RefusedTooLarge -> CustomStickerSendFileResult.TooLarge
         is StickerSendPlan.SendAsPng -> {
-            val target = File(
-                File(context.cacheDir, "mms_outgoing").apply { mkdirs() },
-                stickerSendFileName(item.file, forcePng = true),
-            )
-            val ok = if (format == StickerImageFormat.WEBP) {
-                convertWebpToPng(source, target)
-            } else {
-                runCatching {
-                    source.inputStream().use { input ->
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    true
-                }.getOrDefault(false)
+            targetDir.mkdirs()
+            val target = File(targetDir, stickerSendFileName(fileName, forcePng = true))
+            val ok = when {
+                format == StickerImageFormat.WEBP -> convertWebpBytesToPng(sourceBytes, target)
+                format == StickerImageFormat.TGS -> writeBytes(tgsFirstFramePng(sourceBytes), target)
+                isApng(sourceBytes) -> writeBytes(apngFirstFramePng(sourceBytes), target)
+                else -> writeBytes(sourceBytes, target)
             }
-            if (!ok) return@withContext CustomStickerSendResult.Failed
-            CustomStickerSendResult.Ready(
-                uri = fileProviderUri(context, target),
-                mimeType = "image/png",
-            )
+            if (!ok) return@withContext CustomStickerSendFileResult.Failed
+            // The first-frame PNG can be larger than the animated
+            // original: the MMS cap applies to what actually sends.
+            if (enforceMmsCap && target.length() > com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES) {
+                runCatching { target.delete() }
+                return@withContext CustomStickerSendFileResult.TooLarge
+            }
+            CustomStickerSendFileResult.Ready(file = target, mimeType = "image/png")
         }
         is StickerSendPlan.SendOriginal -> {
-            val target = File(
-                File(context.cacheDir, "mms_outgoing").apply { mkdirs() },
-                stickerSendFileName(item.file),
-            )
-            val ok = runCatching {
-                source.inputStream().use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
-                true
-            }.getOrDefault(false)
-            if (!ok) return@withContext CustomStickerSendResult.Failed
-            CustomStickerSendResult.Ready(
-                uri = fileProviderUri(context, target),
-                mimeType = format.mimeType,
-            )
+            targetDir.mkdirs()
+            val target = File(targetDir, stickerSendFileName(fileName))
+            if (!writeBytes(sourceBytes, target)) return@withContext CustomStickerSendFileResult.Failed
+            CustomStickerSendFileResult.Ready(file = target, mimeType = format.mimeType)
         }
     }
+}
+
+/**
+ * WebP bytes → first-frame PNG at [target], through a temp
+ * source file (the decoder reads files). The temp file never
+ * outlives the conversion.
+ */
+private fun convertWebpBytesToPng(sourceBytes: ByteArray, target: File): Boolean {
+    val temp = File(target.parentFile, target.name + ".src")
+    val ok = writeBytes(sourceBytes, temp) && convertWebpToPng(temp, target)
+    runCatching { temp.delete() }
+    return ok
+}
+
+/** Writes [bytes] to [target]; false when there are no bytes or the write fails. */
+private fun writeBytes(bytes: ByteArray?, target: File): Boolean {
+    if (bytes == null || bytes.isEmpty()) return false
+    return runCatching {
+        target.outputStream().use { it.write(bytes) }
+        true
+    }.onFailure { runCatching { target.delete() } }.getOrDefault(false)
 }
 
 private fun fileProviderUri(context: Context, file: File): Uri =

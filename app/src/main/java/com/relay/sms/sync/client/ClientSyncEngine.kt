@@ -244,10 +244,12 @@ class ClientSyncEngine @Inject constructor(
      * — the settings source the `display_settings` frames write
      * into (the tablet's own DataStore, so its list re-renders
      * from the hub's display choices); a tablet-side change goes
-     * through the action sender instead.
+     * through the action sender instead. Sticker Round B — the
+     * pack mirror the `sticker_packs` frames feed (the hub's
+     * packs merge into the tablet's own pack store).
      */
     private val displaySeams: ClientDisplaySeams =
-        ClientDisplaySeams(null, null, null, null, null, null, null, null, null, null),
+        ClientDisplaySeams(null, null, null, null, null, null, null, null, null, null, null),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -286,6 +288,13 @@ class ClientSyncEngine @Inject constructor(
 
     /** Round 36 phase 2 — hub note ids seen in this run's snapshot (null outside a run). */
     private var snapshotNoteIds: MutableSet<Long>? = null
+
+    /**
+     * Entry-delete reconcile: the `note_message_ids` chunks being
+     * accumulated per hub note id, until the final chunk
+     * (`has_more: false`) triggers the prune.
+     */
+    private val pendingNoteMessageIds = mutableMapOf<Long, MutableSet<Long>>()
 
     /** Gap-fill: the incomplete conversations, walked one at a time. */
     private val gapFillQueue: ArrayDeque<Long> = ArrayDeque()
@@ -1197,6 +1206,7 @@ class ClientSyncEngine @Inject constructor(
                 is ServerFrame.MessagesBatch,
                 is ServerFrame.Notes,
                 is ServerFrame.NoteMessagesBatch,
+                is ServerFrame.NoteMessageIds,
                 is ServerFrame.SyncComplete,
                 is ServerFrame.SyncError,
                 -> return
@@ -1296,6 +1306,18 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.OwnProfile -> onOwnProfile(frame.value)
             is ServerFrame.PeerProfiles -> onPeerProfiles(frame.value)
 
+            // Sticker Round B — the hub's sticker packs, from
+            // the snapshot and live: the tablet merges them
+            // into its own pack store and pulls the files it is
+            // missing, like the desktop. One branch for all
+            // three frames (keeps this `when` under the
+            // complexity cap); the split lives in
+            // [onStickerPackFrame].
+            is ServerFrame.StickerPacks,
+            is ServerFrame.StickerPackFileChunk,
+            is ServerFrame.StickerPackFileError,
+            -> onStickerPackFrame(frame)
+
             // Gap 3 — E2E parity on linked devices: the hub's full
             // safety-number set and notice set; the tablet mirrors
             // them into its local peer + notice stores, so its
@@ -1329,6 +1351,7 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.NoteMessageUpdated,
             is ServerFrame.NoteMessageSaved,
             is ServerFrame.NoteMessageFailed,
+            is ServerFrame.NoteMessageIds,
             -> onNoteFrame(frame)
 
             else -> onOtherFrame(frame)
@@ -1841,6 +1864,7 @@ class ClientSyncEngine @Inject constructor(
                 noteMirror.upsertSyncedMessage(frame.value.message)
                 actionSender.onNoteMessageUpdated(frame.value)
             }
+            is ServerFrame.NoteMessageIds -> onNoteMessageIds(frame.value)
             is ServerFrame.NoteMessageSaved -> sendManager.onNoteMessageSaved(frame.value)
             is ServerFrame.NoteMessageFailed -> sendManager.onNoteMessageFailed(frame.value)
             else -> Unit
@@ -1901,6 +1925,29 @@ class ClientSyncEngine @Inject constructor(
     private suspend fun onNoteDeleted(value: SyncProtocol.NoteDeleted) {
         val hubNoteId = parseHubId(value.noteId) ?: return
         noteMirror.deleteSyncedNote(hubNoteId)
+    }
+
+    /**
+     * One chunk of a note's full entry-id set (streamed on every
+     * (re)connect): accumulate until the final chunk, then prune
+     * the mirrored entries the hub no longer holds — the reconcile
+     * for deletions made while this device was away. An
+     * unparseable note id drops the frame; unparseable entry ids
+     * are skipped (they can never match a mirrored row).
+     */
+    private suspend fun onNoteMessageIds(value: SyncProtocol.NoteMessageIds) {
+        val hubNoteId = parseHubId(value.noteId) ?: return
+        val accumulated = pendingNoteMessageIds.getOrPut(hubNoteId) { mutableSetOf() }
+        value.messageIds.mapNotNullTo(accumulated) { parseHubId(it) }
+        if (value.hasMore) return
+        pendingNoteMessageIds.remove(hubNoteId)
+        val pruned = noteMirror.pruneSyncedMessages(hubNoteId, accumulated)
+        if (pruned > 0) {
+            Timber.i(
+                "ClientSyncEngine: pruned %d note entries absent from the hub set",
+                pruned,
+            )
+        }
     }
 
     private suspend fun onNoteMessageDeleted(value: SyncProtocol.NoteMessageDeleted) {
@@ -2275,6 +2322,30 @@ class ClientSyncEngine @Inject constructor(
                 // old thumbnail stays — same rule as the hub's
                 // own snapshot apply.
             }
+        }
+    }
+
+    /**
+     * Sticker Round B — the pack-sync frames, split out of
+     * [onFrame] the way [onE2eFrame] splits the E2E frames:
+     * the hub's full pack set merges into the tablet's pack
+     * store (missing files requested over the channel), chunk
+     * frames assemble into the store, an error drops the
+     * partial assembly. Best-effort throughout: a missing seam
+     * drops the frame (a hand-constructed engine in a test has
+     * none), and the mirror swallows its own failures — a bad
+     * frame must never take the client down; the next snapshot
+     * re-sends the full set and re-requests what's missing.
+     */
+    private suspend fun onStickerPackFrame(frame: ServerFrame) {
+        val mirror = displaySeams.stickerPackMirror ?: return
+        when (frame) {
+            is ServerFrame.StickerPacks -> mirror.onStickerPacks(frame.value) { text ->
+                channel.send(text)
+            }
+            is ServerFrame.StickerPackFileChunk -> mirror.onStickerPackFileChunk(frame.value)
+            is ServerFrame.StickerPackFileError -> mirror.onStickerPackFileError(frame.value)
+            else -> Unit
         }
     }
 

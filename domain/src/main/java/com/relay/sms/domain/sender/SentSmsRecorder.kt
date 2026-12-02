@@ -21,4 +21,21 @@ interface SentSmsRecorder {
         threadId: Long? = null,
         subId: Int? = null,
     ): String?
+
+    /**
+     * Inserts several sent SMS to the same address at once — the
+     * encrypted fragment set, whose per-fragment provider inserts
+     * were part of the send lag. The default loops [insertSentSms]
+     * (fakes and simple implementations keep working unchanged);
+     * the real implementation overrides it with one bulk insert.
+     * No URIs come back: fragment rows are never referenced by URI.
+     */
+    fun insertSentSmsBatch(
+        address: String,
+        bodies: List<String>,
+        date: Long,
+        subId: Int? = null,
+    ) {
+        bodies.forEach { body -> insertSentSms(address, body, date, subId = subId) }
+    }
 }

@@ -19,6 +19,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -41,35 +45,33 @@ import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
+import com.relay.sms.stickers.StickerImage
 import com.relay.sms.ui.theme.RelayText
 import java.io.File
 
 /**
- * Sticker tab of the new picker (round 13, extended round A): the
- * built-in "Relay" pack first — the same Twemoji graphics as the
- * emoji grid, the expressive subset ([STICKER_EMOJIS]) rendered
- * sticker-sized — then one titled section per installed custom pack.
+ * Sticker tab of the picker: one titled section per pack — the
+ * built-in "Relay" pack (the expressive Twemoji subset,
+ * [STICKER_EMOJIS]) and every installed custom pack — ordered
+ * ALPHABETICALLY by pack name, case-insensitive, the built-in pack
+ * participating like any other ("Custom" sits above "Relay").
  *
  * Section titles use the emoji grid's section-header style
  * ([RelayText.SectionHeader]) on the same vertical line as the first
  * cell. Each CUSTOM pack title carries a 3-dot (`ic_more_vert_tall`)
  * icon at the right end of the same line, opening View / Share /
- * Remove; the built-in "Relay" title has NO 3-dot and cannot be
- * removed. Tapping a built-in sticker calls [onStickerSelected]
- * with the emoji Unicode string; tapping a custom sticker calls
- * [onCustomStickerSelected] with the pack + item (the host resolves
- * the send URI — plain MMS converts WebP → PNG, E2E sends the
- * original).
+ * Remove in the standard menu shape; the built-in "Relay" title has
+ * NO 3-dot and cannot be removed. Tapping a built-in sticker calls
+ * [onStickerSelected] with the emoji Unicode string; tapping a
+ * custom sticker calls [onCustomStickerSelected] with the pack +
+ * item (the host resolves the send URI — plain MMS first-frame PNG,
+ * E2E the original). Animated custom stickers animate in the grid
+ * ([StickerImage]).
  *
  * Live search: while [query] is non-blank the sections collapse to
  * a flat list across packs (titles hidden), the same as the emoji
- * tab. An empty result shows the shared "No results" line.
- *
- * Sending: a sticker goes out as an MMS image attachment. Use
- * [stickerAssetUri] for the bundled graphic's location and
- * [stickerSendUri] for a `content://` URI the MMS send path can read —
- * the `file:///android_asset/` URI alone is not readable by
- * `ContentResolver.openInputStream`.
+ * tab, keeping the alphabetical pack order. An empty result shows
+ * the shared "No results" line.
  */
 @Composable
 fun StickerGrid(
@@ -84,6 +86,7 @@ fun StickerGrid(
 ) {
     val context = LocalContext.current
     val imageLoader = rememberTwemojiImageLoader()
+    val builtinTitle = stringResource(R.string.sticker_pack_relay_title)
     val trimmedQuery = query.trim()
     val searching = trimmedQuery.isNotEmpty()
     val builtinResults = remember(trimmedQuery) {
@@ -94,7 +97,7 @@ fun StickerGrid(
         }
     }
     val packResults = remember(trimmedQuery, packs) {
-        if (trimmedQuery.isEmpty()) {
+        val filtered = if (trimmedQuery.isEmpty()) {
             packs
         } else {
             packs.mapNotNull { pack ->
@@ -102,6 +105,13 @@ fun StickerGrid(
                 if (items.isEmpty()) null else pack.copy(items = items)
             }
         }
+        filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    }
+    // Sections in alphabetical order, built-in included: a null pack
+    // is the built-in "Relay" section.
+    val sections: List<StickerPack?> = remember(packResults, builtinTitle) {
+        (listOf<StickerPack?>(null) + packResults)
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it?.title ?: builtinTitle })
     }
     var menuPackId by remember { mutableStateOf<String?>(null) }
     BoxWithConstraints(modifier = modifier) {
@@ -129,95 +139,90 @@ fun StickerGrid(
                     }
                 }
             }
-            if (!searching || builtinResults.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "header-builtin") {
-                    Text(
-                        text = stringResource(R.string.sticker_pack_relay_title),
-                        style = RelayText.SectionHeader,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
-                            start = headerStart,
-                            end = 16.dp,
-                            top = 8.dp,
-                            bottom = 4.dp,
-                        ),
-                    )
-                }
-                items(builtinResults, key = { "builtin-$it" }) { emoji ->
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .clickable { onStickerSelected(emoji) }
-                            .padding(8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(twemojiSvgAssetUri(emoji))
-                                .size(288)
-                                .build(),
-                            imageLoader = imageLoader,
-                            contentDescription = emoji,
-                            modifier = Modifier.size(STICKER_IMAGE_DP.dp),
-                        )
+            sections.forEach { pack ->
+                if (pack == null) {
+                    if (!searching || builtinResults.isNotEmpty()) {
+                        if (!searching) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "header-builtin") {
+                                Text(
+                                    text = builtinTitle,
+                                    style = RelayText.SectionHeader,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        start = headerStart,
+                                        end = 16.dp,
+                                        top = 8.dp,
+                                        bottom = 4.dp,
+                                    ),
+                                )
+                            }
+                        }
+                        items(builtinResults, key = { "builtin-$it" }) { emoji ->
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .clickable { onStickerSelected(emoji) }
+                                    .padding(8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(twemojiSvgAssetUri(emoji))
+                                        .size(288)
+                                        .build(),
+                                    imageLoader = imageLoader,
+                                    contentDescription = emoji,
+                                    modifier = Modifier.size(STICKER_IMAGE_DP.dp),
+                                )
+                            }
+                        }
                     }
-                }
-            }
-            packResults.forEach { pack ->
-                if (!searching) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "header-${pack.id}") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(
-                                    start = headerStart,
-                                    end = 4.dp,
-                                    top = 16.dp,
-                                    bottom = 4.dp,
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = pack.title,
-                                style = RelayText.SectionHeader,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box {
-                                IconButton(
-                                    onClick = { menuPackId = pack.id },
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_more_vert_tall),
-                                        contentDescription = stringResource(
-                                            R.string.sticker_pack_add_description,
-                                        ),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = menuPackId == pack.id,
-                                    onDismissRequest = { menuPackId = null },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.sticker_pack_view)) },
-                                        onClick = {
+                } else {
+                    if (!searching) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "header-${pack.id}") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = headerStart,
+                                        end = 4.dp,
+                                        top = 16.dp,
+                                        bottom = 4.dp,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = pack.title,
+                                    style = RelayText.SectionHeader,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box {
+                                    IconButton(
+                                        onClick = { menuPackId = pack.id },
+                                        modifier = Modifier.size(40.dp),
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_more_vert_tall),
+                                            contentDescription = stringResource(
+                                                R.string.sticker_pack_add_description,
+                                            ),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    }
+                                    PackMenu(
+                                        expanded = menuPackId == pack.id,
+                                        onDismiss = { menuPackId = null },
+                                        onView = {
                                             menuPackId = null
                                             onViewPack(pack)
                                         },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.sticker_pack_share)) },
-                                        onClick = {
+                                        onShare = {
                                             menuPackId = null
                                             onSharePack(pack)
                                         },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.sticker_pack_remove)) },
-                                        onClick = {
+                                        onRemove = {
                                             menuPackId = null
                                             onRemovePack(pack)
                                         },
@@ -226,13 +231,13 @@ fun StickerGrid(
                             }
                         }
                     }
-                }
-                items(pack.items, key = { "${pack.id}-${it.file}" }) { item ->
-                    CustomStickerCell(
-                        pack = pack,
-                        item = item,
-                        onClick = { onCustomStickerSelected(pack, item) },
-                    )
+                    items(pack.items, key = { "${pack.id}-${it.file}" }) { item ->
+                        CustomStickerCell(
+                            pack = pack,
+                            item = item,
+                            onClick = { onCustomStickerSelected(pack, item) },
+                        )
+                    }
                 }
             }
         }
@@ -240,10 +245,62 @@ fun StickerGrid(
 }
 
 /**
+ * The pack 3-dot menu, matching the standard menus (bubble /
+ * overflow): 18dp rounded shape, 10dp horizontal breathing room,
+ * 24dp leading icons, Remove in error red at the bottom.
+ */
+@Composable
+private fun PackMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onView: () -> Unit,
+    onShare: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.padding(horizontal = 10.dp),
+    ) {
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(24.dp))
+            },
+            text = { Text(stringResource(R.string.sticker_pack_view)) },
+            onClick = onView,
+        )
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(24.dp))
+            },
+            text = { Text(stringResource(R.string.sticker_pack_share)) },
+            onClick = onShare,
+        )
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_trash),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(24.dp),
+                )
+            },
+            text = {
+                Text(
+                    stringResource(R.string.sticker_pack_remove),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            },
+            onClick = onRemove,
+        )
+    }
+}
+
+/**
  * One custom-pack sticker cell: the pack file rendered from
- * `filesDir/sticker_packs/<packId>/` on a transparent background —
- * a non-transparent sticker would show its baked-in background
- * here, which is why import rejects opaque files instead.
+ * `filesDir/sticker_packs/<packId>/`, animated when the sticker is
+ * (animated WebP / APNG / .tgs — see [StickerImage]).
  */
 @Composable
 private fun CustomStickerCell(
@@ -259,11 +316,8 @@ private fun CustomStickerCell(
             .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(File(context.filesDir, "sticker_packs/${pack.id}/${item.file}"))
-                .size(288)
-                .build(),
+        StickerImage(
+            model = File(context.filesDir, "sticker_packs/${pack.id}/${item.file}"),
             contentDescription = item.emoji,
             modifier = Modifier.size(STICKER_IMAGE_DP.dp),
         )

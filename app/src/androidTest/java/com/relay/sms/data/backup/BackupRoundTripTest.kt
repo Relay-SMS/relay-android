@@ -13,6 +13,7 @@ import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.datastore.SecurityStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.AppDatabase
+import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.domain.model.MessageDirection
@@ -699,6 +700,62 @@ class BackupRoundTripTest {
         }
     }
 
+    /**
+     * v2 — les pieces jointes voyagent dans le `.smsbk` : octets,
+     * ligne et compteur restaures, et une seconde restauration ne
+     * les double pas.
+     */
+    @Test
+    fun lesPiecesJointes_sontRestaureesAvecLeursOctets_sansDoublon() {
+        runBlocking {
+            dbSource.conversationDao().insert(conversation(1L, ADDR_A, inVault = false))
+            dbSource.messageDao().insert(
+                message(1L, 1L, "content://mms/1", BODY_1)
+                    .copy(type = MessageType.MMS, attachmentsCount = 1),
+            )
+            val photo = File(context.cacheDir, "roundtrip-photo.jpg")
+            val bytes = byteArrayOf(1, 2, 3, 4, 5)
+            photo.writeBytes(bytes)
+            dbSource.attachmentDao().insert(
+                AttachmentEntity(
+                    messageId = 1L,
+                    mimeType = "image/jpeg",
+                    fileName = "photo.jpg",
+                    sizeBytes = bytes.size.toLong(),
+                    localUri = photo.absolutePath,
+                    width = 10,
+                    height = 20,
+                ),
+            )
+
+            assertThat(serviceFor(dbSource, vaultSource).writeSmsbk(uriOf(backupFile), PASSWORD))
+                .isInstanceOf(Outcome.Success::class.java)
+            // Version 2 dans l'en-tete (magic SMBK + 1 octet).
+            assertThat(backupFile.readBytes()[4].toInt()).isEqualTo(2)
+
+            val restored = serviceFor(dbTarget, VaultSessionState())
+                .readSmsbk(uriOf(backupFile), PASSWORD)
+            val result = (restored as Outcome.Success).value
+            assertThat(result.attachmentsImported).isEqualTo(1)
+            assertThat(result.messagesWithoutAttachments).isEqualTo(0)
+
+            val targetMessage = dbTarget.messageDao().listAll().single()
+            assertThat(targetMessage.attachmentsCount).isEqualTo(1)
+            val rows = dbTarget.attachmentDao().findForMessage(targetMessage.id)
+            assertThat(rows).hasSize(1)
+            assertThat(rows.single().mimeType).isEqualTo("image/jpeg")
+            assertThat(rows.single().fileName).isEqualTo("photo.jpg")
+            assertThat(File(rows.single().localUri).readBytes()).isEqualTo(bytes)
+
+            // Seconde restauration : dedup, aucun doublon.
+            val again = serviceFor(dbTarget, VaultSessionState())
+                .readSmsbk(uriOf(backupFile), PASSWORD)
+            assertThat((again as Outcome.Success).value.attachmentsImported).isEqualTo(0)
+            assertThat(dbTarget.attachmentDao().findForMessage(targetMessage.id)).hasSize(1)
+            photo.delete()
+        }
+    }
+
     // ──────────────────────── Montage ────────────────────────
 
     /** Deux conversations : une ordinaire (2 messages), une dans le coffre (1 message). */
@@ -727,6 +784,7 @@ class BackupRoundTripTest {
         database = db,
         conversationDao = db.conversationDao(),
         messageDao = db.messageDao(),
+        attachmentDao = db.attachmentDao(),
         kdf = PasswordKdf(),
         aead = AeadCipher(),
         // État initial `Locked`, jamais `PanicDecoy` : le garde anti-leurre laisse donc passer,

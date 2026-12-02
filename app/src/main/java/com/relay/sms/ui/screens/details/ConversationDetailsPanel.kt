@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
@@ -106,6 +107,7 @@ import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.notes.NoteAttachmentResolver
+import com.relay.sms.e2e.E2eMemberLabel
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.PlainReason
 import com.relay.sms.e2e.memberDisplayName
@@ -173,10 +175,28 @@ data class ConversationDetailsActions(
      * peer-state row; a linked device holds no identity keys).
      * Rides the bundle because the panel is at Detekt's
      * 20-parameter ceiling — the same reason the retry above
-     * does. The row has NO tap action in v1 (no group safety
-     * sheet), so this carries the state and nothing else.
+     * does. The group row itself has no tap action; per-member
+     * safety numbers open from the Members rows below
+     * ([memberE2eLabels] / [onMemberSafetyClick]).
      */
     val e2eGroupState: GroupEncryptionState? = null,
+    /**
+     * E2E groups — each member's encryption label for the
+     * Members rows, keyed by raw member address (the desktop
+     * member rows: Encrypted / Verified ✓ / Checking… / Not on
+     * Relay / Not checked). Empty = no labels (1:1 threads, or
+     * the peer store could not be read). Rides the bundle for
+     * the same parameter-cap reason as [e2eGroupState].
+     */
+    val memberE2eLabels: Map<String, E2eMemberLabel> = emptyMap(),
+    /**
+     * E2E groups — tapping an encrypted member's label (with its
+     * chevron) opens that member's safety-number sheet. The row
+     * itself keeps its contact tap ([onMemberClick]); only the
+     * label area carries this. Null = labels render as plain
+     * text with no chevron.
+     */
+    val onMemberSafetyClick: ((String) -> Unit)? = null,
 )
 
 private enum class DetailsMediaTab { Photos, Videos, Files }
@@ -561,6 +581,8 @@ private fun DetailsPanelContent(
                         memberNames = memberNames,
                         memberPhotos = memberPhotos,
                         onMemberClick = actions.onMemberClick,
+                        memberE2eLabels = actions.memberE2eLabels,
+                        onMemberSafetyClick = actions.onMemberSafetyClick,
                     )
                 }
             }
@@ -1839,6 +1861,8 @@ private fun DetailsMembersSection(
     memberNames: Map<String, String>,
     memberPhotos: Map<String, String>,
     onMemberClick: (String) -> Unit,
+    memberE2eLabels: Map<String, E2eMemberLabel> = emptyMap(),
+    onMemberSafetyClick: ((String) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     Column(modifier = Modifier.padding(top = 16.dp)) {
@@ -1875,8 +1899,76 @@ private fun DetailsMembersSection(
                     color = cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                // E2E groups — the member's encryption label,
+                // like the desktop member rows. An encrypted
+                // member's label carries a chevron and opens that
+                // member's safety number; the row tap above stays
+                // the contact tap.
+                memberE2eLabels[address.raw]?.let { label ->
+                    DetailsMemberE2eLabel(
+                        label = label,
+                        onSafetyClick = onMemberSafetyClick
+                            ?.takeIf { label.opensSafetyNumber }
+                            ?.let { click -> { click(address.raw) } },
+                    )
+                }
             }
+        }
+    }
+}
+
+/**
+ * One member's encryption label at the row's trailing edge:
+ * "Encrypted" / "Verified ✓" with a chevron (tap = that
+ * member's safety number), "Checking…" / "Not on Relay" /
+ * "Not checked" as plain text (no keys, no number to open).
+ */
+@Composable
+private fun DetailsMemberE2eLabel(
+    label: E2eMemberLabel,
+    onSafetyClick: (() -> Unit)?,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .then(
+                if (onSafetyClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onSafetyClick)
+                        .semantics { role = Role.Button }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(
+                when (label) {
+                    E2eMemberLabel.Encrypted -> R.string.e2e_member_encrypted
+                    E2eMemberLabel.Verified -> R.string.e2e_details_verified
+                    E2eMemberLabel.Checking -> R.string.e2e_member_checking
+                    E2eMemberLabel.NotOnRelay -> R.string.e2e_member_not_on_relay
+                    E2eMemberLabel.NotChecked -> R.string.e2e_member_not_checked
+                },
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (onSafetyClick != null) {
+            Icon(
+                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = stringResource(
+                    R.string.e2e_details_view_safety_number,
+                ),
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -2121,9 +2213,13 @@ private fun DetailsMediaRow(
  * between cards, a 16dp corner, the icon 22dp in from the left
  * edge, and the download icon 29dp in from the right edge. The
  * 16dp top + 15dp bottom padding plus the two text lines (20sp +
- * 16sp) make exactly 67dp. Audio rows always carry the download
- * icon at the far right: client mode fetches the bytes from the
- * hub, hub mode saves a copy out of Relay ([onSaveCopy]).
+ * 16sp) make exactly 67dp. Every file row carries the download
+ * icon at the far right (not just audio): client mode fetches
+ * the bytes from the hub, hub mode saves a copy out of Relay
+ * ([onSaveCopy]). A row with no bytes and nothing to fetch
+ * (blank local URI, no hub download) shows no icon — a save
+ * button there would be a dead tap. The note panel's Files
+ * rows share this composable, so they follow the same rule.
  */
 @Composable
 private fun DetailsFileRow(
@@ -2189,11 +2285,12 @@ private fun DetailsFileRow(
         }
         // The far-right slot: the fetch state on a linked device
         // whose bytes have not landed, the download icon on every
-        // audio row (fetch in client mode, save-a-copy in hub mode).
+        // file row that has bytes to save (fetch in client mode,
+        // save-a-copy in hub mode).
         // The 40dp touch target stays; the 24dp glyph matches the
         // action-row icons (Schedule, Block — Kristin, round-33
         // testing).
-        if (needsDownload || attachment.isAudio) {
+        if (detailsFileShowsDownload(needsDownload, attachment.localUri)) {
             Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
@@ -2249,6 +2346,16 @@ private fun DetailsFileRow(
         }
     }
 }
+
+/**
+ * Whether a Files row shows its far-right download icon: when
+ * the bytes still need fetching from the hub, or when the row
+ * already has bytes to save a copy of — every file type, not
+ * just audio. A blank local URI with nothing to fetch shows
+ * no icon (a dead save tap). Pure, so the gate is unit-tested.
+ */
+internal fun detailsFileShowsDownload(needsDownload: Boolean, localUri: String): Boolean =
+    needsDownload || localUri.isNotBlank()
 
 /**
  * The file-row icon, by the desktop Files tab's categories: a vCard

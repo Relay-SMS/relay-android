@@ -66,6 +66,16 @@ interface NoteMirror {
      * of notes pruned.
      */
     suspend fun pruneSyncedNotes(keepHubIds: Set<Long>): Int
+
+    /**
+     * Entry-delete reconcile: deletes mirrored entries of the note
+     * [hubNoteId] absent from [keepHubMessageIds] (the hub's full
+     * entry-id set). Optimistic entries (no hub id) survive.
+     */
+    suspend fun pruneSyncedMessages(
+        hubNoteId: Long,
+        keepHubMessageIds: Set<Long>,
+    ): Int
 }
 
 /**
@@ -97,4 +107,9 @@ class NoteMirrorAdapter @Inject constructor(
 
     override suspend fun pruneSyncedNotes(keepHubIds: Set<Long>): Int =
         noteRepository.pruneSyncedNotes(keepHubIds)
+
+    override suspend fun pruneSyncedMessages(
+        hubNoteId: Long,
+        keepHubMessageIds: Set<Long>,
+    ): Int = noteRepository.pruneSyncedMessages(hubNoteId, keepHubMessageIds)
 }

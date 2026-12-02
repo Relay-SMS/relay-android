@@ -24,6 +24,7 @@ import com.relay.sms.data.local.db.entity.NoteMessageEntity
 import com.relay.sms.data.local.db.mapper.toDomain
 import com.relay.sms.domain.backup.NotesBackupRestorer
 import com.relay.sms.domain.backup.RestoreNotesResult
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.NoteMessage
@@ -36,6 +37,9 @@ import com.relay.sms.domain.repository.SyncedNoteMessageResult
 import com.relay.sms.domain.repository.SyncedNoteResult
 import com.relay.sms.domain.usecase.RestoreNotesBackupUseCase
 import com.relay.sms.security.AppLockManager
+import com.relay.sms.security.VaultSecondFactor
+import com.relay.sms.security.VaultSecondFactorPolicy
+import com.relay.sms.security.VaultSessionState
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
@@ -125,6 +129,10 @@ class NotesBackupServiceTest {
             kdf = fastKdf(),
             aead = AeadCipher(),
             appLock = appLock,
+            vaultSession = VaultSessionState(),
+            vaultFactor = mockk<VaultSecondFactorPolicy>().also {
+                io.mockk.coEvery { it.current() } returns VaultSecondFactor.NONE
+            },
             io = Dispatchers.Unconfined,
         )
     }
@@ -158,6 +166,9 @@ class NotesBackupServiceTest {
         )
         val ideas = repository.createNote("Ideas", "note-ideas", 6_000L, 7_000L)
         noteDao.setArchived(ideas.id, true, 7_000L)
+        // Placement: Groceries in Transactions, Ideas in the Vault.
+        noteDao.setCategory(groceries.id, "TRANSACTIONS", null, 2_000L)
+        noteDao.setInVault(ideas.id, true, 7_000L)
         repository.insertMessage(ideas.id, "Build a treehouse", "msg-b1", 8_000L)
         repository.createNote("Empty", "note-empty", 9_000L, 9_000L)
     }
@@ -234,6 +245,9 @@ class NotesBackupServiceTest {
             assertThat(after.pinned).isEqualTo(before.pinned)
             assertThat(after.archived).isEqualTo(before.archived)
             assertThat(after.bubbleColorArgb).isEqualTo(before.bubbleColorArgb)
+            assertThat(after.inVault).isEqualTo(before.inVault)
+            assertThat(after.category).isEqualTo(before.category)
+            assertThat(after.customCategoryId).isEqualTo(before.customCategoryId)
             assertThat(after.lastMessageAt).isEqualTo(before.lastMessageAt)
             assertThat(after.lastMessagePreview).isEqualTo(before.lastMessagePreview)
         }
@@ -615,6 +629,9 @@ private class FakeNoteRepository(private val store: FakeNotesStore) : NoteReposi
     override fun observeAllNotes(): Flow<List<Note>> =
         flowOf(store.notes.map { it.toDomain() })
 
+    override fun observeVaultNotes(): Flow<List<Note>> =
+        flowOf(store.notes.filter { it.inVault }.map { it.toDomain() })
+
     override fun observeNote(noteId: Long): Flow<Note?> =
         flowOf(store.notes.firstOrNull { it.id == noteId }?.toDomain())
 
@@ -699,6 +716,23 @@ private class FakeNoteRepository(private val store: FakeNotesStore) : NoteReposi
 
     override suspend fun setArchived(noteId: Long, archived: Boolean) {
         replaceNote(noteId) { it.copy(archived = archived, updatedAt = System.currentTimeMillis()) }
+    }
+
+    override suspend fun setInVault(noteId: Long, inVault: Boolean) {
+        replaceNote(noteId) { it.copy(inVault = inVault) }
+    }
+
+    override suspend fun setCategory(
+        noteId: Long,
+        category: MessageCategory?,
+        customCategoryId: Long?,
+    ) {
+        replaceNote(noteId) {
+            it.copy(
+                category = category?.name,
+                customCategoryId = if (category == null) customCategoryId else null,
+            )
+        }
     }
 
     override suspend fun setDraft(noteId: Long, draft: String?) {
@@ -938,6 +972,20 @@ private class FakeNoteRepository(private val store: FakeNotesStore) : NoteReposi
         return pruned.size
     }
 
+    override suspend fun pruneSyncedMessages(
+        hubNoteId: Long,
+        keepHubMessageIds: Set<Long>,
+    ): Int {
+        val note = store.notes.firstOrNull { it.hubNoteId == hubNoteId } ?: return 0
+        val stale = store.messages.filter {
+            it.noteId == note.id &&
+                it.hubNoteMessageId != null &&
+                it.hubNoteMessageId !in keepHubMessageIds
+        }
+        stale.forEach { deleteMessage(it.id) }
+        return stale.size
+    }
+
     private fun attachmentsFor(messageId: Long): List<Attachment> =
         store.attachments.filter { it.noteMessageId == messageId }.map { it.toDomain() }
 
@@ -974,6 +1022,9 @@ private class FakeNoteRepository(private val store: FakeNotesStore) : NoteReposi
 private class FakeNoteDao(private val store: FakeNotesStore) : NoteDao {
 
     override fun observeAll(): Flow<List<NoteEntity>> = flowOf(store.notes)
+
+    override fun observeVault(): Flow<List<NoteEntity>> =
+        flowOf(store.notes.filter { it.inVault })
 
     override fun observeById(id: Long): Flow<NoteEntity?> =
         flowOf(store.notes.firstOrNull { it.id == id })
@@ -1022,6 +1073,23 @@ private class FakeNoteDao(private val store: FakeNotesStore) : NoteDao {
 
     override suspend fun setArchived(id: Long, archived: Boolean, updatedAt: Long) {
         replace(id) { it.copy(archived = archived, updatedAt = updatedAt) }
+    }
+
+    override suspend fun countInVault(): Int = store.notes.count { it.inVault }
+
+    override suspend fun setInVault(id: Long, inVault: Boolean, updatedAt: Long) {
+        replace(id) { it.copy(inVault = inVault, updatedAt = updatedAt) }
+    }
+
+    override suspend fun setCategory(
+        id: Long,
+        category: String?,
+        customCategoryId: Long?,
+        updatedAt: Long,
+    ) {
+        replace(id) {
+            it.copy(category = category, customCategoryId = customCategoryId, updatedAt = updatedAt)
+        }
     }
 
     override suspend fun setDraft(id: Long, draft: String?) {

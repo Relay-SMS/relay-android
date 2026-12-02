@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,12 +57,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
+import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Note
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.screens.conversations.categoryLabel
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
@@ -234,11 +240,15 @@ fun SwipeableNoteRow(
     onDelete: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
+    onToggleVault: () -> Unit = {},
+    customCategories: List<CustomCategory> = emptyList(),
+    onSetCategory: (MessageCategory?, Long?) -> Unit = { _, _ -> },
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var pendingDelete by remember { mutableStateOf(false) }
     var actionsSheetOpen by remember { mutableStateOf(false) }
+    var categorySheetOpen by remember { mutableStateOf(false) }
     var swipeOpenConsumed by remember { mutableStateOf(false) }
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { target ->
@@ -337,6 +347,26 @@ fun SwipeableNoteRow(
                 actionsSheetOpen = false
                 pendingDelete = true
             },
+            onToggleVault = {
+                actionsSheetOpen = false
+                onToggleVault()
+            },
+            onMoveToCategory = {
+                actionsSheetOpen = false
+                categorySheetOpen = true
+            },
+        )
+    }
+
+    if (categorySheetOpen) {
+        NoteCategorySheet(
+            note = note,
+            customCategories = customCategories,
+            onDismiss = { categorySheetOpen = false },
+            onPick = { category, customId ->
+                categorySheetOpen = false
+                onSetCategory(category, customId)
+            },
         )
     }
 
@@ -382,6 +412,8 @@ private fun NoteActionsSheet(
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onDeleteRequested: () -> Unit,
+    onToggleVault: () -> Unit = {},
+    onMoveToCategory: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     RelaySheet(onDismissRequest = onDismiss) {
@@ -425,6 +457,32 @@ private fun NoteActionsSheet(
             )
             ListItem(
                 leadingContent = {
+                    Icon(Icons.Outlined.Lock, contentDescription = null)
+                },
+                headlineContent = {
+                    Text(
+                        stringResource(
+                            if (note.inVault) {
+                                R.string.vault_move_out
+                            } else {
+                                R.string.vault_move_in
+                            },
+                        ),
+                    )
+                },
+                modifier = Modifier.clickable(onClick = onToggleVault),
+            )
+            ListItem(
+                leadingContent = {
+                    Icon(Icons.Outlined.Label, contentDescription = null)
+                },
+                headlineContent = {
+                    Text(stringResource(R.string.note_move_to_category))
+                },
+                modifier = Modifier.clickable(onClick = onMoveToCategory),
+            )
+            ListItem(
+                leadingContent = {
                     Icon(
                         painterResource(R.drawable.ic_trash),
                         contentDescription = null,
@@ -439,6 +497,70 @@ private fun NoteActionsSheet(
                 },
                 modifier = Modifier.clickable(onClick = onDeleteRequested),
             )
+        }
+    }
+}
+
+/**
+ * Note category/Vault — the category picker: the built-in
+ * categories, then the user's custom categories, with a check on
+ * the note's current home. Picking Personal clears the explicit
+ * category (Personal is the default home). One tap applies and
+ * closes — a note sits in exactly one category.
+ */
+@Composable
+private fun NoteCategorySheet(
+    note: Note,
+    customCategories: List<CustomCategory>,
+    onDismiss: () -> Unit,
+    onPick: (MessageCategory?, Long?) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    RelaySheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.note_move_to_category),
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+            for (category in MessageCategory.entries) {
+                val selected = note.customCategoryId == null &&
+                    (
+                        note.category == category ||
+                            (note.category == null && category == MessageCategory.PERSONAL)
+                        )
+                ListItem(
+                    headlineContent = { Text(categoryLabel(category)) },
+                    trailingContent = if (selected) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.clickable {
+                        onPick(
+                            if (category == MessageCategory.PERSONAL) null else category,
+                            null,
+                        )
+                    },
+                )
+            }
+            for (custom in customCategories) {
+                ListItem(
+                    headlineContent = { Text(custom.name) },
+                    trailingContent = if (note.customCategoryId == custom.id) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.clickable { onPick(null, custom.id) },
+                )
+            }
         }
     }
 }

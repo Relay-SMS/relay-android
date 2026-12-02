@@ -20,6 +20,7 @@ import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
 import com.relay.sms.data.local.db.mapper.toDomain
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.clientmode.ClientAction
 import com.relay.sms.domain.clientmode.ClientActionGateway
 import com.relay.sms.domain.clientmode.NoOpClientActionGateway
@@ -73,8 +74,10 @@ import javax.inject.Singleton
  * TooManyFunctions is suppressed like the interface: the sync
  * section alone adds 14 methods to an already-wide store, and
  * splitting the single write path would cost more than it saves.
+ * LargeClass is suppressed for the same reason: the size is the
+ * one write path (preview, files, sync) in one place.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 @Singleton
 class NoteRepositoryImpl @Inject constructor(
     private val database: AppDatabase,
@@ -117,6 +120,9 @@ class NoteRepositoryImpl @Inject constructor(
 
     override fun observeAllNotes(): Flow<List<Note>> =
         noteDao.observeAll().map { rows -> rows.map { it.toDomain() } }.flowOn(io)
+
+    override fun observeVaultNotes(): Flow<List<Note>> =
+        noteDao.observeVault().map { rows -> rows.map { it.toDomain() } }.flowOn(io)
 
     override fun observeNote(noteId: Long): Flow<Note?> =
         noteDao.observeById(noteId).map { it?.toDomain() }.flowOn(io)
@@ -322,6 +328,65 @@ class NoteRepositoryImpl @Inject constructor(
 
     override suspend fun setBubbleColor(noteId: Long, colorArgb: Int?) = withContext(io) {
         noteDao.setBubbleColor(noteId, colorArgb, System.currentTimeMillis())
+    }
+
+    override suspend fun setInVault(noteId: Long, inVault: Boolean) {
+        withContext(io) {
+            // Client mode: optimistic local move, then the
+            // `set_note_vault` frame; the sender reverts on `ok:false`
+            // (the setPinned pattern).
+            if (clientActions.isClientMode()) {
+                val previous = noteDao.findById(noteId)?.inVault
+                noteDao.setInVault(noteId, inVault, System.currentTimeMillis())
+                clientActions.sendAction(ClientAction.SetNoteVault(noteId, inVault)) {
+                    if (previous != null) {
+                        noteDao.setInVault(noteId, previous, System.currentTimeMillis())
+                    }
+                }
+            } else {
+                noteDao.setInVault(noteId, inVault, System.currentTimeMillis())
+            }
+        }
+    }
+
+    override suspend fun setCategory(
+        noteId: Long,
+        category: MessageCategory?,
+        customCategoryId: Long?,
+    ) {
+        withContext(io) {
+            // At most one half stands: a custom category wins over a
+            // built-in passed alongside it (the sheet sends one).
+            val builtin = if (customCategoryId != null) null else category
+            if (clientActions.isClientMode()) {
+                val previous = noteDao.findById(noteId)
+                noteDao.setCategory(
+                    noteId,
+                    builtin?.name,
+                    customCategoryId,
+                    System.currentTimeMillis(),
+                )
+                clientActions.sendAction(
+                    ClientAction.SetNoteCategory(noteId, builtin, customCategoryId),
+                ) {
+                    if (previous != null) {
+                        noteDao.setCategory(
+                            noteId,
+                            previous.category,
+                            previous.customCategoryId,
+                            System.currentTimeMillis(),
+                        )
+                    }
+                }
+            } else {
+                noteDao.setCategory(
+                    noteId,
+                    builtin?.name,
+                    customCategoryId,
+                    System.currentTimeMillis(),
+                )
+            }
+        }
     }
 
     // ------------------------------------------------------------------ messages
@@ -555,6 +620,9 @@ class NoteRepositoryImpl @Inject constructor(
                             bubbleColorArgb = null,
                             hubNoteId = data.hubNoteId,
                             clientNoteId = null,
+                            inVault = data.inVault,
+                            category = data.category?.name,
+                            customCategoryId = data.customCategoryId,
                         ),
                     )
                     // Round 63 — a fresh mirror has no entries yet, so
@@ -574,6 +642,9 @@ class NoteRepositoryImpl @Inject constructor(
                             lastMessagePreview = data.lastMessagePreview,
                             pinned = data.pinned,
                             archived = data.archived,
+                            inVault = data.inVault,
+                            category = data.category?.name,
+                            customCategoryId = data.customCategoryId,
                         ),
                     )
                     applySyncedPin(existing.id, data)
@@ -778,6 +849,23 @@ class NoteRepositoryImpl @Inject constructor(
                 pruned++
             }
         }
+        pruned
+    }
+
+    override suspend fun pruneSyncedMessages(
+        hubNoteId: Long,
+        keepHubMessageIds: Set<Long>,
+    ): Int = withContext(io) {
+        val note = noteDao.findByHubId(hubNoteId) ?: return@withContext 0
+        var pruned = 0
+        for (row in noteMessageDao.listForNote(note.id)) {
+            val hubId = row.hubNoteMessageId ?: continue
+            if (hubId !in keepHubMessageIds) {
+                deleteMessageLocal(row.id)
+                pruned++
+            }
+        }
+        if (pruned > 0) refreshPreview(note.id)
         pruned
     }
 

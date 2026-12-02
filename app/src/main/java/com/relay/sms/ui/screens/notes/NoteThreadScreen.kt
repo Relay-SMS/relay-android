@@ -1090,6 +1090,13 @@ private fun NoteThreadBottomBar(
                         onClick = picker.onToggle,
                     ),
                     onTextFieldFocused = picker.onClose,
+                    // Image paste stages like a picked photo (the
+                    // thread composer's onPasteImages pattern).
+                    onPasteImages = { uris ->
+                        uris.forEach { uri ->
+                            viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                        }
+                    },
                 )
             }
         }
@@ -1193,9 +1200,8 @@ private fun NoteThreadHeader(
 ) {
     val cs = MaterialTheme.colorScheme
     // Round 72 — floating header, like the thread's: no solid
-    // surface — the glass (fading scrim; notes have no custom
-    // background image, so there is nothing to blur) sits behind
-    // the row, over the theme background.
+    // surface — the gradient feather sits behind the row, over
+    // the theme background.
     Box {
         GlassBarBackground(
             edge = GlassBarEdge.TOP,

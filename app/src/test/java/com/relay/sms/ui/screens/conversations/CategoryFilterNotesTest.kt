@@ -362,7 +362,54 @@ class CategoryFilterNotesTest {
         draft = null,
     )
 
-    private fun note() = Note(
+    // — Note category/Vault placement —
+
+    @Test
+    fun `a note with an explicit built-in category shows only there and in All`() {
+        val n = note(category = MessageCategory.TRANSACTIONS)
+        assertThat(noteVisibleInSelection(n, null, null)).isTrue()
+        assertThat(noteVisibleInSelection(n, MessageCategory.TRANSACTIONS, null)).isTrue()
+        assertThat(noteVisibleInSelection(n, MessageCategory.PERSONAL, null)).isFalse()
+    }
+
+    @Test
+    fun `a note in a custom category shows in All and its custom tab only`() {
+        val n = note(customCategoryId = 9L)
+        assertThat(noteVisibleInSelection(n, null, null)).isTrue()
+        assertThat(noteVisibleInSelection(n, null, 9L)).isTrue()
+        assertThat(noteVisibleInSelection(n, null, 10L)).isFalse()
+        assertThat(noteVisibleInSelection(n, MessageCategory.PERSONAL, null)).isFalse()
+    }
+
+    @Test
+    fun `a vault note never shows in the main list`() {
+        val n = note(inVault = true)
+        assertThat(noteVisibleInSelection(n, null, null)).isFalse()
+        assertThat(noteVisibleInSelection(n, MessageCategory.PERSONAL, null)).isFalse()
+    }
+
+    @Test
+    fun `All hides the vault note at the ViewModel merge`() {
+        runTest(dispatcher) {
+            val vm = viewModel(
+                MutableStateFlow(listOf(personalConversation())),
+                MutableStateFlow(listOf(note(inVault = true))),
+                backgroundScope,
+            )
+            vm.state.test {
+                val loaded = awaitLoaded()
+                assertThat(loaded.items).containsExactly(
+                    ConversationListItem.ConversationItem(personalConversation()),
+                )
+            }
+        }
+    }
+
+    private fun note(
+        category: MessageCategory? = null,
+        customCategoryId: Long? = null,
+        inVault: Boolean = false,
+    ) = Note(
         id = NOTE_ID,
         uuid = "00000000-0000-0000-0000-000000000001",
         title = "Test note",
@@ -374,6 +421,9 @@ class CategoryFilterNotesTest {
         pinned = false,
         archived = false,
         bubbleColorArgb = null,
+        inVault = inVault,
+        category = category,
+        customCategoryId = customCategoryId,
     )
 
     companion object {

@@ -129,6 +129,10 @@ import javax.inject.Singleton
  * @param e2eSource the E2E store seam handed to each session's
  * engine, or null when the server has none (tests): no E2E frame
  * is then sent and the E2E commands answer `ok: false`.
+ * @param stickerPackSource the sticker-pack store seam handed
+ * to each session's engine, or null when the server has none
+ * (tests): no `sticker_packs` frame is then sent and a
+ * pack-file request answers `unknown_sticker_file`.
  */
 @Singleton
 class SyncServer @Inject constructor(
@@ -142,6 +146,7 @@ class SyncServer @Inject constructor(
     private val callDialer: CallDialer? = null,
     private val noteSource: NoteSyncSource? = null,
     private val e2eSource: E2eSyncSource? = null,
+    private val stickerPackSource: StickerPackSyncSource? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val startStopMutex = Mutex()
@@ -627,6 +632,7 @@ class SyncServer @Inject constructor(
             // its own frame back as an echo); without it a linked
             // device's pick would land on the hub only.
             broadcastFrame = { frame -> broadcast(frame) },
+            stickerPackSource = stickerPackSource,
         )
         val handler = SyncSessionHandler(
             lookup = store,

@@ -1063,6 +1063,9 @@ fun ConversationsScreen(
                             onDeleteNote = viewModel::deleteNote,
                             onToggleNotePinned = viewModel::toggleNotePinned,
                             onToggleNoteArchived = viewModel::toggleNoteArchived,
+                            onToggleNoteVault = viewModel::toggleNoteVault,
+                            customCategories = state.customCategories,
+                            onSetNoteCategory = viewModel::setNoteCategory,
                         )
                     }
 
@@ -1502,6 +1505,13 @@ private fun LazyItemScope.ListItemRow(
     onDeleteNote: (Long) -> Unit,
     onToggleNotePinned: (Note) -> Unit,
     onToggleNoteArchived: (Note) -> Unit,
+    onToggleNoteVault: (Note) -> Unit = {},
+    customCategories: List<com.relay.sms.domain.categories.CustomCategory> = emptyList(),
+    onSetNoteCategory: (
+        Note,
+        com.relay.sms.domain.categories.MessageCategory?,
+        Long?,
+    ) -> Unit = { _, _, _ -> },
 ) {
     when (item) {
         is ConversationListItem.ConversationItem -> conversationItem(item.conversation)
@@ -1515,6 +1525,11 @@ private fun LazyItemScope.ListItemRow(
                 onDelete = { onDeleteNote(note.id) },
                 onTogglePin = { onToggleNotePinned(note) },
                 onToggleArchive = { onToggleNoteArchived(note) },
+                onToggleVault = { onToggleNoteVault(note) },
+                customCategories = customCategories,
+                onSetCategory = { category, customId ->
+                    onSetNoteCategory(note, category, customId)
+                },
             )
         }
     }

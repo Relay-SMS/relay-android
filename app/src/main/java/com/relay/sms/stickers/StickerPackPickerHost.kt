@@ -53,7 +53,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.relay.sms.R
 import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
 import com.relay.sms.data.stickers.StickerPackImporter
@@ -119,6 +118,7 @@ fun StickerPackPickerHost(
     var installOpen by remember { mutableStateOf(false) }
     var detailPack by remember { mutableStateOf<StickerPack?>(null) }
     var removePack by remember { mutableStateOf<StickerPack?>(null) }
+    var sendResult by remember { mutableStateOf<PackSendResult?>(null) }
 
     fun sendCustomSticker(pack: StickerPack, item: StickerPackItem) {
         scope.launch {
@@ -181,11 +181,38 @@ fun StickerPackPickerHost(
     }
 
     detailPack?.let { pack ->
-        StickerPackDetailDialog(
+        StickerPackDetailScreen(
             pack = pack,
             viewModel = viewModel,
             onDismiss = { detailPack = null },
             onStickerSelected = { item -> sendCustomSticker(pack, item) },
+            onRemovePack = { removePack = it },
+            onPackSendResult = { sendResult = it },
+        )
+    }
+
+    sendResult?.let { result ->
+        RelayDialog(
+            onDismissRequest = { sendResult = null },
+            title = stringResource(R.string.sticker_pack_send_title),
+            content = {
+                Text(
+                    text = stringResource(
+                        when (result) {
+                            PackSendResult.Sent -> R.string.sticker_pack_send_sent
+                            PackSendResult.TooLarge -> R.string.sticker_pack_send_too_large
+                            PackSendResult.Failed -> R.string.sticker_pack_send_failed
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            confirmButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_close),
+                    onClick = { sendResult = null },
+                )
+            },
         )
     }
 
@@ -205,6 +232,7 @@ fun StickerPackPickerHost(
                     onClick = {
                         viewModel.removePack(pack.id)
                         removePack = null
+                        if (detailPack?.id == pack.id) detailPack = null
                     },
                 )
             },
@@ -216,57 +244,6 @@ fun StickerPackPickerHost(
             },
         )
     }
-}
-
-/**
- * The pack detail view (3-dot → View pack): title, author, count,
- * and the grid; tapping a sticker sends it. It is a dialog, not a
- * new screen, so the picker state behind it is untouched.
- */
-@Composable
-private fun StickerPackDetailDialog(
-    pack: StickerPack,
-    viewModel: StickerPackViewModel,
-    onDismiss: () -> Unit,
-    onStickerSelected: (StickerPackItem) -> Unit,
-) {
-    val authorLine = pack.author?.let { stringResource(R.string.sticker_pack_by_author, it) }
-    RelayDialog(
-        onDismissRequest = onDismiss,
-        title = pack.title,
-        content = {
-            Text(
-                text = listOfNotNull(
-                    stringResource(R.string.sticker_pack_count, pack.stickerCount),
-                    authorLine,
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 72.dp),
-                modifier = Modifier.heightIn(max = 320.dp),
-            ) {
-                items(pack.items, key = { it.file }) { item ->
-                    AsyncImage(
-                        model = viewModel.stickerFile(pack.id, item.file),
-                        contentDescription = item.emoji,
-                        modifier = Modifier
-                            .size(72.dp)
-                            .padding(6.dp)
-                            .clickable { onStickerSelected(item) },
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            RelayTextButton(
-                text = stringResource(R.string.action_close),
-                onClick = onDismiss,
-            )
-        },
-    )
 }
 
 /** One image picked for an assembled pack, with its emoji slot. */
@@ -308,7 +285,7 @@ private fun StickerPackInstallSheet(
         }
     }
     val imagesLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 120),
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 200),
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
@@ -400,7 +377,7 @@ private fun StickerPackInstallSheet(
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AsyncImage(
+                        StickerImage(
                             model = image.bytes,
                             contentDescription = image.name,
                             modifier = Modifier.size(48.dp),
@@ -600,6 +577,10 @@ private fun rejectionMessage(reason: StickerPackRepository.InstallRejection): St
                 R.string.sticker_pack_error_decrypt
             StickerPackRepository.InstallRejection.IO_ERROR ->
                 R.string.sticker_pack_error_io
+            StickerPackRepository.InstallRejection.ANIMATED_NEEDS_RESIZE ->
+                R.string.sticker_pack_error_animated_resize
+            StickerPackRepository.InstallRejection.UNSUPPORTED_WEBM ->
+                R.string.sticker_pack_error_webm_unsupported
         },
     )
 

@@ -40,6 +40,7 @@ import com.relay.sms.domain.usecase.RetrySendUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.SendVoiceMmsUseCase
+import com.relay.sms.e2e.E2eMemberLabel
 import com.relay.sms.e2e.E2eNoticeUi
 import com.relay.sms.e2e.E2eThreadEntryPoint
 import com.relay.sms.e2e.E2eWireFormat
@@ -726,6 +727,15 @@ class ThreadViewModel @Inject constructor(
         /** E2E — the peer was verified by comparing safety numbers. */
         val e2eVerified: Boolean = false,
         /**
+         * E2E groups — each member's Details-panel encryption
+         * label ([E2eMemberLabel]), keyed by the member's raw
+         * conversation address, observed live from the peer rows
+         * like [e2eGroupState]. Empty for 1:1 threads. A member
+         * with no peer row yet reads NotChecked once the first
+         * emission lands.
+         */
+        val e2eMemberLabels: Map<String, E2eMemberLabel> = emptyMap(),
+        /**
          * Round 62 — typing indicators: the peer is typing right
          * now in this thread. Observed live from [com.relay.sms.e2e
          * .TypingIndicatorManager]: the thread shows the animated
@@ -1158,7 +1168,6 @@ class ThreadViewModel @Inject constructor(
             }
         }
 
-
         // Audit Q3: ONE observation of the conversation row (seeds the draft on first emission
         // only — subsequent emissions don't overwrite what the user is typing).
         // v1.6.1 (audit PERF-02) — la lookup contact est séparée et déclenchée UNIQUEMENT
@@ -1571,6 +1580,34 @@ class ThreadViewModel @Inject constructor(
                         startPresence()
                     }
                     refreshGroupPresence()
+                }
+                .launchIn(viewModelScope)
+            // E2E groups — the per-member Details labels, derived
+            // from the same peer rows as the group state above and
+            // keyed by raw member address for the panel. The whole
+            // peer table is the input (like the group-state
+            // provider): Room re-emits on any peer write and the
+            // derivation re-runs for these members only.
+            convFlow.map { conv ->
+                conv?.takeIf { it.isGroup }?.addresses?.map { it.raw }
+            }.distinctUntilChanged()
+                .flatMapLatest { members ->
+                    if (members.isNullOrEmpty()) {
+                        flowOf(emptyMap())
+                    } else {
+                        e2e.peerRepository().observeAllPeers().map { peers ->
+                            val peerByAddress = peers.associateBy {
+                                it.address.canonicalPhone()
+                            }
+                            members.associateWith { raw ->
+                                val peer = peerByAddress[raw.canonicalPhone()]
+                                E2eMemberLabel.derive(peer?.state, peer?.verified == true)
+                            }
+                        }
+                    }
+                }
+                .onEach { labels ->
+                    _state.update { it.copy(e2eMemberLabels = labels) }
                 }
                 .launchIn(viewModelScope)
             e2e.noticeStore().observeNotices(conversationId)
@@ -2814,7 +2851,30 @@ class ThreadViewModel @Inject constructor(
         // v1.28.3 (F22) — capturée AVANT l'envoi : c'est elle qui dira, au retour, si le
         // brouillon affiché est encore celui qu'on vient d'expédier.
         val revisionEnvoyee = draftRevision
-        _state.update { it.copy(isSending = true) }
+        // Optimistic composer: the draft (and the reply target it
+        // belongs to) clear NOW, not when the dispatch returns —
+        // an encrypted send encrypts, fragments and fans out before
+        // it returns, and the composer used to sit on the sent text
+        // for that whole window while the bubble waited. Only when
+        // the composer still holds THIS body (a confirm dialog may
+        // have let the user edit past it — that newer draft is not
+        // ours to clear). A failure restores both below, so the
+        // failure semantics stay: nothing is lost that the old
+        // clear-on-success kept, unless the user typed a new draft
+        // over the cleared one meanwhile (the FAILED bubble then
+        // holds the text for the radio/encrypt failures).
+        val optimisticCleared = _state.value.draft.trim() == body
+        _state.update {
+            it.copy(
+                isSending = true,
+                replyingTo = if (it.replyingTo?.id == replyTargetId) null else it.replyingTo,
+            )
+        }
+        if (optimisticCleared) {
+            effacerBrouillonSiIntact(revisionEnvoyee)
+            // Round 62 — the draft is gone: the typing signal stops.
+            stopTyping()
+        }
         try {
             // v1.26.1 (audit H8) — l'envoi ne doit PLUS pouvoir être annulé à mi-parcours.
             //
@@ -2827,7 +2887,14 @@ class ThreadViewModel @Inject constructor(
             // ligne « envoyée » visible dans les autres applications SMS, une ligne `PENDING`
             // chez nous, et AUCUN SMS parti — que le chien de garde basculait en échec quinze
             // minutes plus tard, sans cause visible.
-            val res = withContext(NonCancellable) {
+            //
+            // The dispatch also runs on [io], not Main: encrypting,
+            // the fragment system-store writes and the SmsManager
+            // calls are synchronous work that used to block the main
+            // thread for the whole encrypted send — the PENDING
+            // mirror row was already written, but Main could not
+            // paint the bubble until the dispatch returned.
+            val res = withContext(NonCancellable + io) {
                 // v1.28.4 — le routeur decide : MMS de groupe si le reglage est actif et que
                 // la conversation est un groupe, SMS sinon (cf. [EnvoyerMessageUseCase]).
                 // Client mode C3 — the local conversation id lets the
@@ -2842,12 +2909,10 @@ class ThreadViewModel @Inject constructor(
             }
             when (res) {
                 is Outcome.Success -> {
-                    // La cible de réponse, elle, se referme toujours : elle appartient au
-                    // message qui vient de partir, pas à celui que l'utilisateur commence.
-                    _state.update { it.copy(replyingTo = null) }
-                    effacerBrouillonSiIntact(revisionEnvoyee)
-                    // Round 62 — the draft is gone: the typing signal stops.
-                    stopTyping()
+                    // The draft and reply target already cleared
+                    // optimistically above; a draft the user edited
+                    // past the confirm dialog was never cleared and
+                    // stays theirs.
                     // v1.28.3 (F21) — un envoi PARTIEL ne peut plus passer pour un envoi réussi.
                     //
                     // `Outcome.Success` était rendu dès qu'UN destinataire avait été remis à la
@@ -2866,7 +2931,26 @@ class ThreadViewModel @Inject constructor(
                         )
                     }
                 }
-                is Outcome.Failure -> _events.tryEmit(Event.SendError(res.error))
+                is Outcome.Failure -> {
+                    // Restore the optimistically cleared draft (and
+                    // reply target) when the composer is still
+                    // empty — the failure keeps the text editable,
+                    // exactly as clear-on-success did. A new draft
+                    // typed meanwhile is never clobbered.
+                    if (optimisticCleared && _state.value.draft.isBlank()) {
+                        _state.update {
+                            it.copy(
+                                draft = body,
+                                segments = segCounter.count(body),
+                                replyingTo = it.replyingTo ?: replyTarget,
+                            )
+                        }
+                        repo.setDraft(conversationId, body)
+                    } else if (_state.value.replyingTo == null) {
+                        _state.update { it.copy(replyingTo = replyTarget) }
+                    }
+                    _events.tryEmit(Event.SendError(res.error))
+                }
             }
         } finally {
             _state.update { it.copy(isSending = false) }
@@ -3044,7 +3128,11 @@ class ThreadViewModel @Inject constructor(
         val withinWindow = last != null &&
             now - last.timestamp < REACTION_DEDUP_WINDOW_MS
         if (sameReaction && withinWindow) {
-            timber.log.Timber.d("dispatchReactionSms: dedup re-send on %d within %ds", messageId, REACTION_DEDUP_WINDOW_MS / 1000)
+            timber.log.Timber.d(
+                "dispatchReactionSms: dedup re-send on %d within %ds",
+                messageId,
+                REACTION_DEDUP_WINDOW_MS / 1000,
+            )
             return DispatchOutcome.DedupSkipped
         }
         recentlySentReactionFor[messageId] =
@@ -3145,11 +3233,6 @@ class ThreadViewModel @Inject constructor(
                 null
             }
             val source = carte?.uri ?: uri
-            val mime = carte?.mime ?: cr.getType(uri) ?: when (kind) {
-                com.relay.sms.ui.components.AttachmentKind.PHOTO -> "image/jpeg"
-                com.relay.sms.ui.components.AttachmentKind.VIDEO -> "video/mp4"
-                else -> "application/octet-stream"
-            }
             // Resolve the user-facing name via OpenableColumns when possible — Android's
             // PickVisualMedia / OpenDocument both expose it. Falls back to the cached filename
             // (auto-generated, so always visually ugly, hence the lookup).
@@ -3164,6 +3247,16 @@ class ThreadViewModel @Inject constructor(
             // `outgoingCacheFileName`). The fallback string is never a sticker name.
             // Resolved once: the display name and the copy share it.
             val sourceName = carte?.nomDeFichier ?: resolveDisplayName(uri)
+            // A .tgs sticker has no resolver MIME type; the photo
+            // fallback would mislabel it image/jpeg (see
+            // stickerMimeTypeForFileName).
+            val mime = carte?.mime
+                ?: com.relay.sms.data.stickers.stickerMimeTypeForFileName(sourceName)
+                ?: cr.getType(uri) ?: when (kind) {
+                com.relay.sms.ui.components.AttachmentKind.PHOTO -> "image/jpeg"
+                com.relay.sms.ui.components.AttachmentKind.VIDEO -> "video/mp4"
+                else -> "application/octet-stream"
+            }
             val displayName = sourceName
                 ?: context.getString(com.relay.sms.R.string.attachment_generic_name)
             val file = copyAttachmentToCache(source, mime, sourceName)
@@ -3307,10 +3400,11 @@ class ThreadViewModel @Inject constructor(
         val replyQuote = replyTarget?.let { ReplyQuote(senderAddress = it.address, text = it.body) }
         // v1.26.1 (audit H7 + H8) — même traitement que [doSend] : garde en vol contre le
         // double appui, et envoi non annulable pour qu'un retour arrière ne laisse pas un MMS
-        // à moitié parti.
+        // à moitié parti. On [io] like [doSend]: media encryption
+        // and the fragment writes must not block Main either.
         _state.update { it.copy(isSending = true) }
         val res = try {
-            withContext(NonCancellable) {
+            withContext(NonCancellable + io) {
                 // Client mode C3/C5 — the local conversation id lets
                 // the wire branch resolve the hub conversation
                 // directly (a budget refusal there returns before any
@@ -3409,7 +3503,13 @@ class ThreadViewModel @Inject constructor(
     private suspend fun resolveDisplayName(uri: android.net.Uri): String? =
         kotlinx.coroutines.withContext(io) {
             runCatching {
-                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
                     if (c.moveToFirst()) c.getString(0) else null
                 }
             }.getOrNull()
@@ -3571,8 +3671,9 @@ class ThreadViewModel @Inject constructor(
                 // SAME client key (the hub dedups on it); the telephony
                 // retry path must never run on a linked device. The
                 // manager comes from the entry point: this ViewModel
-                // is at its constructor-param cap.
-                val res = withContext(NonCancellable) {
+                // is at its constructor-param cap. On [io] like
+                // [doSend]: a retry re-encrypts / re-fragments.
+                val res = withContext(NonCancellable + io) {
                     if (_state.value.isClientMode) {
                         runCatching { clientSendManager().resend(messageId) }
                             .getOrElse { Outcome.Failure(AppError.Unknown(it)) }
@@ -3839,14 +3940,20 @@ class ThreadViewModel @Inject constructor(
             // au lieu d'un "Déplacement échoué" ambigu.
             val msgRes = when (outcome) {
                 is com.relay.sms.core.result.Outcome.Success ->
-                    if (intoVault) com.relay.sms.R.string.vault_move_in_done
-                    else com.relay.sms.R.string.vault_move_out_done
+                    if (intoVault) {
+                        com.relay.sms.R.string.vault_move_in_done
+                    } else {
+                        com.relay.sms.R.string.vault_move_out_done
+                    }
                 is com.relay.sms.core.result.Outcome.Failure -> when (outcome.error) {
                     is com.relay.sms.core.result.AppError.Locked ->
                         com.relay.sms.R.string.error_session_locked
                     else ->
-                        if (intoVault) com.relay.sms.R.string.vault_move_in_failed
-                        else com.relay.sms.R.string.vault_move_out_failed
+                        if (intoVault) {
+                            com.relay.sms.R.string.vault_move_in_failed
+                        } else {
+                            com.relay.sms.R.string.vault_move_out_failed
+                        }
                 }
             }
             _events.tryEmit(
@@ -4149,7 +4256,9 @@ class ThreadViewModel @Inject constructor(
                     is VoiceRecorder.Event.Tick -> _state.update { st ->
                         if (st.voice is VoiceState.Recording) {
                             st.copy(voice = VoiceState.Recording(event.elapsedMs, event.amplitude))
-                        } else st
+                        } else {
+                            st
+                        }
                     }
                     is VoiceRecorder.Event.Completed -> {
                         _state.update {
@@ -4666,7 +4775,9 @@ class ThreadViewModel @Inject constructor(
                                 file,
                             )
                         }.getOrNull()
-                    } else null
+                    } else {
+                        null
+                    }
                 }
                 if (uri != null) add(uri)
             }
@@ -4783,7 +4894,9 @@ class ThreadViewModel @Inject constructor(
         (VoiceRecorder.MAX_DURATION_MS / 1000).toInt(),
     )
     private fun snackAttachSent(): String = context.getString(com.relay.sms.R.string.snack_thread_attach_sent)
-    private fun snackAttachCopyFailed(): String = context.getString(com.relay.sms.R.string.snack_thread_attach_copy_failed)
+    private fun snackAttachCopyFailed(): String = context.getString(
+        com.relay.sms.R.string.snack_thread_attach_copy_failed,
+    )
 
     /**
      * v1.28.13 (balayage des permissions refusées, MR F-Droid !38458) — l'échec d'une carte de
@@ -4814,7 +4927,9 @@ class ThreadViewModel @Inject constructor(
             snackAttachCopyFailed()
         }
     }
-    private fun snackAttachCapReached(): String = context.getString(com.relay.sms.R.string.snack_thread_attach_cap_reached)
+    private fun snackAttachCapReached(): String = context.getString(
+        com.relay.sms.R.string.snack_thread_attach_cap_reached,
+    )
     private fun snackStickerTooLarge(): String = context.getString(com.relay.sms.R.string.sticker_too_large)
     private fun snackVoiceTooLarge(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_too_large)
     private fun snackVoiceSent(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_sent)

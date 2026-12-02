@@ -94,10 +94,11 @@ fun NoteMediaAttachmentBubble(
         for (attachment in attachments) {
             if (models.containsKey(attachment.id)) continue
             val model: Any? = when {
-                attachment.isImage -> when (val res = resolver.decryptToMemory(attachment)) {
-                    is Outcome.Success -> res.value
-                    is Outcome.Failure -> null
-                }
+                attachment.isImage || attachment.fileName?.endsWith(".tgs", ignoreCase = true) == true ->
+                    when (val res = resolver.decryptToMemory(attachment)) {
+                        is Outcome.Success -> res.value
+                        is Outcome.Failure -> null
+                    }
 
                 attachment.mimeType.startsWith("video/", ignoreCase = true) ->
                     when (val res = resolver.decryptToPlaybackFile(attachment)) {

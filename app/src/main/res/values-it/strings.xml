@@ -248,7 +248,7 @@
     <string name="e2e_settings_presence_title">Presenza e ultimo accesso</string>
     <string name="e2e_settings_presence_subtitle">Fai vedere agli altri quando sei attivo e quando sei stato attivo l’ultima volta.</string>
     <string name="e2e_settings_read_receipts_title">Conferme di lettura</string>
-    <string name="e2e_settings_read_receipts_subtitle">Mostra quando l’altra persona ha letto i tuoi messaggi e falle vedere quando hai letto i suoi.</string>
+    <string name="e2e_settings_read_receipts_subtitle">Consenti agli altri utenti di Relay di vedere quando hai letto i loro messaggi.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -272,7 +272,6 @@
     <string name="group_presence_last_seen">%1$s · %2$s</string>
     <string name="e2e_settings_verified_count">%1$d contatti</string>
     <string name="e2e_settings_no_verified">Ancora nessun contatto verificato</string>
-    <string name="e2e_settings_attribution">La crittografia end-to-end di Relay usa vodozemac, la libreria di crittografia open source di Matrix, verificata in modo indipendente da Least Authority nel 2022.</string>
     <string name="thread_compose_emoji">Emoji</string>
     <string name="thread_status_pending">Invio in corso…</string>
     <string name="thread_status_sent">Inviato</string>
@@ -1179,8 +1178,8 @@
     <string name="sticker_pack_error_no_valid">Nessun adesivo utilizzabile trovato.</string>
     <string name="sticker_pack_error_not_transparent">Un adesivo in questo pacchetto non ha uno sfondo trasparente.</string>
     <string name="sticker_pack_error_too_large">Un adesivo in questo pacchetto supera i 300 KB.</string>
-    <string name="sticker_pack_error_too_many">Questo pacchetto contiene più di 120 adesivi.</string>
-    <string name="sticker_pack_error_unsupported">Un adesivo in questo pacchetto non è in formato WebP o PNG.</string>
+    <string name="sticker_pack_error_too_many">Questo pacchetto contiene più di 200 adesivi.</string>
+    <string name="sticker_pack_error_unsupported">Un adesivo in questo pacchetto non è in formato WebP, PNG o Telegram (.tgs).</string>
     <string name="sticker_pack_gate_refused">Per aggiungere nuovi pacchetti è necessario Relay Pro.</string>
     <string name="sticker_pack_images_emoji_hint">Tocca un emoji per cambiarlo</string>
     <string name="sticker_pack_images_name_hint">Nome del pacchetto</string>
@@ -1201,6 +1200,22 @@
     <string name="sticker_pack_remove_title">Rimuovere il pacchetto?</string>
     <string name="sticker_pack_share">Condividi il pacchetto</string>
     <string name="sticker_pack_view">Visualizza il pacchetto</string>
+    <string name="sticker_pack_remove_short">Rimuovi</string>
+    <string name="sticker_pack_error_animated_resize">Un adesivo animato in questo pacchetto supera i 300 KB o non è di 512 px sul lato più lungo, quindi non può essere aggiunto senza perdere l\'animazione.</string>
+    <string name="sticker_pack_error_webm_unsupported">Questo pacchetto contiene adesivi video (.webm), che Relay non può ancora usare.</string>
+    <string name="sticker_pack_send_title">Invia pacchetto</string>
+    <string name="sticker_pack_send_relay_only">I pacchetti possono essere inviati solo a contatti Relay.</string>
+    <string name="sticker_pack_send_not_relay">%1$s · non è su Relay</string>
+    <string name="sticker_pack_send_parts_body">Questo pacchetto verrà inviato in %1$d messaggi.</string>
+    <string name="sticker_pack_send_sent">Pacchetto inviato.</string>
+    <string name="sticker_pack_send_failed">Impossibile inviare questo pacchetto.</string>
+    <string name="sticker_pack_send_too_large">Questo pacchetto è troppo grande da inviare.</string>
+    <string name="sticker_pack_offer_title">Pacchetto di adesivi ricevuto</string>
+    <string name="sticker_pack_offer_body">Hai ricevuto un pacchetto di adesivi. Aggiungerlo ai tuoi adesivi?</string>
+    <string name="sticker_pack_offer_body_named">Hai ricevuto il pacchetto di adesivi “%1$s”. Aggiungerlo ai tuoi adesivi?</string>
+    <string name="sticker_pack_offer_install">Aggiungi pacchetto</string>
+    <string name="sticker_pack_offer_not_now">Non ora</string>
+    <string name="sticker_pack_offer_failed">Impossibile aggiungere questo pacchetto. Riprova.</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
     <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato (oltre 280 KB).</string>
     <string name="thread_schedule_action">Programma…</string>
@@ -1635,4 +1650,11 @@
     <string name="note_empty_photos">Le foto salvate in questa nota saranno mostrate qui.</string>
     <string name="note_empty_videos">I video salvati in questa nota saranno mostrati qui.</string>
     <string name="note_empty_files">I file salvati in questa nota saranno mostrati qui.</string>
+    <string name="settings_glass_bars">Barre in vetro</string>
+    <string name="settings_glass_bars_subtitle">Barra superiore e barra dei messaggi sfumate sullo sfondo della chat</string>
+    <string name="e2e_member_encrypted">Cifrato</string>
+    <string name="e2e_member_checking">Verifica in corso…</string>
+    <string name="e2e_member_not_on_relay">Non è su Relay</string>
+    <string name="e2e_member_not_checked">Non verificato</string>
+    <string name="note_move_to_category">Sposta in categoria</string>
 </resources>
