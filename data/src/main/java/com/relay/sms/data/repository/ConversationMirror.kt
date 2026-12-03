@@ -8,10 +8,6 @@
 
 package com.relay.sms.data.repository
 
-import com.relay.sms.data.stickers.parseMediaChunk
-import com.relay.sms.data.stickers.parseSingleStickerChunk
-import com.relay.sms.data.stickers.parseStickerPackChunk
-
 import androidx.room.withTransaction
 import com.relay.sms.core.ext.blockKey
 import com.relay.sms.core.ext.canonicalPhone
@@ -28,6 +24,9 @@ import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.media.probePngDimensions
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.sms.PhoneIdentity
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.mms.MediaAttachmentSpec
 import com.relay.sms.domain.model.MessageDirection

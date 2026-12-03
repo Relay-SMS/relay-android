@@ -8,12 +8,11 @@
 
 package com.relay.sms.data.mms
 
+import com.relay.sms.core.ext.stripInvisibleChars
+import com.relay.sms.core.ext.stripMmsAddressSuffix
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.parseSingleStickerChunk
 import com.relay.sms.data.stickers.parseStickerPackChunk
-
-import com.relay.sms.core.ext.stripInvisibleChars
-import com.relay.sms.core.ext.stripMmsAddressSuffix
 import com.relay.sms.pdu.CharacterSets
 import com.relay.sms.pdu.EncodedStringValue
 import com.relay.sms.pdu.PduBody

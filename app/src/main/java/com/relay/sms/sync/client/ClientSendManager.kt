@@ -7,10 +7,6 @@
 
 package com.relay.sms.sync.client
 
-import com.relay.sms.data.stickers.parseMediaChunk
-import com.relay.sms.data.stickers.parseSingleStickerChunk
-import com.relay.sms.data.stickers.parseStickerPackChunk
-
 import android.content.Context
 import androidx.room.withTransaction
 import com.relay.sms.core.result.AppError
@@ -24,6 +20,9 @@ import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.mms.durableAttachmentFileName
 import com.relay.sms.data.mms.resolveDurableTarget
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoteSaveAttachment

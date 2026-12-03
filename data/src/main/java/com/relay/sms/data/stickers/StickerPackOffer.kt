@@ -134,14 +134,10 @@ fun parseMediaChunk(fileName: String?): MediaChunk? {
         in PHOTO_EXTENSIONS -> PHOTO_MAX_CHUNKS
         else -> null
     }
-    return if (
-        match != null && index != null && total != null && ext != null && cap != null &&
-        total in 2..cap && index in 1..total
-    ) {
-        MediaChunk(match.groupValues[1].lowercase(), index, total, ext)
-    } else {
-        null
-    }
+    if (match == null || index == null || total == null) return null
+    if (ext == null || cap == null) return null
+    if (total !in 2..cap || index !in 1..total) return null
+    return MediaChunk(match.groupValues[1].lowercase(), index, total, ext)
 }
 
 /**

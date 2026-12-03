@@ -221,7 +221,11 @@ object VideoTranscoder {
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) {
                 decoder.queueInputBuffer(
-                    index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                    index,
+                    0,
+                    0,
+                    0,
+                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                 )
                 inputDone = true
             } else {
@@ -282,7 +286,11 @@ object VideoTranscoder {
             val index = encoder.dequeueInputBuffer(TIMEOUT_US * 10)
             if (index >= 0) {
                 encoder.queueInputBuffer(
-                    index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                    index,
+                    0,
+                    0,
+                    0,
+                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                 )
             }
         }
@@ -299,10 +307,12 @@ object VideoTranscoder {
             if (index < 0) return false
             val buffer = encoder.getOutputBuffer(index)
             val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-            if (buffer != null && info.size > 0 && !isConfig && muxerStarted) {
-                buffer.position(info.offset)
-                buffer.limit(info.offset + info.size)
-                muxer.writeSampleData(muxerVideoTrack, buffer, info)
+            if (buffer != null && info.size > 0) {
+                if (!isConfig && muxerStarted) {
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    muxer.writeSampleData(muxerVideoTrack, buffer, info)
+                }
             }
             encoder.releaseOutputBuffer(index, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {

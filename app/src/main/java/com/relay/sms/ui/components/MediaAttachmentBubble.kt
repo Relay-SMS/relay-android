@@ -1611,9 +1611,10 @@ internal fun naturalAspectTileHeight(
     widthPx: Int?,
     heightPx: Int?,
 ): androidx.compose.ui.unit.Dp {
-    if (!naturalAspect || widthPx == null || heightPx == null ||
-        widthPx <= 0 || heightPx <= 0
-    ) {
+    if (!naturalAspect || widthPx == null || heightPx == null) {
+        return MEDIA_IMAGE_HEIGHT
+    }
+    if (widthPx <= 0 || heightPx <= 0) {
         return MEDIA_IMAGE_HEIGHT
     }
     val aspectHeight = MEDIA_IMAGE_WIDTH * (heightPx.toFloat() / widthPx.toFloat())

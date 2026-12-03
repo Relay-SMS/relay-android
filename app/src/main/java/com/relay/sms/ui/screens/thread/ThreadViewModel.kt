@@ -3356,13 +3356,13 @@ class ThreadViewModel @Inject constructor(
                     _state.update {
                         it.copy(
                             pendingAttachments = it.pendingAttachments + PendingAttachment(
-                                    file = reduced,
-                                    mimeType = "image/jpeg",
-                                    displayName = displayName
-                                        .substringBeforeLast('.') + ".jpg",
-                                    sizeBytes = reduced.length(),
-                                    chunkedMedia = true,
-                                ),
+                                file = reduced,
+                                mimeType = "image/jpeg",
+                                displayName = displayName
+                                    .substringBeforeLast('.') + ".jpg",
+                                sizeBytes = reduced.length(),
+                                chunkedMedia = true,
+                            ),
                         )
                     }
                     return true
@@ -3382,11 +3382,11 @@ class ThreadViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         pendingAttachments = it.pendingAttachments + PendingAttachment(
-                                file = file,
-                                mimeType = mime,
-                                displayName = displayName,
-                                sizeBytes = file.length(),
-                                chunkedMedia = true,
+                            file = file,
+                            mimeType = mime,
+                            displayName = displayName,
+                            sizeBytes = file.length(),
+                            chunkedMedia = true,
                             ),
                     )
                 }

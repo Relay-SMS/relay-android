@@ -7,10 +7,6 @@
 
 package com.relay.sms.data.notes
 
-import com.relay.sms.data.stickers.parseMediaChunk
-import com.relay.sms.data.stickers.parseSingleStickerChunk
-import com.relay.sms.data.stickers.parseStickerPackChunk
-
 import androidx.room.withTransaction
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
@@ -23,6 +19,9 @@ import com.relay.sms.data.local.db.entity.NoteAttachmentEntity
 import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
 import com.relay.sms.data.local.db.mapper.toDomain
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.clientmode.ClientAction

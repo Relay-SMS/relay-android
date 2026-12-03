@@ -152,9 +152,9 @@ fun AttachmentPickerSheet(
                             )
                         } else {
                             photoLauncher.launch(
-                            androidx.activity.result.PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageOnly,
-                            ),
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
                             )
                         }
                     },
