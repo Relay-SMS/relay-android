@@ -183,6 +183,8 @@ fun EmojiPickerPanel(
     onSharePack: (StickerPack) -> Unit = {},
     /** Round A — the pack 3-dot menu: remove the pack (confirmed). */
     onRemovePack: (StickerPack) -> Unit = {},
+    /** Pack 3-dot menu: rename the pack. */
+    onRenamePack: (StickerPack, String) -> Unit = { _, _ -> },
     /**
      * Round A — when non-null, the STICKER tab's search bar
      * LEADING slot is a circled-plus icon
@@ -383,6 +385,7 @@ fun EmojiPickerPanel(
             onViewPack = onViewPack,
             onSharePack = onSharePack,
             onRemovePack = onRemovePack,
+            onRenamePack = onRenamePack,
             onGifSelected = onGifSelected,
             modifier = Modifier.weight(1f),
         )
@@ -710,6 +713,7 @@ private fun PickerContent(
     onViewPack: (StickerPack) -> Unit,
     onSharePack: (StickerPack) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
+    onRenamePack: (StickerPack, String) -> Unit,
     onGifSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -737,6 +741,7 @@ private fun PickerContent(
                 onViewPack = onViewPack,
                 onSharePack = onSharePack,
                 onRemovePack = onRemovePack,
+                onRenamePack = onRenamePack,
             )
         }
     }

@@ -1199,6 +1199,8 @@
     <string name="sticker_pack_remove_title">Supprimer le pack ?</string>
     <string name="sticker_pack_share">Partager le pack</string>
     <string name="sticker_pack_view">Voir le pack</string>
+    <string name="sticker_pack_rename">Renommer le pack</string>
+    <string name="sticker_pack_rename_placeholder">Nom du pack</string>
     <string name="sticker_pack_remove_short">Supprimer</string>
     <string name="sticker_pack_error_webm_unsupported">Ce pack contient des autocollants vidéo (.webm), que Relay ne peut pas encore utiliser.</string>
     <string name="sticker_pack_send_title">Envoyer le pack</string>
@@ -1641,7 +1643,7 @@
     <string name="note_empty_photos">Les photos enregistrées dans cette note s\'afficheront ici.</string>
     <string name="note_empty_videos">Les vidéos enregistrées dans cette note s\'afficheront ici.</string>
     <string name="note_empty_files">Les fichiers enregistrés dans cette note s\'afficheront ici.</string>
-    <string name="settings_glass_bars">Barres en verre</string>
+    <string name="settings_glass_bars">Barres transparentes</string>
     <string name="settings_glass_bars_subtitle">Barre supérieure et barre de message en dégradé sur le fond de la discussion</string>
     <string name="e2e_member_encrypted">Chiffré</string>
     <string name="e2e_member_checking">Vérification…</string>

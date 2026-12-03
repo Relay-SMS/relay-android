@@ -90,6 +90,17 @@ interface StickerPackRepository {
     suspend fun removePack(id: String)
 
     /**
+     * Renames a pack: the stored title (and the pack dir's
+     * manifest) update in place; items and files are untouched.
+     * A blank title is ignored. On the hub phone the new title
+     * rides the next pack snapshot to linked devices like any
+     * other pack metadata; renaming a PHONE pack on a linked
+     * device is local until the hub's next snapshot overwrites
+     * it with the hub's title.
+     */
+    suspend fun renamePack(id: String, title: String)
+
+    /**
      * Sticker Round B — merges the hub phone's full pack set
      * into this device's store (the linked-tablet mirror; the
      * desktop merge rules, same contract):

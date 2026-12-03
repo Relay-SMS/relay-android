@@ -2055,7 +2055,12 @@ internal fun Attachment.isTelegramSticker(): Boolean =
  */
 internal fun Attachment.isAnimatedStickerCandidate(): Boolean =
     isTelegramSticker() ||
-        fileName?.startsWith("sticker-", ignoreCase = true) == true ||
+        // Contains, not startsWith: stored names can carry the
+        // marker mid-name (sticker-out-…, out-sticker-…) after
+        // staging/promotion renames, and dimensions are often
+        // unknown for received MMS, so the name arm must not be
+        // narrower than the Details sticker filter's.
+        fileName?.contains("sticker", ignoreCase = true) == true ||
         isStickerShapedRaster()
 
 /** WebP/PNG no larger than the 512px sticker side (dimensions must be known). */

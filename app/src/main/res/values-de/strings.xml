@@ -1208,6 +1208,8 @@
     <string name="sticker_pack_remove_title">Pack entfernen?</string>
     <string name="sticker_pack_share">Pack teilen</string>
     <string name="sticker_pack_view">Pack ansehen</string>
+    <string name="sticker_pack_rename">Paket umbenennen</string>
+    <string name="sticker_pack_rename_placeholder">Paketname</string>
     <string name="sticker_pack_remove_short">Entfernen</string>
     <string name="sticker_pack_error_webm_unsupported">Dieses Pack enthält Video-Sticker (.webm), die Relay noch nicht verwenden kann.</string>
     <string name="sticker_pack_send_title">Pack senden</string>
@@ -1636,7 +1638,7 @@
     <string name="note_empty_photos">Fotos, die in dieser Notiz gespeichert sind, werden hier angezeigt.</string>
     <string name="note_empty_videos">Videos, die in dieser Notiz gespeichert sind, werden hier angezeigt.</string>
     <string name="note_empty_files">Dateien, die in dieser Notiz gespeichert sind, werden hier angezeigt.</string>
-    <string name="settings_glass_bars">Glasleisten</string>
+    <string name="settings_glass_bars">Transparente Leisten</string>
     <string name="settings_glass_bars_subtitle">Auslaufende Kopf- und Nachrichtenleiste über dem Chat-Hintergrund</string>
     <string name="e2e_member_encrypted">Verschlüsselt</string>
     <string name="e2e_member_checking">Wird geprüft…</string>

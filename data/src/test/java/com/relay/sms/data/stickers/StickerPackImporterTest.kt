@@ -357,6 +357,28 @@ class StickerPackImporterTest {
     }
 
     @Test
+    fun `a Signal APNG imports as-is at any size, never flattened`() {
+        // Off-spec canvas (325px) so the static normalizer would
+        // re-encode it if the animated guard missed APNG.
+        val apng = apngBytes(width = 325, height = 325)
+        assertThat(isApng(apng)).isTrue()
+        val manifest = SignalStickerCrypto.SignalManifest(
+            title = "Wave",
+            author = null,
+            stickerIds = listOf(0),
+            emojiById = emptyMap(),
+            coverId = 0,
+        )
+        val result = importer.assembleFromSignal(
+            "b676ec334ee2f771cadff5d095971e8c",
+            manifest,
+            mapOf(0 to apng),
+        )
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.stickerBytes.getValue("0.png")).isEqualTo(apng)
+    }
+
+    @Test
     fun `an exported zip re-imports with the same title and stickers`() {
         val assembled = importer.assembleFromImages(
             images = mapOf("cat.webp" to webp512(), "dog.png" to png512()),
@@ -430,6 +452,21 @@ class StickerPackImporterTest {
         out[27] = ((height - 1) and 0xFF).toByte()
         out[28] = (((height - 1) ushr 8) and 0xFF).toByte()
         return out
+    }
+
+    /** Minimal APNG: IHDR + acTL (2 frames, loop forever) + IDAT. */
+    private fun apngBytes(width: Int, height: Int): ByteArray {
+        val out = mutableListOf<Byte>()
+        out += png512(width = width, height = height).toList()
+        out += int32Be(8).toList()
+        out += "acTL".toByteArray(Charsets.US_ASCII).toList()
+        out += int32Be(2).toList()
+        out += int32Be(0).toList()
+        out += int32Be(0).toList()
+        out += int32Be(0).toList()
+        out += "IDAT".toByteArray(Charsets.US_ASCII).toList()
+        out += int32Be(0).toList()
+        return out.toByteArray()
     }
 
     private fun int32Be(value: Int): ByteArray =

@@ -1214,6 +1214,8 @@
     <string name="sticker_pack_remove_title">Rimuovere il pacchetto?</string>
     <string name="sticker_pack_share">Condividi il pacchetto</string>
     <string name="sticker_pack_view">Visualizza il pacchetto</string>
+    <string name="sticker_pack_rename">Rinomina pacchetto</string>
+    <string name="sticker_pack_rename_placeholder">Nome del pacchetto</string>
     <string name="sticker_pack_remove_short">Rimuovi</string>
     <string name="sticker_pack_error_webm_unsupported">Questo pacchetto contiene adesivi video (.webm), che Relay non può ancora usare.</string>
     <string name="sticker_pack_send_title">Invia pacchetto</string>
@@ -1666,7 +1668,7 @@
     <string name="note_empty_photos">Le foto salvate in questa nota saranno mostrate qui.</string>
     <string name="note_empty_videos">I video salvati in questa nota saranno mostrati qui.</string>
     <string name="note_empty_files">I file salvati in questa nota saranno mostrati qui.</string>
-    <string name="settings_glass_bars">Barre in vetro</string>
+    <string name="settings_glass_bars">Barre trasparenti</string>
     <string name="settings_glass_bars_subtitle">Barra superiore e barra dei messaggi sfumate sullo sfondo della chat</string>
     <string name="e2e_member_encrypted">Cifrato</string>
     <string name="e2e_member_checking">Verifica in corso…</string>

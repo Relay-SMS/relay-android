@@ -85,6 +85,10 @@ interface StickerPackDao {
         insertItems(items)
     }
 
+    /** Renames a pack (title only; items and files untouched). */
+    @Query("UPDATE sticker_packs SET title = :title WHERE id = :id")
+    suspend fun updatePackTitle(id: String, title: String)
+
     /** Deletes the pack row; the items follow via `ForeignKey.CASCADE`. */
     @Query("DELETE FROM sticker_packs WHERE id = :id")
     suspend fun deletePackById(id: String)

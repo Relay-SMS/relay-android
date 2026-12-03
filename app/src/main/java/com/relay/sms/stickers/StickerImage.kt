@@ -375,6 +375,10 @@ private fun ApngImage(
     }
     val frames = result.first
     if (frames.isEmpty()) {
+        // Parse/composite yielded nothing: the Coil still below
+        // is why such a sticker looks static, so say so in the
+        // log instead of failing silently.
+        Timber.w("ApngImage no frames decoded bytes=%d, showing still", bytes.size)
         fallback()
         return
     }

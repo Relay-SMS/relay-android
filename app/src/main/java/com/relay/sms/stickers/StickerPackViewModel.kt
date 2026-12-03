@@ -422,6 +422,11 @@ class StickerPackViewModel @Inject constructor(
         viewModelScope.launch { repository.removePack(id) }
     }
 
+    /** Renames a pack; the new title syncs like other pack metadata. */
+    fun renamePack(id: String, title: String) {
+        viewModelScope.launch { repository.renamePack(id, title) }
+    }
+
     /**
      * Exports a pack as a `.zip` for the OS share sheet (never gated).
      * The zip is written to `cacheDir/sticker_share/` and served

@@ -164,6 +164,7 @@ fun StickerPackPickerHost(
         onViewPack = { detailPack = it },
         onSharePack = ::sharePack,
         onRemovePack = { removePack = it },
+        onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
         onAddPackClick = { installOpen = true },
         reservedTopPx = reservedTopPx,
         reservedHeaderPx = reservedHeaderPx,

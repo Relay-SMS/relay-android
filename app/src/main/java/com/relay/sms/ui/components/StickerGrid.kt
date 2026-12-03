@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
@@ -83,6 +84,7 @@ fun StickerGrid(
     onViewPack: (StickerPack) -> Unit = {},
     onSharePack: (StickerPack) -> Unit = {},
     onRemovePack: (StickerPack) -> Unit = {},
+    onRenamePack: (StickerPack, String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val imageLoader = rememberTwemojiImageLoader()
@@ -114,6 +116,7 @@ fun StickerGrid(
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it?.title ?: builtinTitle })
     }
     var menuPackId by remember { mutableStateOf<String?>(null) }
+    var renamePack by remember { mutableStateOf<StickerPack?>(null) }
     BoxWithConstraints(modifier = modifier) {
         // Same header alignment as the emoji grid: the section titles
         // sit on the same vertical line as the first cell of each row.
@@ -222,6 +225,10 @@ fun StickerGrid(
                                             menuPackId = null
                                             onSharePack(pack)
                                         },
+                                        onRename = {
+                                            menuPackId = null
+                                            renamePack = pack
+                                        },
                                         onRemove = {
                                             menuPackId = null
                                             onRemovePack(pack)
@@ -242,6 +249,38 @@ fun StickerGrid(
             }
         }
     }
+    renamePack?.let { pack ->
+        var name by remember(pack.id) { mutableStateOf(pack.title) }
+        RelayDialog(
+            onDismissRequest = { renamePack = null },
+            title = stringResource(R.string.sticker_pack_rename),
+            content = {
+                RelayTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    placeholder = stringResource(R.string.sticker_pack_rename_placeholder),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_save),
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        onRenamePack(pack, name.trim())
+                        renamePack = null
+                    },
+                )
+            },
+            dismissButton = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { renamePack = null },
+                )
+            },
+        )
+    }
 }
 
 /**
@@ -255,6 +294,7 @@ private fun PackMenu(
     onDismiss: () -> Unit,
     onView: () -> Unit,
     onShare: () -> Unit,
+    onRename: () -> Unit,
     onRemove: () -> Unit,
 ) {
     DropdownMenu(
@@ -276,6 +316,13 @@ private fun PackMenu(
             },
             text = { Text(stringResource(R.string.sticker_pack_share)) },
             onClick = onShare,
+        )
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(24.dp))
+            },
+            text = { Text(stringResource(R.string.sticker_pack_rename)) },
+            onClick = onRename,
         )
         DropdownMenuItem(
             leadingIcon = {

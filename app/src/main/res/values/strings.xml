@@ -1618,6 +1618,8 @@
     <string name="sticker_pack_installed">Pack added</string>
     <string name="sticker_pack_already_installed">This pack is already installed</string>
     <string name="sticker_pack_view">View pack</string>
+    <string name="sticker_pack_rename">Rename pack</string>
+    <string name="sticker_pack_rename_placeholder">Pack name</string>
     <string name="sticker_pack_share">Share pack</string>
     <string name="sticker_pack_remove">Remove pack</string>
     <string name="sticker_pack_remove_title">Remove pack?</string>
@@ -1658,7 +1660,7 @@
     <string name="sticker_pack_bubble_waiting">Waiting for the rest of this pack…</string>
     <string name="sticker_too_large">This sticker is too large to send (over 280 KB).</string>
     <string name="sticker_send_failed">Couldn\'t send this sticker.</string>
-    <string name="settings_glass_bars">Glass bars</string>
+    <string name="settings_glass_bars">Transparent bars</string>
     <string name="settings_glass_bars_subtitle">Feathered header and message bar over the chat background</string>
     <string name="e2e_member_encrypted">Encrypted</string>
     <string name="e2e_member_checking">Checking…</string>

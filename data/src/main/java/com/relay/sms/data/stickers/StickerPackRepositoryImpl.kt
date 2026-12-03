@@ -102,7 +102,23 @@ class StickerPackRepositoryImpl @Inject constructor(
         }
         val existing = dao.findPackById(pack.id)
         if (existing != null) {
-            var full = withStoredSignalKey(existing.toDomain(dao.itemsForPack(existing.id)))
+            // Reinstalling must refresh the stored files, not just
+            // report AlreadyInstalled: a pack installed by an older
+            // build may hold flattened/stale sticker bytes, and
+            // re-importing the same link is the user's repair path
+            // (Kristin 2026-12-03: Signal animated stickers stayed
+            // static after a reinstall because the files on disk
+            // were never rewritten). Rows stay as they are; only
+            // files for items the pack already has are overwritten.
+            val existingItems = dao.itemsForPack(existing.id)
+            runCatching {
+                val dir = StickerPackFiles.packDir(context, existing.id).apply { mkdirs() }
+                for (item in existingItems) {
+                    val bytes = stickerBytes[item.file] ?: continue
+                    File(dir, item.file).outputStream().use { it.write(bytes) }
+                }
+            }
+            var full = withStoredSignalKey(existing.toDomain(existingItems))
             // A pack installed before pack keys were stored gains
             // its key when the user reinstalls from the link, so it
             // can be sent on as a link instead of a file.
@@ -188,6 +204,32 @@ class StickerPackRepositoryImpl @Inject constructor(
             dao.deletePackById(id)
             runCatching { StickerPackFiles.packDir(context, id).deleteRecursively() }
             if (existing?.source == StickerPackSource.PHONE.name) addTombstone(id)
+        }
+    }
+
+    override suspend fun renamePack(id: String, title: String) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        withContext(io) {
+            val existing = dao.findPackById(id) ?: return@withContext
+            dao.updatePackTitle(id, cleanTitle)
+            // Keep the pack dir's manifest title in step (export
+            // and the stored Signal key read it), preserving the
+            // rest of the manifest as written.
+            runCatching {
+                val manifestFile = StickerPackFiles.manifestFile(context, id)
+                val manifest = parseRelayManifest(manifestFile.readBytes())
+                val updated = manifest?.copy(title = cleanTitle) ?: RelayPackManifest(
+                    id = existing.id,
+                    title = cleanTitle,
+                    author = existing.author,
+                    cover = existing.coverFile,
+                    stickers = dao.itemsForPack(id).map {
+                        RelayPackSticker(file = it.file, emoji = it.emoji)
+                    },
+                )
+                manifestFile.outputStream().use { it.write(updated.toJsonBytes()) }
+            }
         }
     }
 
