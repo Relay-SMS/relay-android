@@ -182,6 +182,7 @@ class TraitementMmsRecu @Inject constructor(
                     kind = decoded.kind,
                     wasTruncated = decoded.wasTruncated,
                     isRemoval = decoded.isRemoval,
+                    targetsImage = decoded.targetsImage,
                     reactionDateMs = contenu.date,
                 )
             }.onFailure { Timber.w(it, "MMS tapback fold failed — writing the text as-is") }

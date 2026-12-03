@@ -473,6 +473,7 @@ internal suspend fun foldPlainReaction(
             // choisisse entre exact match (court) et préfixe (long tronqué).
             wasTruncated = decoded.wasTruncated,
             isRemoval = decoded.isRemoval,
+            targetsImage = decoded.targetsImage,
             reactionDateMs = ts,
         )
     } catch (ce: kotlinx.coroutines.CancellationException) {

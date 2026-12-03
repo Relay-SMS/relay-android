@@ -258,4 +258,18 @@ class ThreadTimestampRuleTest {
         assertThat(imageGroupShowStatus(group, text)).isFalse()
         assertThat(imageGroupShowStatus(group, null)).isTrue()
     }
+
+    @Test
+    fun `expansion offset includes the bottom content padding`() {
+        // Kristin 2026-12-03: omitting the composer reserve
+        // flew the top photo behind the header by that amount.
+        assertThat(
+            expansionScrollOffsetPx(
+                topBarHeightPx = 180,
+                bottomContentPaddingPx = 270,
+                leaderSizePx = 1100,
+                viewportHeightPx = 2400,
+            ),
+        ).isEqualTo(180 + 270 + 1100 - 2400)
+    }
 }

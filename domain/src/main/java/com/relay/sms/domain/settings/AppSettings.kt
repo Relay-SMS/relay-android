@@ -983,9 +983,11 @@ data class AdvancedSettings(
          * already-imported rows of those shapes fold retroactively.
          * 5 also folds the curly-quote emoji form (`👍 to “…”`), which
          * the v4 gate, decoder and candidate query never matched.
+         * 6 also folds the Apple media form (`Liked an image`) onto
+         * the most recent attachment message.
          * Bump when the reparse learns a new shape, so existing installs
          * re-run it exactly once.
          */
-        const val REACTION_REPARSE_CURRENT_VERSION = 5
+        const val REACTION_REPARSE_CURRENT_VERSION = 6
     }
 }

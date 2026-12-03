@@ -10,6 +10,8 @@ package com.relay.sms.data.stickers
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import java.util.zip.CRC32
+import java.util.zip.Deflater
+import javax.imageio.ImageIO
 
 /**
  * The own-code APNG parser: frames rebuilt as standalone PNGs with
@@ -44,6 +46,73 @@ class ApngTest {
         assertThat(pngChunks(second.pngBytes).first().first).isEqualTo("IHDR")
         assertThat(readInt32Be(pngChunks(second.pngBytes).first().second, 0)).isEqualTo(256)
         assertThat(pngChunks(second.pngBytes).map { it.first }).containsExactly("IHDR", "IDAT", "IEND").inOrder()
+    }
+
+    @Test
+    fun `real APNG bytes parse and every rebuilt frame decodes to its pixels`() {
+        // Diagnostic-grade (Kristin 2026-12-03: stickers still
+        // not animated after the loop fix): real zlib IDAT/fdAT
+        // payloads, not placeholder bytes — parse, rebuild, then
+        // decode each frame PNG with a real PNG decoder and
+        // check the pixels actually change frame to frame.
+        val apng = realApngBytes()
+        assertThat(isApng(apng)).isTrue()
+        assertThat(isAnimatedSticker(apng)).isTrue()
+        val animation = parseApng(apng)!!
+        assertThat(animation.loopCount).isEqualTo(0)
+        assertThat(animation.frames).hasSize(3)
+        val pixels = animation.frames.map { frame ->
+            val image = ImageIO.read(frame.pngBytes.inputStream())
+            assertThat(image).isNotNull()
+            assertThat(image.width).isEqualTo(4)
+            assertThat(image.height).isEqualTo(4)
+            image.getRGB(0, 0)
+        }
+        assertThat(pixels.toSet()).hasSize(3)
+        assertThat(animation.frames.map { it.delayMs })
+            .containsExactly(100L, 100L, 100L).inOrder()
+    }
+
+    /** A real 3-frame 4x4 APNG: red, green, blue full frames. */
+    private fun realApngBytes(): ByteArray {
+        val out = mutableListOf<Byte>()
+        out += pngSignature().toList()
+        out += chunk("IHDR", ihdr(4, 4)).toList()
+        out += chunk("acTL", int32Be(3) + int32Be(0)).toList()
+        var sequence = 0
+        val colors = listOf(
+            byteArrayOf(255.toByte(), 0, 0, 255.toByte()),
+            byteArrayOf(0, 255.toByte(), 0, 255.toByte()),
+            byteArrayOf(0, 0, 255.toByte(), 255.toByte()),
+        )
+        colors.forEachIndexed { index, rgba ->
+            out += chunk("fcTL", fctl(sequence++, 4, 4, 0, 0, 1, 10, 0, 0)).toList()
+            val idat = zlibScanlines(rgba)
+            if (index == 0) {
+                out += chunk("IDAT", idat).toList()
+            } else {
+                out += chunk("fdAT", int32Be(sequence++) + idat).toList()
+            }
+        }
+        out += chunk("IEND", ByteArray(0)).toList()
+        return out.toByteArray()
+    }
+
+    /** Zlib-compressed RGBA scanlines (filter 0) of a solid 4x4. */
+    private fun zlibScanlines(rgba: ByteArray): ByteArray {
+        val raw = ByteArray(4 * (1 + 4 * 4))
+        for (row in 0 until 4) {
+            for (col in 0 until 4) {
+                rgba.copyInto(raw, row * 17 + 1 + col * 4)
+            }
+        }
+        val deflater = Deflater()
+        deflater.setInput(raw)
+        deflater.finish()
+        val buffer = ByteArray(256)
+        val length = deflater.deflate(buffer)
+        deflater.end()
+        return buffer.copyOf(length)
     }
 
     @Test

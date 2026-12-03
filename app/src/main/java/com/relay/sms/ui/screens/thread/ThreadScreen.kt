@@ -758,6 +758,7 @@ fun ThreadScreen(
     val scheduledItemCount = scheduledItems.size
     val leadingItemCount = trailingNoticeCount + typingItemCount + scheduledItemCount
     val messageCount = state.messages.size
+    val expansionDensity = LocalDensity.current
     fun expandImageGroup(key: Long) {
         if (key in expandedImageGroups) return
         val chronoIndex = state.messages.indexOfFirst { it.id == key }
@@ -768,27 +769,68 @@ fun ThreadScreen(
             leadingItemCount,
         )
         // Reversed list: the scroll offset that puts the leader
-        // item's top just under the header. The item's bottom
-        // sits topBarHeightPx + size from the viewport top, and
-        // offsets measure from the viewport's bottom start, so
-        // the offset is that distance minus the viewport height
-        // (negative: the leader is above the start edge).
+        // item's top just under the header (see
+        // [expansionScrollOffsetPx]). The bottom content
+        // padding (composer reserve + 24dp) is part of it:
+        // offsets measure from the padded start edge, and
+        // omitting it flew the top photo behind the header by
+        // exactly that reserve (Kristin 2026-12-03).
         val leaderSize = listState.layoutInfo.visibleItemsInfo
             .firstOrNull { it.key == key }?.size ?: 0
-        val scrollOffset = topBarHeightPx + leaderSize -
-            listState.layoutInfo.viewportSize.height
-        scope.launch {
-            // One quick scroll: the top photo to the top of the
-            // screen. Anchoring on the leader item means the
-            // members growing below it cannot move it. A user
-            // drag interrupting the scroll still expands.
-            runCatching {
-                listState.animateScrollToItem(lazyIndex, scrollOffset)
+        // A single message carrying several photos grows by
+        // one tile (+ gap) per extra photo when it expands,
+        // upward from its anchored bottom in the reversed
+        // list. Target the EXPANDED height so the first photo
+        // lands under the header after the growth, not behind
+        // it. Separate-member stacks keep their leader height.
+        val leaderAttachments = state.messages[chronoIndex].attachments.size
+        val expandedLeaderSize = if (leaderAttachments > 1) {
+            leaderSize + with(expansionDensity) {
+                (329.dp * (leaderAttachments - 1).coerceAtLeast(0)).roundToPx()
             }
+        } else {
+            // Separate-member stack: expanded, the leader item
+            // is just its photo (+ sender label in a group, row
+            // padding) — the captions leave with their members.
+            // The collapsed size (photo + captions) would land
+            // it too high.
+            val labelDp = if (
+                state.conversation?.isGroup == true &&
+                state.messages[chronoIndex].isIncoming
+            ) {
+                22.dp
+            } else {
+                0.dp
+            }
+            with(expansionDensity) { (331.dp + labelDp).roundToPx() }
+        }
+        val scrollOffset = expansionScrollOffsetPx(
+            topBarHeightPx = topBarHeightPx,
+            bottomContentPaddingPx = bottomBarHeightPx +
+                with(expansionDensity) { 24.dp.roundToPx() },
+            leaderSizePx = expandedLeaderSize,
+            viewportHeightPx = listState.layoutInfo.viewportSize.height,
+        )
+        scope.launch {
+            // Expand FIRST, then scroll the leader to the top
+            // (Kristin 2026-12-03): scrolling first and growing
+            // the members below afterwards pushed the leader up
+            // behind the header in the reversed list — the
+            // photos flowed up/backwards instead of down the
+            // thread. Expanding first, the members flow DOWN
+            // below the leader and the scroll animation targets
+            // the leader's final spot under the header; she
+            // scrolls down through the rest. A user drag
+            // interrupting the scroll still leaves it expanded.
             val progress = Animatable(0f)
             expandingImageGroupKey = key
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
+            launch {
+                runCatching {
+                    listState.animateScrollToItem(lazyIndex, scrollOffset)
+                }
+            }
             // Slower than the old medium-low spring so the
             // staggered flow-out below the top photo is visible.
             progress.animateTo(
@@ -5127,6 +5169,27 @@ internal fun imageGroupShowStatus(
     group: ImageGroup,
     nextAfterGroup: com.relay.sms.domain.model.Message?,
 ): Boolean = isLastOutgoingOfRun(group.last, nextAfterGroup)
+
+/**
+ * The `animateScrollToItem` offset that lands a stack leader's
+ * top just under the header in the REVERSED thread list.
+ * Offsets measure from the padded start edge (the screen
+ * bottom, inset by [bottomContentPaddingPx] — the composer
+ * reserve): at offset 0 the item's bottom sits that padding
+ * above the viewport bottom. Wanting the item's top at
+ * [topBarHeightPx] from the viewport top puts its bottom
+ * `viewportHeightPx - topBarHeightPx - leaderSizePx` above
+ * the bottom, hence the offset below. Omitting the padding
+ * term landed the photo behind the header by the composer
+ * reserve (Kristin 2026-12-03).
+ */
+internal fun expansionScrollOffsetPx(
+    topBarHeightPx: Int,
+    bottomContentPaddingPx: Int,
+    leaderSizePx: Int,
+    viewportHeightPx: Int,
+): Int = bottomContentPaddingPx + topBarHeightPx + leaderSizePx -
+    viewportHeightPx
 
 /**
  * Decides where a message sits inside its burst (a run of consecutive messages from the same

@@ -97,10 +97,11 @@ internal val SAVE_IMAGE_BUTTON_GAP = 23.dp
  * widest (x246 at the disc's centre height), and the disc
  * starts at x268 — 42dp past the front photo, 22dp clear of
  * the peek edge at the disc's height. The stack's layout
- * reserves 13dp per peek card (26dp for two), so a 16dp gap
- * lands the disc the mockup's 42dp past the front photo.
+ * reserves 13dp per peek card (26dp for two), so a 21dp gap
+ * lands the disc 47dp past the front photo (Kristin
+ * 2026-12-03: ~5px farther right when fanned).
  */
-internal val SAVE_IMAGE_STACK_BUTTON_GAP = 16.dp
+internal val SAVE_IMAGE_STACK_BUTTON_GAP = 21.dp
 
 /**
  * The download disc that sits to the right of every RECEIVED

@@ -949,6 +949,7 @@ class E2eReceiveManager @Inject constructor(
                     kind = it.kind,
                     wasTruncated = it.wasTruncated,
                     isRemoval = it.isRemoval,
+                    targetsImage = it.targetsImage,
                     reactionDateMs = dateMs,
                 )
             }.getOrNull()

@@ -130,6 +130,11 @@ class MediaAttachmentBubbleTest {
             ),
         ).isFalse()
         assertThat(mediaCaptionJoined(true, emptyList())).isFalse()
+        // Emoji-only caption: never joined — big, no fill,
+        // below the fully rounded image.
+        assertThat(
+            mediaCaptionJoined(true, listOf(attachment("image/jpeg")), body = "😊"),
+        ).isFalse()
     }
 
     /**

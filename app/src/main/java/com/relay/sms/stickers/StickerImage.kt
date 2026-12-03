@@ -59,6 +59,7 @@ import com.relay.sms.data.stickers.parseTelegramSticker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -360,6 +361,18 @@ private fun ApngImage(
         value = withContext(Dispatchers.Default) { decodeApng(bytes) }
     }
     val result = decoded ?: return // Decoding: the caller's modifier already reserves the tile.
+    // Diagnostic (Kristin 2026-12-03, still not animated after
+    // the loop fix): one line per APNG decode so a device log
+    // shows whether ApngImage is reached and how many frames
+    // survived compositing.
+    LaunchedEffect(result) {
+        Timber.d(
+            "ApngImage decoded frames=%d loopCount=%d bytes=%d",
+            result.first.size,
+            result.second,
+            bytes.size,
+        )
+    }
     val frames = result.first
     if (frames.isEmpty()) {
         fallback()

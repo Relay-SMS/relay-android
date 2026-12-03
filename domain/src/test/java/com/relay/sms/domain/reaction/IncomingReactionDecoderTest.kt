@@ -164,6 +164,34 @@ class IncomingReactionDecoderTest {
 
     // ──────────────── Apple Messages tapbacks (English) ────────────────
 
+    @Test fun `decodes iPhone media tapback Liked an image`() {
+        val result = IncomingReactionDecoder.decode("Liked an image")
+        assertThat(result).isNotNull()
+        assertThat(result!!.emoji).isEqualTo("👍")
+        assertThat(result.previewPrefix).isNull()
+        assertThat(result.targetsImage).isTrue()
+        assertThat(result.isRemoval).isFalse()
+        val removal = IncomingReactionDecoder.decode("Removed a like from an image")
+        assertThat(removal!!.targetsImage).isTrue()
+        assertThat(removal.isRemoval).isTrue()
+        // A plain sentence with the verb does not decode.
+        assertThat(IncomingReactionDecoder.decode("Liked an image of a cat")).isNull()
+    }
+
+    @Test fun `decodes emoji-with-quote with a long full quote`() {
+        // Kristin 2026-12-03: group MMS heart quoting the full
+        // ~230-char original stayed a bubble — the preview cap
+        // was 200 chars.
+        val quoted = "Yes Jacqueline,  out of everyone in our family, you are " +
+            "the glue that keeps us all together.  Thankyou , and yes life " +
+            "is short abd we don't know what's in store for us tomorrow,  " +
+            "so let's be thankful for this  day"
+        val result = IncomingReactionDecoder.decode("❤️ to \"$quoted\"")
+        assertThat(result).isNotNull()
+        assertThat(result!!.emoji).isEqualTo("❤️")
+        assertThat(result.previewPrefix).isEqualTo(quoted)
+    }
+
     @Test fun `decodes iPhone Loved tapback with curly quotes`() {
         val result = IncomingReactionDecoder.decode("Loved “Hello”")
         assertThat(result).isNotNull()
@@ -365,7 +393,7 @@ class IncomingReactionDecoderTest {
     }
 
     @Test fun `decode rejects body just above the cap`() {
-        val justOver = "Reacted ❤️ to «" + "a".repeat(400) + "»"
+        val justOver = "Reacted ❤️ to «" + "a".repeat(2_000) + "»"
         assertThat(IncomingReactionDecoder.decode(justOver)).isNull()
     }
 

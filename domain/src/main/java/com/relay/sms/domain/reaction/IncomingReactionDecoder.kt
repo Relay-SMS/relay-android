@@ -48,6 +48,7 @@ package com.relay.sms.domain.reaction
  *
  * Stateless object, no Android dependency, fully unit-testable.
  */
+@Suppress("TooManyFunctions")
 object IncomingReactionDecoder {
 
     /**
@@ -93,6 +94,13 @@ object IncomingReactionDecoder {
          * not post a "reacted" notification for it.
          */
         val isRemoval: Boolean = false,
+        /**
+         * `true` for the Apple media form (`Liked an image`):
+         * no quoted preview exists, and the target is the most
+         * recent message WITH an attachment, not simply the
+         * most recent message.
+         */
+        val targetsImage: Boolean = false,
     ) {
         enum class Kind { Tapback, EmojiOnly }
     }
@@ -127,7 +135,7 @@ object IncomingReactionDecoder {
      * SMS like `Reacted ❤️ to «aaaa…` (no closing guillemet, 3000 chars) would otherwise
      * force the regex engine into catastrophic backtracking on the non-greedy quantifier.
      */
-    private const val MAX_DECODE_INPUT_LENGTH: Int = 400
+    private const val MAX_DECODE_INPUT_LENGTH: Int = 2_000
 
     /**
      * Wire prefixes a reaction text can start with (the six tapback verbs,
@@ -264,6 +272,7 @@ object IncomingReactionDecoder {
         { trimmed -> decodeNoPreview(trimmed, READABLE_FR_NAMED_NO_PREVIEW_REGEX, 2) },
         { trimmed -> decodeWithPreview(trimmed, READABLE_FR_WITH_PREVIEW_REGEX, 1, 2) },
         { trimmed -> decodeNoPreview(trimmed, READABLE_FR_NO_PREVIEW_REGEX, 1) },
+        ::decodeIosMediaTapback,
         ::decodeIosTapback,
         ::decodeGenericRemoval,
         ::decodeEmojiWithQuote,
@@ -331,6 +340,29 @@ object IncomingReactionDecoder {
                         emoji = emoji,
                         previewPrefix = null,
                         kind = DecodedReaction.Kind.Tapback,
+                    ),
+                )
+            }
+        } ?: DecodeAttempt.NotMatched
+
+    /**
+     * Apple Messages media tapbacks: `Liked an image` (and the
+     * other verbs / removal forms) — a reaction to a photo has
+     * no text to quote, so Apple names the medium instead
+     * (Kristin 2026-12-03, group thread). Decodes with no
+     * preview and [DecodedReaction.targetsImage], so the
+     * matcher binds the most recent attachment message.
+     */
+    private fun decodeIosMediaTapback(trimmed: String): DecodeAttempt =
+        IOS_MEDIA_TAPBACK_REGEXES.firstNotNullOfOrNull { (regex, emoji, isRemoval) ->
+            regex.matchEntire(trimmed)?.let {
+                DecodeAttempt.Found(
+                    DecodedReaction(
+                        emoji = emoji,
+                        previewPrefix = null,
+                        kind = DecodedReaction.Kind.Tapback,
+                        isRemoval = isRemoval,
+                        targetsImage = true,
                     ),
                 )
             }
@@ -747,6 +779,33 @@ object IncomingReactionDecoder {
         }
 
     /**
+     * Media forms of [IOS_TAPBACKS]: `<verb> an image` /
+     * `<removeVerb> an image` (also `a photo` / `an attachment`
+     * wordings carriers produce).
+     */
+    private val IOS_MEDIA_TAPBACK_REGEXES: List<Triple<Regex, String, Boolean>> =
+        IOS_TAPBACKS.flatMap { tapback ->
+            listOf(
+                Triple(
+                    Regex(
+                        "^${Regex.escape(tapback.addVerb)}\\s+" +
+                            "(?:an image|a photo|an attachment)$",
+                    ),
+                    tapback.emoji,
+                    false,
+                ),
+                Triple(
+                    Regex(
+                        "^${Regex.escape(tapback.removeVerb)}\\s+" +
+                            "(?:an image|a photo|an attachment)$",
+                    ),
+                    tapback.emoji,
+                    true,
+                ),
+            )
+        }
+
+    /**
      * Apple Messages generic removal: `Removed <emoji> from "…"`. The emoji
      * slot is guarded in [decode] (must contain a non-ASCII codepoint) so a
      * sentence like `Removed the meeting from "Friday"` cannot match.
@@ -865,7 +924,7 @@ object IncomingReactionDecoder {
      * (les réactions sont mono-ligne).
      */
     private val EMOJI_WITH_QUOTE_REGEX = Regex(
-        """^(\S+)\s+(?:(?i:to)\s+)?[«"“]([^»"”]{1,200})(?:[»"”]|$)""",
+        """^(\S+)\s+(?:(?i:to)\s+)?[«"“]([^»"”]{1,1900})(?:[»"”]|$)""",
     )
 
     /**

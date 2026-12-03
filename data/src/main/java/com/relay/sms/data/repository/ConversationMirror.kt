@@ -539,6 +539,8 @@ class ConversationMirror @Inject constructor(
          * this: it only ever sees incoming SMS.
          */
         isOwnReaction: Boolean = false,
+        /** `Liked an image`: target the most recent attachment message. */
+        targetsImage: Boolean = false,
     ): ReactionApplied? = withContext(io) {
         val addr = PhoneAddress.of(address)
         if (addr.normalized.isEmpty()) return@withContext null
@@ -580,6 +582,7 @@ class ConversationMirror @Inject constructor(
                 maxDateMs = maxDateMs,
                 excludeMessageId = excludeMessageId,
                 isOwnReaction = isOwnReaction,
+                targetsImage = targetsImage,
             ) ?: continue
             // Round 70 — re-fold signal, computed BEFORE the rewrite
             // below (the stored badge is the pre-fold state): `true`
@@ -758,6 +761,7 @@ class ConversationMirror @Inject constructor(
                     kind = decoded.kind,
                     wasTruncated = decoded.wasTruncated,
                     isRemoval = decoded.isRemoval,
+                    targetsImage = decoded.targetsImage,
                     reactionDateMs = row.date,
                     // The reaction row itself already sits in Room: without
                     // this, a no-preview reaction ("Reacted ❤️" to a photo)
@@ -868,6 +872,7 @@ class ConversationMirror @Inject constructor(
         maxDateMs: Long?,
         excludeMessageId: Long? = null,
         isOwnReaction: Boolean = false,
+        targetsImage: Boolean = false,
     ): MessageEntity? {
         fun withinTolerance(entity: MessageEntity): Boolean =
             maxDateMs == null || entity.date <= maxDateMs
@@ -933,6 +938,16 @@ class ConversationMirror @Inject constructor(
                                     entity.body.collapseWhitespace()
                                         .startsWith(normalizedPrefix)
                             }
+                    }
+                } else if (targetsImage) {
+                    // `Liked an image`: the most recent message
+                    // carrying an attachment, guards as below.
+                    messageDao.findRecentForConversation(
+                        conversationId = conversationId,
+                        limit = TAPBACK_FALLBACK_LOOKUP_LIMIT,
+                    ).firstOrNull { entity ->
+                        notExcluded(entity) && withinTolerance(entity) &&
+                            directionOk(entity) && entity.attachmentsCount > 0
                     }
                 } else {
                     if (isOwnReaction || excludeMessageId != null) {
@@ -3097,6 +3112,7 @@ internal suspend fun ConversationMirror.foldImportedTapback(
             kind = decoded.kind,
             wasTruncated = decoded.wasTruncated,
             isRemoval = decoded.isRemoval,
+            targetsImage = decoded.targetsImage,
             reactionDateMs = date,
             isOwnReaction = direction == MessageDirection.OUTGOING,
         )

@@ -212,14 +212,16 @@ class AuditV190Test {
         // catastrophic backtracking on the non-greedy `.+?` quantifier (pre-fix).
         // Now : (1) early-exit check on `»`/`"` presence, (2) regex uses `[^»"]+`
         // negative class which cannot backtrack. Sanity : must return null fast.
-        val pathological = "❤️ «" + "a".repeat(380)
+        val pathological = "❤️ «" + "a".repeat(2_100)
         assertThat(IncomingReactionDecoder.decode(pathological)).isNull()
     }
 
-    @Test fun `decoder rejects input exceeding 400 chars regardless of format`() {
-        // Defense in depth — the hard cap MAX_DECODE_INPUT_LENGTH=400 must be
+    @Test fun `decoder rejects input exceeding 2000 chars regardless of format`() {
+        // Defense in depth — the hard cap
+        // MAX_DECODE_INPUT_LENGTH=2000 (raised 2026-12-03:
+        // group MMS tapbacks quote the full original) must be
         // honored even when input "looks like" a valid reaction.
-        val tooLong = "❤️ «" + "a".repeat(500) + "»"
+        val tooLong = "❤️ «" + "a".repeat(2_100) + "»"
         assertThat(IncomingReactionDecoder.decode(tooLong)).isNull()
     }
 
