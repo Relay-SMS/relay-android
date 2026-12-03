@@ -831,13 +831,21 @@ fun ThreadScreen(
                     listState.animateScrollToItem(lazyIndex, scrollOffset)
                 }
             }
-            // Slower than the old medium-low spring so the
-            // staggered flow-out below the top photo is visible.
+            // Phased (Kristin 2026-12-03): phase 1 is the
+            // scroll alone — the top photo slides up under
+            // the header while the members stay folded
+            // (progress 0). Only then does phase 2 spill
+            // them out below. Running both at once read as
+            // a screen flash on device. The pause is a
+            // fixed beat, not scroll tracking: no per-frame
+            // compensation, and a user drag interrupting
+            // the scroll still gets the unfold.
+            delay(EXPAND_PHASE_ONE_MS)
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.82f,
-                    stiffness = 150f,
+                    dampingRatio = 0.85f,
+                    stiffness = 85f,
                 ),
             )
             if (expandingImageGroupKey == key) {
@@ -5043,6 +5051,13 @@ private fun Modifier.imageGroupUnfold(
 
 /** How far an unfolding photo slides down into its slot, in dp. */
 private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
+
+/**
+ * Phase 1 of a stack expansion: the scroll that slides the
+ * top photo under the header, before the members spill out
+ * below it (Kristin 2026-12-03 — both at once flashed).
+ */
+private const val EXPAND_PHASE_ONE_MS: Long = 380L
 
 /** True when [a] and [b] fall on the same calendar day. */
 private fun sameDay(a: Long, b: Long): Boolean {

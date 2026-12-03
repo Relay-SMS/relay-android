@@ -28,8 +28,22 @@ import kotlinx.coroutines.flow.Flow
  */
 interface StickerPackRepository {
 
-    /** Every installed pack, alphabetical by title (case-insensitive), with its items. */
+    /**
+     * Every installed pack with its items, in the user's manual
+     * order when they have reordered packs (Kristin 2026-12-03:
+     * drag-reorder overrides alphabetical); packs not in the
+     * manual order (new installs) follow, alphabetical by title
+     * (case-insensitive).
+     */
     fun observeAll(): Flow<List<StickerPack>>
+
+    /**
+     * Persists the manual pack order (pack ids, first first).
+     * Ids that are not installed are ignored on read; installed
+     * packs missing from the list keep alphabetical order after
+     * the listed ones.
+     */
+    suspend fun reorderPacks(orderedIds: List<String>)
 
     /** One-shot snapshot of every installed pack id, for dedup. */
     suspend fun installedPackIds(): List<String>

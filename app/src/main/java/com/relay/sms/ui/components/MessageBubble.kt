@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
@@ -733,6 +734,11 @@ private fun OtpCodePill(
     val copyCodeLabel = stringResource(R.string.otp_copy_code)
     Row(
         modifier = modifier
+            // Kristin 2026-12-03: a super-long code stops where
+            // the bubble does (320dp cap minus its 16dp side
+            // padding) instead of running to the screen edges;
+            // the code ellipsizes inside, copy still copies all.
+            .widthIn(max = 288.dp)
             .clip(CircleShape)
             .border(1.dp, cs.onSurface.copy(alpha = 0.6f), CircleShape)
             .clickable(
@@ -762,6 +768,8 @@ private fun OtpCodePill(
             style = MaterialTheme.typography.bodyMedium,
             color = cs.onSurface,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
             imageVector = Icons.Outlined.ContentCopy,

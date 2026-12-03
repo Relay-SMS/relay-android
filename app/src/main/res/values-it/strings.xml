@@ -1203,6 +1203,15 @@
     <string name="sticker_pack_install_pick_images">Scegli le immagini</string>
     <string name="sticker_pack_install_pick_zip">Scegli un pacchetto (.zip)</string>
     <string name="sticker_pack_install_sources_title">Trova pacchetti</string>
+    <string name="sticker_pack_url_hint">URL del pacchetto di sticker…</string>
+    <string name="sticker_pack_add_images_card">Aggiungi immagini</string>
+    <string name="sticker_pack_installed_title">Pacchetti installati</string>
+    <string name="sticker_pack_help_title">Aggiungere pacchetti di sticker</string>
+    <string name="sticker_pack_help_body">Incolla un link qui sopra, aggiungi uno ZIP o scegli immagini per creare il tuo pacchetto. Trova pacchetti su:</string>
+    <string name="sticker_pack_name_your_pack">Dai un nome al pacchetto…</string>
+    <string name="sticker_pack_tap_change">Tocca per cambiare emoji o rinominare</string>
+    <string name="sticker_pack_remove_sticker_title">Rimuovere questo sticker?</string>
+    <string name="sticker_pack_rename_sticker">Rinomina sticker</string>
     <string name="sticker_pack_install_telegram_body">Relay non può scaricare i pacchetti direttamente da Telegram. Incolli il link Telegram su z.tools o ConvertStickers.com, scarichi lo ZIP con i file WebP, poi scelga quello ZIP qui.</string>
     <string name="sticker_pack_install_telegram_title">I pacchetti Telegram devono essere convertiti prima</string>
     <string name="sticker_pack_install_title">Aggiungi un pacchetto di adesivi</string>

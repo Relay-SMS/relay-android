@@ -186,16 +186,11 @@ fun EmojiPickerPanel(
     /** Pack 3-dot menu: rename the pack. */
     onRenamePack: (StickerPack, String) -> Unit = { _, _ -> },
     /**
-     * Round A — when non-null, the STICKER tab's search bar
-     * LEADING slot is a circled-plus icon
-     * ([PickerSearchAddButton]) opening the pack install flow.
-     * The emoji and GIF tabs have NO leading icon at all
-     * (Kristin 2026-12-02: the old close X is gone from their
-     * search boxes; only the sticker tab keeps its plus). The
-     * composer passes its install opener here; the reaction
-     * picker does NOT use this panel at all (it renders
-     * [EmojiPickerSearchBar] directly, likewise with no leading
-     * icon).
+     * When non-null, the sticker tab's fixed bottom pack bar
+     * shows its circled-plus ([PickerSearchAddButton]) opening
+     * the pack install flow (Kristin 2026-12-03: the plus moved
+     * out of the search bar into that bar; the search bar's
+     * left slot is now the magnifier on every tab).
      */
     onAddPackClick: (() -> Unit)? = null,
     /**
@@ -372,7 +367,6 @@ fun EmojiPickerPanel(
                 clearSearchQuery()
                 onTabSelected(tab)
             },
-            onAddPackClick = onAddPackClick,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         PickerContent(
@@ -386,6 +380,7 @@ fun EmojiPickerPanel(
             onSharePack = onSharePack,
             onRemovePack = onRemovePack,
             onRenamePack = onRenamePack,
+            onAddPackClick = onAddPackClick,
             onGifSelected = onGifSelected,
             modifier = Modifier.weight(1f),
         )
@@ -455,15 +450,13 @@ private fun PickerDragHandle(dragModifier: Modifier) {
  * focus by itself, so opening either picker never summons the keyboard
  * — only an explicit tap on the field does.
  *
- * The ends are slots because the two pickers differ there and only
- * there: the composer puts the sticker tab's circled-plus on the
- * left (nothing at all on the emoji/GIF tabs — Kristin 2026-12-02)
- * and the three tab icons on the right; the reaction picker
- * (emoji-only, no tabs) puts nothing on the left and a clear button
- * on the right, shown only while the query is non-empty. With no
- * leading slot the text starts 16dp in, like the desktop picker
- * search. The shared middle — the pill and the text field — is
- * identical.
+ * The magnifier sits at the LEFT of the field on every tab
+ * (Kristin 2026-12-03). The ends are slots because the two
+ * pickers differ there: the composer puts the three tab icons
+ * on the right; the reaction picker (emoji-only, no tabs) puts
+ * a clear button on the right, shown only while the query is
+ * non-empty. The shared middle — the pill and the text field —
+ * is identical.
  */
 @Composable
 fun EmojiPickerSearchBar(
@@ -486,15 +479,24 @@ fun EmojiPickerSearchBar(
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Kristin 2026-12-03: magnifier at the LEFT of the search
+        // field on every tab (emoji, GIF, sticker — and the
+        // reaction picker's emoji search, same shared bar).
+        Icon(
+            painter = painterResource(R.drawable.ic_search),
+            contentDescription = null,
+            tint = cs.onSurfaceVariant,
+            modifier = Modifier
+                .padding(start = 12.dp)
+                .size(24.dp),
+        )
         leadingContent?.invoke()
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier
                 .weight(1f)
-                // No leading icon (emoji/GIF tabs, reaction picker):
-                // 4dp row padding + 12dp here = 16dp text inset.
-                .padding(start = if (leadingContent == null) 12.dp else 4.dp),
+                .padding(start = 8.dp),
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
             cursorBrush = SolidColor(cs.onSurface),
@@ -519,14 +521,13 @@ fun EmojiPickerSearchBar(
 }
 
 /**
- * Whether the picker search bar's leading slot is the sticker
- * pack install plus: only on the sticker tab, and only when
- * the host wired an install opener. The emoji and GIF tabs
- * have no leading icon at all. Pure, so the gate is
+ * Whether the fixed bottom pack bar shows: sticker tab only
+ * (Kristin 2026-12-03 — the install plus moved from the search
+ * bar into that bar's fixed left slot). Pure, so the gate is
  * unit-tested.
  */
-internal fun pickerShowsAddButton(tab: EmojiPickerTab, hasAddAction: Boolean): Boolean =
-    hasAddAction && tab == EmojiPickerTab.STICKER
+internal fun pickerShowsStickerPackBar(tab: EmojiPickerTab): Boolean =
+    tab == EmojiPickerTab.STICKER
 
 /**
  * Round A — whether a drag release closes the panel: the height at
@@ -543,13 +544,10 @@ private const val DRAG_CLOSE_FRACTION = 0.5f
  * Round A — the composer's plus button: a 40dp circle slot with
  * the message input bar's circled-plus icon
  * ([R.drawable.ic_add_circle_outline] — the composer's attach
- * glyph) opening the sticker-pack install flow. Sticker tab
- * ONLY (see [PickerSearchBar]): the emoji and GIF search boxes
- * have no leading icon at all (Kristin 2026-12-02). Composer
- * ONLY: the reaction picker never renders this panel — it calls
- * [EmojiPickerSearchBar] directly, also with no leading icon.
- * The panel itself still closes via the keyboard button,
- * drag-to-close, or back.
+ * glyph) opening the sticker-pack install flow. It lives in
+ * the sticker tab's fixed bottom pack bar (Kristin
+ * 2026-12-03), fixed at its left while the pack icons scroll
+ * beside it.
  */
 @Composable
 fun PickerSearchAddButton(
@@ -582,12 +580,9 @@ fun PickerSearchAddButton(
  * — only an explicit tap on the field does. The pill itself is the shared
  * [EmojiPickerSearchBar] — the reaction picker renders the same bar.
  *
- * Round A — when [onAddPackClick] is non-null AND the sticker
- * tab is selected, the leading slot is the circled-plus button
- * ([PickerSearchAddButton]): the composer opens the pack
- * install flow from there. The emoji and GIF tabs have NO
- * leading icon at all (Kristin 2026-12-02 — the old close X is
- * removed, not replaced).
+ * The magnifier is at the left on every tab (Kristin
+ * 2026-12-03); the sticker install plus lives in the sticker
+ * tab's bottom pack bar, not here.
  */
 @Composable
 private fun PickerSearchBar(
@@ -597,7 +592,6 @@ private fun PickerSearchBar(
     onSearchSubmit: () -> Unit,
     onTabSelected: (EmojiPickerTab) -> Unit,
     modifier: Modifier = Modifier,
-    onAddPackClick: (() -> Unit)? = null,
 ) {
     EmojiPickerSearchBar(
         query = query,
@@ -605,12 +599,6 @@ private fun PickerSearchBar(
         placeholder = stringResource(selectedTab.labelRes),
         onSearchSubmit = onSearchSubmit,
         modifier = modifier,
-        // Sticker tab only: the circled plus. Emoji/GIF: no icon.
-        leadingContent = if (pickerShowsAddButton(selectedTab, onAddPackClick != null)) {
-            { PickerSearchAddButton(onClick = { onAddPackClick?.invoke() }) }
-        } else {
-            null
-        },
         trailingContent = {
             PickerTabs(
                 selectedTab = selectedTab,
@@ -714,6 +702,7 @@ private fun PickerContent(
     onSharePack: (StickerPack) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
+    onAddPackClick: (() -> Unit)?,
     onGifSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -742,6 +731,11 @@ private fun PickerContent(
                 onSharePack = onSharePack,
                 onRemovePack = onRemovePack,
                 onRenamePack = onRenamePack,
+                onAddPackClick = if (pickerShowsStickerPackBar(selectedTab)) {
+                    onAddPackClick
+                } else {
+                    null
+                },
             )
         }
     }

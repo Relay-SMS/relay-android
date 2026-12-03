@@ -45,18 +45,31 @@ class EmojiPickerDragCloseTest {
     }
 
     @Test
-    fun `the install plus shows only on the sticker tab`() {
-        // Installing a pack is a sticker-tab action: the emoji
-        // and GIF search boxes keep the close button.
-        assertThat(pickerShowsAddButton(EmojiPickerTab.STICKER, hasAddAction = true)).isTrue()
-        assertThat(pickerShowsAddButton(EmojiPickerTab.EMOJI, hasAddAction = true)).isFalse()
-        assertThat(pickerShowsAddButton(EmojiPickerTab.GIF, hasAddAction = true)).isFalse()
+    fun `the bottom pack bar shows only on the sticker tab`() {
+        // Kristin 2026-12-03: fixed bottom pack bar (install
+        // plus + pack icons) is sticker-tab only; the search
+        // bar's left slot is the magnifier on every tab.
+        assertThat(pickerShowsStickerPackBar(EmojiPickerTab.STICKER)).isTrue()
+        assertThat(pickerShowsStickerPackBar(EmojiPickerTab.EMOJI)).isFalse()
+        assertThat(pickerShowsStickerPackBar(EmojiPickerTab.GIF)).isFalse()
     }
 
     @Test
-    fun `no install opener means no plus on any tab`() {
-        assertThat(pickerShowsAddButton(EmojiPickerTab.STICKER, hasAddAction = false)).isFalse()
-        assertThat(pickerShowsAddButton(EmojiPickerTab.EMOJI, hasAddAction = false)).isFalse()
-        assertThat(pickerShowsAddButton(EmojiPickerTab.GIF, hasAddAction = false)).isFalse()
+    fun `active sticker section follows the first visible item`() {
+        val starts = listOf(0, 25, 60)
+        assertThat(activeStickerSection(starts, 0)).isEqualTo(0)
+        assertThat(activeStickerSection(starts, 24)).isEqualTo(0)
+        assertThat(activeStickerSection(starts, 25)).isEqualTo(1)
+        assertThat(activeStickerSection(starts, 59)).isEqualTo(1)
+        assertThat(activeStickerSection(starts, 60)).isEqualTo(2)
+        assertThat(activeStickerSection(starts, 500)).isEqualTo(2)
+    }
+
+    @Test
+    fun `a section that emits nothing never becomes active`() {
+        // Built-in section hidden while searching: start -1.
+        val starts = listOf(-1, 0, 12)
+        assertThat(activeStickerSection(starts, 0)).isEqualTo(1)
+        assertThat(activeStickerSection(starts, 12)).isEqualTo(2)
     }
 }

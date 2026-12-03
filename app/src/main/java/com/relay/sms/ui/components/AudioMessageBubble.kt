@@ -373,7 +373,10 @@ fun AudioMessageBubble(
                             style = MaterialTheme.typography.labelMedium,
                             color = if (isOut) bubbleColors.text else cs.onSurface,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 2.dp),
+                            // Kristin 2026-12-03: ~10dp more below the
+                            // group sender name — it was jammed
+                            // against the play button.
+                            modifier = Modifier.padding(start = 6.dp, top = 2.dp, bottom = 12.dp),
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {

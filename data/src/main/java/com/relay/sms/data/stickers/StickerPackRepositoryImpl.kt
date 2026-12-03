@@ -25,6 +25,7 @@ import com.relay.sms.domain.stickers.SyncedStickerPackItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
@@ -62,12 +63,42 @@ class StickerPackRepositoryImpl @Inject constructor(
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : StickerPackRepository {
 
+    /**
+     * The manual pack order (Kristin 2026-12-03: drag-reorder
+     * overrides alphabetical), one pack id per line in
+     * `sticker_packs/pack-order.txt` beside the pack dirs — the
+     * same plain-text shape as the removed-synced tombstones.
+     * Loaded lazily on first observation; a corrupt/missing file
+     * degrades to alphabetical.
+     */
+    private val manualOrder = MutableStateFlow<List<String>?>(null)
+
     override fun observeAll(): Flow<List<StickerPack>> =
-        combine(dao.observeAllPacks(), dao.observeAllItems()) { packs, items ->
+        combine(dao.observeAllPacks(), dao.observeAllItems(), manualOrder) { packs, items, order ->
             val byPack = items.groupBy { it.packId }
-            packs.map { pack -> withStoredSignalKey(pack.toDomain(byPack[pack.id].orEmpty())) }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+            val domain = packs.map { pack ->
+                withStoredSignalKey(pack.toDomain(byPack[pack.id].orEmpty()))
+            }
+            sortPacks(domain, order ?: readPackOrder().also { manualOrder.value = it })
         }.flowOn(io)
+
+    override suspend fun reorderPacks(orderedIds: List<String>) {
+        withContext(io) {
+            val clean = orderedIds.distinct()
+            runCatching {
+                packOrderFile().parentFile?.mkdirs()
+                packOrderFile().writeText(clean.joinToString("\n", postfix = "\n"))
+            }
+            manualOrder.value = clean
+        }
+    }
+
+    private fun packOrderFile(): File =
+        File(StickerPackFiles.packsDir(context), PACK_ORDER_FILE_NAME)
+
+    private fun readPackOrder(): List<String> = runCatching {
+        packOrderFile().readLines().map { it.trim() }.filter { it.isNotEmpty() }
+    }.getOrDefault(emptyList())
 
     override suspend fun installedPackIds(): List<String> =
         withContext(io) { dao.allPackIds() }
@@ -377,6 +408,7 @@ class StickerPackRepositoryImpl @Inject constructor(
 
     private companion object {
         const val REMOVED_SYNCED_FILE_NAME = "removed-synced.txt"
+        const val PACK_ORDER_FILE_NAME = "pack-order.txt"
     }
 
     override suspend fun exportPackZip(id: String): ByteArray? = withContext(io) {
@@ -485,4 +517,21 @@ private fun sha256Hex(file: File): String? = try {
     digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 } catch (e: Exception) {
     null
+}
+
+/**
+ * Pack display order: packs named in [manualOrder] first, in that
+ * order; the rest (new installs, or every pack before the user
+ * ever reorders) alphabetical by title, case-insensitive. Pure,
+ * unit-tested.
+ */
+internal fun sortPacks(packs: List<StickerPack>, manualOrder: List<String>): List<StickerPack> {
+    if (manualOrder.isEmpty()) {
+        return packs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    }
+    val rank = manualOrder.withIndex().associate { (index, id) -> id to index }
+    return packs.sortedWith(
+        compareBy<StickerPack> { rank[it.id] ?: Int.MAX_VALUE }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+    )
 }

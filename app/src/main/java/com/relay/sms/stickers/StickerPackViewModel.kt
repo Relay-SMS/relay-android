@@ -70,7 +70,7 @@ class StickerPackViewModel @Inject constructor(
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : ViewModel() {
 
-    /** Every installed pack, alphabetical by title, with its items. */
+    /** Every installed pack with its items, manual order first. */
     val packs: StateFlow<List<StickerPack>> = repository.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -422,6 +422,11 @@ class StickerPackViewModel @Inject constructor(
         viewModelScope.launch { repository.removePack(id) }
     }
 
+    /** Persists the drag-reordered pack order (overrides alphabetical). */
+    fun reorderPacks(orderedIds: List<String>) {
+        viewModelScope.launch { repository.reorderPacks(orderedIds) }
+    }
+
     /** Renames a pack; the new title syncs like other pack metadata. */
     fun renamePack(id: String, title: String) {
         viewModelScope.launch { repository.renamePack(id, title) }
@@ -431,6 +436,8 @@ class StickerPackViewModel @Inject constructor(
      * Exports a pack as a `.zip` for the OS share sheet (never gated).
      * The zip is written to `cacheDir/sticker_share/` and served
      * through the FileProvider `sticker_share` cache-path entry.
+     * Used by the pack detail screen's share-to-other-apps button;
+     * the pack menu's Share goes to the Relay-contact picker instead.
      */
     suspend fun exportPackUri(pack: StickerPack): Uri? = withContext(io) {
         val zipBytes = repository.exportPackZip(pack.id) ?: return@withContext null

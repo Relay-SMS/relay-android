@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
@@ -68,6 +70,10 @@ fun SmartActionPill(
     val label = if (labelArg != null) stringResource(labelRes, labelArg) else stringResource(labelRes)
     Row(
         modifier = modifier
+            // Same cap as the OTP pill: bubble max width minus
+            // its side padding, so a long label stops where a
+            // text bubble does instead of hitting the edges.
+            .widthIn(max = 288.dp)
             .clip(CircleShape)
             .border(1.dp, pillColor, CircleShape)
             .clickable(onClick = onClick)
@@ -90,6 +96,8 @@ fun SmartActionPill(
             style = MaterialTheme.typography.bodyMedium,
             color = pillColor,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
     }
 }

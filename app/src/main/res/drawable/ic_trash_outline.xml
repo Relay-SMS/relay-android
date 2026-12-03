@@ -1,0 +1,32 @@
+<!-- Kristin's own icon (trash-outline.svg, 23x23 viewBox): path data verbatim;
+     source colour becomes black, tint applied at the Icon() call site. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="23"
+    android:viewportHeight="23">
+    <path
+        android:pathData="M5.03125 5.03125L5.92969 19.4062C5.97236 20.2369 6.57656 20.8438 7.36719 20.8438H15.6328C16.4266 20.8438 17.0196 20.2369 17.0703 19.4062L17.9688 5.03125"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1.4375"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M3.59375 5.03125H19.4062Z"
+        android:fillColor="#FF000000" />
+    <path
+        android:pathData="M3.59375 5.03125H19.4062"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1.4375"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeMiterLimit="10" />
+    <path
+        android:pathData="M8.625 5.03125V3.23438C8.62458 3.09268 8.65219 2.9523 8.70622 2.82131C8.76026 2.69032 8.83965 2.5713 8.93985 2.4711C9.04005 2.37091 9.15906 2.29151 9.29005 2.23748C9.42105 2.18344 9.56143 2.15584 9.70312 2.15625H13.2969C13.4386 2.15584 13.579 2.18344 13.7099 2.23748C13.8409 2.29151 13.96 2.37091 14.0602 2.4711C14.1603 2.5713 14.2397 2.69032 14.2938 2.82131C14.3478 2.9523 14.3754 3.09268 14.375 3.23438V5.03125M11.5 7.90625V17.9688M8.26562 7.90625L8.625 17.9688M14.7344 7.90625L14.375 17.9688"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1.4375"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

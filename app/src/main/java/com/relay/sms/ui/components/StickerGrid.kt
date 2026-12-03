@@ -7,22 +7,33 @@
 
 package com.relay.sms.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -31,12 +42,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,14 +64,17 @@ import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.ui.theme.RelayText
+import com.relay.sms.ui.theme.pickerPanelColor
+import com.relay.sms.ui.theme.pickerTabIndicatorColor
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
  * Sticker tab of the picker: one titled section per pack — the
  * built-in "Relay" pack (the expressive Twemoji subset,
- * [STICKER_EMOJIS]) and every installed custom pack — ordered
- * ALPHABETICALLY by pack name, case-insensitive, the built-in pack
- * participating like any other ("Custom" sits above "Relay").
+ * [STICKER_EMOJIS]) and every installed custom pack — in the
+ * repository's display order (the user's manual drag order when
+ * set, alphabetical otherwise, built-in slotted by title).
  *
  * Section titles use the emoji grid's section-header style
  * ([RelayText.SectionHeader]) on the same vertical line as the first
@@ -71,7 +90,7 @@ import java.io.File
  *
  * Live search: while [query] is non-blank the sections collapse to
  * a flat list across packs (titles hidden), the same as the emoji
- * tab, keeping the alphabetical pack order. An empty result shows
+ * tab, keeping the pack order. An empty result shows
  * the shared "No results" line.
  */
 @Composable
@@ -85,6 +104,8 @@ fun StickerGrid(
     onSharePack: (StickerPack) -> Unit = {},
     onRemovePack: (StickerPack) -> Unit = {},
     onRenamePack: (StickerPack, String) -> Unit = { _, _ -> },
+    /** Fixed bottom pack bar's plus: opens the pack install flow. */
+    onAddPackClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val imageLoader = rememberTwemojiImageLoader()
@@ -98,8 +119,10 @@ fun StickerGrid(
             STICKER_EMOJIS.filter { emojiMatchesQuery(it, trimmedQuery) }
         }
     }
+    // Packs arrive in display order from the repository (manual
+    // drag order when set, alphabetical otherwise) — preserve it.
     val packResults = remember(trimmedQuery, packs) {
-        val filtered = if (trimmedQuery.isEmpty()) {
+        if (trimmedQuery.isEmpty()) {
             packs
         } else {
             packs.mapNotNull { pack ->
@@ -107,13 +130,45 @@ fun StickerGrid(
                 if (items.isEmpty()) null else pack.copy(items = items)
             }
         }
-        filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
     }
-    // Sections in alphabetical order, built-in included: a null pack
-    // is the built-in "Relay" section.
+    // A null pack is the built-in "Relay" section. It slots in by
+    // title against the pack sequence, which reproduces the old
+    // alphabetical placement before any manual reorder.
     val sections: List<StickerPack?> = remember(packResults, builtinTitle) {
-        (listOf<StickerPack?>(null) + packResults)
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it?.title ?: builtinTitle })
+        val insertAt = packResults.indexOfFirst {
+            String.CASE_INSENSITIVE_ORDER.compare(it.title, builtinTitle) > 0
+        }.let { if (it < 0) packResults.size else it }
+        packResults.toMutableList<StickerPack?>().apply { add(insertAt, null) }
+    }
+    // Item index where each section starts in the grid (its
+    // header, or its first sticker while searching), -1 when the
+    // section emits nothing. The bottom pack bar taps scroll to
+    // these, and the visible-section highlight reads them back.
+    val sectionStarts = remember(sections, searching, builtinResults) {
+        var next = if (builtinResults.isEmpty() && packResults.all { it.items.isEmpty() }) 1 else 0
+        sections.map { pack ->
+            when {
+                pack == null && searching && builtinResults.isEmpty() -> -1
+                pack == null -> {
+                    val start = next
+                    next += (if (searching) 0 else 1) + builtinResults.size
+                    start
+                }
+                else -> {
+                    val start = next
+                    next += (if (searching) 0 else 1) + pack.items.size
+                    start
+                }
+            }
+        }
+    }
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val activeSection by remember(sectionStarts) {
+        derivedStateOf {
+            val firstVisible = gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
+            activeStickerSection(sectionStarts, firstVisible)
+        }
     }
     var menuPackId by remember { mutableStateOf<String?>(null) }
     var renamePack by remember { mutableStateOf<StickerPack?>(null) }
@@ -125,7 +180,11 @@ fun StickerGrid(
         val headerStart = ((cellWidth - STICKER_IMAGE_DP.dp) / 2).coerceAtLeast(0.dp)
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = STICKER_CELL_MIN_DP.dp),
-            modifier = Modifier.fillMaxWidth(),
+            state = gridState,
+            // Bottom padding clears the fixed pack bar so the
+            // last row can scroll fully above it.
+            contentPadding = PaddingValues(bottom = PACK_BAR_HEIGHT_DP.dp + 8.dp),
+            modifier = Modifier.fillMaxSize(),
         ) {
             val empty = builtinResults.isEmpty() && packResults.all { it.items.isEmpty() }
             if (empty) {
@@ -248,36 +307,27 @@ fun StickerGrid(
                 }
             }
         }
+        StickerPackBar(
+            sections = sections,
+            builtinTitle = builtinTitle,
+            activeSection = activeSection,
+            onAddPackClick = onAddPackClick,
+            onPackTap = { index ->
+                val target = sectionStarts.getOrElse(index) { -1 }
+                if (target >= 0) {
+                    scope.launch { gridState.animateScrollToItem(target) }
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
     renamePack?.let { pack ->
-        var name by remember(pack.id) { mutableStateOf(pack.title) }
-        RelayDialog(
-            onDismissRequest = { renamePack = null },
-            title = stringResource(R.string.sticker_pack_rename),
-            content = {
-                RelayTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    placeholder = stringResource(R.string.sticker_pack_rename_placeholder),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_save),
-                    enabled = name.isNotBlank(),
-                    onClick = {
-                        onRenamePack(pack, name.trim())
-                        renamePack = null
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { renamePack = null },
-                )
+        RenamePackDialog(
+            pack = pack,
+            onDismiss = { renamePack = null },
+            onRename = { title ->
+                onRenamePack(pack, title)
+                renamePack = null
             },
         )
     }
@@ -289,7 +339,7 @@ fun StickerGrid(
  * 24dp leading icons, Remove in error red at the bottom.
  */
 @Composable
-private fun PackMenu(
+internal fun PackMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onView: () -> Unit,
@@ -312,9 +362,13 @@ private fun PackMenu(
         )
         DropdownMenuItem(
             leadingIcon = {
-                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(24.dp))
+                Icon(
+                    Icons.AutoMirrored.Outlined.Send,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
             },
-            text = { Text(stringResource(R.string.sticker_pack_share)) },
+            text = { Text(stringResource(R.string.action_send)) },
             onClick = onShare,
         )
         DropdownMenuItem(
@@ -344,6 +398,42 @@ private fun PackMenu(
     }
 }
 
+/** The rename-pack popup, shared by the drawer and the manage screen. */
+@Composable
+internal fun RenamePackDialog(
+    pack: StickerPack,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+) {
+    var name by remember(pack.id) { mutableStateOf(pack.title) }
+    RelayDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.sticker_pack_rename),
+        content = {
+            RelayTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                placeholder = stringResource(R.string.sticker_pack_rename_placeholder),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_save),
+                enabled = name.isNotBlank(),
+                onClick = { onRename(name.trim()) },
+            )
+        },
+        dismissButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_cancel),
+                onClick = onDismiss,
+            )
+        },
+    )
+}
+
 /**
  * One custom-pack sticker cell: the pack file rendered from
  * `filesDir/sticker_packs/<packId>/`, animated when the sticker is
@@ -370,6 +460,129 @@ private fun CustomStickerCell(
         )
     }
 }
+
+/**
+ * Kristin 2026-12-03 — the sticker tab's fixed bottom pack bar:
+ * 45dp high, translucent panel colour at 80% opacity (the app
+ * has no backdrop blur — its glass bars are a gradient veil —
+ * so this is the 80% surface, stickers scrolling under it show
+ * through dimmed). The install plus is FIXED at the left; the
+ * pack icons beside it scroll horizontally when more packs
+ * than fit. Each pack icon is 27dp with a 6dp radius; the
+ * active pack (tapped, or the one currently visible in the
+ * grid) carries the highlight behind it — #4A4A4A in dark
+ * mode, the same colour as the active picker tab
+ * ([pickerTabIndicatorColor]; light mode its
+ * surfaceContainerHighest equivalent). Tapping an icon
+ * scrolls the grid so that pack's title sits right under the
+ * search bar.
+ */
+@Composable
+private fun StickerPackBar(
+    sections: List<StickerPack?>,
+    builtinTitle: String,
+    activeSection: Int,
+    onAddPackClick: (() -> Unit)?,
+    onPackTap: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val rowState = rememberLazyListState()
+    LaunchedEffect(activeSection) {
+        if (activeSection >= 0) rowState.animateScrollToItem(activeSection)
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(PACK_BAR_HEIGHT_DP.dp)
+            .background(pickerPanelColor(cs).copy(alpha = 0.8f))
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onAddPackClick != null) {
+            PickerSearchAddButton(onClick = onAddPackClick)
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        LazyRow(
+            state = rowState,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            itemsIndexed(sections, key = { _, pack -> pack?.id ?: "builtin" }) { index, pack ->
+                PackBarIcon(
+                    pack = pack,
+                    title = pack?.title ?: builtinTitle,
+                    selected = index == activeSection,
+                    onClick = { onPackTap(index) },
+                )
+            }
+        }
+    }
+}
+
+/** One pack icon in the bottom bar: 27dp, 6dp radius. */
+@Composable
+private fun PackBarIcon(
+    pack: StickerPack?,
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(37.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) pickerTabIndicatorColor(cs) else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val iconModifier = Modifier
+            .size(PACK_ICON_DP.dp)
+            .clip(RoundedCornerShape(6.dp))
+        if (pack == null) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
+                    .size(108)
+                    .build(),
+                imageLoader = rememberTwemojiImageLoader(),
+                contentDescription = title,
+                modifier = iconModifier,
+            )
+        } else {
+            StickerImage(
+                model = File(
+                    context.filesDir,
+                    "sticker_packs/${pack.id}/${pack.coverFile}",
+                ),
+                contentDescription = title,
+                modifier = iconModifier,
+            )
+        }
+    }
+}
+
+/**
+ * Which section is active for the grid's first visible item:
+ * the last section whose start index is at or above it.
+ * Sections that emit nothing (-1) never win. Pure, unit-tested.
+ */
+internal fun activeStickerSection(sectionStarts: List<Int>, firstVisibleIndex: Int): Int {
+    var active = 0
+    sectionStarts.forEachIndexed { index, start ->
+        if (start in 0..firstVisibleIndex) active = index
+    }
+    return active
+}
+
+/** Fixed bottom pack bar height (Kristin's Figma: 45). */
+private const val PACK_BAR_HEIGHT_DP = 45
+
+/** Pack icon size in the bottom bar (Kristin's Figma: ~27). */
+private const val PACK_ICON_DP = 27
 
 /** Adaptive cell minimum, matching the built-in grid above. */
 private const val STICKER_CELL_MIN_DP = 96

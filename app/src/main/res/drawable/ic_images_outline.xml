@@ -1,0 +1,34 @@
+<!-- Kristin's own icon (images-outline-0c24abae.svg, 25x25 viewBox): path data verbatim;
+     source stroke/fill colour becomes black, tint applied at the Icon()
+     call site from the theme so it follows light/dark mode. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="25"
+    android:viewportHeight="25">
+    <path
+        android:pathData="M21.0938 5.46875V4.6875C21.0919 4.06645 20.8444 3.47136 20.4053 3.03221C19.9661 2.59306 19.371 2.34555 18.75 2.34375H3.125C2.50395 2.34555 1.90886 2.59306 1.46971 3.03221C1.03056 3.47136 0.783054 4.06645 0.78125 4.6875V17.1875C0.783054 17.8085 1.03056 18.4036 1.46971 18.8428C1.90886 19.2819 2.50395 19.5294 3.125 19.5312H3.90625"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1.5625"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M6.93311 6.25H21.9731C23.2134 6.25 24.2188 7.25539 24.2188 8.49561V20.4106C24.2188 21.6509 23.2134 22.6562 21.9731 22.6562H6.93311C5.69289 22.6562 4.6875 21.6509 4.6875 20.4106V8.49561C4.6875 7.25539 5.69289 6.25 6.93311 6.25Z"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1.5625"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M19.7114 10.7246C19.7114 11.5485 19.0388 12.2163 18.209 12.2163C17.3792 12.2163 16.7065 11.5485 16.7065 10.7246C16.7065 9.90077 17.3792 9.23291 18.209 9.23291C19.0388 9.23291 19.7114 9.90077 19.7114 10.7246Z"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1.5625"
+        android:strokeColor="#FF000000"
+        android:strokeMiterLimit="10" />
+    <path
+        android:pathData="M16.7065 18.1723L12.4512 13.954C12.1791 13.6852 11.8153 13.5297 11.433 13.5187C11.0508 13.5077 10.6786 13.6422 10.3916 13.8949L4.6875 18.9276M12.9507 22.6561L18.7412 16.9076C19.0077 16.6448 19.362 16.4901 19.7359 16.4732C20.1097 16.4563 20.4766 16.5786 20.7656 16.8163L24.2188 19.6732"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1.5625"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

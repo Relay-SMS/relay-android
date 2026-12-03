@@ -1,0 +1,15 @@
+<!-- Kristin's own icon (pencil.svg, 11x11 viewBox): path data verbatim;
+     source colour becomes black, tint applied at the Icon() call site. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="11"
+    android:viewportHeight="11">
+    <path
+        android:pathData="M7.70473 2.77742L1.85818 8.63836L1.50391 9.49601L2.36156 9.14174L8.2225 3.29519L7.70473 2.77742ZM8.87455 1.60781L8.62125 1.8609L9.13902 2.37867L9.39232 2.12537C9.45879 2.05886 9.49612 1.96868 9.49612 1.87465C9.49612 1.78062 9.45879 1.69044 9.39232 1.62393L9.37621 1.60781C9.34327 1.57487 9.30417 1.54874 9.26113 1.53091C9.21809 1.51308 9.17196 1.50391 9.12538 1.50391C9.0788 1.50391 9.03267 1.51308 8.98963 1.53091C8.94659 1.54874 8.90749 1.57487 8.87455 1.60781Z"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="0.945312"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

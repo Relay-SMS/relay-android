@@ -1,0 +1,30 @@
+<!-- Kristin's own icon (drag-bar.svg, 25x25 viewBox): path data verbatim;
+     source stroke/fill colour becomes black, tint applied at the Icon()
+     call site from the theme so it follows light/dark mode. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="25"
+    android:viewportHeight="25">
+    <path
+        android:pathData="M4 7H22M4 12H22M4 17H22"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="2.34375"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeMiterLimit="10" />
+    <path
+        android:pathData="M11 3L13 1L15 3"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M15 21L13 23L11 21"
+        android:fillColor="@android:color/transparent"
+        android:strokeWidth="1"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

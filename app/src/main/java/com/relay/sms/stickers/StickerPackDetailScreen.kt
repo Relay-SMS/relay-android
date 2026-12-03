@@ -7,6 +7,7 @@
 
 package com.relay.sms.stickers
 
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,12 +49,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
@@ -66,7 +75,8 @@ import kotlinx.coroutines.launch
  * rounded-square buttons with labels under them, then the scrolling
  * sticker grid — tapping a sticker sends it, as before. No link row
  * and no "imported from" line. Send opens the Relay-only contact
- * picker; Remove reuses the standard confirmation (the host's).
+ * picker; Share exports the pack zip to the OS chooser for other
+ * apps; Remove reuses the standard confirmation (the host's).
  * The content column caps its width so the layout holds on tablet.
  */
 @Composable
@@ -79,10 +89,16 @@ fun StickerPackDetailScreen(
     onPackSendResult: (PackSendResult) -> Unit,
 ) {
     var sendPickerOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
+        PackDialogWindowBars()
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
@@ -144,6 +160,24 @@ fun StickerPackDetailScreen(
                                 onClick = { sendPickerOpen = true },
                             )
                             PackActionButton(
+                                icon = Icons.Outlined.Share,
+                                label = stringResource(R.string.sticker_pack_share),
+                                onClick = {
+                                    scope.launch {
+                                        val uri = viewModel.exportPackUri(pack)
+                                            ?: return@launch
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/zip"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(
+                                            Intent.createChooser(intent, pack.title),
+                                        )
+                                    }
+                                },
+                            )
+                            PackActionButton(
                                 icon = Icons.Outlined.Delete,
                                 label = stringResource(R.string.sticker_pack_remove_short),
                                 onClick = { onRemovePack(pack) },
@@ -191,18 +225,50 @@ fun StickerPackDetailScreen(
     }
 }
 
-/** A rounded-square action button with its label under it (Send / Remove). */
+/**
+ * The Details-panel bar treatment: the dialog owns its window, so
+ * without this the status/navigation areas stay transparent-black
+ * instead of the screen background extending behind them. With
+ * `decorFitsSystemWindows = false` the Surface fills behind the
+ * bars; the bars themselves go transparent with theme-judged icons.
+ */
+@Composable
+internal fun PackDialogWindowBars() {
+    val dialogView = LocalView.current
+    val dialogDark = with(MaterialTheme.colorScheme.surface) {
+        0.2126f * red + 0.7152f * green + 0.0722f * blue
+    } < 0.5f
+    SideEffect {
+        val window = (dialogView.parent as? DialogWindowProvider)?.window
+            ?: return@SideEffect
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.Transparent.toArgb()
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.Transparent.toArgb()
+        val controller = WindowCompat.getInsetsController(window, dialogView)
+        controller.isAppearanceLightStatusBars = !dialogDark
+        controller.isAppearanceLightNavigationBars = !dialogDark
+    }
+}
+
+/** A rounded-square action button with its label under it (Send / Share / Remove). */
 @Composable
 private fun PackActionButton(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
 ) {
+    // Settings/Details group tokens: 24dp outer radius, group grey
+    // (surfaceContainerHigh in dark, surfaceContainer in light).
+    val cs = MaterialTheme.colorScheme
+    val surfaceLuma = 0.2126f * cs.surface.red + 0.7152f * cs.surface.green +
+        0.0722f * cs.surface.blue
+    val groupColor = if (surfaceLuma < 0.5f) cs.surfaceContainerHigh else cs.surfaceContainer
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
             onClick = onClick,
-            shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(24.dp),
+            color = groupColor,
             modifier = Modifier.size(64.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -225,7 +291,7 @@ private fun PackActionButton(
  * takes several chunk messages asks first, naming the count.
  */
 @Composable
-private fun StickerPackSendPicker(
+internal fun StickerPackSendPicker(
     pack: StickerPack,
     viewModel: StickerPackViewModel,
     onDismiss: () -> Unit,
@@ -245,8 +311,12 @@ private fun StickerPackSendPicker(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
+        PackDialogWindowBars()
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
