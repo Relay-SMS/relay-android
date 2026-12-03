@@ -15,10 +15,12 @@ import com.relay.sms.data.mms.IntegrationMmsRecu
 import com.relay.sms.data.mms.IntegrationMmsRecu.Resultat
 import com.relay.sms.data.mms.LecteurRetrieveConf
 import com.relay.sms.data.mms.RelayMediaFilename
+import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.data.sms.SimSelfNumber
 import com.relay.sms.domain.mms.GroupMmsMembers
 import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eMediaCaptionRestorer
 import com.relay.sms.e2e.E2eMediaKeyRequester
@@ -71,6 +73,15 @@ class TraitementMmsRecu @Inject constructor(
     // media label in place; the key-arrival hook restores the
     // caption later only when the MMS arrived first.
     private val captionRestorer: E2eMediaCaptionRestorer? = null,
+    // Group tapbacks arrive as text-only group MMS (an iPhone
+    // "Liked \"…\"" in a group thread): the mirror folds them
+    // onto the quoted message like the SMS receiver does, so
+    // no text bubble is written. Nullable with a null default
+    // for the hand-constructed tests, like [captionRestorer];
+    // Hilt provides the real mirror. Incoming parsing is
+    // unconditional — it never reads the outgoing reaction
+    // format setting.
+    private val mirror: ConversationMirror? = null,
 ) {
 
     data class Issue(val garderLePdu: Boolean, val consigner: Boolean)
@@ -110,6 +121,16 @@ class TraitementMmsRecu @Inject constructor(
             Timber.i("Dropping downloaded MMS from blocked sender")
             return Issue(garderLePdu = false, consigner = false)
         }
+        // A text-only MMS whose body is a tapback ("Liked
+        // \"…\"", "Removed a like from \"…\"", the other
+        // reaction shapes the decoder knows) folds onto the
+        // quoted message — reaction emoji under that bubble,
+        // sender attributed — and writes no bubble of its own.
+        // No match (or any failure) falls through to the normal
+        // write, so the text shows as-is and nothing is lost.
+        if (contenu.parties.isEmpty() && plierTapback(contenu)) {
+            return Issue(garderLePdu = false, consigner = true)
+        }
         val groupe = membresDuGroupe(contenu, subId)
         return when (
             val resultat = integration.integrer(
@@ -139,6 +160,48 @@ class TraitementMmsRecu @Inject constructor(
             is Resultat.DejaComplet, is Resultat.Complete -> Issue(garderLePdu = false, consigner = true)
             Resultat.Disparu -> Issue(garderLePdu = false, consigner = true)
         }
+    }
+
+    /**
+     * Folds a text-only tapback MMS onto its target. `true`
+     * when it folded (the caller writes nothing); `false` on
+     * no decode, no match, or any failure — the normal MMS
+     * write then shows the text as-is. A removal and a re-fold
+     * of the identical badge never notify, like the SMS path.
+     */
+    private suspend fun plierTapback(contenu: ContenuMmsRecu): Boolean {
+        val decoded = contenu.legende
+            ?.let { IncomingReactionDecoder.decode(it) }
+            ?.takeIf { it.kind == IncomingReactionDecoder.DecodedReaction.Kind.Tapback }
+        val applied = if (mirror != null && decoded != null) {
+            runCatchingCancellable {
+                mirror.applyIncomingReaction(
+                    address = contenu.expediteur,
+                    emoji = decoded.emoji,
+                    bodyPrefix = decoded.previewPrefix,
+                    kind = decoded.kind,
+                    wasTruncated = decoded.wasTruncated,
+                    isRemoval = decoded.isRemoval,
+                    reactionDateMs = contenu.date,
+                )
+            }.onFailure { Timber.w(it, "MMS tapback fold failed — writing the text as-is") }
+                .getOrNull()
+        } else {
+            null
+        }
+        val shouldNotify = decoded?.isRemoval == false &&
+            applied?.wasAlreadyPresent == false
+        if (decoded != null && applied != null && shouldNotify) {
+            runCatchingCancellable {
+                notifier.notifyIncoming(
+                    address = contenu.expediteur,
+                    body = decoded.emoji + " " + applied.targetBody.take(80),
+                    messageId = applied.targetMessageId,
+                    conversationId = applied.conversationId,
+                )
+            }.onFailure { Timber.w(it, "MMS tapback notification not posted") }
+        }
+        return applied != null
     }
 
     /**

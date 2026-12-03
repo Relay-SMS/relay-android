@@ -63,6 +63,14 @@ data class ApngFrame(
     }
 }
 
+/**
+ * True when an APNG with [loopCount] plays (0 = loop forever, the
+ * Signal sticker norm) has finished after [loopsCompleted] full
+ * passes. A forever loop is never finished.
+ */
+fun apngLoopFinished(loopCount: Int, loopsCompleted: Int): Boolean =
+    loopCount > 0 && loopsCompleted >= loopCount
+
 /** A parsed APNG: canvas size, loop count (0 = forever) and frames in order. */
 data class ApngAnimation(
     val width: Int,

@@ -627,14 +627,14 @@
     <string name="settings_reaction_format_fr">Français lisible</string>
     <string name="settings_reaction_format_fr_hint">« Réagi par ❤️ à votre message : «aperçu» ». Naturel et compréhensible pour tout destinataire francophone Android. Décodé par Relay comme un badge de réaction natif.</string>
     <string name="settings_reaction_format_en">Tapback (compat iMessage)</string>
-    <string name="settings_reaction_format_en_hint">« Reacted ❤️ to «aperçu» ». Détecté automatiquement par iMessage (iPhone) et Google Messages récents comme une bulle réaction native. Moins naturel pour les destinataires francophones.</string>
+    <string name="settings_reaction_format_en_hint">« Reacted ❤️ to «aperçu» ». Google Messages et Relay l\'affichent comme un badge de réaction ; un iPhone l\'affiche comme une simple ligne de texte par SMS.</string>
     <string name="settings_reaction_format_emoji">Emoji seul</string>
     <string name="settings_reaction_format_emoji_hint">« ❤️ » nu. Plus propre sur les vieilles apps SMS, mais le destinataire perd tout contexte — il ne peut plus savoir à quel message vous avez réagi.</string>
     <!-- v1.9.0 — emoji + citation compacte -->
     <string name="settings_reaction_format_emoji_quote">Emoji + citation</string>
     <string name="settings_reaction_format_emoji_quote_hint">« ❤️ «votre message» ». Compact tout en gardant le contexte. Le destinataire voit l\'emoji suivi de la citation typographique du message d\'origine.</string>
     <string name="settings_reaction_format_ios">Réactions iPhone (défaut)</string>
-    <string name="settings_reaction_format_ios_hint">« Liked "votre message" ». Compris par l\'iPhone, Google Messages et Relay comme une réaction — et lisible comme un simple texte partout ailleurs.</string>
+    <string name="settings_reaction_format_ios_hint">« Liked "votre message" ». La forme qu\'envoient les iPhone : Google Messages et Relay l\'affichent comme un badge de réaction ; un iPhone l\'affiche comme une simple ligne de texte par SMS, lisible partout.</string>
     <!-- v1.8.1 — nom de l\'expéditeur -->
     <string name="settings_sender_name_title">Votre nom affiché</string>
     <string name="settings_sender_name_desc">Inclus dans les SMS de réaction sortants pour aider le destinataire à identifier l\'auteur. Laisser vide pour utiliser le nom de votre profil Android (sinon, fallback anonyme « Réagi par ❤️… »).</string>

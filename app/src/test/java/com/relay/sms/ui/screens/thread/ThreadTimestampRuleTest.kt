@@ -229,4 +229,33 @@ class ThreadTimestampRuleTest {
         val only = msg(3, date = 3_000L, outgoing = false, address = "+33611111111")
         assertThat(isLastOfSenderRun(only, null)).isTrue()
     }
+
+    @Test
+    fun `photo stack followed by same-sender emoji leaves the time to the emoji`() {
+        // Kristin 2026-12-02: a grouped-photo stack sent right
+        // before a text/emoji from the same sender carried the
+        // timestamp pill itself. The stack stands for its last
+        // photo, judged against the message after the group.
+        val photo1 = msg(1, date = at(19, 20), outgoing = false)
+        val photo2 = msg(2, date = at(19, 20, 30), outgoing = false)
+        val emoji = msg(3, date = at(19, 21), outgoing = false)
+        val group = ImageGroup(key = 1L, members = listOf(photo1, photo2), imageCount = 2)
+        assertThat(imageGroupShowTimestamp(group, emoji)).isFalse()
+        assertThat(isLastOfSenderRun(emoji, null)).isTrue()
+        // End of thread / another sender next: the stack keeps it.
+        assertThat(imageGroupShowTimestamp(group, null)).isTrue()
+        val other = msg(4, date = at(19, 21), outgoing = false, address = "+33699999999")
+        assertThat(imageGroupShowTimestamp(group, other)).isTrue()
+    }
+
+    @Test
+    fun `sent photo stack followed by own text leaves status to the text`() {
+        val photo1 = msg(1, date = at(19, 20), outgoing = true)
+        val photo2 = msg(2, date = at(19, 20, 30), outgoing = true)
+        val text = msg(3, date = at(19, 21), outgoing = true)
+        val group = ImageGroup(key = 1L, members = listOf(photo1, photo2), imageCount = 2)
+        assertThat(imageGroupShowTimestamp(group, text)).isFalse()
+        assertThat(imageGroupShowStatus(group, text)).isFalse()
+        assertThat(imageGroupShowStatus(group, null)).isTrue()
+    }
 }

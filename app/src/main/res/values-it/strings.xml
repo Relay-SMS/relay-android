@@ -639,14 +639,14 @@
     <string name="settings_reaction_format_fr">Francese leggibile</string>
     <string name="settings_reaction_format_fr_hint">\"Réagi par ❤️ à votre message : «preview»\". Naturale e comprensibile per qualsiasi destinatario Android di lingua francese. Relay lo decodifica come una reazione nativa.</string>
     <string name="settings_reaction_format_en">Tapback (compatibile iMessage)</string>
-    <string name="settings_reaction_format_en_hint">\"Reacted ❤️ to «preview»\". Riconosciuto automaticamente da iMessage (iPhone) e dalle versioni recenti di Google Messaggi come una bolla di reazione nativa. Meno naturale per i destinatari di lingua francese.</string>
+    <string name="settings_reaction_format_en_hint">\"Reacted ❤️ to «preview»\". Google Messaggi e Relay la mostrano come badge di reazione; un iPhone la mostra come una semplice riga di testo via SMS.</string>
     <string name="settings_reaction_format_emoji">Solo emoji</string>
     <string name="settings_reaction_format_emoji_hint">\"❤️\" da sola. Più pulita sulle app SMS più vecchie, ma il destinatario perde ogni contesto — non può sapere a quale messaggio ha reagito.</string>
     <!-- v1.9.0 — compact emoji + quote -->
     <string name="settings_reaction_format_emoji_quote">Emoji + citazione</string>
     <string name="settings_reaction_format_emoji_quote_hint">\"❤️ «il suo messaggio»\". Compatto e conserva il contesto. Il destinatario vede l\'emoji seguita dal messaggio originale citato.</string>
     <string name="settings_reaction_format_ios">Reazioni iPhone (predefinito)</string>
-    <string name="settings_reaction_format_ios_hint">\"Liked «il suo messaggio»\". iPhone, Google Messaggi e Relay lo riconoscono come una reazione nativa, e si legge come normale testo ovunque.</string>
+    <string name="settings_reaction_format_ios_hint">\"Liked «il suo messaggio»\". La forma che inviano gli iPhone: Google Messaggi e Relay la mostrano come badge di reazione; un iPhone la mostra come una semplice riga di testo via SMS, leggibile ovunque.</string>
     <!-- v1.8.1 — sender display name -->
     <string name="settings_sender_name_title">Il suo nome visualizzato</string>
     <string name="settings_sender_name_desc">Incluso negli SMS di reazione in uscita per aiutare il destinatario a identificare l\'autore. Lo lasci vuoto per usare il nome del suo profilo Android (o, in mancanza, l\'anonimo \"Réagi par ❤️…\").</string>

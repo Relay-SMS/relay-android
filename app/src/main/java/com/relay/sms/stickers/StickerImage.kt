@@ -50,6 +50,7 @@ import com.airbnb.lottie.compose.LottieConstants
 import com.airbnb.lottie.compose.rememberLottieComposition
 import com.relay.sms.data.stickers.ApngBlendOp
 import com.relay.sms.data.stickers.ApngDisposeOp
+import com.relay.sms.data.stickers.apngLoopFinished
 import com.relay.sms.data.stickers.detectStickerFormat
 import com.relay.sms.data.stickers.isAnimatedWebP
 import com.relay.sms.data.stickers.isApng
@@ -266,13 +267,34 @@ private fun AnimatedWebPImage(
                 factory = { viewContext ->
                     ImageView(viewContext).apply {
                         scaleType = contentScale.toImageViewScaleType()
+                        // Start on attach, stop on detach: starting
+                        // an AnimatedImageDrawable before its host
+                        // view is attached can leave it running-but-
+                        // unscheduled (static first frame), and lazy
+                        // grids recycle cells by detaching them.
+                        addOnAttachStateChangeListener(
+                            object : android.view.View.OnAttachStateChangeListener {
+                                override fun onViewAttachedToWindow(view: android.view.View) {
+                                    val current = (view as ImageView).drawable
+                                        as? AnimatedImageDrawable
+                                    if (current != null && !current.isRunning) current.start()
+                                }
+
+                                override fun onViewDetachedFromWindow(view: android.view.View) {
+                                    ((view as ImageView).drawable as? AnimatedImageDrawable)
+                                        ?.stop()
+                                }
+                            },
+                        )
                     }
                 },
                 update = { view ->
                     view.contentDescription = contentDescription
                     view.scaleType = contentScale.toImageViewScaleType()
                     if (view.drawable !== animated) view.setImageDrawable(animated)
-                    if (!animated.isRunning) animated.start()
+                    // Post so the start lands after attach/layout
+                    // when update runs ahead of both.
+                    view.post { if (!animated.isRunning) animated.start() }
                 },
                 modifier = modifier,
             )
@@ -347,13 +369,17 @@ private fun ApngImage(
     var index by remember(frames) { mutableIntStateOf(0) }
     LaunchedEffect(frames) {
         if (frames.size <= 1) return@LaunchedEffect
-        var loopsLeft = loopCount
-        while (loopsLeft != 0) {
+        // APNG loopCount 0 means loop forever (the Signal norm) —
+        // counting DOWN from it ran zero passes and froze every
+        // such sticker on frame 0. Count completed passes up and
+        // let [apngLoopFinished] decide (never, for 0).
+        var loopsCompleted = 0
+        while (!apngLoopFinished(loopCount, loopsCompleted)) {
             for (i in frames.indices) {
                 index = i
                 delay(frames[i].delayMs)
             }
-            if (loopsLeft > 0) loopsLeft--
+            loopsCompleted++
         }
         index = frames.lastIndex
     }

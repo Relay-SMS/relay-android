@@ -18,7 +18,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,10 +37,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -107,7 +104,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -237,10 +233,8 @@ import com.relay.sms.ui.theme.resolveComposerButtonColors
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberChatFormatters
 import com.relay.sms.ui.util.rememberSimLabeler
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Date
@@ -725,79 +719,19 @@ fun ThreadScreen(
     // delta to compensate, pushing the tapped stack up out of
     // view (Kristin's device report).
     //
-    // Screen stationary: member items report every height
-    // change while unfolding and the collector below scrolls
-    // the list by the same amount — in this reversed list a
-    // growing item's bottom edge is the anchored one, so
-    // without compensation the stack's top would climb the
-    // screen as it grows; scrolling forward by the growth
-    // moves the content back down by exactly that much, so
-    // the top stays where the tap found it and the photos
-    // unfold DOWNWARD over the messages below. The channel
-    // serialises the per-frame deltas from every member item
-    // into one scroll stream (concurrent scrollBy calls would
-    // cancel each other). After the spring settles, any
-    // residual drift from the tap-time anchor (deltas the list
-    // could not scroll by while the thread still fit the
-    // viewport, say) is corrected with one short animated
-    // scroll, so the stack ends exactly where it was tapped.
+    // Expansion sequence (Kristin 2026-12-02): tapping a stack
+    // first scrolls its top photo quickly to the top of the
+    // screen (one animateScrollToItem, in expandImageGroup
+    // below), THEN the rest flow out below it in the staggered
+    // unfold — she ends at the top photo and scrolls down
+    // through the rest. No per-frame scroll compensation: the
+    // old height-delta collector threw her up the screen and
+    // the unfold was too fast to see.
     var expandingImageGroupKey by remember(conversationId) {
         mutableStateOf<Long?>(null)
     }
     var expandingImageGroupProgress by remember(conversationId) {
         mutableStateOf<Animatable<Float, AnimationVector1D>?>(null)
-    }
-    val imageGroupHeightDeltas = remember { Channel<Int>(Channel.UNLIMITED) }
-    LaunchedEffect(listState) {
-        imageGroupHeightDeltas.receiveAsFlow().collect { delta ->
-            listState.scrollBy(delta.toFloat())
-        }
-    }
-    val onImageGroupHeightDelta: (Int) -> Unit =
-        remember(imageGroupHeightDeltas) {
-            {
-                delta: Int ->
-                imageGroupHeightDeltas.trySend(delta)
-                Unit
-            }
-        }
-    fun expandImageGroup(key: Long) {
-        if (key in expandedImageGroups) return
-        // The tapped stack's top edge in the viewport: the
-        // anchor the unfold must not move.
-        val anchorOffset = listState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.key == key }?.offset
-        val progress = Animatable(0f)
-        expandingImageGroupKey = key
-        expandingImageGroupProgress = progress
-        expandedImageGroups = expandedImageGroups + key
-        scope.launch {
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.82f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
-            // Settled: stop compensating first (later height
-            // changes must never scroll the thread), then
-            // correct any residual drift from the anchor.
-            if (expandingImageGroupKey == key) {
-                expandingImageGroupKey = null
-                expandingImageGroupProgress = null
-            }
-            if (anchorOffset != null && !listState.isScrollInProgress) {
-                withFrameNanos { }
-                val currentOffset = listState.layoutInfo.visibleItemsInfo
-                    .firstOrNull { it.key == key }?.offset
-                if (currentOffset != null && currentOffset != anchorOffset) {
-                    listState.animateScrollBy(
-                        value = (anchorOffset - currentOffset).toFloat(),
-                        animationSpec = tween(durationMillis = 250),
-                    )
-                }
-            }
-        }
     }
     // Round 43 — the trailing E2E notice item (notices newer than
     // every message) renders BELOW the newest message, so it leads
@@ -824,6 +758,52 @@ fun ThreadScreen(
     val scheduledItemCount = scheduledItems.size
     val leadingItemCount = trailingNoticeCount + typingItemCount + scheduledItemCount
     val messageCount = state.messages.size
+    fun expandImageGroup(key: Long) {
+        if (key in expandedImageGroups) return
+        val chronoIndex = state.messages.indexOfFirst { it.id == key }
+        if (chronoIndex < 0) return
+        val lazyIndex = ThreadListIndexing.lazyIndexForMessage(
+            chronoIndex,
+            messageCount,
+            leadingItemCount,
+        )
+        // Reversed list: the scroll offset that puts the leader
+        // item's top just under the header. The item's bottom
+        // sits topBarHeightPx + size from the viewport top, and
+        // offsets measure from the viewport's bottom start, so
+        // the offset is that distance minus the viewport height
+        // (negative: the leader is above the start edge).
+        val leaderSize = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == key }?.size ?: 0
+        val scrollOffset = topBarHeightPx + leaderSize -
+            listState.layoutInfo.viewportSize.height
+        scope.launch {
+            // One quick scroll: the top photo to the top of the
+            // screen. Anchoring on the leader item means the
+            // members growing below it cannot move it. A user
+            // drag interrupting the scroll still expands.
+            runCatching {
+                listState.animateScrollToItem(lazyIndex, scrollOffset)
+            }
+            val progress = Animatable(0f)
+            expandingImageGroupKey = key
+            expandingImageGroupProgress = progress
+            expandedImageGroups = expandedImageGroups + key
+            // Slower than the old medium-low spring so the
+            // staggered flow-out below the top photo is visible.
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = 150f,
+                ),
+            )
+            if (expandingImageGroupKey == key) {
+                expandingImageGroupKey = null
+                expandingImageGroupProgress = null
+            }
+        }
+    }
     // The LazyColumn feed, newest first: `asReversed` is a view, not
     // a copy. `itemsIndexed` below maps each position back to its
     // chronological index for separators, notices and neighbours.
@@ -2020,6 +2000,9 @@ fun ThreadScreen(
                 // settled, or opened instantly by a jump).
                 imageGroup = imageGroup,
                 imageGroupExpanded = imageGroupExpanded,
+                nextAfterImageGroup = imageGroup?.let { group ->
+                    state.messages.getOrNull(chronoIndex + group.members.size)
+                },
                 imageGroupExpandProgress = if (
                     imageGroup != null && imageGroup.key == expandingImageGroupKey
                 ) {
@@ -2028,7 +2011,6 @@ fun ThreadScreen(
                     null
                 },
                 onExpandImageGroup = ::expandImageGroup,
-                onImageGroupHeightDelta = onImageGroupHeightDelta,
                 // Sticker-pack transfer (see
                 // [rememberStickerPackTransfers]): the leader
                 // renders the one pack bubble, members nothing.
@@ -4985,58 +4967,37 @@ private const val AUTO_LOAD_TOP_THRESHOLD: Int = 5
  * starts at the fraction's height and grows with the spring,
  * instead of appearing full-height in one frame.
  *
- * While the spring runs ([compensating]), every height change
- * reports upward so the list can scroll by the same amount
- * and the stack's top stays put (see `expandingImageGroupKey`
- * in [ThreadScreen]). A first layout during the unfold
- * reports its whole height: that height just appeared in the
- * list and pushed the stack up by exactly that much, so it
- * is growth like any other delta.
+ * The leader is anchored at the top of the screen before the
+ * unfold starts (see `expandImageGroup` in [ThreadScreen]), so
+ * members growing below it never move it — no scroll
+ * compensation while the spring runs.
  */
 private fun Modifier.imageGroupUnfold(
     fraction: Float?,
-    compensating: Boolean,
-    previousHeightPx: androidx.compose.runtime.MutableState<Int?>,
-    onHeightDelta: (Int) -> Unit,
-): Modifier = this
-    .then(
-        if (fraction != null) {
-            Modifier
-                .graphicsLayer {
-                    alpha = 0.35f + 0.65f * fraction.coerceIn(0f, 1f)
-                }
-                .clipToBounds()
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(
-                        constraints.copy(maxHeight = Constraints.Infinity),
-                    )
-                    val height = (placeable.height * fraction)
-                        .roundToInt()
-                        .coerceAtLeast(0)
-                    layout(placeable.width, height) {
-                        val slidePx = (
-                            (1f - fraction.coerceIn(0f, 1f)) *
-                                IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()
-                            ).roundToInt()
-                        placeable.placeRelative(0, -slidePx)
-                    }
-                }
-        } else {
-            Modifier
-        },
-    )
-    .onSizeChanged { size ->
-        val previous = previousHeightPx.value
-        previousHeightPx.value = size.height
-        if (compensating) {
-            val delta = if (previous == null) {
-                size.height
-            } else {
-                size.height - previous
-            }
-            if (delta != 0) onHeightDelta(delta)
+): Modifier = if (fraction != null) {
+    this
+        .graphicsLayer {
+            alpha = 0.35f + 0.65f * fraction.coerceIn(0f, 1f)
         }
-    }
+        .clipToBounds()
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(
+                constraints.copy(maxHeight = Constraints.Infinity),
+            )
+            val height = (placeable.height * fraction)
+                .roundToInt()
+                .coerceAtLeast(0)
+            layout(placeable.width, height) {
+                val slidePx = (
+                    (1f - fraction.coerceIn(0f, 1f)) *
+                        IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()
+                    ).roundToInt()
+                placeable.placeRelative(0, -slidePx)
+            }
+        }
+} else {
+    this
+}
 
 /** How far an unfolding photo slides down into its slot, in dp. */
 private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
@@ -5146,6 +5107,26 @@ internal fun isLastOutgoingOfRun(
     msg: com.relay.sms.domain.model.Message,
     next: com.relay.sms.domain.model.Message?,
 ): Boolean = msg.isOutgoing && (next == null || !next.isOutgoing)
+
+/**
+ * Whether a collapsed photo stack carries the run timestamp: the
+ * stack stands for its LAST photo, so the unified run rule is
+ * judged from that photo against the first message AFTER the
+ * whole group — a same-sender text/emoji right after the stack
+ * takes the time, and the stack pill shows none (Kristin
+ * 2026-12-02). Judging from the first photo (where the stack
+ * renders) would use the wrong gap/day.
+ */
+internal fun imageGroupShowTimestamp(
+    group: ImageGroup,
+    nextAfterGroup: com.relay.sms.domain.model.Message?,
+): Boolean = isLastOfSenderRun(group.last, nextAfterGroup)
+
+/** Delivery-status twin of [imageGroupShowTimestamp] for a sent stack. */
+internal fun imageGroupShowStatus(
+    group: ImageGroup,
+    nextAfterGroup: com.relay.sms.domain.model.Message?,
+): Boolean = isLastOutgoingOfRun(group.last, nextAfterGroup)
 
 /**
  * Decides where a message sits inside its burst (a run of consecutive messages from the same
@@ -5458,16 +5439,22 @@ private fun ThreadMessageItem(
     imageGroup: ImageGroup? = null,
     imageGroupExpanded: Boolean = false,
     /**
+     * The first message after this message's whole photo group
+     * (null when the group ends the loaded window): the collapsed
+     * stack's timestamp/status run rule is judged from the
+     * group's last photo against this message, not from the
+     * first photo against its immediate neighbour.
+     */
+    nextAfterImageGroup: Message? = null,
+    /**
      * The unfolding spring's progress while this message's
      * stack is unfolding from a tap; null otherwise (collapsed,
      * settled, or opened instantly by a jump). Only member
      * items of the unfolding stack read it, so the per-frame
-     * updates recompose those items alone. Height changes
-     * report for scroll compensation while it is non-null.
+     * updates recompose those items alone.
      */
     imageGroupExpandProgress: State<Float>? = null,
     onExpandImageGroup: (Long) -> Unit = {},
-    onImageGroupHeightDelta: (Int) -> Unit = {},
     /**
      * Sticker-pack transfer: this message is one chunk of a pack
      * file (see [rememberStickerPackTransfers]). The leader
@@ -5495,7 +5482,6 @@ private fun ThreadMessageItem(
         // member's staggered share of the spring, or null when
         // no unfold is running (the first member — the stack
         // itself — never folds).
-        val previousItemHeightPx = remember(msg.id) { mutableStateOf<Int?>(null) }
         val imageGroupMemberIndex = imageGroupMemberIndexOf(imageGroup, msg)
         val expandFraction = imageGroupExpandProgress
             ?.takeIf { imageGroup != null && imageGroupMemberIndex > 0 }
@@ -5533,12 +5519,7 @@ private fun ThreadMessageItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .imageGroupUnfold(
-                    fraction = expandFraction,
-                    compensating = imageGroupExpandProgress != null,
-                    previousHeightPx = previousItemHeightPx,
-                    onHeightDelta = onImageGroupHeightDelta,
-                ),
+                .imageGroupUnfold(fraction = expandFraction),
         ) {
             // Date separator (calendar day boundary) — affiché au-dessus du 1er msg du jour.
             daySeparatorLabel?.let { label ->
@@ -5754,6 +5735,14 @@ private fun ThreadMessageItem(
                                 if (member.id == msg.id) msg else member
                             },
                             imageCount = imageGroup.imageCount,
+                            showTimestamp = imageGroupShowTimestamp(
+                                imageGroup,
+                                nextAfterImageGroup,
+                            ),
+                            showStatus = imageGroupShowStatus(
+                                imageGroup,
+                                nextAfterImageGroup,
+                            ),
                             senderLabel = senderLabel,
                             senderAvatar = senderAvatar,
                             isIncomingGroup = isIncomingGroup,

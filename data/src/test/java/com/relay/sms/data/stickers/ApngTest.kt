@@ -47,6 +47,17 @@ class ApngTest {
     }
 
     @Test
+    fun `loop count zero loops forever and never finishes`() {
+        // Signal animated stickers carry num_plays 0 (loop
+        // seamlessly); playback counting down from it froze them
+        // on frame 0.
+        assertThat(apngLoopFinished(loopCount = 0, loopsCompleted = 0)).isFalse()
+        assertThat(apngLoopFinished(loopCount = 0, loopsCompleted = 100)).isFalse()
+        assertThat(apngLoopFinished(loopCount = 2, loopsCompleted = 1)).isFalse()
+        assertThat(apngLoopFinished(loopCount = 2, loopsCompleted = 2)).isTrue()
+    }
+
+    @Test
     fun `a still poster default image takes no part in the animation`() {
         val animation = parseApng(apngBytes(defaultIsFirstFrame = false))!!
         assertThat(animation.frames).hasSize(1)

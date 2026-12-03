@@ -14,6 +14,7 @@ import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.mms.IntegrationMmsRecu
 import com.relay.sms.data.mms.IntegrationMmsRecu.Resultat
 import com.relay.sms.data.mms.RelayMediaFilename
+import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.data.sms.SimSelfNumber
 import com.relay.sms.domain.model.PhoneAddress
@@ -409,6 +410,65 @@ class TraitementMmsRecuTest {
 
         assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
         coVerify(exactly = 1) { notifier.notifyIncoming(ALICE, "[MMS]", ID, CONVERSATION) }
+    }
+
+    /** A text-only MMS part carrying [text] as its caption. */
+    private fun partieTexte(text: String) = PduPart().apply {
+        setContentType("text/plain".toByteArray(Charsets.US_ASCII))
+        setData(text.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun traitementAvecMiroir(mirror: ConversationMirror) = TraitementMmsRecu(
+        blocage, reglages, identite, simSelf, integration, messages, notifier, echecs, cles,
+        null, mirror,
+    )
+
+    @Test
+    fun `a group tapback MMS folds onto the quoted message and writes no bubble`() = runTest {
+        val mirror = mockk<ConversationMirror> {
+            coEvery {
+                applyIncomingReaction(any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns ConversationMirror.ReactionApplied(CONVERSATION, ID, "Sounds good")
+        }
+        val conf = confAvecParties(partieTexte("Loved \u201CSounds good\u201D"))
+
+        val issue = traitementAvecMiroir(mirror).traiter(conf, CLE, 1, null) { true }
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 0) { integration.integrer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { notifier.notifyIncoming(ALICE, any(), ID, CONVERSATION) }
+    }
+
+    @Test
+    fun `a tapback MMS with no matching message falls back to the text bubble`() = runTest {
+        val mirror = mockk<ConversationMirror> {
+            coEvery {
+                applyIncomingReaction(any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns null
+        }
+        coEvery { integration.integrer(any(), any(), any(), any(), any(), any()) } returns Resultat.Ecrit(ID)
+        val conf = confAvecParties(partieTexte("Liked \"a message we never saw\""))
+
+        val issue = traitementAvecMiroir(mirror).traiter(conf, CLE, 1, null) { true }
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 1) { integration.integrer(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `a tapback removal MMS folds silently`() = runTest {
+        val mirror = mockk<ConversationMirror> {
+            coEvery {
+                applyIncomingReaction(any(), any(), any(), any(), any(), any(), any(), any(), any())
+            } returns ConversationMirror.ReactionApplied(CONVERSATION, ID, "Sounds good")
+        }
+        val conf = confAvecParties(partieTexte("Removed a like from \"Sounds good\""))
+
+        val issue = traitementAvecMiroir(mirror).traiter(conf, CLE, 1, null) { true }
+
+        assertThat(issue).isEqualTo(TraitementMmsRecu.Issue(garderLePdu = false, consigner = true))
+        coVerify(exactly = 0) { integration.integrer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { notifier.notifyIncoming(any(), any(), any(), any()) }
     }
 
     private companion object {

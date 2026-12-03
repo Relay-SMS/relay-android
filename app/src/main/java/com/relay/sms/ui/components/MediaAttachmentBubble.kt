@@ -376,7 +376,10 @@ fun MediaAttachmentBubble(
                     modifier = Modifier.padding(
                         start = if (isOut) 0.dp else 4.dp,
                         end = if (isOut) 4.dp else 0.dp,
-                        bottom = 2.dp,
+                        // A few dp of air between the name and
+                        // the media below it (Kristin 2026-12-02:
+                        // the name sat right on the video).
+                        bottom = 6.dp,
                     ),
                 )
             }
@@ -591,7 +594,8 @@ fun MediaAttachmentBubble(
  * card's bottom so nothing overlaps below the stack — and the
  * rest stay hidden behind the stack whatever the count. The
  * count pill sits top-start inside the front photo
- * ("5 Photos"); the timestamp pill sits bottom-end (the
+ * ("5 Photos"); when the caller says this stack ends its
+ * sender run, the timestamp pill sits bottom-end (the
  * mockup's right side, ~16dp in from the front photo's right
  * edge) and carries the LAST photo's time (and status, on a
  * sent stack). A received stack gets the save disc to its
@@ -618,6 +622,15 @@ fun ImageGroupStackBubble(
     senderAvatar: GroupMessageAvatar? = null,
     isIncomingGroup: Boolean = false,
     customBubbleColorArgb: Int? = null,
+    /**
+     * Unified timestamp run rule, resolved by the caller from
+     * the group's LAST member and the message after the group:
+     * a same-sender text/emoji right below carries the time
+     * instead of this stack.
+     */
+    showTimestamp: Boolean = true,
+    /** Delivery-status twin of [showTimestamp] for a sent stack. */
+    showStatus: Boolean = true,
     onExpand: () -> Unit,
     onDelete: (() -> Unit)? = null,
     onReply: (() -> Unit)? = null,
@@ -657,19 +670,21 @@ fun ImageGroupStackBubble(
         member.reactionEmoji?.takeIf { IncomingReactionDecoder.isVisibleEmoji(it) }
     }
     var menuExpanded by remember { mutableStateOf(false) }
-    // Deck geometry (the grouped mockup, measured): the peek
-    // cards tilt toward the peek side — the visible right edge
-    // of the deepest peek slants ~22px over ~180px of height,
-    // ~7° for the second peek, so ~3.5° per depth — and their
-    // bottoms stay at the front card's bottom (no overlapping
-    // strip below the stack): each peek shifts up by roughly
-    // the amount its rotation would push its bottom corner
-    // down. The layout reserves 13dp per peek; the tilted
-    // cards paint a little past it into the save disc's gap,
-    // exactly as the mockup's peeks reach into that space.
+    // Deck geometry (the grouped mockup): the peek cards come
+    // out of the SIDE only — never above the front card's top
+    // edge (Kristin 2026-12-02: the raised peeks covered the
+    // sender name). Each peek is scaled down 5% per depth and
+    // offset sideways only (no upward shift), tilting ~3.5°
+    // per depth toward the peek side: the scale insets its top
+    // by ~8dp/16dp, more than the tilt raises its top corner
+    // (~7dp/13dp), so the top stays below the front top and
+    // the bottom above the front bottom. The sideways offset
+    // (19dp per depth) compensates the scale so the visible
+    // sliver still reaches 13dp per depth past the front edge,
+    // which is what the layout reserves.
     val peekLayoutStepX = 13.dp
-    val peekCardStepX = 8.dp
-    val peekCardStepY = (-7).dp
+    val peekCardStepX = 19.dp
+    val peekCardStepY = 0.dp
     val stackWidth = MEDIA_IMAGE_WIDTH + peekLayoutStepX * peeks.size
     val stackHeight = MEDIA_IMAGE_HEIGHT
     // Arrival: a photo joining the stack slides up into it —
@@ -712,7 +727,11 @@ fun ImageGroupStackBubble(
                     modifier = Modifier.padding(
                         start = if (isOut) 0.dp else 4.dp,
                         end = if (isOut) 4.dp else 0.dp,
-                        bottom = 2.dp,
+                        // The mockup's name-to-image gap; the
+                        // peeks never rise above the front card
+                        // (see the deck geometry below), so no
+                        // extra clearance per peek.
+                        bottom = 6.dp,
                     ),
                 )
             }
@@ -779,6 +798,13 @@ fun ImageGroupStackBubble(
                                             // tilted left.
                                             rotationZ = (if (isOut) -1f else 1f) *
                                                 STACK_PEEK_TILT_DEGREES * depth
+                                            // Scaled down per depth so
+                                            // the tilted top corner
+                                            // stays below the front
+                                            // card's top edge.
+                                            val peekScale = 1f - 0.05f * depth
+                                            scaleX = peekScale
+                                            scaleY = peekScale
                                             alpha = arrival.coerceIn(0f, 1f)
                                         },
                                 ) {
@@ -828,8 +854,8 @@ fun ImageGroupStackBubble(
                                 // last photo's time / status.
                                 BubbleTimestamp(
                                     message = members.last(),
-                                    showTimestamp = true,
-                                    showStatus = true,
+                                    showTimestamp = showTimestamp,
+                                    showStatus = showStatus,
                                     textColor = Color.White,
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
@@ -851,8 +877,10 @@ fun ImageGroupStackBubble(
                     // bubbles below the stack (chronological): a
                     // multi-image caption never joins the stack as
                     // a bar — that is only for a single image.
-                    // No timestamp inside: the stack's pill already
-                    // carries the last photo's time / status.
+                    // No timestamp inside: when this stack ends
+                    // its run, its pill carries the last photo's
+                    // time / status; otherwise the following
+                    // same-sender bubble carries it.
                     members.filter { it.body.isNotBlank() }.forEach { captioned ->
                         Spacer(Modifier.size(4.dp))
                         StackCaptionBubble(
@@ -1347,12 +1375,13 @@ private fun MediaCaptionBar(
 ) {
     val barModifier = Modifier
         .then(
-            // Joined: exactly the image width. Own-row separate
-            // (a group file caption): the same 240dp the inset
-            // row's weighted caption filled, so the box does not
-            // shrink when the layout stacks. Inset separate: the
-            // old width cap.
-            if (joinedCaption || timestampOwnRow) {
+            // Joined: exactly the image width (one bubble with
+            // the photo). Separate: hug the caption + timestamp
+            // row, capped at the image width — a short caption
+            // (Kristin's emoji under an expanded group) must not
+            // stretch to the full 240dp; the timestamp row's own
+            // width pushes the bubble only as wide as it needs.
+            if (joinedCaption) {
                 Modifier.width(MEDIA_IMAGE_WIDTH)
             } else {
                 Modifier.widthIn(max = MEDIA_IMAGE_WIDTH)
@@ -1393,7 +1422,16 @@ private fun MediaCaptionBar(
                 onPhoneClick = onPhoneClick,
                 toggles = toggles,
                 searchHighlight = searchHighlight,
-                modifier = Modifier.weight(1f),
+                // Joined: fill the image-width bar so the time
+                // sits at its right edge. Separate: wrap the
+                // caption (fill = false) so a short caption
+                // hugs its text + timestamp instead of
+                // stretching to the image width.
+                modifier = if (joinedCaption) {
+                    Modifier.weight(1f)
+                } else {
+                    Modifier.weight(1f, fill = false)
+                },
             )
             Spacer(Modifier.width(8.dp))
             BubbleTimestamp(
