@@ -28,7 +28,7 @@ import java.nio.ByteBuffer
  * (`0x0F`). A thumbnail is at most
  * [ProfileAvatarCodec.MAX_THUMBNAIL_BYTES] bytes, so a
  * transfer is at most [MAX_CHUNKS] chunks of
- * [MAX_CHUNK_BYTES] bytes each — at most ~30 data-SMS
+ * [MAX_CHUNK_BYTES] bytes each — at most 67 data-SMS
  * segments, one per chunk, sent once per profile change (and
  * once per boot answer) to each ENCRYPTED peer. Chunks arrive
  * in any order (and a duplicate chunk is harmless — the
@@ -61,7 +61,7 @@ object ProfileAvatarChunkPacket {
     const val MIN_PACKET_BYTES: Int = 17
 
     /** Most chunks one thumbnail may take (see [ProfileAvatarCodec.MAX_THUMBNAIL_BYTES]). */
-    const val MAX_CHUNKS: Int = 40
+    const val MAX_CHUNKS: Int = 67
 
     private const val HEADER_SIZE: Int = 6
     private const val UPDATED_AT_OFFSET: Int = HEADER_SIZE

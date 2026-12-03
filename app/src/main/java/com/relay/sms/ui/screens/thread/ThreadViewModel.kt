@@ -3387,7 +3387,7 @@ class ThreadViewModel @Inject constructor(
                             displayName = displayName,
                             sizeBytes = file.length(),
                             chunkedMedia = true,
-                            ),
+                        ),
                     )
                 }
                 return true
@@ -5163,7 +5163,10 @@ class ThreadViewModel @Inject constructor(
                 try {
                     for ((index, chunk) in chunks.withIndex()) {
                         val name = com.relay.sms.data.stickers.mediaChunkFileName(
-                            transferId, index + 1, chunks.size, ext,
+                            transferId,
+                            index + 1,
+                            chunks.size,
+                            ext,
                         )
                         val file = File(dir, name)
                         file.outputStream().use { it.write(chunk) }
@@ -5269,7 +5272,10 @@ class ThreadViewModel @Inject constructor(
                 try {
                     for ((index, chunk) in chunks.withIndex()) {
                         val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
-                            transferId, index + 1, chunks.size, extension,
+                            transferId,
+                            index + 1,
+                            chunks.size,
+                            extension,
                         )
                         val file = File(dir, name)
                         file.outputStream().use { it.write(chunk) }
@@ -5354,7 +5360,10 @@ class ThreadViewModel @Inject constructor(
                 try {
                     for ((index, chunk) in chunks.withIndex()) {
                         val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
-                            newTransferId, index + 1, chunks.size, extension,
+                            newTransferId,
+                            index + 1,
+                            chunks.size,
+                            extension,
                         )
                         val file = File(dir, name)
                         file.outputStream().use { it.write(chunk) }

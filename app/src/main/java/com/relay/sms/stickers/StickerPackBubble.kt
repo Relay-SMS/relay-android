@@ -63,8 +63,8 @@ import com.relay.sms.data.stickers.RelayPackManifest
 import com.relay.sms.data.stickers.StickerPackOfferAttachment
 import com.relay.sms.data.stickers.StickerPackOfferMessage
 import com.relay.sms.data.stickers.StickerPackTransfer
-import com.relay.sms.data.stickers.parseRelayManifest
 import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseRelayManifest
 import com.relay.sms.data.stickers.parseSingleStickerChunk
 import com.relay.sms.data.stickers.parseStickerPackChunk
 import com.relay.sms.data.stickers.stickerPackTransfers
@@ -208,8 +208,11 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
         // re-sent duplicate chunk, which hides like any member.
         val byKey = transfers.associateBy {
             Triple(
-                it.transferId + (it.singleStickerExtension?.let { ext -> ":s:$ext" }
-                    ?: it.mediaExtension?.let { ext -> ":m:$ext" } ?: ""),
+                it.transferId + (
+                    it.singleStickerExtension?.let { ext -> ":s:$ext" }
+                        ?: it.mediaExtension?.let { ext -> ":m:$ext" }
+                        ?: ""
+                    ),
                 it.incoming,
                 messagesById.getValue(it.leaderMessageId).address,
             )

@@ -74,6 +74,17 @@ class ProfileAvatarChunkPacketTest {
     }
 
     @Test
+    fun `a max-size thumbnail fits the chunk cap`() {
+        // Regression: MAX_THUMBNAIL_BYTES (8 KB) exceeded
+        // MAX_CHUNKS * MAX_CHUNK_BYTES (40 * 124 = 4960), so
+        // chunk() threw and the sender silently sent nothing.
+        val max = ByteArray(ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) { (it % 251).toByte() }
+        val chunks = ProfileAvatarChunkPacket.chunk(max)
+        assertThat(chunks.size).isAtMost(ProfileAvatarChunkPacket.MAX_CHUNKS)
+        assertThat(chunks.flatMap { it.asList() }.toByteArray()).isEqualTo(max)
+    }
+
+    @Test
     fun `an empty thumbnail is a caller bug`() {
         val error = runCatching {
             ProfileAvatarChunkPacket.chunk(ByteArray(0))

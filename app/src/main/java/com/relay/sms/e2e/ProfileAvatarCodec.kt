@@ -52,7 +52,7 @@ object ProfileAvatarCodec {
     /**
      * Largest thumbnail that may travel: a 96 px JPEG at
      * quality 70 is ~2–4 KB in practice; 8 KB is the hard cap
-     * (40 chunks × 124 bytes — see
+     * (67 chunks × 124 bytes — see
      * [ProfileAvatarChunkPacket.MAX_CHUNKS]). A thumbnail
      * over this is re-encoded smaller by the repository
      * instead of being sent — never truncated mid-JPEG.
