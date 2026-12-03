@@ -1,0 +1,28 @@
+<!-- Kristin's image-outline.svg (70x70 viewBox), path data verbatim;
+     source stroke becomes black, tint applied at the Icon() call site.
+     Receiving/sending HD image placeholder. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="70dp"
+    android:height="70dp"
+    android:viewportWidth="70"
+    android:viewportHeight="70">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M13.125 10.9375H56.875C60.4994 10.9375 63.4375 13.8756 63.4375 17.5V52.5C63.4375 56.1244 60.4994 59.0625 56.875 59.0625H13.125C9.50063 59.0625 6.5625 56.1244 6.5625 52.5V17.5C6.5625 13.8756 9.50063 10.9375 13.125 10.9375Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M50.3125 24.0625C50.3125 26.4787 48.3537 28.4375 45.9375 28.4375C43.5213 28.4375 41.5625 26.4787 41.5625 24.0625C41.5625 21.6463 43.5213 19.6875 45.9375 19.6875C48.3537 19.6875 50.3125 21.6463 50.3125 24.0625Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="miter" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M41.5625 45.9088L29.1676 33.5372C28.3788 32.7486 27.3187 32.2911 26.2039 32.258C25.0891 32.225 24.0038 32.619 23.1697 33.3594L6.5625 48.1251M30.625 59.0626L47.4879 42.1997C48.2591 41.4269 49.2913 40.9704 50.3818 40.9199C51.4724 40.8693 52.5424 41.2282 53.3818 41.9262L63.4375 50.3126"
+        android:strokeWidth="3"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

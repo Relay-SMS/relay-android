@@ -1117,7 +1117,6 @@
 
     <!-- v1.14.8 ARCH-M2 — thread snackbars (i18n) — extracted from hardcoded VM strings. -->
     <string name="snack_thread_max_duration">Limite raggiunto: %1$d s</string>
-    <string name="snack_thread_attach_sent">Allegato inviato</string>
     <string name="snack_thread_attach_copy_failed">Impossibile leggere l\'allegato</string>
     <string name="snack_thread_attach_cap_reached">Limite MMS raggiunto (280 KB). Tolga un allegato o accorci il testo.</string>
     <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
@@ -1243,8 +1242,25 @@
     <string name="sticker_pack_add_stickers">Aggiungi adesivi</string>
     <string name="sticker_pack_bubble_title">Pacchetto di adesivi</string>
     <string name="sticker_pack_bubble_waiting">In attesa del resto di questo pacchetto…</string>
+    <string name="sticker_chunk_waiting">In attesa del resto di questo adesivo…</string>
+    <string name="settings_chunked_hd_title">Invio HD ai contatti Relay</string>
+    <string name="settings_chunked_hd_desc">Quando invii un adesivo, una foto o un video di grandi dimensioni a qualcuno su Relay, Relay lo divide in più messaggi MMS e lo ricompone sul suo telefono, così arriva in piena qualità. Funziona solo da Relay a Relay. Usa più messaggi MMS, quindi se il tuo piano ha SMS/MMS limitati potresti volerlo disattivare: i file grandi verranno compressi o rifiutati come prima.</string>
+    <string name="chunked_hd_off">L\'invio HD è disattivato (Impostazioni → Invio).</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
-    <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato (oltre 280 KB).</string>
+    <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato (oltre 280 KB). Se avessero Relay, potrebbe essere inviato in più parti.</string>
+    <string name="sticker_over_parts_cap">Questo adesivo è troppo grande da inviare, anche in parti.</string>
+    <string name="media_lower_quality_note">È grande, quindi verrà inviato in qualità ridotta, comunque migliore di un normale MMS.</string>
+    <string name="media_lower_quality_failed">Impossibile prepararlo in qualità ridotta, quindi non è stato inviato.</string>
+    <string name="receiving_hd_image">Ricezione immagine HD…</string>
+    <string name="receiving_hd_images">Ricezione immagini HD…</string>
+    <string name="receiving_hd_video">Ricezione video HD…</string>
+    <string name="receiving_sticker">Ricezione adesivo…</string>
+    <string name="sending_hd_image">Invio immagine HD…</string>
+    <string name="sending_hd_video">Invio video HD…</string>
+    <string name="sending_sticker">Invio adesivo…</string>
+    <string name="transfer_send_failed">Invio non riuscito</string>
+    <string name="transfer_retry">Riprova</string>
+    <string name="sticker_invite_action">Invita su Relay</string>
     <string name="thread_schedule_action">Programma…</string>
     <string name="thread_schedule_message_title">Programma un messaggio</string>
     <string name="thread_schedule_message_hint">Scrivi un messaggio…</string>

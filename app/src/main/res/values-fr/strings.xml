@@ -1102,7 +1102,6 @@
 
     <!-- v1.14.8 ARCH-M2 — snackbars thread (i18n) — extraites des chaînes hardcodées du VM. -->
     <string name="snack_thread_max_duration">Limite de %1$d s atteinte</string>
-    <string name="snack_thread_attach_sent">Pièce jointe envoyée</string>
     <string name="snack_thread_attach_copy_failed">Impossible de lire la pièce jointe</string>
     <string name="snack_thread_attach_cap_reached">Limite MMS atteinte (280 Ko). Retirez une pièce jointe ou réduisez le texte.</string>
     <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
@@ -1228,8 +1227,25 @@
     <string name="sticker_pack_add_stickers">Ajouter des autocollants</string>
     <string name="sticker_pack_bubble_title">Pack d\'autocollants</string>
     <string name="sticker_pack_bubble_waiting">En attente du reste de ce pack…</string>
+    <string name="sticker_chunk_waiting">En attente du reste de cet autocollant…</string>
+    <string name="settings_chunked_hd_title">Envoi HD aux contacts Relay</string>
+    <string name="settings_chunked_hd_desc">Lorsque vous envoyez un autocollant, une photo ou une vidéo volumineux à une personne sur Relay, Relay le divise en plusieurs MMS et le reconstitue sur son téléphone, pour une qualité intacte. Cela ne fonctionne que de Relay à Relay. Plusieurs MMS sont utilisés : si votre forfait SMS/MMS est limité, vous voudrez peut-être désactiver cette option — les fichiers volumineux seront alors compressés ou refusés comme avant.</string>
+    <string name="chunked_hd_off">L\'envoi HD est désactivé (Réglages → Envoi).</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
-    <string name="sticker_too_large">Cet autocollant est trop volumineux pour être envoyé (plus de 280 KB).</string>
+    <string name="sticker_too_large">Cet autocollant est trop volumineux pour être envoyé (plus de 280 KB). Si la personne avait Relay, il pourrait être envoyé en plusieurs parties.</string>
+    <string name="sticker_over_parts_cap">Cet autocollant est trop volumineux pour être envoyé, même en plusieurs parties.</string>
+    <string name="media_lower_quality_note">C\'est volumineux, il sera donc envoyé en qualité réduite — toujours mieux qu\'un MMS normal.</string>
+    <string name="media_lower_quality_failed">Impossible de le préparer en qualité réduite, il n\'a donc pas été envoyé.</string>
+    <string name="receiving_hd_image">Réception de l\'image HD…</string>
+    <string name="receiving_hd_images">Réception des images HD…</string>
+    <string name="receiving_hd_video">Réception de la vidéo HD…</string>
+    <string name="receiving_sticker">Réception de l\'autocollant…</string>
+    <string name="sending_hd_image">Envoi de l\'image HD…</string>
+    <string name="sending_hd_video">Envoi de la vidéo HD…</string>
+    <string name="sending_sticker">Envoi de l\'autocollant…</string>
+    <string name="transfer_send_failed">Échec de l\'envoi</string>
+    <string name="transfer_retry">Réessayer</string>
+    <string name="sticker_invite_action">Inviter sur Relay</string>
     <string name="thread_schedule_action">Programmer…</string>
     <string name="thread_schedule_message_title">Programmer un message</string>
     <string name="thread_schedule_message_hint">Écrivez un message…</string>

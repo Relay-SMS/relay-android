@@ -58,6 +58,34 @@ class StickerPackLinkTest {
     }
 
     @Test
+    fun `the no-slash query form parses too`() {
+        val link = parseSignalLink(
+            "https://signal.art/addstickers?pack_id=$packId&pack_key=$packKey",
+        )
+        assertThat(link).isEqualTo(PackLink.Signal(packId, packKey))
+    }
+
+    @Test
+    fun `a catalog page is not a pack link`() {
+        // signalstickers.org pack pages carry no key; only the
+        // signal.art link behind their install button does.
+        assertThat(
+            classifyPackLink(
+                "https://signalstickers.org/pack/9cadca05754e5bf3291abcf17f42e2e0",
+            ),
+        ).isEqualTo(PackLink.Unknown)
+    }
+
+    @Test
+    fun `a lookalike path is not a pack link`() {
+        assertThat(
+            parseSignalLink(
+                "https://signal.art/addstickersXYZ/#pack_id=$packId&pack_key=$packKey",
+            ),
+        ).isNull()
+    }
+
+    @Test
     fun `a Telegram addstickers link is recognised as Telegram`() {
         val url = "https://t.me/addstickers/cats_by_example"
         assertThat(classifyPackLink(url)).isEqualTo(PackLink.Telegram(url))

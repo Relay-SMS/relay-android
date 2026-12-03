@@ -125,12 +125,14 @@ internal fun StickerPackManageScreen(
     onViewPack: (StickerPack) -> Unit,
     onSendPack: (StickerPack) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
+    /** A pack link opened into Relay: prefilled and imported on open. */
+    initialLink: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val installState by viewModel.installState.collectAsStateWithLifecycle()
-    var linkText by remember { mutableStateOf("") }
+    var linkText by remember(initialLink) { mutableStateOf(initialLink.orEmpty()) }
     var helpOpen by remember { mutableStateOf(false) }
     var pickedImages by remember { mutableStateOf<List<PickedStickerImage>>(emptyList()) }
     var packTitle by remember { mutableStateOf("") }
@@ -139,6 +141,12 @@ internal fun StickerPackManageScreen(
     var renameTarget by remember { mutableStateOf<Int?>(null) }
     var removeTarget by remember { mutableStateOf<Int?>(null) }
     val working = installState == InstallUiState.Working
+
+    // Deep-linked pack: start the import once, like tapping + on a
+    // pasted link. Keyed on the link so recomposition never re-runs it.
+    LaunchedEffect(initialLink) {
+        if (!initialLink.isNullOrBlank()) viewModel.installFromLink(initialLink)
+    }
 
     val zipLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),

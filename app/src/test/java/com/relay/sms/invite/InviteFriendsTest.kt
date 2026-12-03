@@ -23,12 +23,12 @@ class InviteFriendsTest {
     @Test
     fun `the invite message is Kristins exact wording`() {
         assertThat(InviteFriends.MESSAGE).isEqualTo(
-            "Join me on Relay for private SMS messaging across your devices. https://getrelaysms.com",
+            "Join me on Relay for private SMS messaging across your devices. https://getrelaysms.com/download/",
         )
     }
 
     @Test
     fun `the invite message ends with the website`() {
-        assertThat(InviteFriends.MESSAGE).endsWith("https://getrelaysms.com")
+        assertThat(InviteFriends.MESSAGE).endsWith("https://getrelaysms.com/download/")
     }
 }

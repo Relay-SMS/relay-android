@@ -212,6 +212,7 @@ import com.relay.sms.ui.components.ThreadBackground
 import com.relay.sms.ui.components.groupSenderAvatar
 import com.relay.sms.ui.components.replyQuoteSenderLabel
 import com.relay.sms.ui.components.resolveGroupTypingAvatars
+import com.relay.sms.ui.components.resolveQuoteTap
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.components.stickerSendUri
@@ -685,14 +686,6 @@ fun ThreadScreen(
     // never persisted — so leaving the thread (or switching
     // conversation in the tablet two-pane, which reuses this
     // composition) regroups every stack.
-    val imageGroups = remember(state.messages, e2eNoticePlacement) {
-        computeImageGroups(
-            state.messages,
-            breakBeforeIndices = e2eNoticePlacement.before
-                .mapIndexedNotNull { index, notices -> index.takeIf { notices.isNotEmpty() } }
-                .toSet(),
-        )
-    }
     // Sticker-pack transfers: a custom pack sent to/from this
     // thread travels as numbered chunk messages; they collapse
     // into ONE pack bubble (the leader renders it, the rest
@@ -702,6 +695,90 @@ fun ThreadScreen(
     // encrypted parts' original names through the media keys, so
     // a received encrypted pack is recognised too.
     val stickerPackTransfers = rememberStickerPackTransfers(state.messages)
+    val imageGroups = remember(state.messages, e2eNoticePlacement, stickerPackTransfers) {
+        // Chunked HD images group like gallery photos on send
+        // and receive (Kristin): the leader's effective form
+        // carries the cache photo (sender preview / reassembled)
+        // whether or not the transfer finished; the collapsed
+        // stack shows aggregate progress and tap expands to the
+        // individual cards.
+        val hiddenIds = stickerPackTransfers
+            .filterValues { !it.isLeader }
+            .keys
+        val effective = stickerPackTransfers.values
+            .filter { it.isLeader }
+            .mapNotNull { ui ->
+                val ext = ui.transfer.mediaExtension ?: return@mapNotNull null
+                if (ext !in com.relay.sms.data.stickers.PHOTO_EXTENSIONS) {
+                    return@mapNotNull null
+                }
+                val leader = state.messages.firstOrNull {
+                    it.id == ui.transfer.leaderMessageId
+                } ?: return@mapNotNull null
+                val mime = when (ext) {
+                    "jpg", "jpeg" -> "image/jpeg"
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    "gif" -> "image/gif"
+                    "heic" -> "image/heic"
+                    "heif" -> "image/heif"
+                    else -> return@mapNotNull null
+                }
+                val file = java.io.File(
+                    context.cacheDir,
+                    "chunked_media/${ui.transfer.transferId}.$ext",
+                )
+                leader.id to leader.copy(
+                    attachments = listOf(
+                        com.relay.sms.domain.model.Attachment(
+                            id = ui.chunkAttachments.firstOrNull()?.id ?: leader.id,
+                            messageId = leader.id,
+                            mimeType = mime,
+                            fileName = file.name,
+                            sizeBytes = file.length(),
+                            localUri = file.absolutePath,
+                            width = null,
+                            height = null,
+                            durationMs = null,
+                        ),
+                    ),
+                )
+            }
+            .toMap()
+        computeImageGroups(
+            state.messages,
+            breakBeforeIndices = e2eNoticePlacement.before
+                .mapIndexedNotNull { index, notices -> index.takeIf { notices.isNotEmpty() } }
+                .toSet(),
+            hiddenIds = hiddenIds,
+            effectiveMessages = effective,
+        )
+    }
+    // Aggregate chunk progress per collapsed stack that still
+    // has an incomplete chunked member: key -> (parts, total,
+    // incoming, front preview file).
+    val chunkedGroupProgress = remember(imageGroups, stickerPackTransfers) {
+        imageGroups.values.distinctBy { it.key }.mapNotNull { group ->
+            val transfers = group.members.mapNotNull { member ->
+                stickerPackTransfers[member.id]?.takeIf { it.isLeader }?.transfer
+            }
+            if (transfers.none { !it.complete && it.mediaExtension != null }) {
+                return@mapNotNull null
+            }
+            val front = transfers.firstOrNull()
+            group.key to ChunkedGroupProgress(
+                parts = transfers.sumOf { it.parts.size },
+                total = transfers.sumOf { it.total },
+                incoming = transfers.any { it.incoming },
+                frontPreview = front?.let {
+                    java.io.File(
+                        context.cacheDir,
+                        "chunked_media/${it.transferId}.${it.mediaExtension}",
+                    )
+                },
+            )
+        }.toMap()
+    }
     var expandedImageGroups by remember(conversationId) {
         mutableStateOf<Set<Long>>(emptySet())
     }
@@ -826,7 +903,7 @@ fun ThreadScreen(
             expandingImageGroupKey = key
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
-            launch {
+            val scrollJob = launch {
                 runCatching {
                     listState.animateScrollToItem(lazyIndex, scrollOffset)
                 }
@@ -840,12 +917,17 @@ fun ThreadScreen(
             // fixed beat, not scroll tracking: no per-frame
             // compensation, and a user drag interrupting
             // the scroll still gets the unfold.
+            // Wait for the scroll itself, then a beat: a fixed
+            // delay raced the scroll (long scrolls unfolded
+            // mid-flight, short ones flashed) — Kristin
+            // 2026-12-03 saw no phasing at all.
+            scrollJob.join()
             delay(EXPAND_PHASE_ONE_MS)
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = 0.85f,
-                    stiffness = 85f,
+                    dampingRatio = 0.9f,
+                    stiffness = 45f,
                 ),
             )
             if (expandingImageGroupKey == key) {
@@ -1223,6 +1305,8 @@ fun ThreadScreen(
     // composable, so a `context.getString` inside them fails the build
     // (LocalContextGetResourceValueCall).
     val stickerTooLarge = stringResource(R.string.sticker_too_large)
+    val stickerOverPartsCap = stringResource(R.string.sticker_over_parts_cap)
+    val stickerInviteAction = stringResource(R.string.sticker_invite_action)
     val stickerSendFailed = stringResource(R.string.sticker_send_failed)
 
     // Round 57 — WRITE_CONTACTS for a locally picked avatar: the
@@ -1663,6 +1747,9 @@ fun ThreadScreen(
                 onE2eNoticeVerify = {
                     e2ePeerAddress?.let { e2eVerificationTarget = it to title }
                 },
+                onRetryChunkedTransfer = { transferId, ext, isSticker ->
+                    viewModel.retryChunkedTransfer(transferId, ext, isSticker)
+                },
             )
         }
         // v1.22.0 (double SIM) — résolveur SIM (subId → libellé) calculé une fois pour tout le
@@ -2065,6 +2152,7 @@ fun ThreadScreen(
                 // [rememberStickerPackTransfers]): the leader
                 // renders the one pack bubble, members nothing.
                 stickerPack = stickerPack,
+                chunkedGroupProgress = imageGroup?.let { chunkedGroupProgress[it.key] },
             )
         }
             }
@@ -2581,10 +2669,26 @@ fun ThreadScreen(
                         onPickerTabSelected(EmojiPickerTab.STICKER)
                         viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
                     },
-                    onCustomStickerTooLarge = {
+                    onCustomStickerTooLarge = { overPartsCap ->
                         scope.launch {
-                            snackbarHost.showError(stickerTooLarge)
+                            val result = snackbarHost.showSnackbar(
+                                RelaySnackbarVisuals(
+                                    message = if (overPartsCap) {
+                                        stickerOverPartsCap
+                                    } else {
+                                        stickerTooLarge
+                                    },
+                                    isError = true,
+                                    actionLabel = if (overPartsCap) null else stickerInviteAction,
+                                ),
+                            )
+                            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                viewModel.sendRelayInvite()
+                            }
                         }
+                    },
+                    onChunkedSticker = { pack, item ->
+                        viewModel.sendChunkedSticker(pack.id, item.file)
                     },
                     onCustomStickerFailed = {
                         scope.launch {
@@ -2990,6 +3094,7 @@ fun ThreadScreen(
             onAttachmentPicked = { uri, kind ->
                 viewModel.onAttachmentPicked(uri, kind)
             },
+            onPhotosPicked = { uris -> viewModel.onAttachmentsPicked(uris) },
         )
     }
 
@@ -5057,7 +5162,7 @@ private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
  * top photo under the header, before the members spill out
  * below it (Kristin 2026-12-03 — both at once flashed).
  */
-private const val EXPAND_PHASE_ONE_MS: Long = 380L
+private const val EXPAND_PHASE_ONE_MS: Long = 300L
 
 /** True when [a] and [b] fall on the same calendar day. */
 private fun sameDay(a: Long, b: Long): Boolean {
@@ -5164,26 +5269,6 @@ internal fun isLastOutgoingOfRun(
     msg: com.relay.sms.domain.model.Message,
     next: com.relay.sms.domain.model.Message?,
 ): Boolean = msg.isOutgoing && (next == null || !next.isOutgoing)
-
-/**
- * Whether a collapsed photo stack carries the run timestamp: the
- * stack stands for its LAST photo, so the unified run rule is
- * judged from that photo against the first message AFTER the
- * whole group — a same-sender text/emoji right after the stack
- * takes the time, and the stack pill shows none (Kristin
- * 2026-12-02). Judging from the first photo (where the stack
- * renders) would use the wrong gap/day.
- */
-internal fun imageGroupShowTimestamp(
-    group: ImageGroup,
-    nextAfterGroup: com.relay.sms.domain.model.Message?,
-): Boolean = isLastOfSenderRun(group.last, nextAfterGroup)
-
-/** Delivery-status twin of [imageGroupShowTimestamp] for a sent stack. */
-internal fun imageGroupShowStatus(
-    group: ImageGroup,
-    nextAfterGroup: com.relay.sms.domain.model.Message?,
-): Boolean = isLastOutgoingOfRun(group.last, nextAfterGroup)
 
 /**
  * The `animateScrollToItem` offset that lands a stack leader's
@@ -5367,6 +5452,14 @@ private fun DatePill(
  * data class générerait un `equals` par référence — fragile). Class simple suffisante.
  */
 @androidx.compose.runtime.Stable
+/** Aggregate chunk progress for a collapsed HD image stack. */
+private data class ChunkedGroupProgress(
+    val parts: Int,
+    val total: Int,
+    val incoming: Boolean,
+    val frontPreview: java.io.File?,
+)
+
 private class ThreadMessageItemActions(
     val onTogglePlayback: (com.relay.sms.domain.model.Attachment) -> Unit,
     // Position en millisecondes ; aligné sur la signature [ThreadViewModel.seekPlaybackTo].
@@ -5400,6 +5493,8 @@ private class ThreadMessageItemActions(
      * verification sheet for this thread's peer.
      */
     val onE2eNoticeVerify: () -> Unit,
+    /** Re-send a stalled chunked HD/sticker transfer from its preview copy. */
+    val onRetryChunkedTransfer: (String, String, Boolean) -> Unit = { _, _, _ -> },
 )
 
 /**
@@ -5540,6 +5635,7 @@ private fun ThreadMessageItem(
      * nothing. Null for ordinary messages.
      */
     stickerPack: StickerPackTransferUi? = null,
+    chunkedGroupProgress: ChunkedGroupProgress? = null,
 ) {
     // Taille du texte des messages : tout l'élément (séparateur, bulle, citation, horodatage).
     MessageTextSize {
@@ -5560,16 +5656,7 @@ private fun ThreadMessageItem(
         // member's staggered share of the spring, or null when
         // no unfold is running (the first member — the stack
         // itself — never folds).
-        val imageGroupMemberIndex = imageGroupMemberIndexOf(imageGroup, msg)
-        val expandFraction = imageGroupExpandProgress
-            ?.takeIf { imageGroup != null && imageGroupMemberIndex > 0 }
-            ?.let {
-                imageGroupMemberExpandFraction(
-                    it.value,
-                    imageGroupMemberIndex,
-                    imageGroup?.members?.size ?: 0,
-                )
-            }
+        val expandFraction = imageGroupExpandFraction(imageGroupExpandProgress, imageGroup, msg)
         // Arrival slide: a newly arrived photo joining this
         // lone photo/stack slides the deepest peek up into the
         // deck (ImageGroupStackBubble's arrivalKey); a stack
@@ -5599,24 +5686,7 @@ private fun ThreadMessageItem(
                 .fillMaxWidth()
                 .imageGroupUnfold(fraction = expandFraction),
         ) {
-            // Date separator (calendar day boundary) — affiché au-dessus du 1er msg du jour.
-            daySeparatorLabel?.let { label ->
-                DateSeparator(label = label)
-            }
-
-            // E2E — the notices dated at or before this message
-            // (activation / key change), above the bubble like the day
-            // separator above them.
-            e2eNotices?.let { e2e ->
-                for (notice in e2e.notices) {
-                    E2eNoticeRow(
-                        notice = notice,
-                        contactName = e2e.contactName,
-                        onVerify = actions.onE2eNoticeVerify,
-                        memberNames = e2e.memberNames,
-                    )
-                }
-            }
+            ThreadMessageItemHeader(daySeparatorLabel, e2eNotices, actions)
 
             // Feedback round 4 — one timestamp per same-sender run, on its LAST
             // message: the time shows when the next message is from a different
@@ -5785,9 +5855,7 @@ private fun ThreadMessageItem(
             // bubbles get a plain `() -> Unit` that jumps to it.
             // Null when this message is not a reply or the screen
             // did not wire jumping.
-            val quoteTap: (() -> Unit)? = msg.replyToMessageId?.let { targetId ->
-                onQuoteClick?.let { jump -> { jump(targetId) } }
-            }
+            val quoteTap: (() -> Unit)? = resolveQuoteTap(msg.replyToMessageId, onQuoteClick)
 
             CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
                 when {
@@ -5804,6 +5872,18 @@ private fun ThreadMessageItem(
                     // long-press always did.
                     imageGroup != null && !imageGroupExpanded &&
                         msg.id != imageGroup.key -> Unit
+                    imageGroup != null && !imageGroupExpanded &&
+                        chunkedGroupProgress != null -> {
+                        com.relay.sms.stickers.ChunkedGroupCard(
+                            parts = chunkedGroupProgress.parts,
+                            total = chunkedGroupProgress.total,
+                            incoming = chunkedGroupProgress.incoming,
+                            imageCount = imageGroup.imageCount,
+                            frontPreview = chunkedGroupProgress.frontPreview,
+                            isIncomingGroup = isIncomingGroup,
+                            onExpand = { onExpandImageGroup(imageGroup.key) },
+                        )
+                    }
                     imageGroup != null && !imageGroupExpanded -> {
                         ImageGroupStackBubble(
                             // The display copy rides along so a
@@ -5868,6 +5948,11 @@ private fun ThreadMessageItem(
                             quickReactions = gatedQuickReactions,
                             onForward = gatedOnForward,
                             toggles = gatedToggles,
+                            onRetryChunkedTransfer = if (isClientMode) {
+                                null
+                            } else {
+                                actions.onRetryChunkedTransfer
+                            },
                         )
                     }
                     // Round 48 — an incoming encrypted-media MMS: the
@@ -6002,6 +6087,10 @@ private fun ThreadMessageItem(
                             // the bubbles never ask).
                             downloadStates = downloadStates,
                             onRequestDownload = if (isClientMode) onRequestDownload else null,
+                            // Expanded gallery member: actual
+                            // aspect; the collapsed stack
+                            // cover-crops to the uniform tile.
+                            naturalImageAspect = imageGroupExpanded,
                         )
                     }
                     else -> {
@@ -6043,6 +6132,35 @@ private fun ThreadMessageItem(
                     }
                 }
             }
+        }
+    }
+}
+
+// Header rows for [ThreadMessageItem], extracted so the item
+// stays under Detekt's long-method and cyclomatic-complexity
+// thresholds.
+@Composable
+private fun ThreadMessageItemHeader(
+    daySeparatorLabel: String?,
+    e2eNotices: E2eNoticesForItem?,
+    actions: ThreadMessageItemActions,
+) {
+    // Date separator (calendar day boundary) — affiché au-dessus du 1er msg du jour.
+    daySeparatorLabel?.let { label ->
+        DateSeparator(label = label)
+    }
+
+    // E2E — the notices dated at or before this message
+    // (activation / key change), above the bubble like the day
+    // separator above them.
+    e2eNotices?.let { e2e ->
+        for (notice in e2e.notices) {
+            E2eNoticeRow(
+                notice = notice,
+                contactName = e2e.contactName,
+                onVerify = actions.onE2eNoticeVerify,
+                memberNames = e2e.memberNames,
+            )
         }
     }
 }

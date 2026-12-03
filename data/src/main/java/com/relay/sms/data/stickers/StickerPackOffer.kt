@@ -45,6 +45,140 @@ fun stickerPackChunkFileName(transferId: String, index: Int, total: Int): String
     "relay-sticker-pack-$transferId-$index-of-$total.zippart"
 
 /** Parses a chunk file name, or null when [fileName] is not a pack chunk. */
+/**
+ * A single oversize sticker chunked Relay-to-Relay, same transport
+ * as a pack file but a distinct wire name carrying the sticker's
+ * extension, so the receiver reassembles ONE sticker message
+ * (animation preserved) instead of offering a pack install.
+ * Encrypted/Relay-evidence peers only — plain MMS keeps refusing.
+ */
+data class SingleStickerChunk(
+    val transferId: String,
+    val index: Int,
+    val total: Int,
+    /** webp / png / tgs — the reassembled sticker's format. */
+    val extension: String,
+)
+
+/** Cap: 16 chunks ≈ 3.5 MB — beyond that the sticker is refused. */
+const val SINGLE_STICKER_MAX_CHUNKS = 16
+
+private val SINGLE_CHUNK_NAME = Regex(
+    """relay-sticker-([0-9a-fA-F]{16,64})-(\d{1,3})-of-(\d{1,3})\.(webp|png|tgs)\.part""",
+)
+
+fun singleStickerChunkFileName(
+    transferId: String,
+    index: Int,
+    total: Int,
+    extension: String,
+): String = "relay-sticker-$transferId-$index-of-$total.${extension.lowercase()}.part"
+
+fun parseSingleStickerChunk(fileName: String?): SingleStickerChunk? {
+    val match = fileName?.let { SINGLE_CHUNK_NAME.matchEntire(it.trim()) } ?: return null
+    val index = match.groupValues[2].toIntOrNull() ?: return null
+    val total = match.groupValues[3].toIntOrNull() ?: return null
+    val inRange = total in 2..SINGLE_STICKER_MAX_CHUNKS && index in 1..total
+    return if (inRange) {
+        SingleStickerChunk(match.groupValues[1].lowercase(), index, total, match.groupValues[4])
+    } else {
+        null
+    }
+}
+
+/** Splits one sticker's bytes, or null when over the chunk cap. */
+fun splitSingleSticker(bytes: ByteArray): List<ByteArray>? {
+    if (bytes.isEmpty()) return null
+    val total = (bytes.size + STICKER_PACK_CHUNK_BYTES - 1) / STICKER_PACK_CHUNK_BYTES
+    if (total > SINGLE_STICKER_MAX_CHUNKS) return null
+    return (0 until total).map { part ->
+        val from = part * STICKER_PACK_CHUNK_BYTES
+        bytes.copyOfRange(from, minOf(from + STICKER_PACK_CHUNK_BYTES, bytes.size))
+    }
+}
+
+/**
+ * A chunked HD photo/video, same transport again: distinct wire
+ * name carrying the media extension. Caps keep one send from
+ * becoming dozens of MMS: photos 32 chunks (~7 MB), video 64
+ * (~14 MB) at [STICKER_PACK_CHUNK_BYTES] each.
+ */
+data class MediaChunk(
+    val transferId: String,
+    val index: Int,
+    val total: Int,
+    val extension: String,
+) {
+    val isVideo: Boolean get() = extension in VIDEO_EXTENSIONS
+}
+
+val PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif")
+val VIDEO_EXTENSIONS = setOf("mp4", "mov", "webm", "3gp", "mkv")
+const val PHOTO_MAX_CHUNKS = 32
+const val VIDEO_MAX_CHUNKS = 64
+
+private val MEDIA_CHUNK_NAME = Regex(
+    """relay-media-([0-9a-fA-F]{16,64})-(\d{1,3})-of-(\d{1,3})\.([a-z0-9]{3,4})\.part""",
+)
+
+fun mediaChunkFileName(transferId: String, index: Int, total: Int, extension: String): String =
+    "relay-media-$transferId-$index-of-$total.${extension.lowercase()}.part"
+
+fun parseMediaChunk(fileName: String?): MediaChunk? {
+    val match = fileName?.let { MEDIA_CHUNK_NAME.matchEntire(it.trim()) }
+    val index = match?.groupValues?.get(2)?.toIntOrNull()
+    val total = match?.groupValues?.get(3)?.toIntOrNull()
+    val ext = match?.groupValues?.get(4)
+    val cap = when (ext) {
+        in VIDEO_EXTENSIONS -> VIDEO_MAX_CHUNKS
+        in PHOTO_EXTENSIONS -> PHOTO_MAX_CHUNKS
+        else -> null
+    }
+    return if (
+        match != null && index != null && total != null && ext != null && cap != null &&
+        total in 2..cap && index in 1..total
+    ) {
+        MediaChunk(match.groupValues[1].lowercase(), index, total, ext)
+    } else {
+        null
+    }
+}
+
+/**
+ * Byte cap for one chunked transfer of [extension] (photo ~7 MB,
+ * video ~14 MB), or null when the extension is not chunkable media.
+ * Over-cap photos/videos are compressed/transcoded down to this
+ * target before chunking, so they still beat plain-MMS quality;
+ * over-cap stickers are refused instead (see [SINGLE_STICKER_MAX_CHUNKS]).
+ */
+fun mediaChunkCapBytes(extension: String): Long? = when (extension.lowercase()) {
+    in VIDEO_EXTENSIONS -> VIDEO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
+    in PHOTO_EXTENSIONS -> PHOTO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
+    else -> null
+}
+
+/** True when [sizeBytes] chunks as-is under [extension]'s cap. */
+fun fitsMediaChunkCap(sizeBytes: Long, extension: String): Boolean {
+    val cap = mediaChunkCapBytes(extension) ?: return false
+    return sizeBytes in 1..cap
+}
+
+/** Splits HD media bytes, or null when over the kind's chunk cap. */
+fun splitMediaChunks(bytes: ByteArray, extension: String): List<ByteArray>? {
+    if (bytes.isEmpty()) return null
+    val cap = when (extension.lowercase()) {
+        in VIDEO_EXTENSIONS -> VIDEO_MAX_CHUNKS
+        in PHOTO_EXTENSIONS -> PHOTO_MAX_CHUNKS
+        else -> return null
+    }
+    val total = (bytes.size + STICKER_PACK_CHUNK_BYTES - 1) / STICKER_PACK_CHUNK_BYTES
+    if (total > cap) return null
+    return (0 until total).map { part ->
+        val from = part * STICKER_PACK_CHUNK_BYTES
+        bytes.copyOfRange(from, minOf(from + STICKER_PACK_CHUNK_BYTES, bytes.size))
+    }
+}
+
 fun parseStickerPackChunk(fileName: String?): StickerPackChunk? {
     val match = fileName?.let { CHUNK_NAME.matchEntire(it.trim()) } ?: return null
     val index = match.groupValues[2].toIntOrNull() ?: return null
@@ -135,6 +269,10 @@ data class StickerPackTransfer(
     /** The last chunk message chronologically — its time/status
      * rides the pack bubble. */
     val lastMessageId: Long,
+    /** Non-null for a chunked single sticker: its extension. */
+    val singleStickerExtension: String? = null,
+    /** Non-null for chunked HD media: its extension. */
+    val mediaExtension: String? = null,
 ) {
     /** Every chunk has arrived — the zip can be reassembled. */
     val complete: Boolean
@@ -149,7 +287,12 @@ data class StickerPackTransfer(
  * a pack we sent and the same pack sent back never merge.
  */
 fun stickerPackTransfers(messages: List<StickerPackOfferMessage>): List<StickerPackTransfer> {
-    class Accumulator(val total: Int, val leaderMessageId: Long) {
+    class Accumulator(
+        val total: Int,
+        val leaderMessageId: Long,
+        val singleStickerExtension: String?,
+        val mediaExtension: String?,
+    ) {
         val partsByIndex = mutableMapOf<Int, StickerPackTransferPart>()
         var lastMessageId: Long = leaderMessageId
     }
@@ -158,11 +301,31 @@ fun stickerPackTransfers(messages: List<StickerPackOfferMessage>): List<StickerP
     val byKey = linkedMapOf<Triple<String, Boolean, String>, Accumulator>()
     for (message in messages) {
         for (attachment in message.attachments) {
-            val chunk = parseStickerPackChunk(attachment.fileName) ?: continue
-            val key = Triple(chunk.transferId, message.incoming, message.address)
-            val acc = byKey.getOrPut(key) { Accumulator(chunk.total, message.messageId) }
-            acc.partsByIndex[chunk.index] = StickerPackTransferPart(
-                index = chunk.index,
+            val packChunk = parseStickerPackChunk(attachment.fileName)
+            val singleChunk = if (packChunk == null) {
+                parseSingleStickerChunk(attachment.fileName)
+            } else {
+                null
+            }
+            val mediaChunk = if (packChunk == null && singleChunk == null) {
+                parseMediaChunk(attachment.fileName)
+            } else {
+                null
+            }
+            val transferId = packChunk?.transferId ?: singleChunk?.transferId
+                ?: mediaChunk?.transferId ?: continue
+            val index = packChunk?.index ?: singleChunk?.index ?: mediaChunk!!.index
+            val total = packChunk?.total ?: singleChunk?.total ?: mediaChunk!!.total
+            // Kind rides in the key: a pack, a single sticker and HD
+            // media sharing a transfer id never merge.
+            val kindSuffix = singleChunk?.extension?.let { ":s:$it" }
+                ?: mediaChunk?.extension?.let { ":m:$it" } ?: ""
+            val key = Triple(transferId + kindSuffix, message.incoming, message.address)
+            val acc = byKey.getOrPut(key) {
+                Accumulator(total, message.messageId, singleChunk?.extension, mediaChunk?.extension)
+            }
+            acc.partsByIndex[index] = StickerPackTransferPart(
+                index = index,
                 messageId = message.messageId,
                 attachmentId = attachment.attachmentId,
             )
@@ -171,12 +334,14 @@ fun stickerPackTransfers(messages: List<StickerPackOfferMessage>): List<StickerP
     }
     return byKey.map { (key, acc) ->
         StickerPackTransfer(
-            transferId = key.first,
+            transferId = key.first.substringBefore(':'),
             incoming = key.second,
             total = acc.total,
             parts = acc.partsByIndex.values.sortedBy { it.index },
             leaderMessageId = acc.leaderMessageId,
             lastMessageId = acc.lastMessageId,
+            singleStickerExtension = acc.singleStickerExtension,
+            mediaExtension = acc.mediaExtension,
         )
     }
 }

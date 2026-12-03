@@ -23,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +42,7 @@ import com.relay.sms.R
 import com.relay.sms.crashlog.SessionMarker
 import com.relay.sms.crashlog.SessionMarkerTracker
 import com.relay.sms.security.AppLockManager
+import com.relay.sms.stickers.StickerPackLinkHost
 import com.relay.sms.system.notifications.SafetyCallAckHolder
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.navigation.About
@@ -227,12 +230,23 @@ fun AppRoot() {
     //   - skip if already on the target Thread (avoid double-push that would
     //     create a redundant backstack entry).
     val pendingNavValue by pendingNav.pending.collectAsStateWithLifecycle()
+    // A sticker-pack link opened into Relay, once consumed from the
+    // pending holder: the packs screen overlays the graph importing it.
+    var stickerPackLink by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(pendingNavValue, showLock, isPanicDecoy) {
         val current = pendingNavValue ?: return@LaunchedEffect
         if (showLock || isPanicDecoy) return@LaunchedEffect
         if (current.isExpired()) {
             // Holder oublié (user a déverrouillé après >30 s) — on nettoie.
             pendingNav.clear()
+            return@LaunchedEffect
+        }
+        // Sticker-pack deep link: no nav destination — consume into the
+        // overlay state below. Lock/decoy guards already applied above.
+        val packLink = current.stickerPackLink
+        if (!packLink.isNullOrBlank()) {
+            pendingNav.consume() ?: return@LaunchedEffect
+            stickerPackLink = packLink
             return@LaunchedEffect
         }
         // v1.14.1 — branche openEmergency : tap sur le corps de la notif
@@ -669,6 +683,15 @@ fun AppRoot() {
     // suivantes, SplashScreen ne rend rien. Il n'est plus une destination du NavHost afin que
     // Conversations reste la racine non-dépilable (cf. startDestination ci-dessus).
     SplashScreen(onFinished = {})
+
+    // Sticker-pack link overlay (deep link): above the graph, below
+    // nothing else interactive. Dismiss clears it; the import state
+    // lives in its own ViewModel.
+    stickerPackLink?.let { link ->
+        if (!showLock && !isPanicDecoy) {
+            StickerPackLinkHost(link = link, onDismiss = { stickerPackLink = null })
+        }
+    }
 }
 
 /**

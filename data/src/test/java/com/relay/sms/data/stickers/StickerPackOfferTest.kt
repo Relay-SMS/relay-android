@@ -43,6 +43,103 @@ class StickerPackOfferTest {
     }
 
     @Test
+    fun `single sticker chunk names round-trip and stay distinct from pack chunks`() {
+        val name = singleStickerChunkFileName(transfer, 2, 3, "webp")
+        assertThat(parseSingleStickerChunk(name))
+            .isEqualTo(SingleStickerChunk(transfer, 2, 3, "webp"))
+        assertThat(parseStickerPackChunk(name)).isNull()
+        assertThat(parseSingleStickerChunk(stickerPackChunkFileName(transfer, 1, 2))).isNull()
+        // A one-chunk "transfer" is not a chunked sticker.
+        assertThat(parseSingleStickerChunk(singleStickerChunkFileName(transfer, 1, 1, "png")))
+            .isNull()
+    }
+
+    @Test
+    fun `a large sticker splits under the cap and an absurd one is refused`() {
+        val chunks = splitSingleSticker(ByteArray(STICKER_PACK_CHUNK_BYTES * 2 + 1))!!
+        assertThat(chunks).hasSize(3)
+        assertThat(chunks.all { it.size <= STICKER_PACK_CHUNK_BYTES }).isTrue()
+        assertThat(
+            splitSingleSticker(ByteArray(STICKER_PACK_CHUNK_BYTES * (SINGLE_STICKER_MAX_CHUNKS + 1))),
+        ).isNull()
+    }
+
+    @Test
+    fun `single sticker chunks group into one transfer with its extension`() {
+        val messages = listOf(
+            message(1, attachments = listOf(11L to singleStickerChunkFileName(transfer, 2, 2, "tgs"))),
+            message(2, attachments = listOf(10L to singleStickerChunkFileName(transfer, 1, 2, "tgs"))),
+        )
+        val transfers = stickerPackTransfers(
+            messages.map {
+                StickerPackOfferMessage(
+                    messageId = it.messageId,
+                    incoming = it.incoming,
+                    body = it.body,
+                    attachments = it.attachments,
+                    address = it.address,
+                )
+            },
+        )
+        assertThat(transfers).hasSize(1)
+        assertThat(transfers.single().complete).isTrue()
+        assertThat(transfers.single().singleStickerExtension).isEqualTo("tgs")
+        // A chunked sticker is never a pack install offer.
+        assertThat(latestStickerPackOffer(messages)).isNull()
+    }
+
+    @Test
+    fun `media chunk names round-trip with kind caps`() {
+        val name = mediaChunkFileName(transfer, 2, 5, "mp4")
+        assertThat(parseMediaChunk(name)).isEqualTo(MediaChunk(transfer, 2, 5, "mp4"))
+        assertThat(parseMediaChunk(name)!!.isVideo).isTrue()
+        assertThat(parseMediaChunk(mediaChunkFileName(transfer, 1, PHOTO_MAX_CHUNKS + 1, "jpg")))
+            .isNull()
+        assertThat(parseMediaChunk(mediaChunkFileName(transfer, 1, 2, "exe"))).isNull()
+        assertThat(splitMediaChunks(ByteArray(STICKER_PACK_CHUNK_BYTES * 3), "jpg"))
+            .hasSize(3)
+        assertThat(
+            splitMediaChunks(ByteArray(STICKER_PACK_CHUNK_BYTES * (PHOTO_MAX_CHUNKS + 1)), "jpg"),
+        ).isNull()
+    }
+
+    @Test
+    fun `chunk caps are byte targets for compression, unknown kinds have none`() {
+        assertThat(mediaChunkCapBytes("jpg"))
+            .isEqualTo(PHOTO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES)
+        assertThat(mediaChunkCapBytes("MP4"))
+            .isEqualTo(VIDEO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES)
+        assertThat(mediaChunkCapBytes("exe")).isNull()
+        assertThat(fitsMediaChunkCap(mediaChunkCapBytes("jpg")!!, "jpg")).isTrue()
+        assertThat(fitsMediaChunkCap(mediaChunkCapBytes("jpg")!! + 1, "jpg")).isFalse()
+        assertThat(fitsMediaChunkCap(100, "exe")).isFalse()
+    }
+
+    @Test
+    fun `one media chunk alone already names kind and total for the placeholder`() {
+        val messages = listOf(
+            message(1, attachments = listOf(10L to mediaChunkFileName(transfer, 1, 40, "mp4"))),
+        )
+        val transfer = stickerPackTransfers(messages).single()
+        assertThat(transfer.mediaExtension).isEqualTo("mp4")
+        assertThat(transfer.total).isEqualTo(40)
+        assertThat(transfer.parts).hasSize(1)
+        assertThat(transfer.complete).isFalse()
+    }
+
+    @Test
+    fun `media chunks group into one transfer, caption on the leader`() {
+        val messages = listOf(
+            message(1, body = "hi", attachments = listOf(10L to mediaChunkFileName(transfer, 1, 2, "jpg"))),
+            message(2, attachments = listOf(11L to mediaChunkFileName(transfer, 2, 2, "jpg"))),
+        )
+        val transfer = stickerPackTransfers(messages).single()
+        assertThat(transfer.complete).isTrue()
+        assertThat(transfer.mediaExtension).isEqualTo("jpg")
+        assertThat(latestStickerPackOffer(messages)).isNull()
+    }
+
+    @Test
     fun `a complete incoming chunk set is an offer, in chunk order`() {
         val messages = listOf(
             message(1, attachments = listOf(11L to stickerPackChunkFileName(transfer, 2, 2))),

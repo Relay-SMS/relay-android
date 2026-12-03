@@ -222,6 +222,41 @@ class ImageGroupingTest {
     }
 
     @Test
+    fun `chunked images stack while sending and receiving`() {
+        // Two chunked HD images: leaders 1 and 4, hidden parts
+        // between. Both carry the effective photo form (sender
+        // preview / reassembled), so they stack even mid-flight;
+        // the collapsed card shows aggregate progress.
+        fun chunkLeader(id: Long) = msg(
+            id,
+            at(10),
+            attachments = listOf(
+                attachment(
+                    id * 10,
+                    id,
+                    mimeType = "application/octet-stream",
+                    fileName = "relay-media-abc-1-of-9.jpg.part",
+                ),
+            ),
+        )
+        val messages = listOf(
+            chunkLeader(1),
+            msg(2, at(10), attachments = listOf(attachment(20, 2, mimeType = "application/octet-stream"))),
+            msg(3, at(10), attachments = listOf(attachment(30, 3, mimeType = "application/octet-stream"))),
+            chunkLeader(4),
+            msg(5, at(10), attachments = listOf(attachment(50, 5, mimeType = "application/octet-stream"))),
+        )
+        val effectiveBoth = mapOf(1L to msg(1, at(10)), 4L to msg(4, at(10)))
+        val groups = computeImageGroups(
+            messages,
+            hiddenIds = setOf(2L, 3L, 5L),
+            effectiveMessages = effectiveBoth,
+        )
+        assertThat(groups.keys).containsExactly(1L, 4L)
+        assertThat(groups.getValue(1L).imageCount).isEqualTo(2)
+    }
+
+    @Test
     fun `a mixed photo and video message never joins`() {
         val mixed = msg(
             1,

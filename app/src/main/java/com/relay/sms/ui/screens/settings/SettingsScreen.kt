@@ -1365,6 +1365,17 @@ private fun SendingSectionContent(
                     },
                 )
             }
+            item {
+                RelaySwitchRow(
+                    iconPainter = painterResource(R.drawable.ic_sticker),
+                    title = stringResource(R.string.settings_chunked_hd_title),
+                    checked = sending.chunkedHdSending,
+                    onCheckedChange = { v ->
+                        onUpdate { it.copy(sending = it.sending.copy(chunkedHdSending = v)) }
+                    },
+                    infoText = stringResource(R.string.settings_chunked_hd_desc),
+                )
+            }
             // Round 62 — delayed sending: hold a composer send for a
             // few seconds so it can still be cancelled (Off / 3 / 5 /
             // 10 seconds). The subtitle shows the current choice; the

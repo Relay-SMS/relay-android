@@ -7,6 +7,10 @@
 
 package com.relay.sms.sync.client
 
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
+
 import android.content.Context
 import androidx.room.withTransaction
 import com.relay.sms.core.result.AppError
@@ -1157,16 +1161,25 @@ class ClientSendManager @Inject constructor(
      * blanks the preview before the hub's echo corrects it).
      */
     private fun mediaPreviewLabel(body: String, items: List<MediaBudget.PreparedItem>): String {
-        if (body.isNotBlank()) return body
-        val first = items.firstOrNull() ?: return ""
-        val label = when {
-            first.mimeType.startsWith("image/") -> "🖼️"
-            first.mimeType.startsWith("video/") -> "🎞️"
-            first.mimeType.startsWith("audio/") -> "🎤"
-            first.mimeType == "text/x-vcard" || first.mimeType == "text/vcard" -> "👤"
-            else -> "📎"
+        val first = items.firstOrNull()
+        val mediaChunk = first?.let { parseMediaChunk(it.fileName) }
+        return when {
+            body.isNotBlank() -> body
+            first == null -> ""
+            parseStickerPackChunk(first.fileName) != null -> "🏷️ Sticker pack"
+            parseSingleStickerChunk(first.fileName) != null -> "🏷️ Sticker"
+            mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
+            else -> {
+                val label = when {
+                    first.mimeType.startsWith("image/") -> "🖼️"
+                    first.mimeType.startsWith("video/") -> "🎞️"
+                    first.mimeType.startsWith("audio/") -> "🎤"
+                    first.mimeType == "text/x-vcard" || first.mimeType == "text/vcard" -> "👤"
+                    else -> "📎"
+                }
+                "$label ${first.fileName}"
+            }
         }
-        return "$label ${first.fileName}"
     }
 
     /** Client mode C5 — the `send_message` attachments array for prepared items. */

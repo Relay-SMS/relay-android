@@ -70,11 +70,23 @@ fun AttachmentPickerSheet(
      * note attachments are never sent as MMS.
      */
     subtitle: String? = null,
+    /**
+     * Gallery multi-select (up to 10 photos). When set, the
+     * photo tile uses the multiple picker; notes leave it null
+     * and keep single-pick.
+     */
+    onPhotosPicked: ((List<Uri>) -> Unit)? = null,
 ) {
     val photoLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) onAttachmentPicked(uri, AttachmentKind.PHOTO)
+        onDismiss()
+    }
+    val photosLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS_PICK),
+    ) { uris ->
+        if (uris.isNotEmpty()) onPhotosPicked?.invoke(uris)
         onDismiss()
     }
     val videoLauncher = rememberLauncherForActivityResult(
@@ -132,11 +144,19 @@ fun AttachmentPickerSheet(
                     icon = Icons.Outlined.Image,
                     label = stringResource(R.string.attach_photo),
                     onClick = {
-                        photoLauncher.launch(
+                        if (onPhotosPicked != null) {
+                            photosLauncher.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                ),
+                            )
+                        } else {
+                            photoLauncher.launch(
                             androidx.activity.result.PickVisualMediaRequest(
                                 ActivityResultContracts.PickVisualMedia.ImageOnly,
                             ),
-                        )
+                            )
+                        }
                     },
                 )
                 AttachmentTile(
@@ -231,3 +251,5 @@ private fun AttachmentTile(
         )
     }
 }
+
+private const val MAX_PHOTOS_PICK = 10

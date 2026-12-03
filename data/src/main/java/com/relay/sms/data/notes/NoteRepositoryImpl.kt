@@ -7,6 +7,10 @@
 
 package com.relay.sms.data.notes
 
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
+
 import androidx.room.withTransaction
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
@@ -916,6 +920,10 @@ class NoteRepositoryImpl @Inject constructor(
     }
 
     private fun mediaPreviewLabel(a: Attachment): String = when {
+        parseStickerPackChunk(a.fileName) != null -> "🏷️ Sticker pack"
+        parseSingleStickerChunk(a.fileName) != null -> "🏷️ Sticker"
+        parseMediaChunk(a.fileName)?.isVideo == true -> "🎞️ Video"
+        parseMediaChunk(a.fileName) != null -> "🖼️ Photo"
         a.mimeType.startsWith("image/") -> "🖼️ " + (a.fileName ?: "Image")
         a.mimeType.startsWith("video/") -> "🎞️ " + (a.fileName ?: "Video")
         a.mimeType.startsWith("audio/") -> "🎤 " + (a.fileName ?: "Audio")

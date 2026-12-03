@@ -114,44 +114,61 @@ internal fun isGroupableImageMessage(message: Message): Boolean =
 internal fun computeImageGroups(
     messages: List<Message>,
     breakBeforeIndices: Set<Int> = emptySet(),
+    /**
+     * Messages that render nothing (chunk-transfer parts): skipped
+     * entirely, so adjacency is judged between visible bubbles.
+     */
+    hiddenIds: Set<Long> = emptySet(),
+    /**
+     * Effective form of a message for grouping (a completed
+     * chunked HD image's leader, carrying the reassembled photo):
+     * groupability and stack content read this instead of the raw
+     * chunk row. Incomplete transfers get no effective form, so
+     * each in-flight image stays its own card and only joins a
+     * stack once it has fully arrived/sent.
+     */
+    effectiveMessages: Map<Long, Message> = emptyMap(),
 ): Map<Long, ImageGroup> {
     val groups = mutableMapOf<Long, ImageGroup>()
-    var runStart = -1
+    var runMembers = mutableListOf<Message>()
 
-    fun flush(runEndExclusive: Int) {
-        if (runStart < 0) return
-        val members = messages.subList(runStart, runEndExclusive)
-        val imageCount = members.sumOf { it.attachments.size }
+    fun flush() {
+        if (runMembers.isEmpty()) return
+        val imageCount = runMembers.sumOf { it.attachments.size }
         if (imageCount >= 2) {
             val group = ImageGroup(
-                key = members.first().id,
-                members = members.toList(),
+                key = runMembers.first().id,
+                members = runMembers.toList(),
                 imageCount = imageCount,
             )
-            for (member in members) groups[member.id] = group
+            for (member in runMembers) groups[member.id] = group
         }
-        runStart = -1
+        runMembers = mutableListOf()
     }
 
+    var previousVisible: Message? = null
     for (index in messages.indices) {
-        val message = messages[index]
-        val previous = messages.getOrNull(index - 1)
-        val continuesRun = runStart >= 0 && previous != null &&
+        val raw = messages[index]
+        if (raw.id in hiddenIds) continue
+        val message = effectiveMessages[raw.id] ?: raw
+        val previous = previousVisible
+        val continuesRun = runMembers.isNotEmpty() && previous != null &&
             index !in breakBeforeIndices &&
             isGroupableImageMessage(message) &&
             previous.isOutgoing == message.isOutgoing &&
             previous.address.canonicalPhone() == message.address.canonicalPhone() &&
             sameCalendarDay(previous.date, message.date)
         when {
-            continuesRun -> Unit // the run absorbs this message
+            continuesRun -> runMembers.add(message)
             isGroupableImageMessage(message) -> {
-                flush(index)
-                runStart = index
+                flush()
+                runMembers.add(message)
             }
-            else -> flush(index)
+            else -> flush()
         }
+        previousVisible = message
     }
-    flush(messages.size)
+    flush()
     return groups
 }
 
@@ -208,3 +225,47 @@ private fun sameCalendarDay(a: Long, b: Long): Boolean {
     return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR) &&
         ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
 }
+
+/**
+ * This member's staggered share of the photo-stack unfold spring,
+ * or null when no unfold is running (the first member — the stack
+ * itself — never folds). A plain function: the progress state is
+ * read in the caller's composition, exactly where it was read
+ * inline in the thread item.
+ */
+internal fun imageGroupExpandFraction(
+    imageGroupExpandProgress: androidx.compose.runtime.State<Float>?,
+    imageGroup: ImageGroup?,
+    msg: Message,
+): Float? {
+    val imageGroupMemberIndex = imageGroupMemberIndexOf(imageGroup, msg)
+    return imageGroupExpandProgress
+        ?.takeIf { imageGroup != null && imageGroupMemberIndex > 0 }
+        ?.let {
+            imageGroupMemberExpandFraction(
+                it.value,
+                imageGroupMemberIndex,
+                imageGroup?.members?.size ?: 0,
+            )
+        }
+}
+
+/**
+ * Whether a collapsed photo stack carries the run timestamp: the
+ * stack stands for its LAST photo, so the unified run rule is
+ * judged from that photo against the first message AFTER the
+ * whole group — a same-sender text/emoji right after the stack
+ * takes the time, and the stack pill shows none (Kristin
+ * 2026-12-02). Judging from the first photo (where the stack
+ * renders) would use the wrong gap/day.
+ */
+internal fun imageGroupShowTimestamp(
+    group: ImageGroup,
+    nextAfterGroup: com.relay.sms.domain.model.Message?,
+): Boolean = isLastOfSenderRun(group.last, nextAfterGroup)
+
+/** Delivery-status twin of [imageGroupShowTimestamp] for a sent stack. */
+internal fun imageGroupShowStatus(
+    group: ImageGroup,
+    nextAfterGroup: com.relay.sms.domain.model.Message?,
+): Boolean = isLastOutgoingOfRun(group.last, nextAfterGroup)

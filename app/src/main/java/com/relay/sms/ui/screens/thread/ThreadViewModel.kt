@@ -897,6 +897,8 @@ class ThreadViewModel @Inject constructor(
         val mimeType: String,
         val displayName: String,
         val sizeBytes: Long,
+        /** HD media to a Relay peer: chunk across MMS at send. */
+        val chunkedMedia: Boolean = false,
     )
 
     /**
@@ -3212,8 +3214,26 @@ class ThreadViewModel @Inject constructor(
         uri: android.net.Uri,
         kind: com.relay.sms.ui.components.AttachmentKind,
     ) {
-        if (_state.value.conversation == null) return
+        viewModelScope.launch { stageAttachmentPicked(uri, kind) }
+    }
+
+    /** Gallery multi-select: stage each pick in order. */
+    fun onAttachmentsPicked(uris: List<android.net.Uri>) {
         viewModelScope.launch {
+            for (uri in uris) {
+                stageAttachmentPicked(
+                    uri,
+                    com.relay.sms.ui.components.AttachmentKind.PHOTO,
+                )
+            }
+        }
+    }
+
+    private suspend fun stageAttachmentPicked(
+        uri: android.net.Uri,
+        kind: com.relay.sms.ui.components.AttachmentKind,
+    ) {
+        if (_state.value.conversation != null) {
             val cr = context.contentResolver
             // v1.28.3 (audit global, X-02 — mesure sur le S9) — un CONTACT n'est pas un fichier.
             //
@@ -3226,7 +3246,7 @@ class ThreadViewModel @Inject constructor(
                 val resolue = kotlinx.coroutines.withContext(io) { ContactCardSource(cr).resoudre(uri) }
                 if (resolue == null) {
                     _events.tryEmit(Event.ShowSnackbar(snackEchecPieceJointe(kind), isError = true))
-                    return@launch
+                    return
                 }
                 resolue
             } else {
@@ -3262,86 +3282,208 @@ class ThreadViewModel @Inject constructor(
             val file = copyAttachmentToCache(source, mime, sourceName)
             if (file == null) {
                 _events.tryEmit(Event.ShowSnackbar(snackEchecPieceJointe(kind), isError = true))
-                return@launch
+                return
             }
-            // v1.28.3 (audit global, X-03 — mesure sur le S9) — le plafond se PARTAGE entre
-            // les images.
-            //
-            // Chaque image etait compressee pour tenir SEULE sous les 280 Ko, puis l'ajout de la
-            // seconde faisait depasser le total : « Limite MMS atteinte » des la deuxieme photo,
-            // quelle qu'elle soit. Envoyer deux photos etait impossible. Le plafond est desormais
-            // divise entre les images du message, texte et pieces non compressibles deduits
-            // d'abord ; celles deja en attente sont recompressees a leur nouvelle part, et le
-            // refus ne vient que lorsque la part de chacune tomberait sous le seuil de
-            // lisibilite — cf. [MmsAttachmentBudget].
-            //
-            // v1.3.4 — la PJ est AJOUTEE a la liste `pendingAttachments` ; l'utilisateur
-            // visualise tout dans la bande du composeur et touche Envoyer quand il a fini.
-            val estImage = mime.startsWith("image/")
-            val enAttente = _state.value.pendingAttachments
-            val draftLen = _state.value.draft.length.toLong()
-            val autres = enAttente.filterNot { it.mimeType.startsWith("image/") }.sumOf { it.sizeBytes } +
-                (if (estImage) 0L else file.length())
-            val nombreImages = enAttente.count { it.mimeType.startsWith("image/") } + (if (estImage) 1 else 0)
-            val part = if (nombreImages == 0) {
-                CARRIER_PAYLOAD_CAP_BYTES
-            } else {
-                MmsAttachmentBudget.partParImage(CARRIER_PAYLOAD_CAP_BYTES, draftLen, autres, nombreImages)
-            }
-            if (part == null) {
-                runCatching { file.delete() }
-                _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
-                return@launch
-            }
-            // Round A — a sticker (display name starting with `sticker-`,
-            // staged by `stickerSendUri` / `customStickerSendUri`) is
-            // NEVER JPEG-compressed: re-encoding to JPEG would destroy
-            // the transparency the import check verified, and a GIF
-            // keeps its animation the same way. An over-cap sticker is
-            // refused at the projected-total check below with its own
-            // message instead of being silently flattened.
-            val estSticker = displayName.startsWith(
-                com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
-                ignoreCase = true,
-            )
-            val finalFile = if (needsJpegCompression(mime, displayName, file.length(), part)) {
-                compressImage(file, part) ?: file
-            } else {
-                file
-            }
-            // Les images deja en attente prennent leur nouvelle part. Une recompression qui
-            // echoue laisse le fichier tel quel : la projection ci-dessous tranchera.
-            val reequilibrees = enAttente.map { pj ->
-                if (needsJpegCompression(pj.mimeType, pj.displayName, pj.sizeBytes, part)) {
-                    val reduite = compressImage(pj.file, part) ?: pj.file
-                    pj.copy(file = reduite, sizeBytes = reduite.length())
-                } else {
-                    pj
+            if (stageChunkedMediaIfEligible(file, mime, displayName)) return
+            stageWithinCarrierBudget(file, mime, displayName)
+        }
+    }
+
+    /**
+     * Chunked HD staging for [stageAttachmentPicked]: true when the
+     * attachment was staged as chunked media (the caller is done),
+     * false to fall through to the plain carrier-budget path.
+     * Extracted so the caller stays under Detekt's complexity and
+     * return-count thresholds.
+     */
+    private suspend fun stageChunkedMediaIfEligible(
+        file: java.io.File,
+        mime: String,
+        displayName: String,
+    ): Boolean {
+        // Chunked HD: an oversize photo/video to an encrypted
+        // Relay peer stages uncompressed and chunks at send
+        // (single attachment; caption rides the leader chunk).
+        // Plain peers / setting off keep compress-or-refuse.
+        val chunkExt = displayName.substringAfterLast('.', "").lowercase()
+            .ifEmpty {
+                when (mime.lowercase()) {
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    "image/gif" -> "gif"
+                    "video/mp4" -> "mp4"
+                    "video/quicktime" -> "mov"
+                    "video/webm" -> "webm"
+                    else -> ""
                 }
             }
-            val projected = reequilibrees.sumOf { it.sizeBytes } + finalFile.length() + draftLen
-            if (projected > CARRIER_PAYLOAD_CAP_BYTES) {
-                runCatching { finalFile.delete() }
-                // Les images reequilibrees, elles, restent : leurs nouveaux fichiers sont valables
-                // et les anciens ont ete supprimes par la compression.
-                _state.update { it.copy(pendingAttachments = reequilibrees) }
-                // Round A — an over-cap sticker gets its own message:
-                // it was never compressed (transparency), so the user
-                // hears "this sticker is too large", not the generic cap.
-                val message = if (estSticker) snackStickerTooLarge() else snackAttachCapReached()
-                _events.tryEmit(Event.ShowSnackbar(message))
-                return@launch
-            }
-            _state.update {
-                it.copy(
-                    pendingAttachments = reequilibrees + PendingAttachment(
-                        file = finalFile,
-                        mimeType = mime,
-                        displayName = displayName,
-                        sizeBytes = finalFile.length(),
-                    ),
+        val chunkCapBytes = com.relay.sms.data.stickers.mediaChunkCapBytes(chunkExt)
+        val chunkableMedia = (mime.startsWith("image/") || mime.startsWith("video/")) &&
+            !displayName.startsWith(
+                com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
+                ignoreCase = true,
+            ) &&
+            file.length() > CARRIER_PAYLOAD_CAP_BYTES &&
+            _state.value.pendingAttachments.all { it.chunkedMedia } &&
+            cachedSettings.value.sending.chunkedHdSending &&
+            isThreadEncryptedNow() &&
+            chunkCapBytes != null
+        if (chunkableMedia && chunkCapBytes != null) {
+            // Over the chunk cap (~7 MB photo / ~14 MB video):
+            // still send, in lower quality. A photo recompresses
+            // now to the cap (HD ladder, far above MMS quality);
+            // a video transcodes at send. The user hears about
+            // it either way. A GIF can't recompress without
+            // losing its animation, so it keeps the old refusal.
+            val overCap = file.length() > chunkCapBytes
+            val isGif = mime.equals("image/gif", ignoreCase = true)
+            if (overCap && mime.startsWith("image/") && !isGif) {
+                val reduced = compressImage(
+                    file,
+                    chunkCapBytes,
+                    intArrayOf(4096, 3200, 2560, 2048, 1600),
+                    intArrayOf(92, 85, 78, 70, 60, 50),
                 )
+                if (reduced != null) {
+                    _events.tryEmit(
+                        Event.ShowSnackbar(
+                            context.getString(
+                                com.relay.sms.R.string.media_lower_quality_note,
+                            ),
+                        ),
+                    )
+                    _state.update {
+                        it.copy(
+                            pendingAttachments = it.pendingAttachments + PendingAttachment(
+                                    file = reduced,
+                                    mimeType = "image/jpeg",
+                                    displayName = displayName
+                                        .substringBeforeLast('.') + ".jpg",
+                                    sizeBytes = reduced.length(),
+                                    chunkedMedia = true,
+                                ),
+                        )
+                    }
+                    return true
+                }
+                // Recompression failed: fall through to the
+                // plain compress-or-refuse path below.
+            } else if (!overCap || mime.startsWith("video/")) {
+                if (overCap) {
+                    _events.tryEmit(
+                        Event.ShowSnackbar(
+                            context.getString(
+                                com.relay.sms.R.string.media_lower_quality_note,
+                            ),
+                        ),
+                    )
+                }
+                _state.update {
+                    it.copy(
+                        pendingAttachments = it.pendingAttachments + PendingAttachment(
+                                file = file,
+                                mimeType = mime,
+                                displayName = displayName,
+                                sizeBytes = file.length(),
+                                chunkedMedia = true,
+                            ),
+                    )
+                }
+                return true
             }
+        }
+        return false
+    }
+
+    /**
+     * The plain carrier-budget staging tail of [stageAttachmentPicked]
+     * (shared image budget, recompression, projected-total refusal).
+     * Extracted so the caller stays under Detekt's complexity and
+     * return-count thresholds.
+     */
+    private suspend fun stageWithinCarrierBudget(
+        file: java.io.File,
+        mime: String,
+        displayName: String,
+    ) {
+        // v1.28.3 (audit global, X-03 — mesure sur le S9) — le plafond se PARTAGE entre
+        // les images.
+        //
+        // Chaque image etait compressee pour tenir SEULE sous les 280 Ko, puis l'ajout de la
+        // seconde faisait depasser le total : « Limite MMS atteinte » des la deuxieme photo,
+        // quelle qu'elle soit. Envoyer deux photos etait impossible. Le plafond est desormais
+        // divise entre les images du message, texte et pieces non compressibles deduits
+        // d'abord ; celles deja en attente sont recompressees a leur nouvelle part, et le
+        // refus ne vient que lorsque la part de chacune tomberait sous le seuil de
+        // lisibilite — cf. [MmsAttachmentBudget].
+        //
+        // v1.3.4 — la PJ est AJOUTEE a la liste `pendingAttachments` ; l'utilisateur
+        // visualise tout dans la bande du composeur et touche Envoyer quand il a fini.
+        val estImage = mime.startsWith("image/")
+        val enAttente = _state.value.pendingAttachments
+        val draftLen = _state.value.draft.length.toLong()
+        val autres = enAttente.filterNot { it.mimeType.startsWith("image/") }.sumOf { it.sizeBytes } +
+            (if (estImage) 0L else file.length())
+        val nombreImages = enAttente.count { it.mimeType.startsWith("image/") } + (if (estImage) 1 else 0)
+        val part = if (nombreImages == 0) {
+            CARRIER_PAYLOAD_CAP_BYTES
+        } else {
+            MmsAttachmentBudget.partParImage(CARRIER_PAYLOAD_CAP_BYTES, draftLen, autres, nombreImages)
+        }
+        if (part == null) {
+            runCatching { file.delete() }
+            _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
+            return
+        }
+        // Round A — a sticker (display name starting with `sticker-`,
+        // staged by `stickerSendUri` / `customStickerSendUri`) is
+        // NEVER JPEG-compressed: re-encoding to JPEG would destroy
+        // the transparency the import check verified, and a GIF
+        // keeps its animation the same way. An over-cap sticker is
+        // refused at the projected-total check below with its own
+        // message instead of being silently flattened.
+        val estSticker = displayName.startsWith(
+            com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
+            ignoreCase = true,
+        )
+        val finalFile = if (needsJpegCompression(mime, displayName, file.length(), part)) {
+            compressImage(file, part) ?: file
+        } else {
+            file
+        }
+        // Les images deja en attente prennent leur nouvelle part. Une recompression qui
+        // echoue laisse le fichier tel quel : la projection ci-dessous tranchera.
+        val reequilibrees = enAttente.map { pj ->
+            if (needsJpegCompression(pj.mimeType, pj.displayName, pj.sizeBytes, part)) {
+                val reduite = compressImage(pj.file, part) ?: pj.file
+                pj.copy(file = reduite, sizeBytes = reduite.length())
+            } else {
+                pj
+            }
+        }
+        val projected = reequilibrees.sumOf { it.sizeBytes } + finalFile.length() + draftLen
+        if (projected > CARRIER_PAYLOAD_CAP_BYTES) {
+            runCatching { finalFile.delete() }
+            // Les images reequilibrees, elles, restent : leurs nouveaux fichiers sont valables
+            // et les anciens ont ete supprimes par la compression.
+            _state.update { it.copy(pendingAttachments = reequilibrees) }
+            // Round A — an over-cap sticker gets its own message:
+            // it was never compressed (transparency), so the user
+            // hears "this sticker is too large", not the generic cap.
+            val message = if (estSticker) snackStickerTooLarge() else snackAttachCapReached()
+            _events.tryEmit(Event.ShowSnackbar(message))
+            return
+        }
+        _state.update {
+            it.copy(
+                pendingAttachments = reequilibrees + PendingAttachment(
+                    file = finalFile,
+                    mimeType = mime,
+                    displayName = displayName,
+                    sizeBytes = finalFile.length(),
+                ),
+            )
         }
     }
 
@@ -3359,8 +3501,8 @@ class ThreadViewModel @Inject constructor(
         // pendant que le dispatch est in-flight (1-5 s), elle ne sera PAS wipée par
         // le clear post-Success — on filtre uniquement les PJ effectivement envoyées.
         val pending = _state.value.pendingAttachments
-        if (pending.isEmpty()) return
-        val conv = _state.value.conversation ?: return
+        val conv = _state.value.conversation
+        if (pending.isEmpty() || conv == null) return
         val textBody = _state.value.draft
         // v1.28.3 (F22) — cf. [effacerBrouillonSiIntact]. La fenêtre est ici la plus large du
         // fichier : le commentaire M2 juste au-dessus la chiffre lui-même à 1-5 s.
@@ -3369,6 +3511,21 @@ class ThreadViewModel @Inject constructor(
         // v1.3.4 M3 audit fix — re-check cap au moment du send (le check à
         // `onAttachmentPicked` ne couvre PAS le cas où l'user ajoute du texte APRÈS
         // les PJ et fait dépasser le total).
+        // Chunked HD media: each attachment is its own transfer,
+        // sent one after another (caption on the first leader), so
+        // in the thread each shows its own sending card/bar and a
+        // failure stays visible per image instead of hiding in a
+        // stack. Finished ones group like normal photos.
+        if (pending.all { it.chunkedMedia }) {
+            for ((index, chunked) in pending.withIndex()) {
+                dispatchChunkedMedia(
+                    chunked,
+                    if (index == 0) textBody else "",
+                    revisionEnvoyee,
+                )
+            }
+            return
+        }
         val totalBytes = pending.sumOf { it.sizeBytes } + textBody.length.toLong()
         if (totalBytes > CARRIER_PAYLOAD_CAP_BYTES) {
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
@@ -3444,9 +3601,10 @@ class ThreadViewModel @Inject constructor(
                 // brouillon efface pendant qu'un destinataire n'a rien recu, c'est le meme
                 // silence que sur la voie SMS ; le corriger d'un seul cote serait reproduire le
                 // motif que cette relecture entiere combat.
-                if (res.value.isComplete) {
-                    _events.tryEmit(Event.ShowSnackbar(snackAttachSent()))
-                } else {
+                // No "Attachment sent" snackbar (Kristin
+                // 2026-12-03): the bubble in the thread is the
+                // confirmation. Partial sends still speak up.
+                if (!res.value.isComplete) {
                     _events.tryEmit(
                         Event.PartialSend(
                             sent = res.value.dispatched.size,
@@ -3524,13 +3682,18 @@ class ThreadViewModel @Inject constructor(
      * plafond du message, et non plus le plafond entier. Les deux paliers de réduction
      * supplémentaires existent pour les petites parts — trois photos se partagent 280 Ko.
      */
-    private suspend fun compressImage(src: java.io.File, budget: Long): java.io.File? =
+    private suspend fun compressImage(
+        src: java.io.File,
+        budget: Long,
+        maxDims: IntArray = intArrayOf(1600, 1024, 800),
+        qualities: IntArray = intArrayOf(75, 60, 45, 30),
+    ): java.io.File? =
         kotlinx.coroutines.withContext(io) {
             val out = java.io.File(src.parentFile, src.nameWithoutExtension + "-compressed.jpg")
-            for (maxDim in intArrayOf(1600, 1024, 800)) {
+            for (maxDim in maxDims) {
                 val scaled = decoderReduite(src, maxDim) ?: continue
                 try {
-                    for (quality in intArrayOf(75, 60, 45, 30)) {
+                    for (quality in qualities) {
                         try {
                             out.outputStream().use { os ->
                                 scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, os)
@@ -4893,7 +5056,6 @@ class ThreadViewModel @Inject constructor(
         com.relay.sms.R.string.snack_thread_max_duration,
         (VoiceRecorder.MAX_DURATION_MS / 1000).toInt(),
     )
-    private fun snackAttachSent(): String = context.getString(com.relay.sms.R.string.snack_thread_attach_sent)
     private fun snackAttachCopyFailed(): String = context.getString(
         com.relay.sms.R.string.snack_thread_attach_copy_failed,
     )
@@ -4930,6 +5092,313 @@ class ThreadViewModel @Inject constructor(
     private fun snackAttachCapReached(): String = context.getString(
         com.relay.sms.R.string.snack_thread_attach_cap_reached,
     )
+    /**
+     * An oversize sticker to a Relay peer: chunk the original bytes
+     * across MMS messages (the pack-file transport, single-sticker
+     * wire names) so the receiver reassembles one sticker, animation
+     * preserved. Encrypted threads only — plain MMS keeps refusing,
+     * and the guard re-checks here so no caller can chunk to a
+     * non-Relay peer. Cap: SINGLE_STICKER_MAX_CHUNKS chunks.
+     */
+    /**
+     * Sends one HD photo/video as chunk MMS messages. Partial
+     * failure keeps the pending attachment (retry starts a fresh
+     * transfer; already-sent chunks are orphaned and render as a
+     * waiting transfer on the other side — honest, not resumed).
+     */
+    private suspend fun dispatchChunkedMedia(
+        pending: PendingAttachment,
+        caption: String,
+        revisionEnvoyee: Long,
+    ) {
+        val conv = _state.value.conversation ?: return
+        if (!isThreadEncryptedNow() || !cachedSettings.value.sending.chunkedHdSending) {
+            _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
+            return
+        }
+        _state.update { it.copy(isSending = true) }
+        var lowerQualityFailed = false
+        val ok = try {
+            withContext(NonCancellable + io) {
+                var ext = pending.displayName.substringAfterLast('.', "").lowercase()
+                    .ifEmpty { if (pending.mimeType.startsWith("video/")) "mp4" else "jpg" }
+                var sendFile = pending.file
+                // Over-cap video: transcode down to the chunk cap
+                // (the lower-quality note was shown at pick time).
+                // Photos were already recompressed when staged.
+                val capBytes = com.relay.sms.data.stickers.mediaChunkCapBytes(ext)
+                if (pending.mimeType.startsWith("video/") &&
+                    capBytes != null && pending.file.length() > capBytes
+                ) {
+                    val transcoded = File(
+                        context.cacheDir,
+                        "media_chunk_send/transcoded-${System.currentTimeMillis()}.mp4",
+                    ).apply { parentFile?.mkdirs() }
+                    val done = com.relay.sms.media.VideoTranscoder
+                        .transcode(pending.file, transcoded, capBytes)
+                    if (done == null) {
+                        lowerQualityFailed = true
+                        return@withContext false
+                    }
+                    sendFile = done
+                    ext = "mp4"
+                }
+                val bytes = runCatching { sendFile.readBytes() }.getOrNull()
+                    ?: return@withContext false
+                if (sendFile != pending.file) runCatching { sendFile.delete() }
+                val chunks = com.relay.sms.data.stickers.splitMediaChunks(bytes, ext)
+                    ?: return@withContext false
+                val transferId = java.util.UUID.randomUUID().toString().replace("-", "")
+                // Sender preview copy: the sending card shows the
+                // image at 50% under its bar, and the completed
+                // stack reads this same cache file.
+                runCatching {
+                    val previewDir = File(context.cacheDir, "chunked_media")
+                        .apply { mkdirs() }
+                    File(previewDir, "$transferId.$ext")
+                        .outputStream().use { it.write(bytes) }
+                }
+                val dir = File(context.cacheDir, "media_chunk_send/$transferId")
+                    .apply { mkdirs() }
+                try {
+                    for ((index, chunk) in chunks.withIndex()) {
+                        val name = com.relay.sms.data.stickers.mediaChunkFileName(
+                            transferId, index + 1, chunks.size, ext,
+                        )
+                        val file = File(dir, name)
+                        file.outputStream().use { it.write(chunk) }
+                        val outcome = envoyer.invoke(
+                            conv.addresses,
+                            if (index == 0) caption else "",
+                            attachments = listOf(
+                                SendMediaMmsUseCase.AttachmentPayload(
+                                    file = file,
+                                    mimeType = "application/octet-stream",
+                                    displayName = name,
+                                ),
+                            ),
+                            conversationId = conversationId,
+                        )
+                        if (outcome is com.relay.sms.core.result.Outcome.Failure) {
+                            return@withContext false
+                        }
+                    }
+                    true
+                } finally {
+                    runCatching { dir.deleteRecursively() }
+                }
+            }
+        } finally {
+            _state.update { it.copy(isSending = false) }
+        }
+        if (ok) {
+            _state.update {
+                it.copy(pendingAttachments = it.pendingAttachments - pending)
+            }
+            effacerBrouillonSiIntact(revisionEnvoyee)
+            stopTyping()
+        } else if (lowerQualityFailed) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.media_lower_quality_failed),
+                    isError = true,
+                ),
+            )
+        } else {
+            _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
+        }
+    }
+
+    private fun isThreadEncryptedNow(): Boolean =
+        _state.value.e2ePeerState == E2ePeerState.ENCRYPTED ||
+            _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+
+    fun sendChunkedSticker(packId: String, itemFile: String) {
+        val conv = _state.value.conversation ?: return
+        val encrypted = _state.value.e2ePeerState ==
+            com.relay.sms.data.local.db.entity.E2ePeerState.ENCRYPTED ||
+            _state.value.e2eGroupState ==
+            com.relay.sms.e2e.GroupEncryptionState.Encrypted
+        if (!cachedSettings.value.sending.chunkedHdSending) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.chunked_hd_off),
+                    isError = true,
+                ),
+            )
+            return
+        }
+        if (!encrypted) {
+            _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge(), isError = true))
+            return
+        }
+        // Over the chunk cap (~3.5 MB): refused even Relay-to-Relay,
+        // with its own message — no invite pitch, they have Relay.
+        val stickerBytes = com.relay.sms.data.stickers.StickerPackFiles
+            .stickerFile(context, packId, itemFile).length()
+        if (stickerBytes > com.relay.sms.data.stickers.SINGLE_STICKER_MAX_CHUNKS *
+            com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
+        ) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.sticker_over_parts_cap),
+                    isError = true,
+                ),
+            )
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(io) {
+                val source = com.relay.sms.data.stickers.StickerPackFiles
+                    .stickerFile(context, packId, itemFile)
+                val bytes = runCatching { source.readBytes() }.getOrNull()
+                    ?: return@withContext false
+                val chunks = com.relay.sms.data.stickers.splitSingleSticker(bytes)
+                    ?: return@withContext false
+                val extension = itemFile.substringAfterLast('.', "").lowercase()
+                if (extension !in setOf("webp", "png", "tgs")) return@withContext false
+                val transferId = java.util.UUID.randomUUID().toString().replace("-", "")
+                runCatching {
+                    val previewDir = File(context.cacheDir, "chunked_media")
+                        .apply { mkdirs() }
+                    File(previewDir, "$transferId.$extension")
+                        .outputStream().use { it.write(bytes) }
+                }
+                val dir = File(context.cacheDir, "sticker_chunk_send/$transferId")
+                    .apply { mkdirs() }
+                try {
+                    for ((index, chunk) in chunks.withIndex()) {
+                        val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
+                            transferId, index + 1, chunks.size, extension,
+                        )
+                        val file = File(dir, name)
+                        file.outputStream().use { it.write(chunk) }
+                        val outcome = envoyer.invoke(
+                            conv.addresses,
+                            "",
+                            attachments = listOf(
+                                SendMediaMmsUseCase.AttachmentPayload(
+                                    file = file,
+                                    mimeType = "application/octet-stream",
+                                    displayName = name,
+                                ),
+                            ),
+                            conversationId = conversationId,
+                        )
+                        if (outcome is com.relay.sms.core.result.Outcome.Failure) {
+                            return@withContext false
+                        }
+                    }
+                    true
+                } finally {
+                    runCatching { dir.deleteRecursively() }
+                }
+            }
+            if (!ok) {
+                _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge(), isError = true))
+            }
+        }
+    }
+
+    /**
+     * Re-sends a stalled chunked transfer from the sender preview
+     * copy (`chunked_media/<transferId>.<ext>`) as a fresh
+     * transfer. No preview (synced device / cache cleared) means
+     * an honest failure message instead of a silent no-op.
+     */
+    fun retryChunkedTransfer(transferId: String, extension: String, isSticker: Boolean) {
+        val conv = _state.value.conversation ?: return
+        val preview = File(context.cacheDir, "chunked_media/$transferId.$extension")
+        if (!preview.exists()) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.media_lower_quality_failed),
+                    isError = true,
+                ),
+            )
+            return
+        }
+        viewModelScope.launch {
+            if (!isSticker) {
+                dispatchChunkedMedia(
+                    PendingAttachment(
+                        file = preview,
+                        mimeType = if (
+                            extension in com.relay.sms.data.stickers.VIDEO_EXTENSIONS
+                        ) {
+                            "video/mp4"
+                        } else {
+                            "image/jpeg"
+                        },
+                        displayName = preview.name,
+                        sizeBytes = preview.length(),
+                        chunkedMedia = true,
+                    ),
+                    caption = "",
+                    revisionEnvoyee = -1L,
+                )
+                return@launch
+            }
+            val ok = withContext(io) {
+                val bytes = runCatching { preview.readBytes() }.getOrNull()
+                    ?: return@withContext false
+                val chunks = com.relay.sms.data.stickers.splitSingleSticker(bytes)
+                    ?: return@withContext false
+                val newTransferId = java.util.UUID.randomUUID().toString().replace("-", "")
+                runCatching {
+                    File(context.cacheDir, "chunked_media/$newTransferId.$extension")
+                        .outputStream().use { it.write(bytes) }
+                }
+                val dir = File(context.cacheDir, "sticker_chunk_send/$newTransferId")
+                    .apply { mkdirs() }
+                try {
+                    for ((index, chunk) in chunks.withIndex()) {
+                        val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
+                            newTransferId, index + 1, chunks.size, extension,
+                        )
+                        val file = File(dir, name)
+                        file.outputStream().use { it.write(chunk) }
+                        val outcome = envoyer.invoke(
+                            conv.addresses,
+                            "",
+                            attachments = listOf(
+                                SendMediaMmsUseCase.AttachmentPayload(
+                                    file = file,
+                                    mimeType = "application/octet-stream",
+                                    displayName = name,
+                                ),
+                            ),
+                            conversationId = conversationId,
+                        )
+                        if (outcome is com.relay.sms.core.result.Outcome.Failure) {
+                            return@withContext false
+                        }
+                    }
+                    true
+                } finally {
+                    runCatching { dir.deleteRecursively() }
+                }
+            }
+            if (!ok) {
+                _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge(), isError = true))
+            }
+        }
+    }
+
+    /** The Relay invite, sent as a plain message in this thread. */
+    fun sendRelayInvite() {
+        val conv = _state.value.conversation ?: return
+        viewModelScope.launch {
+            withContext(io) {
+                envoyer.invoke(
+                    conv.addresses,
+                    com.relay.sms.invite.InviteFriends.MESSAGE,
+                    conversationId = conversationId,
+                )
+            }
+        }
+    }
+
     private fun snackStickerTooLarge(): String = context.getString(com.relay.sms.R.string.sticker_too_large)
     private fun snackVoiceTooLarge(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_too_large)
     private fun snackVoiceSent(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_sent)
@@ -4997,8 +5466,11 @@ class ThreadViewModel @Inject constructor(
          * une entree parfaitement legitime, que la compression ramenera sous le plafond reel.
          * Ce qu'on refuse ici, c'est ce qui n'a aucune chance d'etre un MMS — une video de
          * plusieurs gigaoctets — et qu'on recopiait integralement avant de le refuser.
+         * Chunked HD raised it 25 → 64 MB: an over-cap original is now
+         * recompressed/transcoded down to the chunk cap, so a larger
+         * source is legitimate input, not a guaranteed refusal.
          */
-        const val PLAFOND_COPIE_BYTES: Long = 25L * 1024 * 1024
+        const val PLAFOND_COPIE_BYTES: Long = 64L * 1024 * 1024
 
         private const val COPIE_TAMPON_BYTES = 64 * 1024
 

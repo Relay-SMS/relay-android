@@ -251,6 +251,13 @@ fun MediaAttachmentBubble(
      * above, like the text bubble).
      */
     customBubbleColorArgb: Int? = null,
+    /**
+     * Expanded gallery member (Kristin 2026-12-03): the collapsed
+     * stack cover-crops every photo to the uniform tile; once
+     * expanded, each photo shows at its actual aspect (240dp wide,
+     * height from its real dimensions). False everywhere else.
+     */
+    naturalImageAspect: Boolean = false,
 ) {
     val isOut = message.isOutgoing
     val cs = MaterialTheme.colorScheme
@@ -448,6 +455,7 @@ fun MediaAttachmentBubble(
                     onRequestDownload = onRequestDownload,
                     previewOverrides = previewOverrides,
                     outgoingTextColor = outgoingTextColor,
+                    naturalImageAspect = naturalImageAspect,
                 )
                 // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
                 // propre tap-to-view. La réaction et la légende restent celles du message.
@@ -472,6 +480,7 @@ fun MediaAttachmentBubble(
                         onRequestDownload = onRequestDownload,
                         previewOverrides = previewOverrides,
                         outgoingTextColor = outgoingTextColor,
+                        naturalImageAspect = naturalImageAspect,
                     )
                 }
             }
@@ -810,7 +819,15 @@ fun ImageGroupStackBubble(
                                         scaleX = peekScale
                                         scaleY = peekScale
                                         alpha = arrival.coerceIn(0f, 1f)
-                                    },
+                                    }
+                                    // Uniform cover tile, clipped:
+                                    // a taller peek photo can never
+                                    // poke out below the front card.
+                                    .size(
+                                        width = MEDIA_IMAGE_WIDTH,
+                                        height = MEDIA_IMAGE_HEIGHT,
+                                    )
+                                    .clip(shape),
                             ) {
                                 ImagePreview(
                                     attachment = peek,
@@ -822,10 +839,20 @@ fun ImageGroupStackBubble(
                             }
                         }
                         Box(
-                            modifier = Modifier.offset(
-                                x = if (isOut) peekLayoutStepX * peeks.size else 0.dp,
-                                y = 0.dp,
-                            ),
+                            modifier = Modifier
+                                .offset(
+                                    x = if (isOut) {
+                                        peekLayoutStepX * peeks.size
+                                    } else {
+                                        0.dp
+                                    },
+                                    y = 0.dp,
+                                )
+                                .size(
+                                    width = MEDIA_IMAGE_WIDTH,
+                                    height = MEDIA_IMAGE_HEIGHT,
+                                )
+                                .clip(shape),
                         ) {
                             ImagePreview(
                                 attachment = front,
@@ -1083,6 +1110,7 @@ private fun MediaPreviewRow(
     onRequestDownload: ((Long) -> Unit)?,
     previewOverrides: MediaPreviewOverrides?,
     outgoingTextColor: Color,
+    naturalImageAspect: Boolean = false,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         MediaPreview(
@@ -1096,6 +1124,7 @@ private fun MediaPreviewRow(
             onRequestDownload = onRequestDownload,
             imageModel = previewOverrides?.imageModel,
             outgoingTextColor = outgoingTextColor,
+            naturalImageAspect = naturalImageAspect,
         )
         saveableImageFor(attachment, isOutgoing, previewOverrides)?.let { saveable ->
             Spacer(Modifier.width(SAVE_IMAGE_BUTTON_GAP))
@@ -1127,6 +1156,7 @@ private fun MediaPreview(
      * on blue, white on green and on a custom bubble colour).
      */
     outgoingTextColor: androidx.compose.ui.graphics.Color,
+    naturalImageAspect: Boolean = false,
 ) {
     // Client mode C5 — no bytes yet: the download tile replaces the
     // type preview entirely (a blank URI would render a hole). The
@@ -1161,6 +1191,7 @@ private fun MediaPreview(
             onClick = onClick,
             modelOverride = imageModel?.invoke(attachment),
             hasOverride = imageModel != null,
+            naturalAspect = naturalImageAspect,
         )
         attachment.mimeType.startsWith("video/", ignoreCase = true) ->
             VideoPreview(
@@ -1567,6 +1598,28 @@ private fun MediaCaptionText(
  * [VideoPreview]. The 1dp border is gone: it read as a blue outline in
  * dark mode — the rounded clip alone shapes the bubble.
  */
+/**
+ * Tile height for a photo preview: the uniform cover tile
+ * ([MEDIA_IMAGE_HEIGHT]) normally — every stack member identical,
+ * whatever the photo's real height — and the photo's actual
+ * aspect at tile width for an expanded gallery member (capped so
+ * an extreme panorama/portrait cannot swallow the thread).
+ * Unknown dimensions keep the uniform tile.
+ */
+internal fun naturalAspectTileHeight(
+    naturalAspect: Boolean,
+    widthPx: Int?,
+    heightPx: Int?,
+): androidx.compose.ui.unit.Dp {
+    if (!naturalAspect || widthPx == null || heightPx == null ||
+        widthPx <= 0 || heightPx <= 0
+    ) {
+        return MEDIA_IMAGE_HEIGHT
+    }
+    val aspectHeight = MEDIA_IMAGE_WIDTH * (heightPx.toFloat() / widthPx.toFloat())
+    return aspectHeight.coerceIn(80.dp, 560.dp)
+}
+
 @Composable
 private fun ImagePreview(
     attachment: Attachment,
@@ -1587,6 +1640,13 @@ private fun ImagePreview(
      * note — is never handed to Coil.
      */
     hasOverride: Boolean = false,
+    /**
+     * Expanded gallery member: height follows the photo's real
+     * aspect at the tile width instead of the uniform cover tile
+     * (the collapsed stack always cover-crops to 240×325 so peek
+     * cards of different heights never poke out unevenly).
+     */
+    naturalAspect: Boolean = false,
 ) {
     val context = LocalContext.current
     // The shared sticker loader: GIF + animated WebP (API 28+).
@@ -1598,10 +1658,15 @@ private fun ImagePreview(
     // AND notes, since both render here.
     val showPlaceholderBackground =
         imagePreviewShowsPlaceholderBackground(hasOverride, modelOverride)
+    val tileHeight = naturalAspectTileHeight(
+        naturalAspect = naturalAspect,
+        widthPx = attachment.width,
+        heightPx = attachment.height,
+    )
     Box(
         modifier = Modifier
             .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
-            .heightIn(min = 80.dp, max = MEDIA_IMAGE_HEIGHT)
+            .heightIn(min = 80.dp, max = tileHeight)
             .clip(shape)
             .then(if (showPlaceholderBackground) Modifier.background(bgColor) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
@@ -1642,7 +1707,7 @@ private fun ImagePreview(
                 imageLoader = gifImageLoader,
                 contentDescription = attachment.fileName ?: stringResource(R.string.attachment_image_label),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(width = MEDIA_IMAGE_WIDTH, height = MEDIA_IMAGE_HEIGHT),
+                modifier = Modifier.size(width = MEDIA_IMAGE_WIDTH, height = tileHeight),
                 // F-11 — les MMS importés du système stockent `content://mms/part/N` sans copie
                 // locale (contrairement aux MMS temps réel copiés dans filesDir). Si le provider
                 // Telephony est purgé (réinstallation, changement temporaire d'app SMS par défaut,
@@ -1948,7 +2013,7 @@ private fun IconAttachment(
             .clip(shape)
             .background(bgColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Icon(painter = icon, contentDescription = stringResource(iconLabelRes), tint = textColor)
         Spacer(Modifier.size(10.dp))

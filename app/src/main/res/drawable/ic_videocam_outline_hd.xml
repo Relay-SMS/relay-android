@@ -1,0 +1,22 @@
+<!-- Kristin's videocam-outline-ebb42a5b.svg (85x85 viewBox), path data
+     verbatim; source stroke becomes black, tint applied at the Icon()
+     call site. Receiving/sending HD video placeholder. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="85dp"
+    android:height="85dp"
+    android:viewportWidth="85"
+    android:viewportHeight="85">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M62.221 51.2621L75.9521 60.9276C76.3566 61.1074 76.7995 61.1833 77.2407 61.1484C77.6819 61.1135 78.1074 60.9689 78.4785 60.7277C78.8496 60.4866 79.1546 60.1565 79.3658 59.7675C79.5769 59.3786 79.6875 58.943 79.6875 58.5004V26.4992C79.6875 26.0567 79.5769 25.6211 79.3658 25.2321C79.1546 24.8431 78.8496 24.5131 78.4785 24.2719C78.1074 24.0308 77.6819 23.8862 77.2407 23.8513C76.7995 23.8164 76.3566 23.8923 75.9521 24.0721L62.221 33.7375C61.8728 33.9826 61.5887 34.3078 61.3925 34.6857C61.1963 35.0637 61.0938 35.4832 61.0938 35.909V49.0906C61.0938 49.5164 61.1963 49.936 61.3925 50.3139C61.5887 50.6918 61.8728 51.017 62.221 51.2621Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M44.4922 63.75H13.9453C11.6578 63.7434 9.46579 62.8318 7.84825 61.2142C6.23071 59.5967 5.31907 57.4047 5.3125 55.1172V29.8828C5.31907 27.5953 6.23071 25.4033 7.84825 23.7858C9.46579 22.1682 11.6578 21.2566 13.9453 21.25H44.5719C46.8382 21.257 49.0096 22.1604 50.6121 23.7629C52.2146 25.3654 53.118 27.5369 53.125 29.8031V55.1172C53.1184 57.4047 52.2068 59.5967 50.5892 61.2142C48.9717 62.8318 46.7797 63.7434 44.4922 63.75Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="miter" />
+</vector>

@@ -1205,7 +1205,7 @@ private fun NoteThreadBottomBar(
                 onGifSelected = onGifSelected,
                 // Round A — notes save the sticker into the note, never
                 // as MMS: no E2E, no MMS cap (enforceMmsCap = false).
-                onCustomStickerReady = { uri ->
+                onCustomStickerReady = { uri: android.net.Uri ->
                     viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
                 },
                 onCustomStickerTooLarge = {},

@@ -1111,7 +1111,6 @@
 
     <!-- v1.14.8 ARCH-M2 — thread snackbars (i18n) — extracted from hardcoded VM strings. -->
     <string name="snack_thread_max_duration">Grenze erreicht: %1$d s</string>
-    <string name="snack_thread_attach_sent">Anhang gesendet</string>
     <string name="snack_thread_attach_copy_failed">Anhang kann nicht gelesen werden</string>
     <string name="snack_thread_attach_cap_reached">MMS-Grenze erreicht (280 KB). Entfernen Sie einen Anhang oder kürzen Sie den Text.</string>
     <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
@@ -1237,8 +1236,25 @@
     <string name="sticker_pack_add_stickers">Sticker hinzufügen</string>
     <string name="sticker_pack_bubble_title">Sticker-Pack</string>
     <string name="sticker_pack_bubble_waiting">Warten auf den Rest dieses Packs…</string>
+    <string name="sticker_chunk_waiting">Warten auf den Rest dieses Stickers…</string>
+    <string name="settings_chunked_hd_title">HD-Versand an Relay-Kontakte</string>
+    <string name="settings_chunked_hd_desc">Wenn Sie einen großen Sticker, ein großes Foto oder Video an jemanden mit Relay senden, teilt Relay die Datei auf mehrere MMS-Nachrichten auf und setzt sie auf dem anderen Telefon wieder zusammen, sodass sie in voller Qualität ankommt. Das funktioniert nur von Relay zu Relay. Es werden mehrere MMS-Nachrichten verwendet; bei einem begrenzten SMS/MMS-Tarif sollten Sie dies eventuell ausschalten — große Dateien werden dann wie bisher komprimiert oder abgelehnt.</string>
+    <string name="chunked_hd_off">HD-Versand ist aus (Einstellungen → Senden).</string>
     <string name="sticker_send_failed">Dieser Sticker konnte nicht gesendet werden.</string>
-    <string name="sticker_too_large">Dieser Sticker ist zu groß zum Senden (über 280 KB).</string>
+    <string name="sticker_too_large">Dieser Sticker ist zu groß zum Senden (über 280 KB). Hätte die Person Relay, könnte er in Teilen gesendet werden.</string>
+    <string name="sticker_over_parts_cap">Dieser Sticker ist zu groß zum Senden, selbst in Teilen.</string>
+    <string name="media_lower_quality_note">Das ist groß und wird daher in niedrigerer Qualität gesendet — immer noch besser als eine normale MMS.</string>
+    <string name="media_lower_quality_failed">Konnte nicht in niedrigerer Qualität vorbereitet werden und wurde daher nicht gesendet.</string>
+    <string name="receiving_hd_image">HD-Bild wird empfangen…</string>
+    <string name="receiving_hd_images">HD-Bilder werden empfangen…</string>
+    <string name="receiving_hd_video">HD-Video wird empfangen…</string>
+    <string name="receiving_sticker">Sticker wird empfangen…</string>
+    <string name="sending_hd_image">HD-Bild wird gesendet…</string>
+    <string name="sending_hd_video">HD-Video wird gesendet…</string>
+    <string name="sending_sticker">Sticker wird gesendet…</string>
+    <string name="transfer_send_failed">Senden fehlgeschlagen</string>
+    <string name="transfer_retry">Erneut versuchen</string>
+    <string name="sticker_invite_action">Zu Relay einladen</string>
     <string name="thread_schedule_action">Planen…</string>
     <string name="thread_schedule_message_title">Nachricht planen</string>
     <string name="thread_schedule_message_hint">Nachricht schreiben…</string>

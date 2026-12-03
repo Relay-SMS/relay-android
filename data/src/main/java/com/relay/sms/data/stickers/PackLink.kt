@@ -66,10 +66,17 @@ fun classifyPackLink(rawText: String): PackLink {
 fun parseSignalLink(text: String): PackLink.Signal? {
     val trimmed = text.trim()
     val lower = trimmed.lowercase()
-    val isSignal = lower.startsWith("https://signal.art/addstickers/") ||
-        lower.startsWith("http://signal.art/addstickers/") ||
-        lower.startsWith("signal.art/addstickers/") ||
-        lower.startsWith("sgnl://addstickers/")
+    val isSignal = listOf(
+        "https://signal.art/addstickers",
+        "http://signal.art/addstickers",
+        "signal.art/addstickers",
+        "sgnl://addstickers",
+    ).any { prefix ->
+        // The path must end there: `/`, `?`, `#` or end-of-text — so a
+        // lookalike path (`/addstickersXYZ`) never parses as a pack link.
+        lower.startsWith(prefix) &&
+            lower.getOrNull(prefix.length) in listOf(null, '/', '?', '#')
+    }
     if (!isSignal) return null
     // The params live after `#` (web form) or `?` (deep-link form).
     val paramsPart = trimmed.substringAfter('#', "").ifEmpty { trimmed.substringAfter('?', "") }

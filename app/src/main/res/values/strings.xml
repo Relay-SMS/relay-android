@@ -1118,7 +1118,6 @@
 
     <!-- v1.14.8 ARCH-M2 — thread snackbars (i18n) — extracted from hardcoded VM strings. -->
     <string name="snack_thread_max_duration">Limit reached: %1$d s</string>
-    <string name="snack_thread_attach_sent">Attachment sent</string>
     <string name="snack_thread_attach_copy_failed">Cannot read attachment</string>
     <string name="snack_thread_attach_cap_reached">MMS limit reached (280 KB). Remove an attachment or shorten the text.</string>
     <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
@@ -1667,7 +1666,24 @@
     <string name="sticker_pack_add_stickers">Add Stickers</string>
     <string name="sticker_pack_bubble_title">Sticker pack</string>
     <string name="sticker_pack_bubble_waiting">Waiting for the rest of this pack…</string>
-    <string name="sticker_too_large">This sticker is too large to send (over 280 KB).</string>
+    <string name="sticker_chunk_waiting">Waiting for the rest of this sticker…</string>
+    <string name="settings_chunked_hd_title">HD sending to Relay contacts</string>
+    <string name="settings_chunked_hd_desc">When you send a large sticker, photo or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone, so it arrives in full quality. This only works Relay-to-Relay. It uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before.</string>
+    <string name="chunked_hd_off">HD sending is off (Settings → Sending).</string>
+    <string name="sticker_too_large">This sticker is too large to send (over 280 KB). If they had Relay, it could send in parts.</string>
+    <string name="sticker_over_parts_cap">This sticker is too large to send, even in parts.</string>
+    <string name="media_lower_quality_note">This is large, so it will be sent in lower quality — still better than a normal MMS.</string>
+    <string name="media_lower_quality_failed">Couldn\'t prepare this in lower quality, so it wasn\'t sent.</string>
+    <string name="receiving_hd_image">Receiving HD image…</string>
+    <string name="receiving_hd_images">Receiving HD images…</string>
+    <string name="receiving_hd_video">Receiving HD video…</string>
+    <string name="receiving_sticker">Receiving sticker…</string>
+    <string name="sending_hd_image">Sending HD image…</string>
+    <string name="sending_hd_video">Sending HD video…</string>
+    <string name="sending_sticker">Sending sticker…</string>
+    <string name="transfer_send_failed">Couldn\'t send</string>
+    <string name="transfer_retry">Retry</string>
+    <string name="sticker_invite_action">Invite to Relay</string>
     <string name="sticker_send_failed">Couldn\'t send this sticker.</string>
     <string name="settings_glass_bars">Transparent bars</string>
     <string name="settings_glass_bars_subtitle">Feathered header and message bar over the chat background</string>

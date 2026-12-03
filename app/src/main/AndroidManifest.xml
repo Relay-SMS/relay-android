@@ -324,6 +324,30 @@
                 <data android:scheme="mmsto" />
             </intent-filter>
 
+            <!-- Sticker-pack links: unverified deep-link filters (Relay does
+                 not own signal.art, so no autoVerify). Android 12+ sends
+                 unverified web links to the browser by default and a
+                 verified handler for the domain, when installed, wins
+                 without a chooser; where Android does offer a choice (or
+                 no verified handler exists and the user picks Relay),
+                 MainActivity routes the link to sticker import. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="signal.art" />
+                <data android:pathPrefix="/addstickers" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sgnl" />
+                <data android:host="addstickers" />
+            </intent-filter>
+
             <!-- v1.3.3 bug #4 — apparaît dans le chooser système "Partager" depuis la
                  Galerie, le navigateur, les apps de fichiers, etc. Le user peut envoyer
                  une image / vidéo / fichier directement vers une conversation Relay.

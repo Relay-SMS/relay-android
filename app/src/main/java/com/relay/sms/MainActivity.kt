@@ -994,6 +994,24 @@ class MainActivity : FragmentActivity() {
                 // résout via [ConversationRepository.findOrCreate] → navigation directe sur
                 // le ThreadScreen (conv existante OU nouvelle).
                 val data = intent.data
+                // Sticker-pack deep link (signal.art / sgnl://): validated
+                // by the same parser the paste flow uses, then handed to
+                // AppRoot, which opens the packs screen and imports.
+                val stickerLink = data?.toString()?.let {
+                    com.relay.sms.data.stickers.parseSignalLink(it)
+                }
+                if (stickerLink != null) {
+                    incomingShare.clear()
+                    pendingNav.set(
+                        PendingNavHolder.Pending(
+                            stickerPackLink = com.relay.sms.data.stickers.signalPackLink(
+                                stickerLink.packId,
+                                stickerLink.packKeyHex,
+                            ),
+                        ),
+                    )
+                    return
+                }
                 val scheme = data?.scheme?.lowercase()
                 if (scheme == "sms" || scheme == "smsto" || scheme == "mms" || scheme == "mmsto") {
                     // schemeSpecificPart contient le(s) numéro(s) URL-encodés.

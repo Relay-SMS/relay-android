@@ -211,3 +211,15 @@ fun ComposerReplyChip(
         }
     }
 }
+
+/**
+ * Tap-to-jump for a reply quote: a plain `() -> Unit` that jumps
+ * to the quoted message, or null when the message is not a reply
+ * or the screen did not wire jumping.
+ */
+internal fun resolveQuoteTap(
+    replyToMessageId: Long?,
+    onQuoteClick: ((Long) -> Unit)?,
+): (() -> Unit)? = replyToMessageId?.let { targetId ->
+    onQuoteClick?.let { jump -> { jump(targetId) } }
+}

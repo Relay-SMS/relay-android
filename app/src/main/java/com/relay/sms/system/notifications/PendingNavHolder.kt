@@ -78,6 +78,13 @@ class PendingNavHolder @Inject constructor() {
          * journaliser l'instance entiere — logger les champs utiles un par un.
          */
         val navToken: Long = 0L,
+        /**
+         * A sticker-pack link (`signal.art/addstickers/#pack_id=…`) opened
+         * into Relay. AppRoot opens the sticker packs screen with it and
+         * the import starts there. Validated by MainActivity's parser
+         * before posting; never logged (the pack key rides in it).
+         */
+        val stickerPackLink: String? = null,
         val postedAt: Long = System.currentTimeMillis(),
     ) {
         fun isExpired(now: Long = System.currentTimeMillis()): Boolean =
@@ -85,7 +92,8 @@ class PendingNavHolder @Inject constructor() {
 
         /** v1.14.1 — accepte conv tap (id valid) OU emergency tap OU sms: deep-link. */
         val isValid: Boolean
-            get() = conversationId > 0L || openEmergency || !sendToAddress.isNullOrBlank()
+            get() = conversationId > 0L || openEmergency || !sendToAddress.isNullOrBlank() ||
+                !stickerPackLink.isNullOrBlank()
     }
 
     private val _pending = MutableStateFlow<Pending?>(null)

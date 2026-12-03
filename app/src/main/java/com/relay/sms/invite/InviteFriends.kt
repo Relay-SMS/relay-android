@@ -26,7 +26,7 @@ object InviteFriends {
 
     /** The invite message, exactly as worded — see above. */
     const val MESSAGE: String =
-        "Join me on Relay for private SMS messaging across your devices. https://getrelaysms.com"
+        "Join me on Relay for private SMS messaging across your devices. https://getrelaysms.com/download/"
 
     /** The chooser intent for the invite message. */
     fun shareIntent(chooserTitle: String): Intent =

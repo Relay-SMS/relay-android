@@ -8,6 +8,10 @@
 
 package com.relay.sms.data.mms
 
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
+
 import com.relay.sms.core.ext.stripInvisibleChars
 import com.relay.sms.core.ext.stripMmsAddressSuffix
 import com.relay.sms.pdu.CharacterSets
@@ -41,7 +45,7 @@ data class ContenuMmsRecu(
      * sinon un libellé tiré du type de la première partie — l'utilisateur voit toujours quelque chose.
      */
     val libelleApercu: String
-        get() = legende ?: sujet ?: LecteurRetrieveConf.libelleParDefaut(parties.firstOrNull()?.mime)
+        get() = legende ?: sujet ?: LecteurRetrieveConf.libelleParDefaut(parties.firstOrNull()?.mime, parties.firstOrNull()?.name)
 }
 
 /** Une partie média d'un MMS reçu. Pas une `data class` : l'égalité d'un tableau d'octets est l'identité. */
@@ -162,9 +166,14 @@ object LecteurRetrieveConf {
     }
 
     /** Le libellé d'aperçu quand il n'y a ni légende ni sujet, sur le modèle des messageries courantes. */
-    fun libelleParDefaut(mime: String?): String {
-        val m = mime?.lowercase() ?: return "[MMS]"
+    fun libelleParDefaut(mime: String?, name: String? = null): String {
+        val mediaChunk = parseMediaChunk(name)
+        val m = mime?.lowercase()
         return when {
+            parseStickerPackChunk(name) != null -> "🏷️ Sticker pack"
+            parseSingleStickerChunk(name) != null -> "🏷️ Sticker"
+            mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
+            m == null -> "[MMS]"
             m.startsWith("audio/") -> "🎤"
             m.startsWith("image/") -> "🖼️"
             m.startsWith("video/") -> "🎞️"

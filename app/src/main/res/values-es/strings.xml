@@ -1117,7 +1117,6 @@
 
     <!-- v1.14.8 ARCH-M2 — thread snackbars (i18n) — extracted from hardcoded VM strings. -->
     <string name="snack_thread_max_duration">Límite alcanzado: %1$d s</string>
-    <string name="snack_thread_attach_sent">Archivo adjunto enviado</string>
     <string name="snack_thread_attach_copy_failed">No se puede leer el archivo adjunto</string>
     <string name="snack_thread_attach_cap_reached">Límite del MMS alcanzado (280 KB). Quite un archivo adjunto o acorte el texto.</string>
     <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
@@ -1243,8 +1242,25 @@
     <string name="sticker_pack_add_stickers">Añadir pegatinas</string>
     <string name="sticker_pack_bubble_title">Paquete de pegatinas</string>
     <string name="sticker_pack_bubble_waiting">Esperando el resto de este paquete…</string>
+    <string name="sticker_chunk_waiting">Esperando el resto de esta pegatina…</string>
+    <string name="settings_chunked_hd_title">Envío HD a contactos de Relay</string>
+    <string name="settings_chunked_hd_desc">Cuando envías una pegatina, foto o vídeo grande a alguien con Relay, Relay lo divide en varios mensajes MMS y lo vuelve a unir en su teléfono, para que llegue con toda la calidad. Solo funciona de Relay a Relay. Usa varios mensajes MMS, así que si tu plan tiene SMS/MMS limitados, quizá quieras desactivarlo: los archivos grandes se comprimirán o se rechazarán como antes.</string>
+    <string name="chunked_hd_off">El envío HD está desactivado (Ajustes → Envío).</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
-    <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla (más de 280 KB).</string>
+    <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla (más de 280 KB). Si tuvieran Relay, podría enviarse por partes.</string>
+    <string name="sticker_over_parts_cap">Esta pegatina es demasiado grande para enviarla, incluso por partes.</string>
+    <string name="media_lower_quality_note">Es grande, así que se enviará en menor calidad, aún mejor que un MMS normal.</string>
+    <string name="media_lower_quality_failed">No se pudo preparar en menor calidad, así que no se envió.</string>
+    <string name="receiving_hd_image">Recibiendo imagen HD…</string>
+    <string name="receiving_hd_images">Recibiendo imágenes HD…</string>
+    <string name="receiving_hd_video">Recibiendo video HD…</string>
+    <string name="receiving_sticker">Recibiendo pegatina…</string>
+    <string name="sending_hd_image">Enviando imagen HD…</string>
+    <string name="sending_hd_video">Enviando video HD…</string>
+    <string name="sending_sticker">Enviando pegatina…</string>
+    <string name="transfer_send_failed">No se pudo enviar</string>
+    <string name="transfer_retry">Reintentar</string>
+    <string name="sticker_invite_action">Invitar a Relay</string>
     <string name="thread_schedule_action">Programar…</string>
     <string name="thread_schedule_message_title">Programar un mensaje</string>
     <string name="thread_schedule_message_hint">Escribe un mensaje…</string>

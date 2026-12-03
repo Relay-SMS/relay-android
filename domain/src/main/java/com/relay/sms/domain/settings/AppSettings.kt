@@ -243,6 +243,13 @@ data class SendingSettings(
     val mmsImageQuality: MmsImageQuality = MmsImageQuality.BALANCED,
     val deliveryReports: Boolean = true,
     /**
+     * Chunked HD sending: an oversize sticker/photo/video to a Relay
+     * (encrypted) peer splits across multiple MMS and reassembles
+     * on arrival. Default ON; users on limited SMS/MMS plans can
+     * turn it off, restoring compress/refuse. Settings → Sending.
+     */
+    val chunkedHdSending: Boolean = true,
+    /**
      * Round 62 — delayed sending: seconds to hold a composer send
      * before it fires (0 = off, the send goes out immediately as
      * before). The hold reuses the scheduled-message path

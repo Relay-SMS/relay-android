@@ -8,6 +8,10 @@
 
 package com.relay.sms.data.repository
 
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
+
 import androidx.room.withTransaction
 import com.relay.sms.core.ext.blockKey
 import com.relay.sms.core.ext.canonicalPhone
@@ -1350,6 +1354,10 @@ class ConversationMirror @Inject constructor(
     }
 
     private fun mediaPreviewLabel(a: MediaAttachmentSpec): String = when {
+        parseStickerPackChunk(a.file.name) != null -> "🏷️ Sticker pack"
+        parseSingleStickerChunk(a.file.name) != null -> "🏷️ Sticker"
+        parseMediaChunk(a.file.name)?.isVideo == true -> "🎞️ Video"
+        parseMediaChunk(a.file.name) != null -> "🖼️ Photo"
         a.mimeType.startsWith("image/") -> "🖼️ " + a.file.name
         a.mimeType.startsWith("video/") -> "🎞️ " + a.file.name
         a.mimeType.startsWith("audio/") -> "🎤 " + a.file.name
@@ -1864,6 +1872,10 @@ class ConversationMirror @Inject constructor(
     private fun firstAttachmentPreviewLabel(parts: List<com.relay.sms.data.sms.TelephonyReader.MmsPartImport>): String {
         val first = parts.firstOrNull() ?: return ""
         return when {
+            parseStickerPackChunk(first.filename) != null -> "🏷️ Sticker pack"
+            parseSingleStickerChunk(first.filename) != null -> "🏷️ Sticker"
+            parseMediaChunk(first.filename)?.isVideo == true -> "🎞️ Video"
+            parseMediaChunk(first.filename) != null -> "🖼️ Photo"
             first.contentType.startsWith("audio/") -> "🎤 " + (first.filename ?: "Audio")
             first.contentType.startsWith("image/") -> "🖼️ " + (first.filename ?: "Image")
             first.contentType.startsWith("video/") -> "🎞️ " + (first.filename ?: "Vidéo")
@@ -3233,14 +3245,23 @@ private suspend fun linkOptimisticFiles(
  * preview the hub's conversation frame already set).
  */
 private fun syncedMessagePreview(data: SyncedMessageData): String {
-    if (data.body.isNotBlank()) return data.body
-    val first = data.attachments.firstOrNull() ?: return ""
-    val label = when {
-        first.mimeType.startsWith("image/") -> "🖼️"
-        first.mimeType.startsWith("video/") -> "🎞️"
-        first.mimeType.startsWith("audio/") -> "🎤"
-        first.mimeType == "text/x-vcard" || first.mimeType == "text/vcard" -> "👤"
-        else -> "📎"
+    val first = data.attachments.firstOrNull()
+    val mediaChunk = first?.let { parseMediaChunk(it.fileName) }
+    return when {
+        data.body.isNotBlank() -> data.body
+        first == null -> ""
+        parseStickerPackChunk(first.fileName) != null -> "🏷️ Sticker pack"
+        parseSingleStickerChunk(first.fileName) != null -> "🏷️ Sticker"
+        mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
+        else -> {
+            val label = when {
+                first.mimeType.startsWith("image/") -> "🖼️"
+                first.mimeType.startsWith("video/") -> "🎞️"
+                first.mimeType.startsWith("audio/") -> "🎤"
+                first.mimeType == "text/x-vcard" || first.mimeType == "text/vcard" -> "👤"
+                else -> "📎"
+            }
+            if (first.fileName != null) "$label ${first.fileName}" else label
+        }
     }
-    return if (first.fileName != null) "$label ${first.fileName}" else label
 }

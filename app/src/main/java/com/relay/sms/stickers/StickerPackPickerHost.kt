@@ -61,7 +61,18 @@ fun StickerPackPickerHost(
     onStickerSelected: (String) -> Unit,
     onGifSelected: (String) -> Unit,
     onCustomStickerReady: (Uri) -> Unit,
-    onCustomStickerTooLarge: () -> Unit,
+    /**
+     * Over-cap refusal. True when the sticker is over even the
+     * chunked-parts cap in a Relay thread (too big, period);
+     * false for plain MMS (the invite pitch applies there).
+     */
+    onCustomStickerTooLarge: (Boolean) -> Unit,
+    /**
+     * An oversize sticker in an encrypted (Relay-to-Relay) thread:
+     * send it chunked across MMS instead of refusing. Null (notes,
+     * plain threads) keeps the refusal.
+     */
+    onChunkedSticker: ((StickerPack, StickerPackItem) -> Unit)? = null,
     onCustomStickerFailed: () -> Unit,
     isE2eEncrypted: Boolean,
     modifier: Modifier = Modifier,
@@ -89,7 +100,20 @@ fun StickerPackPickerHost(
                     onCustomStickerReady(result.uri)
                     onClose()
                 }
-                CustomStickerSendResult.TooLarge -> onCustomStickerTooLarge()
+                CustomStickerSendResult.TooLarge -> {
+                    val chunkable = isE2eEncrypted && onChunkedSticker != null &&
+                        com.relay.sms.data.stickers.StickerPackFiles
+                            .stickerFile(context, pack.id, item.file).length() <=
+                        com.relay.sms.data.stickers.SINGLE_STICKER_MAX_CHUNKS *
+                        com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
+                    if (chunkable) {
+                        detailPack = null
+                        onChunkedSticker.invoke(pack, item)
+                        onClose()
+                    } else {
+                        onCustomStickerTooLarge(isE2eEncrypted && onChunkedSticker != null)
+                    }
+                }
                 CustomStickerSendResult.Failed -> onCustomStickerFailed()
             }
         }
