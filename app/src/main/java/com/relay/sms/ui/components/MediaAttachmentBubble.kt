@@ -924,7 +924,7 @@ private fun StackCaptionBubble(
             .clip(RoundedCornerShape(24.dp))
             .background(colors.background)
             .combinedClickable(onClick = onExpand, onLongClick = onLongClick)
-            .padding(horizontal = 15.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         MessageTextWithLinks(
             text = message.body,
@@ -1360,8 +1360,8 @@ private fun MediaCaptionBar(
         )
         .clip(if (joinedCaption) joinedCaptionShape() else shape)
         .background(bgColor)
-        // The regular bubble's caption padding: 15dp × 9dp.
-        .padding(horizontal = 15.dp, vertical = 9.dp)
+        // The regular bubble's caption padding: 16dp × 12dp.
+        .padding(horizontal = 16.dp, vertical = 12.dp)
     if (timestampOwnRow) {
         Column(
             modifier = barModifier,

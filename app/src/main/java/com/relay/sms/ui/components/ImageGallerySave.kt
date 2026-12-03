@@ -76,12 +76,12 @@ internal data class SaveableImage(
 }
 
 /**
- * The save button's size: a 34dp disc beside the photo —
- * measured on the single-image mockup (390px wide, 1px = 1dp:
- * the disc spans x250–283, y514–547) and the grouped mockup
- * (x268–301, same y), so 34dp on both.
+ * The save button's size: a 40dp disc beside the photo.
+ * (The mockups measure 34dp, but Kristin corrected that the
+ * disc itself should not shrink — only its rightward position
+ * follows the mockups; see the gap constants below.)
  */
-internal val SAVE_IMAGE_BUTTON_SIZE = 34.dp
+internal val SAVE_IMAGE_BUTTON_SIZE = 40.dp
 
 /**
  * The gap between a single photo and its save button, measured

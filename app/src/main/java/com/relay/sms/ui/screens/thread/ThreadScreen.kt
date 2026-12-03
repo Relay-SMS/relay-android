@@ -5014,8 +5014,10 @@ private fun Modifier.imageGroupUnfold(
                         .roundToInt()
                         .coerceAtLeast(0)
                     layout(placeable.width, height) {
-                        val slidePx = ((1f - fraction.coerceIn(0f, 1f)) *
-                            IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()).roundToInt()
+                        val slidePx = (
+                            (1f - fraction.coerceIn(0f, 1f)) *
+                                IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()
+                            ).roundToInt()
                         placeable.placeRelative(0, -slidePx)
                     }
                 }
@@ -5499,17 +5501,15 @@ private fun ThreadMessageItem(
             ?.takeIf { imageGroup != null && imageGroupMemberIndex > 0 }
             ?.let {
                 imageGroupMemberExpandFraction(
-                    it.value, imageGroupMemberIndex,
+                    it.value,
+                    imageGroupMemberIndex,
                     imageGroup?.members?.size ?: 0,
                 )
             }
-        // Arrival slide: when this item is on screen as a lone
-        // photo (or a stack) and a newly arrived photo joins
-        // it, the stack's deepest peek slides up into the deck
-        // (see ImageGroupStackBubble's arrivalKey). The count
-        // is tracked per item composition: a stack scrolling
-        // into view starts from no previous count and never
-        // animates.
+        // Arrival slide: a newly arrived photo joining this
+        // lone photo/stack slides the deepest peek up into the
+        // deck (ImageGroupStackBubble's arrivalKey); a stack
+        // scrolling into view never animates.
         val stackImageCount = stackImageCountOf(imageGroup, msg)
         var previousStackImageCount by remember(msg.id) {
             mutableStateOf<Int?>(null)
@@ -5517,9 +5517,13 @@ private fun ThreadMessageItem(
         var stackArrivalKey by remember(msg.id) { mutableStateOf(0) }
         LaunchedEffect(stackImageCount) {
             val previous = previousStackImageCount
-            if (isStackArrival(
-                    previous, stackImageCount, msg.isIncoming,
-                    imageGroup != null, imageGroupExpanded,
+            if (
+                isStackArrival(
+                    previous,
+                    stackImageCount,
+                    msg.isIncoming,
+                    imageGroup != null,
+                    imageGroupExpanded,
                 )
             ) {
                 stackArrivalKey++
@@ -5588,16 +5592,8 @@ private fun ThreadMessageItem(
                     if (audio != null) actions.onTogglePlayback(audio)
                 }
             }
-            val onDelete = remember(msg, actions) {
-                {
-                    actions.onDelete(msg)
-                }
-            }
-            val onReply = remember(msg, actions) {
-                {
-                    actions.onReply(msg)
-                }
-            }
+            val onDelete = remember(msg, actions) { { actions.onDelete(msg) } }
+            val onReply = remember(msg, actions) { { actions.onReply(msg) } }
             val onReact = remember(msg, actions) {
                 {
                     actions.onReact(msg.id)

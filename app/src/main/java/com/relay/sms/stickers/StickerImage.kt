@@ -122,7 +122,13 @@ fun StickerImage(
     // decode fails (a still first frame beats a blank tile).
     val coilFallback: @Composable () -> Unit = {
         CoilStickerImage(
-            model, imageLoader, contentDescription, modifier, contentScale, error, fallback,
+            model,
+            imageLoader,
+            contentDescription,
+            modifier,
+            contentScale,
+            error,
+            fallback,
         )
     }
     when {
@@ -134,7 +140,12 @@ fun StickerImage(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             isAnimatedWebP(loaded) ->
             AnimatedWebPImage(
-                model, loaded, contentDescription, modifier, contentScale, coilFallback,
+                model,
+                loaded,
+                contentDescription,
+                modifier,
+                contentScale,
+                coilFallback,
             )
         else -> coilFallback()
     }
