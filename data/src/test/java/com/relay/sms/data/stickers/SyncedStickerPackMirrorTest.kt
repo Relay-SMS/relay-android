@@ -90,6 +90,10 @@ class SyncedStickerPackMirrorTest {
             this.items += items
         }
 
+        override suspend fun updatePackTitle(id: String, title: String) {
+            packs[id]?.let { packs[id] = it.copy(title = title) }
+        }
+
         override suspend fun deletePackById(id: String) {
             packs.remove(id)
             items.removeAll { it.packId == id }
