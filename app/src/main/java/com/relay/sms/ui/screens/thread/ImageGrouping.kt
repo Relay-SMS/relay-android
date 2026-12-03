@@ -41,16 +41,28 @@ internal data class ImageGroup(
 
     /** Every photo in the group, chronological (save-all order). */
     val attachments: List<Attachment> get() = members.flatMap { it.attachments }
+
+    /**
+     * The members carrying a caption, chronological. A captioned
+     * photo groups like any other; collapsed, each caption
+     * renders as a regular text bubble below the stack (see
+     * [com.relay.sms.ui.components.ImageGroupStackBubble]), and
+     * expanded it rejoins its own photo.
+     */
+    val captionedMembers: List<Message> get() = members.filter { it.body.isNotBlank() }
 }
 
 /**
  * Whether [message] can join a photo stack at all.
  *
  * A stack hides everything about its members except the front
- * photo, the count and the last message's timestamp, so anything
- * carrying extra visible content stays out:
- * - a caption (it would be hidden),
- * - a reply quote (same),
+ * photo, the count and the last message's timestamp — except
+ * captions, which are NOT hidden: a captioned photo groups
+ * always, and its caption renders as a regular text bubble
+ * below the collapsed stack (the joined caption bar is only
+ * for a single image). Anything else carrying extra visible
+ * content stays out:
+ * - a reply quote (it would be hidden),
  * - a non-photo attachment (video / file / audio mixed in),
  * - a GIF or a sticker (not a photo; stickers render bare and
  *   square, and a GIF in a stack would animate behind the front
@@ -70,7 +82,6 @@ internal data class ImageGroup(
  */
 internal fun isGroupableImageMessage(message: Message): Boolean =
     !message.decryptFailed &&
-        message.body.isBlank() &&
         message.replyToMessageId == null &&
         message.attachments.isNotEmpty() &&
         message.attachments.all { attachment ->
@@ -143,6 +154,53 @@ internal fun computeImageGroups(
     flush(messages.size)
     return groups
 }
+
+/**
+ * One member's share of a tapped stack's unfold: the global
+ * spring [progress] (0 → 1, overshooting slightly for the
+ * subtle bounce) mapped to this member's own 0 → 1, staggered
+ * so the photos slide out of the deck one after another
+ * instead of all at once. The first member (index 0, the stack
+ * itself) is always fully out — it never folds. The stagger
+ * caps so a long stack's last photos do not have to rush.
+ * Values above 1 are the spring's overshoot, kept so the
+ * member's slot bounces a touch past its natural height.
+ */
+internal fun imageGroupMemberExpandFraction(
+    progress: Float,
+    memberIndex: Int,
+    memberCount: Int,
+): Float {
+    if (memberIndex <= 0 || memberCount <= 1) return 1f
+    val delay = minOf((memberIndex - 1) * EXPAND_STAGGER_PER_MEMBER, EXPAND_STAGGER_MAX)
+    return ((progress - delay) / (1f - delay)).coerceAtLeast(0f)
+}
+
+/** Unfold stagger between successive photos, in spring-progress units. */
+private const val EXPAND_STAGGER_PER_MEMBER = 0.12f
+
+/** Cap on the total unfold stagger, however many photos the stack holds. */
+private const val EXPAND_STAGGER_MAX = 0.36f
+
+/** Whether a stack's image count growth is a live arrival to animate. */
+internal fun isStackArrival(
+    previousCount: Int?,
+    count: Int,
+    isIncoming: Boolean,
+    grouped: Boolean,
+    expanded: Boolean,
+): Boolean =
+    previousCount != null && count > previousCount &&
+        isIncoming && grouped && !expanded
+
+/** Photos this item represents, grouped or lone (arrival tracking). */
+internal fun stackImageCountOf(group: ImageGroup?, msg: Message): Int =
+    group?.imageCount
+        ?: if (isGroupableImageMessage(msg)) msg.attachments.size else 0
+
+/** This message's index inside its group, or -1 when ungrouped. */
+internal fun imageGroupMemberIndexOf(group: ImageGroup?, msg: Message): Int =
+    group?.members?.indexOfFirst { it.id == msg.id } ?: -1
 
 private fun sameCalendarDay(a: Long, b: Long): Boolean {
     val ca = Calendar.getInstance().apply { timeInMillis = a }

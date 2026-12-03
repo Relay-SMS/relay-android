@@ -95,6 +95,18 @@ class ThreadGroupSenderAvatarTest {
     }
 
     @Test
+    fun `own reply carrying the sender as its address still ends the run`() {
+        // An imported outgoing group MMS stores the first TO
+        // recipient as its address: when that recipient is the
+        // sender above, the address alone reads as one run and
+        // her last bubble lost its avatar (Kristin's group
+        // screenshots). Direction breaks the run regardless.
+        val theirs = msg(1, date = 1_000L, outgoing = false, address = "+15551234567")
+        val mine = msg(2, date = 2_000L, outgoing = true, address = "5551234567")
+        assertThat(isLastOfGroupSenderRun(theirs, mine)).isTrue()
+    }
+
+    @Test
     fun `same sender in plus-one and no-plus-one form is one run`() {
         val m1 = msg(1, date = 1_000L, outgoing = false, address = "+15551234567")
         val m2 = msg(2, date = 2_000L, outgoing = false, address = "5551234567")

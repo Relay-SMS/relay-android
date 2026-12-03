@@ -10,6 +10,9 @@ package com.relay.sms.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
@@ -395,15 +399,17 @@ fun MediaAttachmentBubble(
                 hasVisibleReaction = hasVisibleReaction,
                 hasBottomAvatar = hasBottomAvatar,
             )
-            // Joined image+caption bubble: with a caption on an
-            // image/video message the previews and the caption
-            // bar are ONE bubble the full image width (240dp) —
-            // the image's top corners rounded and its bottom
-            // square, the caption bar's top square and its
-            // bottom rounded, no gap between them. Incoming,
+            // Joined image+caption bubble: with a caption on a
+            // SINGLE image/video message the preview and the
+            // caption bar are ONE bubble the full image width
+            // (240dp) — the image's top corners rounded and its
+            // bottom square, the caption bar's top square and
+            // its bottom rounded, no gap between them. Incoming,
             // outgoing and encrypted (which delegates here) all
-            // render through this same stack. A file attachment
-            // keeps the separate caption box below its tile.
+            // render through this same stack. A multi-image
+            // message's caption is a regular text bubble below
+            // the images (the separate box), like a file
+            // attachment's caption below its tile.
             val hasCaption = message.body.isNotBlank()
             val joinedCaption = mediaCaptionJoined(
                 hasCaption = hasCaption,
@@ -577,14 +583,22 @@ fun MediaAttachmentBubble(
 /**
  * The collapsed photo stack: 2+ consecutive photos from one
  * sender as one bubble (the grouped-photos mockup). The oldest
- * photo is the front card; up to two more peek out behind it on
- * the side away from the screen edge (right for a received
- * stack, left for a sent one), and the rest stay hidden behind
- * the stack whatever the count. The count pill sits top-start
- * inside the front photo ("5 Photos"); the timestamp pill sits
- * bottom-centre and carries the LAST photo's time (and status,
- * on a sent stack). A received stack gets the save disc to its
- * right, saving every photo in the group.
+ * photo is the front card; up to two more peek out behind it
+ * on the side away from the screen edge (right for a received
+ * stack, left for a sent one), TILTED toward that side like a
+ * deck of cards — each peek card rotated a few degrees more
+ * than the one in front of it, its bottom kept at the front
+ * card's bottom so nothing overlaps below the stack — and the
+ * rest stay hidden behind the stack whatever the count. The
+ * count pill sits top-start inside the front photo
+ * ("5 Photos"); the timestamp pill sits bottom-end (the
+ * mockup's right side, ~16dp in from the front photo's right
+ * edge) and carries the LAST photo's time (and status, on a
+ * sent stack). A received stack gets the save disc to its
+ * right, saving every photo in the group. Captioned members'
+ * captions render as regular text bubbles below the stack, in
+ * chronological order — the joined caption bar is only for a
+ * single image.
  *
  * Tap expands (the caller flips the group open and the member
  * items unfold below this spot); long-press opens the usual
@@ -611,6 +625,16 @@ fun ImageGroupStackBubble(
     quickReactions: QuickReactionConfig? = null,
     onForward: (() -> Unit)? = null,
     toggles: BubbleMenuToggles? = null,
+    /** Tap on a phone number inside a caption bubble below the stack. */
+    onPhoneClick: (String) -> Unit = {},
+    /**
+     * Arrival animation trigger: the caller increments this
+     * when a newly arrived photo joins this stack while it is
+     * on screen, and the deepest peek card slides up into the
+     * stack. Zero (the initial value) never animates, so a
+     * stack scrolling into view stays still.
+     */
+    arrivalKey: Int = 0,
 ) {
     val first = members.first()
     val isOut = first.isOutgoing
@@ -633,10 +657,38 @@ fun ImageGroupStackBubble(
         member.reactionEmoji?.takeIf { IncomingReactionDecoder.isVisibleEmoji(it) }
     }
     var menuExpanded by remember { mutableStateOf(false) }
-    val peekStepX = 8.dp
-    val peekStepY = 6.dp
-    val stackWidth = MEDIA_IMAGE_WIDTH + peekStepX * peeks.size
-    val stackHeight = MEDIA_IMAGE_HEIGHT + peekStepY * peeks.size
+    // Deck geometry (the grouped mockup, measured): the peek
+    // cards tilt toward the peek side — the visible right edge
+    // of the deepest peek slants ~22px over ~180px of height,
+    // ~7° for the second peek, so ~3.5° per depth — and their
+    // bottoms stay at the front card's bottom (no overlapping
+    // strip below the stack): each peek shifts up by roughly
+    // the amount its rotation would push its bottom corner
+    // down. The layout reserves 13dp per peek; the tilted
+    // cards paint a little past it into the save disc's gap,
+    // exactly as the mockup's peeks reach into that space.
+    val peekLayoutStepX = 13.dp
+    val peekCardStepX = 8.dp
+    val peekCardStepY = (-7).dp
+    val stackWidth = MEDIA_IMAGE_WIDTH + peekLayoutStepX * peeks.size
+    val stackHeight = MEDIA_IMAGE_HEIGHT
+    // Arrival: a photo joining the stack slides up into it —
+    // the deepest peek card rises from below with a subtle
+    // bounce and fades in. Driven only by [arrivalKey] changes
+    // after first composition.
+    val arrivalProgress = remember { Animatable(1f) }
+    LaunchedEffect(arrivalKey) {
+        if (arrivalKey > 0) {
+            arrivalProgress.snapTo(0f)
+            arrivalProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.8f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
 
     Row(
         modifier = Modifier
@@ -671,94 +723,146 @@ fun ImageGroupStackBubble(
                 onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
                 senderAvatar = senderAvatar,
                 badgeEndInset = if (!isOut) {
-                    SAVE_IMAGE_BUTTON_SIZE + SAVE_IMAGE_BUTTON_GAP
+                    SAVE_IMAGE_BUTTON_SIZE + SAVE_IMAGE_STACK_BUTTON_GAP
                 } else {
                     0.dp
                 },
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = stackWidth, height = stackHeight)
-                            .then(jumpHighlightRing(shape)),
-                    ) {
-                        // Behind cards first (farthest peek drawn
-                        // first), then the front card on top. A
-                        // received stack peeks right, a sent one
-                        // peeks left, so the edges always face the
-                        // middle of the screen.
-                        peeks.asReversed().forEachIndexed { reversedIndex, peek ->
-                            val depth = peeks.size - reversedIndex
+                // The overlay wraps the stack AND its caption
+                // bubbles, so the badge / avatar hang off the
+                // real bottom edge (the last caption's), like
+                // the single-image bubble's joined caption.
+                Column(
+                    horizontalAlignment = if (isOut) Alignment.End else Alignment.Start,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = stackWidth, height = stackHeight)
+                                .then(jumpHighlightRing(shape)),
+                        ) {
+                            // Behind cards first (farthest peek drawn
+                            // first), then the front card on top. A
+                            // received stack peeks right, a sent one
+                            // peeks left, so the edges always face the
+                            // middle of the screen.
+                            peeks.asReversed().forEachIndexed { reversedIndex, peek ->
+                                val depth = peeks.size - reversedIndex
+                                // The deepest peek carries the arrival
+                                // slide: it rises into the stack from
+                                // below (the newest photo joining the
+                                // deck, even when the newest itself
+                                // hides behind two peeks).
+                                val isDeepestPeek = depth == peeks.size
+                                val arrival = if (isDeepestPeek) {
+                                    arrivalProgress.value
+                                } else {
+                                    1f
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .offset(
+                                            x = if (isOut) {
+                                                peekLayoutStepX * peeks.size -
+                                                    peekCardStepX * depth
+                                            } else {
+                                                peekCardStepX * depth
+                                            },
+                                            y = peekCardStepY * depth +
+                                                56.dp * (1f - arrival.coerceIn(0f, 1f)),
+                                        )
+                                        .graphicsLayer {
+                                            // Tilt toward the peek side,
+                                            // ~3.5° more per depth (the
+                                            // mockup's deck). A sent
+                                            // stack mirrors: peeks left,
+                                            // tilted left.
+                                            rotationZ = (if (isOut) -1f else 1f) *
+                                                STACK_PEEK_TILT_DEGREES * depth
+                                            alpha = arrival.coerceIn(0f, 1f)
+                                        },
+                                ) {
+                                    ImagePreview(
+                                        attachment = peek,
+                                        shape = shape,
+                                        bgColor = bubbleColors.background,
+                                        onLongClick = { menuExpanded = true },
+                                        onClick = onExpand,
+                                    )
+                                }
+                            }
                             Box(
                                 modifier = Modifier.offset(
-                                    x = if (isOut) {
-                                        peekStepX * (peeks.size - depth)
-                                    } else {
-                                        peekStepX * depth
-                                    },
-                                    y = peekStepY * depth,
+                                    x = if (isOut) peekLayoutStepX * peeks.size else 0.dp,
+                                    y = 0.dp,
                                 ),
                             ) {
                                 ImagePreview(
-                                    attachment = peek,
+                                    attachment = front,
                                     shape = shape,
                                     bgColor = bubbleColors.background,
                                     onLongClick = { menuExpanded = true },
                                     onClick = onExpand,
                                 )
+                                // Count pill, top-start inside the
+                                // front photo (the mockup).
+                                Text(
+                                    text = pluralStringResource(
+                                        R.plurals.image_group_photo_count,
+                                        imageCount,
+                                        imageCount,
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(start = 10.dp, top = 10.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                                // Timestamp pill, bottom-end of the
+                                // front photo (the mockup's right
+                                // side: the pill's right edge ~16dp
+                                // in from the photo's), carrying the
+                                // last photo's time / status.
+                                BubbleTimestamp(
+                                    message = members.last(),
+                                    showTimestamp = true,
+                                    showStatus = true,
+                                    textColor = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 16.dp, bottom = 8.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.5f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
                             }
                         }
-                        Box(
-                            modifier = Modifier.offset(
-                                x = if (isOut) peekStepX * peeks.size else 0.dp,
-                                y = 0.dp,
-                            ),
-                        ) {
-                            ImagePreview(
-                                attachment = front,
-                                shape = shape,
-                                bgColor = bubbleColors.background,
-                                onLongClick = { menuExpanded = true },
-                                onClick = onExpand,
-                            )
-                            // Count pill, top-start inside the
-                            // front photo (the mockup).
-                            Text(
-                                text = pluralStringResource(
-                                    R.plurals.image_group_photo_count,
-                                    imageCount,
-                                    imageCount,
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(start = 10.dp, top = 10.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.Black.copy(alpha = 0.45f))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                            // Timestamp pill, bottom-centre of
-                            // the front photo, carrying the last
-                            // photo's time / status (the mockup).
-                            BubbleTimestamp(
-                                message = members.last(),
-                                showTimestamp = true,
-                                showStatus = true,
-                                textColor = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 8.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.5f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                        if (!isOut) {
+                            Spacer(Modifier.width(SAVE_IMAGE_STACK_BUTTON_GAP))
+                            SaveImageButton(
+                                images = attachments.map { SaveableImage(it) },
                             )
                         }
                     }
-                    if (!isOut) {
-                        Spacer(Modifier.width(SAVE_IMAGE_BUTTON_GAP))
-                        SaveImageButton(
-                            images = attachments.map { SaveableImage(it) },
+                    // Captioned members' captions, as regular text
+                    // bubbles below the stack (chronological): a
+                    // multi-image caption never joins the stack as
+                    // a bar — that is only for a single image.
+                    // No timestamp inside: the stack's pill already
+                    // carries the last photo's time / status.
+                    members.filter { it.body.isNotBlank() }.forEach { captioned ->
+                        Spacer(Modifier.size(4.dp))
+                        StackCaptionBubble(
+                            message = captioned,
+                            isOutgoing = isOut,
+                            customBubbleColorArgb = customBubbleColorArgb,
+                            onExpand = onExpand,
+                            onLongClick = { menuExpanded = true },
+                            onPhoneClick = onPhoneClick,
+                            toggles = toggles,
                         )
                     }
                 }
@@ -780,6 +884,58 @@ fun ImageGroupStackBubble(
 
 /** Peek edges behind a collapsed photo stack, at most. */
 private const val STACK_PEEK_COUNT = 2
+
+/** Peek-card tilt per depth, in degrees (the grouped mockup's deck). */
+private const val STACK_PEEK_TILT_DEGREES = 3.5f
+
+/**
+ * One captioned member's caption below a collapsed stack: a
+ * regular text bubble (wrap width, 24dp corners, 15dp × 9dp
+ * caption padding, the member's own bubble colours — an
+ * encrypted member's caption bubble is blue like its photo).
+ * Tap expands the stack like tapping the stack itself;
+ * long-press opens the stack's menu. Linkified like every
+ * caption.
+ */
+@Suppress("LongParameterList")
+@Composable
+private fun StackCaptionBubble(
+    message: Message,
+    isOutgoing: Boolean,
+    customBubbleColorArgb: Int?,
+    onExpand: () -> Unit,
+    onLongClick: () -> Unit,
+    onPhoneClick: (String) -> Unit,
+    toggles: BubbleMenuToggles?,
+) {
+    val cs = MaterialTheme.colorScheme
+    val colors = resolveBubbleColors(
+        isOutgoing = isOutgoing,
+        encrypted = message.encrypted,
+        customBubbleColorArgb = customBubbleColorArgb,
+        defaultBlue = brandBlue(),
+        onDefaultBlue = onBrandBlue(),
+        incomingBackground = bubbleIncomingColor(cs),
+        incomingText = cs.onSurface,
+    )
+    Box(
+        modifier = Modifier
+            .widthIn(max = 320.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(colors.background)
+            .combinedClickable(onClick = onExpand, onLongClick = onLongClick)
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+    ) {
+        MessageTextWithLinks(
+            text = message.body,
+            messageId = message.id,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (isOutgoing) colors.text else cs.onSurface,
+            onPhoneClick = onPhoneClick,
+            onSmartAction = toggles?.onSmartAction ?: {},
+        )
+    }
+}
 
 /** A sent sticker, by its send-name prefix or the Telegram type. */
 internal fun Attachment.isStickerAttachment(): Boolean =
@@ -1114,15 +1270,18 @@ internal fun overlayTimestampBottomPadding(
 
 /**
  * Joined image+caption bubble — whether the caption bar joins
- * the previews into one bubble: only with a caption, and only
- * when every attachment renders as a 240dp image/video tile
- * (a file tile is a variable-width row, so its caption keeps
- * the separate box). Pure, so the gate is unit-tested.
+ * the preview into one bubble: only with a caption, only for a
+ * SINGLE image/video tile. A multi-image message's caption is
+ * a regular text bubble below the images, never a joined bar
+ * (and a collapsed stack's captions likewise sit below the
+ * stack); a file tile is a variable-width row, so its caption
+ * keeps the separate box too. Pure, so the gate is
+ * unit-tested.
  */
 internal fun mediaCaptionJoined(
     hasCaption: Boolean,
     attachments: List<Attachment>,
-): Boolean = hasCaption && attachments.isNotEmpty() &&
+): Boolean = hasCaption && attachments.size == 1 &&
     attachments.all { it.isImage || it.isVideo }
 
 /** The joined bubble's image shape: top corners rounded (24dp), bottom square. */
@@ -1161,12 +1320,12 @@ internal fun mediaCaptionTimestampOwnRow(isGroup: Boolean): Boolean = isGroup
  * 36dp backing disc hangs off the bubble's bottom-start corner
  * (offset -10dp / +10dp, see [BubbleReactionOverlay]), so it
  * reaches 26dp above the bubble's bottom edge and 26dp in from
- * its left edge — over caption text that starts 12dp in and,
- * inset, ends 8dp above the bottom (Kristin's screenshot: the
+ * its left edge — over caption text that starts 15dp in and,
+ * inset, ends 9dp above the bottom (Kristin's screenshot: the
  * avatar covered the first letter of the caption's last line,
  * with the time inset on that same line). With the time on its
- * own row the caption's last line ends 28dp above the bottom
- * (8dp bar padding + the 14dp meta line + the 6dp gap), 2dp
+ * own row the caption's last line ends 29dp above the bottom
+ * (9dp bar padding + the 14dp meta line + the 6dp gap), 3dp
  * clear of the disc. The avatar only rides the last bubble of a
  * sender run, where the timestamp shows, so the meta row is
  * there whenever the avatar is; when no meta renders the
@@ -1201,7 +1360,8 @@ private fun MediaCaptionBar(
         )
         .clip(if (joinedCaption) joinedCaptionShape() else shape)
         .background(bgColor)
-        .padding(horizontal = 12.dp, vertical = 8.dp)
+        // The regular bubble's caption padding: 15dp × 9dp.
+        .padding(horizontal = 15.dp, vertical = 9.dp)
     if (timestampOwnRow) {
         Column(
             modifier = barModifier,
@@ -1332,14 +1492,17 @@ private fun ImagePreview(
         // allocates 120 MiB of Bitmap on the Java heap → OOM on Android Go (Redmi 9A, 2 GiB RAM).
         // 480 px ≈ 240 dp × 2 density factor (xxhdpi) — sharp on every device, ~230 KiB per image.
         if ((!hasOverride || modelOverride != null) && attachment.isAnimatedStickerCandidate()) {
-            // APNG / .tgs stickers animate through the own-code
-            // renderer; Coil alone would show a still (or nothing).
+            // Animated WebP / APNG / .tgs stickers animate through
+            // the own-code renderer; Coil alone would show a still
+            // (or nothing).
             StickerImage(
                 model = modelOverride ?: attachment.modeleImage(),
                 contentDescription = attachment.fileName
                     ?: stringResource(R.string.attachment_image_label),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(width = MEDIA_IMAGE_WIDTH, height = MEDIA_IMAGE_WIDTH),
+                error = ColorPainter(bgColor),
+                fallback = ColorPainter(bgColor),
             )
         } else if (!hasOverride || modelOverride != null) {
             AsyncImage(
@@ -1761,10 +1924,28 @@ internal fun Attachment.isTelegramSticker(): Boolean =
 
 /**
  * True when this attachment may be an animated sticker needing the
- * own-code renderer (APNG / .tgs): sent stickers carry the
- * `sticker-` file-name prefix, .tgs carries its extension. Ordinary
- * photos stay on the plain Coil path.
+ * own-code renderer (animated WebP / APNG / .tgs): sent stickers
+ * carry the `sticker-` file-name prefix, .tgs carries its
+ * extension. A sticker received from another app (no prefix)
+ * still routes here when it is sticker-shaped — WebP or PNG no
+ * larger than the 512px sticker side — so its animation plays
+ * instead of a Coil still; the renderer sniffs the bytes and a
+ * static image simply renders as one. Ordinary photos (larger,
+ * or JPEG/HEIC) stay on the plain Coil path.
  */
 internal fun Attachment.isAnimatedStickerCandidate(): Boolean =
     isTelegramSticker() ||
-        fileName?.startsWith("sticker-", ignoreCase = true) == true
+        fileName?.startsWith("sticker-", ignoreCase = true) == true ||
+        isStickerShapedRaster()
+
+/** WebP/PNG no larger than the 512px sticker side (dimensions must be known). */
+private fun Attachment.isStickerShapedRaster(): Boolean {
+    val raster = mimeType.equals("image/webp", ignoreCase = true) ||
+        mimeType.equals("image/png", ignoreCase = true)
+    val w = width
+    val h = height
+    return raster && w != null && h != null && w in 1..STICKER_SIDE_PX && h in 1..STICKER_SIDE_PX
+}
+
+/** The sticker render side: a raster no larger than this may be a sticker (see above). */
+private const val STICKER_SIDE_PX = 512

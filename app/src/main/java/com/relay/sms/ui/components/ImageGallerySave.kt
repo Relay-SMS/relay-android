@@ -29,8 +29,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -43,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -76,11 +75,32 @@ internal data class SaveableImage(
     override fun hashCode(): Int = attachment.id.hashCode()
 }
 
-/** The save button's size: a 40dp disc beside the photo. */
-internal val SAVE_IMAGE_BUTTON_SIZE = 40.dp
+/**
+ * The save button's size: a 34dp disc beside the photo —
+ * measured on the single-image mockup (390px wide, 1px = 1dp:
+ * the disc spans x250–283, y514–547) and the grouped mockup
+ * (x268–301, same y), so 34dp on both.
+ */
+internal val SAVE_IMAGE_BUTTON_SIZE = 34.dp
 
-/** The gap between a photo and its save button. */
-internal val SAVE_IMAGE_BUTTON_GAP = 8.dp
+/**
+ * The gap between a single photo and its save button, measured
+ * on the single-image mockup: the photo's right edge is x226
+ * and the disc starts at x250, a 23dp gap.
+ */
+internal val SAVE_IMAGE_BUTTON_GAP = 23.dp
+
+/**
+ * The gap between a collapsed stack's layout edge and its save
+ * button. Measured on the grouped mockup: the front photo's
+ * right edge is x226, the tilted peeks reach x255 at their
+ * widest (x246 at the disc's centre height), and the disc
+ * starts at x268 — 42dp past the front photo, 22dp clear of
+ * the peek edge at the disc's height. The stack's layout
+ * reserves 13dp per peek card (26dp for two), so a 16dp gap
+ * lands the disc the mockup's 42dp past the front photo.
+ */
+internal val SAVE_IMAGE_STACK_BUTTON_GAP = 16.dp
 
 /**
  * The download disc that sits to the right of every RECEIVED
@@ -171,8 +191,13 @@ internal fun SaveImageButton(
             },
         contentAlignment = Alignment.Center,
     ) {
+        // Kristin's own download icon — the same
+        // `ic_download_outline` the file rows and media tiles
+        // use for their download affordance, not the Material
+        // download glyph. 20dp: its ink measures ~13×17dp in
+        // the mockup disc, which is what a 20dp box renders.
         Icon(
-            imageVector = Icons.Outlined.Download,
+            painter = painterResource(R.drawable.ic_download_outline),
             contentDescription = contentDescription,
             tint = cs.onSurfaceVariant,
             modifier = Modifier.size(20.dp),

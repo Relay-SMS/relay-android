@@ -15,7 +15,8 @@ import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -37,6 +38,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -96,6 +98,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -104,6 +107,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -118,9 +122,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -139,8 +145,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.LifecycleEventObserver
@@ -237,6 +245,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Date
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 // v1.2.3 audit U21: BrandDanger is defined once in `com.relay.sms.ui.theme.Color`.
 // References below resolve via the file-level import.
@@ -702,23 +711,41 @@ fun ThreadScreen(
     var expandedImageGroups by remember(conversationId) {
         mutableStateOf<Set<Long>>(emptySet())
     }
-    // The group currently unfolding from a tap. While it is set,
-    // its member items animate their height (a spring with a
-    // very subtle bounce) and report every height change, and
-    // the collector below scrolls the list by the same amount:
-    // in this reversed list a growing item's bottom edge is the
-    // anchored one, so without compensation the stack's top
-    // would climb the screen as it grows. Scrolling forward by
-    // the growth moves the content back down by exactly that
-    // much — the top stays where the tap found it, the photos
-    // unfold DOWNWARD over the messages below, and the user
-    // scrolls down through them. The channel serialises the
-    // per-frame deltas from every member item into one scroll
-    // stream (concurrent scrollBy calls would cancel each
-    // other). Cleared once the spring has settled, so later
-    // height changes never scroll the thread.
+    // The group currently unfolding from a tap, and its spring
+    // progress (0 → 1, subtle bounce). The member items read
+    // the progress and size themselves to a staggered fraction
+    // of their natural height (see [imageGroupUnfold] and
+    // [imageGroupMemberExpandFraction]) — the photos slide out
+    // of the deck downward, one after another. Driving the
+    // height from an explicit fraction, instead of
+    // animateContentSize, is what makes the unfold animate at
+    // all for member items that were not composed while
+    // collapsed (below the viewport, zero-height): those used
+    // to appear at full height in one frame, with no height
+    // delta to compensate, pushing the tapped stack up out of
+    // view (Kristin's device report).
+    //
+    // Screen stationary: member items report every height
+    // change while unfolding and the collector below scrolls
+    // the list by the same amount — in this reversed list a
+    // growing item's bottom edge is the anchored one, so
+    // without compensation the stack's top would climb the
+    // screen as it grows; scrolling forward by the growth
+    // moves the content back down by exactly that much, so
+    // the top stays where the tap found it and the photos
+    // unfold DOWNWARD over the messages below. The channel
+    // serialises the per-frame deltas from every member item
+    // into one scroll stream (concurrent scrollBy calls would
+    // cancel each other). After the spring settles, any
+    // residual drift from the tap-time anchor (deltas the list
+    // could not scroll by while the thread still fit the
+    // viewport, say) is corrected with one short animated
+    // scroll, so the stack ends exactly where it was tapped.
     var expandingImageGroupKey by remember(conversationId) {
         mutableStateOf<Long?>(null)
+    }
+    var expandingImageGroupProgress by remember(conversationId) {
+        mutableStateOf<Animatable<Float, AnimationVector1D>?>(null)
     }
     val imageGroupHeightDeltas = remember { Channel<Int>(Channel.UNLIMITED) }
     LaunchedEffect(listState) {
@@ -736,13 +763,41 @@ fun ThreadScreen(
         }
     fun expandImageGroup(key: Long) {
         if (key in expandedImageGroups) return
+        // The tapped stack's top edge in the viewport: the
+        // anchor the unfold must not move.
+        val anchorOffset = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == key }?.offset
+        val progress = Animatable(0f)
         expandingImageGroupKey = key
+        expandingImageGroupProgress = progress
         expandedImageGroups = expandedImageGroups + key
-    }
-    LaunchedEffect(expandingImageGroupKey) {
-        val key = expandingImageGroupKey ?: return@LaunchedEffect
-        delay(IMAGE_GROUP_EXPAND_SETTLE_MS)
-        if (expandingImageGroupKey == key) expandingImageGroupKey = null
+        scope.launch {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+            // Settled: stop compensating first (later height
+            // changes must never scroll the thread), then
+            // correct any residual drift from the anchor.
+            if (expandingImageGroupKey == key) {
+                expandingImageGroupKey = null
+                expandingImageGroupProgress = null
+            }
+            if (anchorOffset != null && !listState.isScrollInProgress) {
+                withFrameNanos { }
+                val currentOffset = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.key == key }?.offset
+                if (currentOffset != null && currentOffset != anchorOffset) {
+                    listState.animateScrollBy(
+                        value = (anchorOffset - currentOffset).toFloat(),
+                        animationSpec = tween(durationMillis = 250),
+                    )
+                }
+            }
+        }
     }
     // Round 43 — the trailing E2E notice item (notices newer than
     // every message) renders BELOW the newest message, so it leads
@@ -1621,6 +1676,41 @@ fun ThreadScreen(
         // bars land on their measured heights within a frame.
         val topBarHeightDp = with(LocalDensity.current) { topBarHeightPx.toDp() }
         val bottomBarHeightDp = with(LocalDensity.current) { bottomBarHeightPx.toDp() }
+        // The scroll-down arrow and the sticky date pill render
+        // AFTER the floating bars in this root Box (see below the
+        // bottom bar), so the bars' gradient feather — which
+        // reaches 100dp below the header and 20dp above the
+        // composer — never veils them. Their gating state is
+        // therefore hoisted here, above the list Box: the
+        // pin-anchored flag (also read by the chips inside the
+        // list Box) and the scrolled-up-a-screen estimate.
+        val isPinAnchored by viewModel.isPinAnchored.collectAsStateWithLifecycle()
+        // Round 63 — the arrow waits until the user has scrolled
+        // up at least one full screen (viewport height) from the
+        // bottom. The distance estimate: the first visible item's
+        // bottom edge sits at first.offset + first.size, and every
+        // item below it (indices < first.index) is fully below
+        // the viewport; those heights are not in layoutInfo, so
+        // they are estimated from the visible items' average
+        // height — the estimate only gates an affordance, and it
+        // is exact while the first visible item is index 0.
+        // `isAtBottom` short-circuits it (a tall first item can
+        // push the estimate over the line while the newest
+        // message is still visible).
+        val scrolledUpAtLeastOneScreen by remember {
+            androidx.compose.runtime.derivedStateOf {
+                if (isAtBottom) return@derivedStateOf false
+                val info = listState.layoutInfo
+                val viewportHeight = info.viewportSize.height
+                val visible = info.visibleItemsInfo
+                if (viewportHeight <= 0 || visible.isEmpty()) return@derivedStateOf false
+                val first = visible.first()
+                val avgHeight = visible.sumOf { it.size }.toFloat() / visible.size
+                val belowHeight = first.index * avgHeight
+                val scrolledPx = (first.offset + first.size - viewportHeight) + belowHeight
+                scrolledPx >= viewportHeight
+            }
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             // Round 72 — the background lives behind the
             // whole thread now (see above), so the list
@@ -1642,14 +1732,17 @@ fun ThreadScreen(
         // full-screen under the floating bars now, so the padding also
         // reserves the header above and the composer below (see the
         // measured heights above); without them the first/last messages
-        // would hide under the glass. NOTE the swap: with
-        // reverseLayout the PaddingValues top/bottom apply to the
-        // layout's start/end, which are the screen's bottom/top —
-        // so the composer reserve goes in `top` and the header
-        // reserve in `bottom`.
+        // would hide under the glass. PaddingValues top/bottom
+        // stay screen-absolute under reverseLayout: foundation
+        // resolves beforeContentPadding (before item 0, the
+        // newest, at the screen bottom) from `bottom`, and the
+        // after padding (screen top) from `top`. An earlier
+        // swap put the composer/keyboard reserve at the screen
+        // top, so the keyboard overlaid the newest messages
+        // instead of pushing them up (Kristin, 2026-12-02).
         contentPadding = PaddingValues(
-            top = bottomBarHeightDp + 24.dp,
-            bottom = topBarHeightDp,
+            top = topBarHeightDp,
+            bottom = bottomBarHeightDp + 24.dp,
         ),
     ) {
         // Round 67 — the typing row: the FIRST item of the
@@ -1919,17 +2012,21 @@ fun ThreadScreen(
                 isJumpHighlighted = msg.id == jumpHighlightId,
                 // Photo stacking (see [computeImageGroups]): the
                 // stack this message belongs to, whether it is
-                // open, and the unfold plumbing — the height
-                // animation runs while collapsed (ready for the
-                // tap) and through the tap's spring, and height
-                // changes report for scroll compensation only
-                // during that spring.
+                // open, and the unfold plumbing — while this
+                // stack is the one unfolding from a tap, its
+                // member items read the shared spring progress
+                // and report height changes for scroll
+                // compensation; otherwise null (collapsed,
+                // settled, or opened instantly by a jump).
                 imageGroup = imageGroup,
                 imageGroupExpanded = imageGroupExpanded,
-                imageGroupAnimated = imageGroup != null &&
-                    (!imageGroupExpanded || imageGroup.key == expandingImageGroupKey),
-                imageGroupCompensating = imageGroup != null &&
-                    imageGroup.key == expandingImageGroupKey,
+                imageGroupExpandProgress = if (
+                    imageGroup != null && imageGroup.key == expandingImageGroupKey
+                ) {
+                    expandingImageGroupProgress?.asState()
+                } else {
+                    null
+                },
                 onExpandImageGroup = ::expandImageGroup,
                 onImageGroupHeightDelta = onImageGroupHeightDelta,
                 // Sticker-pack transfer (see
@@ -2008,33 +2105,12 @@ fun ThreadScreen(
                 )
                 }
             }
-            // Feedback round 7 — sticky date header, floating at the top of the
-            // list under the pinned banner (if any). `null` while the group's own
-            // inline separator is on screen, or when the list is empty. Hidden
-            // while older messages load: the "loading older" chip owns the same
-            // top-centre spot, and the list is mid-shift then anyway.
-            // Feedback round 8 — the pill floats only temporarily (see
-            // [showStickyDate]): it slides in while scrolling and slides up out
-            // of view shortly after scrolling stops.
-            if (!state.isLoadingOlder) {
-                val bannerHeightPx = if (pinnedMessage != null && pinnedAt != null && !threadSearchOpen) {
-                    pinnedBannerHeightPx
-                } else {
-                    0
-                }
-                StickyDatePill(
-                    label = stickyDateLabel,
-                    visible = stickyDateLabel != null && showStickyDate,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(
-                            // Round 73 — below the floating header first,
-                            // then below the banner, as before.
-                            top = topBarHeightDp +
-                                with(LocalDensity.current) { bannerHeightPx.toDp() } + 8.dp,
-                        ),
-                )
-            }
+            // The sticky date pill renders after the floating bars
+            // in the root Box (below the bottom bar), on top of the
+            // header feather — not here, where the header Box, a
+            // later root sibling, would veil it. The loading chip
+            // below owns the same top-centre spot while older
+            // messages load, and the pill hides then (see there).
             if (state.isLoadingOlder) {
                 Row(
                     modifier = Modifier
@@ -2065,7 +2141,7 @@ fun ThreadScreen(
             // user back to the latest window; the return-to-bottom effect above
             // scrolls once the tail window lands. It takes precedence over the
             // unseen chip while anchored — both would stack on the same corner.
-            val isPinAnchored by viewModel.isPinAnchored.collectAsStateWithLifecycle()
+            // ([isPinAnchored] is hoisted above the list Box.)
             if (isPinAnchored && state.messages.isNotEmpty()) {
                 FilledTonalButton(
                     shape = RoundedCornerShape(50),
@@ -2128,92 +2204,10 @@ fun ThreadScreen(
                     )
                 }
             }
-                    // Round 62 — scroll-down arrow: a floating button that appears
-                    // when scrolled up in a thread and scrolls to the newest message
-                    // (the bottom of the reversed list, index 0). Same spot as the
-                    // unseen-messages chip and the pinned-latest button (BottomEnd,
-                    // 16dp) — it only shows when neither of them does, so the three
-                    // never stack on the same corner: the unseen chip wins while
-                    // there are unseen messages, the pinned-latest button while the
-                    // window is anchored on a pinned message.
-                    // Round 63 — the button is a ROUNDED SQUARE (12dp), not the pill
-                    // it was; and it waits until the user has scrolled up at least
-                    // one full screen (viewport height) from the bottom — it used to
-                    // appear on any scroll-up at all, which felt too soon. The 12dp
-                    // radius matches Relay's other rounded-square surfaces
-                    // (ConversationRow, ReplyQuoteCard); the reference repo's README
-                    // shows no thread screenshot, so the exact radius is a
-                    // device-check item for Kristin.
-                    // The distance from the bottom: the first visible item's bottom
-                    // edge sits at first.offset + first.size, and every item below
-                    // it (indices < first.index) is fully below the viewport. Those
-                    // heights are not in layoutInfo, so they are estimated from the
-                    // visible items' average height — the estimate only gates an
-                    // affordance, and it is exact while the first visible item is
-                    // index 0. `isAtBottom` short-circuits it (a tall first item
-                    // can push the estimate over the line while the newest message
-                    // is still visible).
-                    val scrolledUpAtLeastOneScreen by remember {
-                        androidx.compose.runtime.derivedStateOf {
-                            if (isAtBottom) return@derivedStateOf false
-                            val info = listState.layoutInfo
-                            val viewportHeight = info.viewportSize.height
-                            val visible = info.visibleItemsInfo
-                            if (viewportHeight <= 0 || visible.isEmpty()) return@derivedStateOf false
-                            val first = visible.first()
-                            val avgHeight = visible.sumOf { it.size }.toFloat() / visible.size
-                            val belowHeight = first.index * avgHeight
-                            val scrolledPx = (first.offset + first.size - viewportHeight) + belowHeight
-                            scrolledPx >= viewportHeight
-                        }
-                    }
-                    val showScrollDownArrow = scrolledUpAtLeastOneScreen && unseenCount == 0 &&
-                        state.messages.isNotEmpty() && !isPinAnchored
-                    // Round 67 — the arrow FADES in and out (no pop), and
-                    // it is SQUARE at last: the button's 40dp minimum
-                    // height is kept and the width matches it. The
-                    // rectangle came from the default 24dp content
-                    // padding (18dp icon + 48dp padding = 66 wide, 40
-                    // tall), so the padding is zeroed and the size is
-                    // fixed at 40dp — the 18dp icon centres in the
-                    // square. (The 40dp minimum lives on the button's
-                    // inner row, so the outer fixed size still wins.)
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            // Round 73 — above the floating composer (see
-                            // the pinned-latest button above).
-                            .padding(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 16.dp,
-                                bottom = bottomBarHeightDp + 16.dp,
-                            ),
-                    ) {
-                        AnimatedVisibility(
-                            visible = showScrollDownArrow,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                        ) {
-                            FilledTonalButton(
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(0.dp),
-                                onClick = {
-                                    scope.launch {
-                                        // Round 43 — the bottom of the reversed list is index 0.
-                                        listState.animateScrollToItem(0)
-                                    }
-                                },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    Icons.Outlined.KeyboardArrowDown,
-                                    contentDescription = stringResource(R.string.thread_scroll_to_bottom),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
+            // The scroll-down arrow renders after the floating
+            // bars in the root Box (below the bottom bar), on top
+            // of the footer feather — not here, where the bottom
+            // bar, a later root sibling, would veil it.
         }
         // Dead-touches fix (2026-12-02) — the bars are plain overlay
         // Boxes in this root Box, NOT a Scaffold: Material3 Scaffold
@@ -2572,12 +2566,111 @@ fun ThreadScreen(
                 )
             }
         }
+        // Feedback round 7 — sticky date header, floating at the
+        // top of the list under the pinned banner (if any). `null`
+        // while the group's own inline separator is on screen, or
+        // when the list is empty. Hidden while older messages
+        // load: the "loading older" chip owns the same top-centre
+        // spot, and the list is mid-shift then anyway. Feedback
+        // round 8 — the pill floats only temporarily (see
+        // [showStickyDate]): it slides in while scrolling and
+        // slides up out of view shortly after scrolling stops.
+        // It renders HERE, after the floating bars in the root
+        // Box (with an explicit zIndex), so it sits ON TOP of the
+        // header's gradient feather — the feather reaches 100dp
+        // below the header, over the pill's spot, and inside the
+        // list Box the header (a later root sibling) veiled it.
+        // Same component on phone and tablet, so both get this.
+        if (!state.isLoadingOlder) {
+            val bannerHeightPx = if (pinnedMessage != null && pinnedAt != null && !threadSearchOpen) {
+                pinnedBannerHeightPx
+            } else {
+                0
+            }
+            StickyDatePill(
+                label = stickyDateLabel,
+                visible = stickyDateLabel != null && showStickyDate,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(1f)
+                    .padding(
+                        // Round 73 — below the floating header first,
+                        // then below the banner, as before.
+                        top = topBarHeightDp +
+                            with(LocalDensity.current) { bannerHeightPx.toDp() } + 8.dp,
+                    ),
+            )
+        }
+        // Round 62 — scroll-down arrow: a floating button that
+        // appears when scrolled up in a thread and scrolls to the
+        // newest message (the bottom of the reversed list, index
+        // 0). Same spot as the unseen-messages chip and the
+        // pinned-latest button (BottomEnd, 16dp) — it only shows
+        // when neither of them does, so the three never stack on
+        // the same corner: the unseen chip wins while there are
+        // unseen messages, the pinned-latest button while the
+        // window is anchored on a pinned message. Round 63 — the
+        // button is a ROUNDED SQUARE (12dp), not the pill it was,
+        // and it waits for a full screen of scroll-up (see
+        // [scrolledUpAtLeastOneScreen], hoisted above the list
+        // Box). Round 67 — the arrow FADES in and out (no pop),
+        // and it is SQUARE: the button's 40dp minimum height is
+        // kept and the width matches it, the default content
+        // padding zeroed, the 18dp icon centred in the square.
+        // It renders HERE, after the floating bars in the root
+        // Box (with an explicit zIndex), so it sits ON TOP of the
+        // footer's gradient feather — the feather reaches 20dp
+        // above the composer, over the arrow's lower edge, and
+        // inside the list Box the bottom bar (a later root
+        // sibling) veiled it. Same component on phone and tablet.
+        val showScrollDownArrow = scrolledUpAtLeastOneScreen && unseenCount == 0 &&
+            state.messages.isNotEmpty() && !isPinAnchored
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .zIndex(1f)
+                // Round 73 — above the floating composer (see the
+                // pinned-latest button in the list Box).
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 16.dp,
+                    bottom = bottomBarHeightDp + 16.dp,
+                ),
+        ) {
+            AnimatedVisibility(
+                visible = showScrollDownArrow,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                FilledTonalButton(
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(0.dp),
+                    onClick = {
+                        scope.launch {
+                            // Round 43 — the bottom of the reversed list is index 0.
+                            listState.animateScrollToItem(0)
+                        }
+                    },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.thread_scroll_to_bottom),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
         // The snackbar floats above the composer (where the Scaffold
         // used to place it): bottom-aligned, lifted by the measured
         // bottom-bar height (composer + picker + IME padding).
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                // Above the date pill / scroll arrow's zIndex(1f):
+                // the snackbar stays the topmost overlay.
+                .zIndex(2f)
                 .padding(bottom = bottomBarHeightDp),
         ) {
             // v1.3.7 — branchement bi-couleur cohérent avec le système de marque :
@@ -4879,39 +4972,53 @@ private const val STICKY_DATE_HIDE_DELAY_MS: Long = 1_000L
 private const val AUTO_LOAD_TOP_THRESHOLD: Int = 5
 
 /**
- * How long a tapped photo stack's unfold spring may report
- * height changes for scroll compensation before the thread
- * stops compensating (see `expandingImageGroupKey`): comfortably
- * past the spring's settle, short enough that a later layout
- * change in the same items never scrolls the thread.
- */
-private const val IMAGE_GROUP_EXPAND_SETTLE_MS: Long = 1_200L
-
-/**
- * The photo-stack unfold on a member item: its height animates
- * with a spring carrying a very subtle bounce, clipped so the
- * photos reveal as the item grows instead of painting over the
- * messages below mid-animation. While the tap's spring runs
- * ([compensating]), every height change reports upward so the
- * list can scroll by the same amount and the stack's top stays
- * put (see `expandingImageGroupKey` in [ThreadScreen]).
+ * The photo-stack unfold on a member item: while the tap's
+ * spring runs, the item reports [fraction] of its natural
+ * height (the staggered share from
+ * [imageGroupMemberExpandFraction], overshooting a touch for
+ * the subtle bounce), clipped so the photo reveals as the
+ * slot grows instead of painting over the messages below,
+ * sliding down into its slot and fading in as it comes — a
+ * card sliding out of the deck. An explicit fraction, not
+ * animateContentSize: a member item first composed
+ * mid-unfold (it was below the viewport while collapsed)
+ * starts at the fraction's height and grows with the spring,
+ * instead of appearing full-height in one frame.
+ *
+ * While the spring runs ([compensating]), every height change
+ * reports upward so the list can scroll by the same amount
+ * and the stack's top stays put (see `expandingImageGroupKey`
+ * in [ThreadScreen]). A first layout during the unfold
+ * reports its whole height: that height just appeared in the
+ * list and pushed the stack up by exactly that much, so it
+ * is growth like any other delta.
  */
 private fun Modifier.imageGroupUnfold(
-    animated: Boolean,
+    fraction: Float?,
     compensating: Boolean,
     previousHeightPx: androidx.compose.runtime.MutableState<Int?>,
     onHeightDelta: (Int) -> Unit,
 ): Modifier = this
     .then(
-        if (animated) {
+        if (fraction != null) {
             Modifier
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                )
+                .graphicsLayer {
+                    alpha = 0.35f + 0.65f * fraction.coerceIn(0f, 1f)
+                }
                 .clipToBounds()
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(
+                        constraints.copy(maxHeight = Constraints.Infinity),
+                    )
+                    val height = (placeable.height * fraction)
+                        .roundToInt()
+                        .coerceAtLeast(0)
+                    layout(placeable.width, height) {
+                        val slidePx = ((1f - fraction.coerceIn(0f, 1f)) *
+                            IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()).roundToInt()
+                        placeable.placeRelative(0, -slidePx)
+                    }
+                }
         } else {
             Modifier
         },
@@ -4919,10 +5026,18 @@ private fun Modifier.imageGroupUnfold(
     .onSizeChanged { size ->
         val previous = previousHeightPx.value
         previousHeightPx.value = size.height
-        if (compensating && previous != null && size.height != previous) {
-            onHeightDelta(size.height - previous)
+        if (compensating) {
+            val delta = if (previous == null) {
+                size.height
+            } else {
+                size.height - previous
+            }
+            if (delta != 0) onHeightDelta(delta)
         }
     }
+
+/** How far an unfolding photo slides down into its slot, in dp. */
+private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
 
 /** True when [a] and [b] fall on the same calendar day. */
 private fun sameDay(a: Long, b: Long): Boolean {
@@ -5002,16 +5117,18 @@ internal fun isLastOfSenderRun(
  * sender, as in [isFirstOfSenderRun]), or this is the last message
  * in the thread. Unlike [isFirstOfSenderRun] there is no burst-gap
  * or day split — a gap alone never inserts another sender's bubble,
- * so the earlier bubble is still mid-run. Unlike
- * [isLastOfSenderRun] (the timestamp rule) this does NOT also end the
- * run on a direction change — in practice the two agree on incoming
- * group runs (an own reply carries a different address), and the
- * timestamp rule additionally ends a run when the direction flips.
+ * so the earlier bubble is still mid-run. A direction change DOES
+ * end the run, as in [isLastOfSenderRun]: an own reply is not the
+ * same sender, whatever address its row carries — an imported
+ * outgoing group MMS stores the first TO recipient as its address,
+ * so when that recipient is the sender above, the address alone
+ * reads as one run and her last bubble lost its avatar.
  */
 internal fun isLastOfGroupSenderRun(
     msg: com.relay.sms.domain.model.Message,
     next: com.relay.sms.domain.model.Message?,
 ): Boolean = next == null ||
+    next.isOutgoing != msg.isOutgoing ||
     next.address.canonicalPhone() != msg.address.canonicalPhone()
 
 /**
@@ -5339,14 +5456,14 @@ private fun ThreadMessageItem(
     imageGroup: ImageGroup? = null,
     imageGroupExpanded: Boolean = false,
     /**
-     * Whether this item's height animates: true while its stack
-     * is collapsed (so the tap's unfold has the animation ready)
-     * and through the unfold spring; false once settled, and for
-     * a stack a jump opened instantly.
+     * The unfolding spring's progress while this message's
+     * stack is unfolding from a tap; null otherwise (collapsed,
+     * settled, or opened instantly by a jump). Only member
+     * items of the unfolding stack read it, so the per-frame
+     * updates recompose those items alone. Height changes
+     * report for scroll compensation while it is non-null.
      */
-    imageGroupAnimated: Boolean = false,
-    /** Report height changes for scroll compensation (unfold only). */
-    imageGroupCompensating: Boolean = false,
+    imageGroupExpandProgress: State<Float>? = null,
     onExpandImageGroup: (Long) -> Unit = {},
     onImageGroupHeightDelta: (Int) -> Unit = {},
     /**
@@ -5372,14 +5489,49 @@ private fun ThreadMessageItem(
         // Column stacks its children top-to-bottom whatever the list's
         // direction, so the separator stays above the bubble it belongs to.
         // Same pattern as NoteMessageItem.
-        // Photo-stack unfold (see [imageGroupUnfold]).
+        // Photo-stack unfold (see [imageGroupUnfold]): this
+        // member's staggered share of the spring, or null when
+        // no unfold is running (the first member — the stack
+        // itself — never folds).
         val previousItemHeightPx = remember(msg.id) { mutableStateOf<Int?>(null) }
+        val imageGroupMemberIndex = imageGroupMemberIndexOf(imageGroup, msg)
+        val expandFraction = imageGroupExpandProgress
+            ?.takeIf { imageGroup != null && imageGroupMemberIndex > 0 }
+            ?.let {
+                imageGroupMemberExpandFraction(
+                    it.value, imageGroupMemberIndex,
+                    imageGroup?.members?.size ?: 0,
+                )
+            }
+        // Arrival slide: when this item is on screen as a lone
+        // photo (or a stack) and a newly arrived photo joins
+        // it, the stack's deepest peek slides up into the deck
+        // (see ImageGroupStackBubble's arrivalKey). The count
+        // is tracked per item composition: a stack scrolling
+        // into view starts from no previous count and never
+        // animates.
+        val stackImageCount = stackImageCountOf(imageGroup, msg)
+        var previousStackImageCount by remember(msg.id) {
+            mutableStateOf<Int?>(null)
+        }
+        var stackArrivalKey by remember(msg.id) { mutableStateOf(0) }
+        LaunchedEffect(stackImageCount) {
+            val previous = previousStackImageCount
+            if (isStackArrival(
+                    previous, stackImageCount, msg.isIncoming,
+                    imageGroup != null, imageGroupExpanded,
+                )
+            ) {
+                stackArrivalKey++
+            }
+            previousStackImageCount = stackImageCount
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imageGroupUnfold(
-                    animated = imageGroupAnimated,
-                    compensating = imageGroupCompensating,
+                    fraction = expandFraction,
+                    compensating = imageGroupExpandProgress != null,
                     previousHeightPx = previousItemHeightPx,
                     onHeightDelta = onImageGroupHeightDelta,
                 ),
@@ -5617,6 +5769,8 @@ private fun ThreadMessageItem(
                             quickReactions = gatedQuickReactions,
                             onForward = gatedOnForward,
                             toggles = gatedToggles,
+                            onPhoneClick = actions.onPhoneClick,
+                            arrivalKey = stackArrivalKey,
                         )
                     }
                     // E2E — the undecryptable-message placeholder: a

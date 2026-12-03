@@ -98,7 +98,7 @@ class MediaAttachmentBubbleTest {
     }
 
     @Test
-    fun `joined caption only for captioned image or video stacks`() {
+    fun `joined caption only for a single captioned image or video`() {
         fun attachment(mime: String) = Attachment(
             id = 1L,
             messageId = 1L,
@@ -112,12 +112,14 @@ class MediaAttachmentBubbleTest {
         )
         assertThat(mediaCaptionJoined(true, listOf(attachment("image/jpeg")))).isTrue()
         assertThat(mediaCaptionJoined(true, listOf(attachment("video/mp4")))).isTrue()
+        // Multi-image: the caption is a regular text bubble
+        // below the images, never a joined bar.
         assertThat(
             mediaCaptionJoined(
                 true,
                 listOf(attachment("image/jpeg"), attachment("image/png")),
             ),
-        ).isTrue()
+        ).isFalse()
         // No caption, a file tile, or a mixed stack: separate box.
         assertThat(mediaCaptionJoined(false, listOf(attachment("image/jpeg")))).isFalse()
         assertThat(mediaCaptionJoined(true, listOf(attachment("application/pdf")))).isFalse()

@@ -10,28 +10,37 @@ package com.relay.sms.stickers
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Build
+import android.widget.ImageView
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.airbnb.lottie.LottieCompositionFactory
 import com.airbnb.lottie.LottieDrawable
@@ -42,6 +51,7 @@ import com.airbnb.lottie.compose.rememberLottieComposition
 import com.relay.sms.data.stickers.ApngBlendOp
 import com.relay.sms.data.stickers.ApngDisposeOp
 import com.relay.sms.data.stickers.detectStickerFormat
+import com.relay.sms.data.stickers.isAnimatedWebP
 import com.relay.sms.data.stickers.isApng
 import com.relay.sms.data.stickers.parseApng
 import com.relay.sms.data.stickers.parseTelegramSticker
@@ -50,14 +60,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.nio.ByteBuffer
 
 /**
  * The one sticker rendering path, shared by the drawer, the pack
  * view and the thread bubble:
  *
- * - Animated WebP animates through Coil's [ImageDecoderDecoder]
- *   on API 28+ (the platform `ImageDecoder`); on API 26–27 it
- *   shows the static first frame (min SDK is 26).
+ * - Animated WebP animates through the platform `ImageDecoder`
+ *   on API 28+, rendered by a platform [ImageView] (see
+ *   [AnimatedWebPImage] for why Coil is bypassed); on API 26–27
+ *   it shows the static first frame (min SDK is 26).
  * - APNG animates through the own-code parser/compositor below
  *   (Android has no APNG decoder).
  * - Telegram `.tgs` animates through Lottie (already in the tree
@@ -95,6 +108,8 @@ fun StickerImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,
+    error: Painter? = null,
+    fallback: Painter? = null,
 ) {
     val context = LocalContext.current
     val imageLoader = rememberStickerImageLoader()
@@ -102,18 +117,59 @@ fun StickerImage(
         value = withContext(Dispatchers.IO) { readStickerBytes(context, model) }
     }
     val loaded = bytes
-    when {
-        loaded != null && isApng(loaded) -> ApngImage(loaded, contentDescription, modifier, contentScale)
-        loaded != null && detectStickerFormat(loaded)?.extension == "tgs" ->
-            TgsImage(loaded, modifier, contentScale)
-        else -> AsyncImage(
-            model = ImageRequest.Builder(context).data(model).build(),
-            imageLoader = imageLoader,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier,
+    // The plain Coil render: static stickers, the API 26–27
+    // animated-WebP still, and the fallback when an animated
+    // decode fails (a still first frame beats a blank tile).
+    val coilFallback: @Composable () -> Unit = {
+        CoilStickerImage(
+            model, imageLoader, contentDescription, modifier, contentScale, error, fallback,
         )
     }
+    when {
+        loaded != null && isApng(loaded) ->
+            ApngImage(loaded, contentDescription, modifier, contentScale, coilFallback)
+        loaded != null && detectStickerFormat(loaded)?.extension == "tgs" ->
+            TgsImage(loaded, modifier, contentScale)
+        loaded != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            isAnimatedWebP(loaded) ->
+            AnimatedWebPImage(
+                model, loaded, contentDescription, modifier, contentScale, coilFallback,
+            )
+        else -> coilFallback()
+    }
+}
+
+/**
+ * The plain Coil sticker render. The disk cache is disabled: the
+ * source is already a local file (drawer / pack view) or decrypted
+ * plaintext handed over as bytes (thread / notes override), and
+ * neither belongs in Coil's disk cache — the memory cache of the
+ * per-composition loader still applies.
+ */
+@Composable
+private fun CoilStickerImage(
+    model: Any?,
+    imageLoader: ImageLoader,
+    contentDescription: String?,
+    modifier: Modifier,
+    contentScale: ContentScale,
+    error: Painter?,
+    fallback: Painter?,
+) {
+    val context = LocalContext.current
+    AsyncImage(
+        model = ImageRequest.Builder(context)
+            .data(model)
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .build(),
+        imageLoader = imageLoader,
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        modifier = modifier,
+        error = error,
+        fallback = fallback,
+    )
 }
 
 /** Reads a sticker model's bytes for format sniffing; null when unreadable or oversized. */
@@ -122,32 +178,165 @@ private fun readStickerBytes(context: android.content.Context, model: Any?): Byt
         when (model) {
             is ByteArray -> model
             is File -> model.takeIf { it.length() in 1..MAX_SNIFF_BYTES }?.readBytes()
-            is Uri -> context.contentResolver.openInputStream(model)?.use { it.readBytes() }
-                ?.takeIf { it.size <= MAX_SNIFF_BYTES }
+            is Uri -> context.contentResolver.openInputStream(model)?.use { readBytesCapped(it) }
             is String -> File(model).takeIf { it.length() in 1..MAX_SNIFF_BYTES }?.readBytes()
             else -> null
         }
     }.getOrNull()
 
-/** APNG playback: composite every frame once, then loop with each frame's delay. */
+/** Reads [input] fully, or null once it passes [MAX_SNIFF_BYTES] (never buffers past the cap). */
+private fun readBytesCapped(input: InputStream): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(SNIFF_READ_CHUNK_BYTES)
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        out.write(buffer, 0, read)
+        if (out.size() > MAX_SNIFF_BYTES) return null
+    }
+    return out.toByteArray().takeIf { it.isNotEmpty() }
+}
+
+/**
+ * Animated WebP playback (API 28+): the platform `ImageDecoder`
+ * produces an [AnimatedImageDrawable], rendered by a platform
+ * [ImageView] instead of through Coil/Compose.
+ *
+ * Why not Coil: the previous path (Coil's `ImageDecoderDecoder`
+ * wrapping the drawable in its `ScaleDrawable`, drawn by
+ * Coil-Compose's accompanist `DrawablePainter`) rendered the
+ * first frame statically in the drawer and the thread — the
+ * frames only changed when a fast scroll forced a redraw, i.e.
+ * the animation clock ran but no invalidation reached the
+ * Compose canvas (verified on device; the exact link in that
+ * chain that drops the invalidation is a GUESS — the decoder
+ * was registered, the files keep their frames, and GIFs animate
+ * through Coil's separate `MovieDrawable` path, which proves
+ * nothing about this one). An [ImageView] is the canonical
+ * host for an [AnimatedImageDrawable]: it owns the drawable
+ * callback, scheduling and invalidation natively, and each
+ * composition decodes its OWN drawable instance, so no
+ * memory-cache sharing can steal the callback either.
+ *
+ * Visible-only: the lazy grids / thread list only compose
+ * visible items, and [DisposableEffect] stops the drawable
+ * when the item leaves composition. A failed decode (or a
+ * bytes model on API 28–29, where `ImageDecoder` has no
+ * byte-array source yet) falls back to the Coil still.
+ */
+@RequiresApi(Build.VERSION_CODES.P)
+@Composable
+private fun AnimatedWebPImage(
+    model: Any?,
+    bytes: ByteArray,
+    contentDescription: String?,
+    modifier: Modifier,
+    contentScale: ContentScale,
+    fallback: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    var drawable by remember(bytes) { mutableStateOf<AnimatedImageDrawable?>(null) }
+    var failed by remember(bytes) { mutableStateOf(false) }
+    LaunchedEffect(bytes) {
+        val decoded = withContext(Dispatchers.Default) {
+            decodeAnimatedWebP(context, model, bytes)
+        }
+        if (decoded == null) failed = true else drawable = decoded
+    }
+    val animated = drawable
+    when {
+        failed -> fallback()
+        animated == null -> Unit // Decoding: the caller's modifier already reserves the tile.
+        else -> {
+            DisposableEffect(animated) {
+                onDispose { animated.stop() }
+            }
+            AndroidView(
+                factory = { viewContext ->
+                    ImageView(viewContext).apply {
+                        scaleType = contentScale.toImageViewScaleType()
+                    }
+                },
+                update = { view ->
+                    view.contentDescription = contentDescription
+                    view.scaleType = contentScale.toImageViewScaleType()
+                    if (view.drawable !== animated) view.setImageDrawable(animated)
+                    if (!animated.isRunning) animated.start()
+                },
+                modifier = modifier,
+            )
+        }
+    }
+}
+
+/**
+ * Decodes an animated WebP to its [AnimatedImageDrawable],
+ * looping forever (the previous Coil path forced the same).
+ * File / Uri models decode from their source on every API 28+;
+ * a bytes model needs the `ByteBuffer` source (API 30+), so on
+ * API 28–29 it returns null and the caller shows the still.
+ * Null on any failure.
+ */
+@RequiresApi(Build.VERSION_CODES.P)
+private fun decodeAnimatedWebP(
+    context: android.content.Context,
+    model: Any?,
+    bytes: ByteArray,
+): AnimatedImageDrawable? = runCatching {
+    val source = when {
+        model is File -> ImageDecoder.createSource(model)
+        model is Uri -> ImageDecoder.createSource(context.contentResolver, model)
+        model is String -> ImageDecoder.createSource(File(model))
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+            ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+        else -> return@runCatching null
+    }
+    (ImageDecoder.decodeDrawable(source) as? AnimatedImageDrawable)?.apply {
+        repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+    }
+}.getOrNull()
+
+/** The [ImageView] scale type matching a Compose [ContentScale] (sticker callers use Fit / Crop). */
+private fun ContentScale.toImageViewScaleType(): ImageView.ScaleType = when (this) {
+    ContentScale.Crop -> ImageView.ScaleType.CENTER_CROP
+    ContentScale.FillBounds -> ImageView.ScaleType.FIT_XY
+    ContentScale.Inside -> ImageView.ScaleType.CENTER_INSIDE
+    ContentScale.None -> ImageView.ScaleType.CENTER
+    else -> ImageView.ScaleType.FIT_CENTER
+}
+
+/**
+ * APNG playback: composite every frame once, then loop with each
+ * frame's delay. The loop only runs while composed (the lazy
+ * grids / thread list compose visible items only), and a decode
+ * that yields no frames falls back to the Coil still instead of
+ * a blank tile.
+ */
 @Composable
 private fun ApngImage(
     bytes: ByteArray,
     contentDescription: String?,
     modifier: Modifier,
     contentScale: ContentScale,
+    fallback: @Composable () -> Unit,
 ) {
-    val decoded by produceState<Pair<List<ApngDisplayFrame>, Int>>(
-        initialValue = emptyList<ApngDisplayFrame>() to 0,
+    val decoded by produceState<Pair<List<ApngDisplayFrame>, Int>?>(
+        initialValue = null,
         bytes,
     ) {
         value = withContext(Dispatchers.Default) { decodeApng(bytes) }
     }
-    val frames = decoded.first
+    val result = decoded ?: return // Decoding: the caller's modifier already reserves the tile.
+    val frames = result.first
+    if (frames.isEmpty()) {
+        fallback()
+        return
+    }
+    val loopCount = result.second
     var index by remember(frames) { mutableIntStateOf(0) }
     LaunchedEffect(frames) {
         if (frames.size <= 1) return@LaunchedEffect
-        var loopsLeft = decoded.second
+        var loopsLeft = loopCount
         while (loopsLeft != 0) {
             for (i in frames.indices) {
                 index = i
@@ -157,7 +346,6 @@ private fun ApngImage(
         }
         index = frames.lastIndex
     }
-    if (frames.isEmpty()) return
     Image(
         bitmap = frames[index.coerceIn(frames.indices)].bitmap.asImageBitmap(),
         contentDescription = contentDescription,
@@ -174,8 +362,9 @@ private data class ApngDisplayFrame(val bitmap: Bitmap, val delayMs: Long)
  * position, blend op (SOURCE clears the rect first, OVER alpha-
  * blends) and dispose op (NONE keeps, BACKGROUND clears the rect,
  * PREVIOUS restores the pre-frame canvas). Empty on any failure —
- * the caller then shows nothing rather than a broken tile; the
- * import validation already proved the file decodable in shape.
+ * the caller then falls back to the Coil still rather than a
+ * broken tile; the import validation already proved the file
+ * decodable in shape.
  */
 private fun decodeApng(bytes: ByteArray): Pair<List<ApngDisplayFrame>, Int> = runCatching {
     val animation = parseApng(bytes) ?: return@runCatching emptyList<ApngDisplayFrame>() to 0
@@ -272,5 +461,14 @@ fun tgsFirstFramePng(bytes: ByteArray): ByteArray? = runCatching {
     }
 }.getOrNull()
 
-private const val MAX_SNIFF_BYTES = 2L * 1024L * 1024L
+/**
+ * Cap on the bytes read to sniff (and, for APNG / .tgs /
+ * animated WebP, to render) a sticker. Animated stickers import
+ * at any size, so the old 2 MB cap silently rendered a larger
+ * animated sticker as a Coil still; 8 MB covers realistic packs
+ * (Signal caps stickers at 300 KB) without buffering unbounded
+ * files per grid cell.
+ */
+private const val MAX_SNIFF_BYTES = 8L * 1024L * 1024L
+private const val SNIFF_READ_CHUNK_BYTES = 8 * 1024
 private const val MAX_APNG_FRAMES = 240

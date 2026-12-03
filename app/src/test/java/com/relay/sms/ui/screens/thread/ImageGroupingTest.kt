@@ -18,10 +18,11 @@ import java.util.Calendar
 /**
  * Photo stacking: 2+ consecutive photos from one sender render as
  * one stack (see [computeImageGroups]). The rule is adjacency in
- * the thread — same sender, same day, nothing between — and
- * anything carrying extra visible content (caption, quote, a
- * non-photo attachment, a GIF, a sticker, bytes not yet landed)
- * never joins, because the stack would hide it.
+ * the thread — same sender, same day, nothing between. A
+ * captioned photo groups always (its caption renders below the
+ * stack); anything else carrying extra visible content (quote,
+ * a non-photo attachment, a GIF, a sticker, bytes not yet
+ * landed) never joins, because the stack would hide it.
  */
 class ImageGroupingTest {
 
@@ -154,8 +155,32 @@ class ImageGroupingTest {
     }
 
     @Test
-    fun `captioned quoted gif sticker and pending photos never join`() {
+    fun `captioned photos group always`() {
         val captioned = msg(1, at(10), body = "look")
+        val plain = msg(2, at(10))
+        val alsoCaptioned = msg(3, at(10), body = "and this")
+        val groups = computeImageGroups(listOf(captioned, plain, alsoCaptioned))
+        assertThat(groups.keys).containsExactly(1L, 2L, 3L)
+        assertThat(groups.getValue(1L).captionedMembers.map { it.id })
+            .containsExactly(1L, 3L).inOrder()
+    }
+
+    @Test
+    fun `a captioned multi-photo message stacks on its own`() {
+        val multi = msg(
+            1,
+            at(10),
+            body = "both of these",
+            attachments = listOf(attachment(10, 1), attachment(11, 1)),
+        )
+        val groups = computeImageGroups(listOf(multi))
+        assertThat(groups.getValue(1L).imageCount).isEqualTo(2)
+        assertThat(groups.getValue(1L).captionedMembers.map { it.id })
+            .containsExactly(1L)
+    }
+
+    @Test
+    fun `quoted gif sticker and pending photos never join`() {
         val quoted = msg(2, at(10), replyToMessageId = 99L)
         val gif = msg(
             3,
@@ -175,8 +200,25 @@ class ImageGroupingTest {
             attachments = listOf(attachment(50, 5, localUri = "")),
         )
         val plain = msg(6, at(10))
-        val groups = computeImageGroups(listOf(captioned, quoted, gif, sticker, pending, plain))
+        val groups = computeImageGroups(listOf(quoted, gif, sticker, pending, plain))
         assertThat(groups).isEmpty()
+    }
+
+    @Test
+    fun `unfold fraction staggers members and keeps overshoot`() {
+        // The stack itself never folds.
+        assertThat(imageGroupMemberExpandFraction(0f, 0, 3)).isEqualTo(1f)
+        // Members start folded and finish fully out, in order.
+        assertThat(imageGroupMemberExpandFraction(0f, 1, 3)).isEqualTo(0f)
+        assertThat(imageGroupMemberExpandFraction(0f, 2, 3)).isEqualTo(0f)
+        assertThat(imageGroupMemberExpandFraction(1f, 1, 3)).isEqualTo(1f)
+        assertThat(imageGroupMemberExpandFraction(1f, 2, 3)).isEqualTo(1f)
+        // Mid-spring the earlier member is further out.
+        val early = imageGroupMemberExpandFraction(0.5f, 1, 3)
+        val late = imageGroupMemberExpandFraction(0.5f, 2, 3)
+        assertThat(early).isGreaterThan(late)
+        // Spring overshoot carries through for the bounce.
+        assertThat(imageGroupMemberExpandFraction(1.05f, 2, 3)).isGreaterThan(1f)
     }
 
     @Test

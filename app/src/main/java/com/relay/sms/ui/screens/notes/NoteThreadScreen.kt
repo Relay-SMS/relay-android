@@ -430,15 +430,15 @@ fun NoteThreadScreen(
                     reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
                     // The bars' measured heights, reserved so no entry
-                    // hides under the glass at rest. NOTE the swap:
-                    // with reverseLayout the PaddingValues top/bottom
-                    // apply to the layout's start/end, which are the
-                    // screen's bottom/top — so the composer reserve
-                    // goes in `top` and the header reserve in
-                    // `bottom` (the thread's rule).
+                    // hides under the glass at rest. PaddingValues
+                    // top/bottom stay screen-absolute under
+                    // reverseLayout (foundation resolves the
+                    // before-item-0 padding from `bottom`), so the
+                    // composer reserve goes in `bottom` and the
+                    // header reserve in `top` (the thread's rule).
                     contentPadding = PaddingValues(
-                        top = bottomBarHeightDp,
-                        bottom = topBarHeightDp,
+                        top = topBarHeightDp,
+                        bottom = bottomBarHeightDp,
                     ),
                 ) {
                     itemsIndexed(

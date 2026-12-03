@@ -523,7 +523,8 @@ private fun PendingMediaCaption(
             // while it is the jump landing spot (see
             // [jumpHighlightRing]).
             .then(jumpHighlightRing(shape))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            // The regular caption padding: 15dp × 9dp.
+            .padding(horizontal = 15.dp, vertical = 9.dp),
     ) {
         MessageTextWithLinks(
             text = message.body,
