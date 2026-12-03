@@ -408,6 +408,54 @@ class ServerFrameParserTest {
         assertThat(frame).isEqualTo(ServerFrame.Malformed)
     }
 
+    // -- Vault-PIN sync: vault_pin ------------------------------------
+
+    @Test fun `vault_pin parses the enabled gate with its verifier`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"vault_pin","vault_pin_enabled":true,"vault_pin_verifier":{"algorithm":"PBKDF2-HMA""" +
+                """C-SHA512","salt_base64":"AAECAwQFBgcICQoLDA0ODw==","hash_base64":"ICEiIyQlJicoKSorLC0uLzAx""" +
+                """MjM0NTY3ODk6Ozw9Pj8=","iterations":210000}}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.VaultPin::class.java)
+        val value = (frame as ServerFrame.VaultPin).value
+        assertThat(value.enabled).isTrue()
+        assertThat(value.verifier?.algorithm).isEqualTo("PBKDF2-HMAC-SHA512")
+        assertThat(value.verifier?.iterations).isEqualTo(210_000)
+    }
+
+    @Test fun `vault_pin parses the disabled gate with a null verifier`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"vault_pin","vault_pin_enabled":false,"vault_pin_verifier":null}""",
+        )
+        assertThat(frame).isInstanceOf(ServerFrame.VaultPin::class.java)
+        val value = (frame as ServerFrame.VaultPin).value
+        assertThat(value.enabled).isFalse()
+        assertThat(value.verifier).isNull()
+    }
+
+    @Test fun `vault_pin enabled without a verifier is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"vault_pin","vault_pin_enabled":true,"vault_pin_verifier":null}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `vault_pin with a weak iteration count is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"vault_pin","vault_pin_enabled":true,"vault_pin_verifier":{"algorithm":"PBKDF2-HMA""" +
+                """C-SHA512","salt_base64":"AAECAwQFBgcICQoLDA0ODw==","hash_base64":"ICEiIyQlJicoKSorLC0uLzAx""" +
+                """MjM0NTY3ODk6Ozw9Pj8=","iterations":1000}}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
+    @Test fun `vault_pin without the verifier key is Malformed`() {
+        val frame = ServerFrameParser.parse(
+            """{"type":"vault_pin","vault_pin_enabled":false}""",
+        )
+        assertThat(frame).isEqualTo(ServerFrame.Malformed)
+    }
+
     // -- Sticker Round B: pack sync -----------------------------------
 
     @Test fun `sticker_packs parses the full pack set`() {

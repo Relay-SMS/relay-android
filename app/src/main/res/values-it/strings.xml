@@ -794,6 +794,21 @@
     <string name="action_edit">Modifica</string>
     <string name="snack_generic_error">Qualcosa è andato storto.</string>
     <string name="attachment_image_label">Immagine</string>
+    <plurals name="image_group_photo_count">
+        <item quantity="one">%1$d foto</item>
+        <item quantity="other">%1$d foto</item>
+        <item quantity="many">%1$d foto</item>
+    </plurals>
+    <string name="image_save_button">Salva immagine</string>
+    <string name="image_group_save_button">Salva tutte le %1$d immagini</string>
+    <string name="image_saved">Immagine salvata</string>
+    <plurals name="image_group_saved_all">
+        <item quantity="one">Tutte le %1$d immagini salvate</item>
+        <item quantity="other">Tutte le %1$d immagini salvate</item>
+        <item quantity="many">Tutte le %1$d immagini salvate</item>
+    </plurals>
+    <string name="image_group_saved_count">%1$d immagini salvate</string>
+    <string name="image_save_failed">Impossibile salvare l\'immagine</string>
     <string name="attachment_video_label">Video</string>
     <string name="media_gallery_title">Foto e video</string>
     <string name="media_gallery_empty">Nessuna foto o video in questa conversazione.</string>
@@ -1169,7 +1184,6 @@
     <string name="sticker_pack_already_installed">Questo pacchetto è già installato</string>
     <string name="sticker_pack_by_author">di %1$s</string>
     <string name="sticker_pack_count">%1$d adesivi</string>
-    <string name="sticker_pack_error_bad_dimensions">Un adesivo in questo pacchetto non è di 512 px sul lato più lungo.</string>
     <string name="sticker_pack_error_decrypt">Impossibile aprire questo pacchetto Signal. Il link potrebbe essere sbagliato o scaduto.</string>
     <string name="sticker_pack_error_download">Impossibile scaricare questo pacchetto. Controlli la connessione e riprovi.</string>
     <string name="sticker_pack_error_empty">Questo pacchetto non contiene adesivi.</string>
@@ -1177,13 +1191,13 @@
     <string name="sticker_pack_error_io">Si è verificato un problema durante l\'aggiunta di questo pacchetto.</string>
     <string name="sticker_pack_error_no_valid">Nessun adesivo utilizzabile trovato.</string>
     <string name="sticker_pack_error_not_transparent">Un adesivo in questo pacchetto non ha uno sfondo trasparente.</string>
-    <string name="sticker_pack_error_too_large">Un adesivo in questo pacchetto supera i 300 KB.</string>
     <string name="sticker_pack_error_too_many">Questo pacchetto contiene più di 200 adesivi.</string>
     <string name="sticker_pack_error_unsupported">Un adesivo in questo pacchetto non è in formato WebP, PNG o Telegram (.tgs).</string>
     <string name="sticker_pack_gate_refused">Per aggiungere nuovi pacchetti è necessario Relay Pro.</string>
     <string name="sticker_pack_images_emoji_hint">Tocca un emoji per cambiarlo</string>
     <string name="sticker_pack_images_name_hint">Nome del pacchetto</string>
     <string name="sticker_pack_images_title">Dai un nome al pacchetto</string>
+    <string name="sticker_pack_name_body">Questo pacchetto non ha un nome. Dagliene uno, oppure mantieni il nome suggerito.</string>
     <string name="sticker_pack_install_link_button">Scarica il pacchetto</string>
     <string name="sticker_pack_install_link_hint">Incolla un link di pacchetto (signal.art)</string>
     <string name="sticker_pack_install_pick_images">Scegli le immagini</string>
@@ -1201,7 +1215,6 @@
     <string name="sticker_pack_share">Condividi il pacchetto</string>
     <string name="sticker_pack_view">Visualizza il pacchetto</string>
     <string name="sticker_pack_remove_short">Rimuovi</string>
-    <string name="sticker_pack_error_animated_resize">Un adesivo animato in questo pacchetto supera i 300 KB o non è di 512 px sul lato più lungo, quindi non può essere aggiunto senza perdere l\'animazione.</string>
     <string name="sticker_pack_error_webm_unsupported">Questo pacchetto contiene adesivi video (.webm), che Relay non può ancora usare.</string>
     <string name="sticker_pack_send_title">Invia pacchetto</string>
     <string name="sticker_pack_send_relay_only">I pacchetti possono essere inviati solo a contatti Relay.</string>
@@ -1216,6 +1229,9 @@
     <string name="sticker_pack_offer_install">Aggiungi pacchetto</string>
     <string name="sticker_pack_offer_not_now">Non ora</string>
     <string name="sticker_pack_offer_failed">Impossibile aggiungere questo pacchetto. Riprova.</string>
+    <string name="sticker_pack_add_stickers">Aggiungi adesivi</string>
+    <string name="sticker_pack_bubble_title">Pacchetto di adesivi</string>
+    <string name="sticker_pack_bubble_waiting">In attesa del resto di questo pacchetto…</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
     <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato (oltre 280 KB).</string>
     <string name="thread_schedule_action">Programma…</string>

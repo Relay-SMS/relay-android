@@ -152,7 +152,38 @@ interface ProfileSyncSource {
     suspend fun setProfile(value: SyncProtocol.SetProfile): ActionResult
 }
 
-interface E2eSyncSource : DisplaySettingsSyncSource, ProfileSyncSource {
+/**
+ * Vault-PIN sync — the vault-PIN half of the [E2eSyncSource]
+ * contract: the snapshot source and the live flow for
+ * `vault_pin`. Hub → client only, no write-back: the phone is
+ * the only place the PIN is set, changed, or disabled, and a
+ * linked device only checks a typed PIN against the synced
+ * verifier. A separate interface so [E2eSyncSource] stays under
+ * the Detekt TooManyFunctions ceiling for interfaces (20), like
+ * [DisplaySettingsSyncSource] and [ProfileSyncSource].
+ */
+interface VaultPinSyncSource {
+
+    /**
+     * Vault-PIN sync — the phone's current Vault PIN gate state
+     * as a wire DTO ([SyncProtocol.VaultPin]): enabled with the
+     * salted verifier material, or disabled with a null
+     * verifier. Null when the state cannot be read: the caller
+     * skips the frame instead of sending "disabled", which
+     * would wrongly clear a linked device's gate.
+     */
+    suspend fun vaultPin(): SyncProtocol.VaultPin?
+
+    /**
+     * Vault-PIN sync — the live version of [vaultPin]: re-emits
+     * whenever the PIN is set, changed, or disabled on the
+     * phone, so the change reaches linked devices without a
+     * reconnect.
+     */
+    fun observeVaultPin(): Flow<SyncProtocol.VaultPin>
+}
+
+interface E2eSyncSource : DisplaySettingsSyncSource, ProfileSyncSource, VaultPinSyncSource {
 
     /**
      * Every peer with a row, address order — the snapshot source

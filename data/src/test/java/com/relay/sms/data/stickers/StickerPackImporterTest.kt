@@ -98,33 +98,33 @@ class StickerPackImporterTest {
     }
 
     @Test
-    fun `an image over 300 KB is rejected as too large`() {
-        // On plain JVM Bitmap is stubbed, so normalization cannot run
-        // and the original rejection stands; a real image this size
-        // would be re-encoded under the cap on a device instead.
+    fun `an image over 300 KB imports anyway`() {
+        // On plain JVM Bitmap is stubbed, so normalization cannot
+        // run and the original bytes are kept; on a device a real
+        // static image this size is re-encoded under the cap.
         val oversized = png512() + ByteArray(300 * 1024 + 1)
         val result = importer.assembleFromImages(
             images = mapOf("big.png" to oversized),
             title = "Big",
             author = null,
         )
-        assertThat(result).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.STICKER_TOO_LARGE),
-        )
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.stickerBytes.getValue("0.png")).isEqualTo(oversized)
     }
 
     @Test
-    fun `a 1024 px image is rejected as bad dimensions`() {
-        // Same JVM caveat as above: a real image this size would be
-        // scaled down to 512px on a device instead.
+    fun `a 1024 px image imports anyway`() {
+        // Same JVM caveat as above: a real static image this size
+        // is scaled down to 512px on a device; either way the pack
+        // imports, never refused for dimensions.
+        val huge = png512(width = 1024, height = 1024)
         val result = importer.assembleFromImages(
-            images = mapOf("huge.png" to png512(width = 1024, height = 1024)),
+            images = mapOf("huge.png" to huge),
             title = "Huge",
             author = null,
         )
-        assertThat(result).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.BAD_DIMENSIONS),
-        )
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.stickerBytes.getValue("0.png")).isEqualTo(huge)
     }
 
     @Test
@@ -141,6 +141,7 @@ class StickerPackImporterTest {
         val ready = result as StickerPackImporter.AssembleResult.Ready
         assertThat(ready.pack.pack.id).isEqualTo("123e4567-e89b-12d3-a456-426614174000")
         assertThat(ready.pack.pack.title).isEqualTo("Cats")
+        assertThat(ready.pack.titleIsDerived).isFalse()
         assertThat(ready.pack.pack.coverFile).isEqualTo("1.webp")
         assertThat(ready.pack.pack.items.map { it.emoji }).containsExactly("😂", "😍").inOrder()
     }
@@ -152,15 +153,106 @@ class StickerPackImporterTest {
         val ready = result as StickerPackImporter.AssembleResult.Ready
         assertThat(ready.pack.pack.title).isEqualTo("pets")
         assertThat(ready.pack.pack.items).hasSize(2)
+        // Nameless pack: the derived title is flagged so the import
+        // UI offers it in an editable name field before installing.
+        assertThat(ready.pack.titleIsDerived).isTrue()
+        val renamed = ready.pack.withTitle("  My Pets  ")
+        assertThat(renamed.pack.title).isEqualTo("My Pets")
+        assertThat(renamed.manifest.title).isEqualTo("My Pets")
+        assertThat(renamed.titleIsDerived).isFalse()
     }
 
     @Test
-    fun `a Relay zip with a bad manifest is rejected as invalid`() {
+    fun `a Relay zip with a blank manifest title is a nameless pack`() {
+        val manifest = """{"format":"relay-sticker-pack","version":1,""" +
+            """"title":"  ","stickers":[{"file":"0.webp","emoji":"😂"}]}"""
+        val zip = zipBytes(
+            "manifest.json" to manifest.toByteArray(Charsets.UTF_8),
+            "0.webp" to webp512(),
+        )
+        val result = importer.importZip(zip, "stickers-png-1.zip")
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.title).isEqualTo("stickers-png-1")
+        assertThat(ready.pack.titleIsDerived).isTrue()
+    }
+
+    @Test
+    fun `a zip whose only file is a foreign manifest has no valid sticker`() {
+        // A non-Relay manifest.json is a non-image auxiliary file:
+        // ignored like a readme, so a zip with nothing else in it
+        // has no stickers — never an empty pack.
         val zip = zipBytes("manifest.json" to "not json".toByteArray())
         val result = importer.importZip(zip, "bad.zip")
         assertThat(result).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.INVALID_MANIFEST),
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.NO_VALID_STICKER),
         )
+    }
+
+    @Test
+    fun `a bare-image zip ignores non-image files silently`() {
+        val zip = zipBytes(
+            "readme.txt" to "thanks for downloading".toByteArray(),
+            "cat.webp" to webp512(),
+            "LICENSE" to "MIT".toByteArray(),
+            ".DS_Store" to byteArrayOf(0, 1, 2),
+            "__MACOSX/._cat.webp" to byteArrayOf(0, 5, 22, 7),
+            "dog.png" to png512(),
+            "notes.md" to "# hi".toByteArray(),
+        )
+        val result = importer.importZip(zip, "pets.zip")
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.title).isEqualTo("pets")
+        assertThat(ready.pack.pack.items.map { it.file })
+            .containsExactly("0.webp", "1.png").inOrder()
+    }
+
+    @Test
+    fun `a Relay zip ignores a readme beside its manifest`() {
+        val manifest = """{"format":"relay-sticker-pack","version":1,""" +
+            """"title":"Cats","stickers":[{"file":"0.webp","emoji":"😂"}]}"""
+        val zip = zipBytes(
+            "manifest.json" to manifest.toByteArray(Charsets.UTF_8),
+            "readme.txt" to "hello".toByteArray(),
+            "0.webp" to webp512(),
+        )
+        val result = importer.importZip(zip, "cats.zip")
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.title).isEqualTo("Cats")
+        assertThat(ready.pack.pack.items).hasSize(1)
+    }
+
+    @Test
+    fun `a foreign manifest beside images is ignored and the images import`() {
+        val zip = zipBytes(
+            "manifest.json" to """{"name":"someone elses pack format"}""".toByteArray(),
+            "readme.txt" to "hello".toByteArray(),
+            "cat.webp" to webp512(),
+        )
+        val result = importer.importZip(zip, "cats.zip")
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.title).isEqualTo("cats")
+        assertThat(ready.pack.pack.items.map { it.file }).containsExactly("0.webp")
+    }
+
+    @Test
+    fun `a zip of only non-images has no valid sticker`() {
+        val zip = zipBytes(
+            "readme.txt" to "hello".toByteArray(),
+            "LICENSE" to "MIT".toByteArray(),
+        )
+        assertThat(importer.importZip(zip, "empty.zip")).isEqualTo(
+            StickerPackImporter.AssembleResult.Rejected(InstallRejection.NO_VALID_STICKER),
+        )
+    }
+
+    @Test
+    fun `extensionless sticker images in a zip import by content`() {
+        // A Signal pack zip names stickers by id, with no extension.
+        val zip = zipBytes("0" to webp512(), "1" to png512(), "readme.txt" to "hi".toByteArray())
+        val result = importer.importZip(zip, "signal.zip")
+        val ready = result as StickerPackImporter.AssembleResult.Ready
+        assertThat(ready.pack.pack.items.map { it.file })
+            .containsExactly("0.webp", "1.png").inOrder()
     }
 
     @Test
@@ -244,15 +336,24 @@ class StickerPackImporterTest {
     }
 
     @Test
-    fun `an out-of-spec animated WebP is refused instead of flattened`() {
-        val result = importer.assembleFromImages(
-            mapOf("wave.webp" to animatedWebp512(width = 256, height = 256)),
+    fun `an animated WebP imports as-is at any size, never flattened`() {
+        val small = animatedWebp512(width = 325, height = 325)
+        val smallResult = importer.assembleFromImages(
+            mapOf("wave.webp" to small),
             "Wave",
             null,
         )
-        assertThat(result).isEqualTo(
-            StickerPackImporter.AssembleResult.Rejected(InstallRejection.ANIMATED_NEEDS_RESIZE),
+        val smallReady = smallResult as StickerPackImporter.AssembleResult.Ready
+        assertThat(smallReady.pack.stickerBytes.getValue("0.webp")).isEqualTo(small)
+
+        val oversize = animatedWebp512(width = 1024, height = 1024) + ByteArray(600 * 1024)
+        val oversizeResult = importer.assembleFromImages(
+            mapOf("wave.webp" to oversize),
+            "Wave",
+            null,
         )
+        val oversizeReady = oversizeResult as StickerPackImporter.AssembleResult.Ready
+        assertThat(oversizeReady.pack.stickerBytes.getValue("0.webp")).isEqualTo(oversize)
     }
 
     @Test

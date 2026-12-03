@@ -56,22 +56,22 @@ class StickerImageValidationTest {
     }
 
     @Test
-    fun `a 100x100 PNG is rejected for bad dimensions`() {
+    fun `a 100x100 PNG validates — dimensions never reject`() {
         assertThat(validateStickerImage(pngHeader(100, 100, colourType = 6)))
-            .isEqualTo(Result.failure(StickerImageError.BadDimensions))
+            .isEqualTo(Result.success(StickerImageFormat.PNG))
     }
 
     @Test
-    fun `a 1024x1024 PNG is rejected for bad dimensions`() {
+    fun `a 1024x1024 PNG validates — dimensions never reject`() {
         assertThat(validateStickerImage(pngHeader(1024, 1024, colourType = 6)))
-            .isEqualTo(Result.failure(StickerImageError.BadDimensions))
+            .isEqualTo(Result.success(StickerImageFormat.PNG))
     }
 
     @Test
-    fun `an over-300KB PNG is rejected as too large`() {
+    fun `an over-300KB PNG validates — byte size never rejects`() {
         val bytes = pngHeader(512, 512, colourType = 6) + ByteArray(300 * 1024)
         assertThat(validateStickerImage(bytes))
-            .isEqualTo(Result.failure(StickerImageError.TooLarge))
+            .isEqualTo(Result.success(StickerImageFormat.PNG))
     }
 
     @Test
@@ -113,9 +113,11 @@ class StickerImageValidationTest {
     }
 
     @Test
-    fun `a VP8X WebP at the wrong size is rejected for bad dimensions`() {
+    fun `a VP8X WebP at any size validates`() {
         assertThat(validateStickerImage(webpVp8x(256, 256, alpha = true)))
-            .isEqualTo(Result.failure(StickerImageError.BadDimensions))
+            .isEqualTo(Result.success(StickerImageFormat.WEBP))
+        assertThat(validateStickerImage(webpVp8x(325, 325, alpha = true)))
+            .isEqualTo(Result.success(StickerImageFormat.WEBP))
     }
 
     @Test
@@ -133,10 +135,14 @@ class StickerImageValidationTest {
     }
 
     @Test
-    fun `an out-of-spec animated WebP needs resize, never flattening`() {
-        val animated = webpVp8x(256, 256, alpha = true).also { it[20] = 0x12 }
-        assertThat(validateStickerImage(animated))
-            .isEqualTo(Result.failure(StickerImageError.AnimatedNeedsResize))
+    fun `an animated WebP validates at any size and byte count`() {
+        val small = webpVp8x(325, 325, alpha = true).also { it[20] = 0x12 }
+        assertThat(validateStickerImage(small))
+            .isEqualTo(Result.success(StickerImageFormat.WEBP))
+        val oversize = webpVp8x(1024, 1024, alpha = true).also { it[20] = 0x12 } +
+            ByteArray(600 * 1024)
+        assertThat(validateStickerImage(oversize))
+            .isEqualTo(Result.success(StickerImageFormat.WEBP))
     }
 
     @Test

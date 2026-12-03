@@ -24,6 +24,16 @@
          allowed by .github/scripts/permissions-manifeste.py. -->
     <uses-permission android:name="android.permission.WRITE_CONTACTS" />
 
+    <!-- Saving a received photo to the gallery: on Android 10+
+         MediaStore needs no permission, but API 26-28 writes to
+         Pictures/Relay require WRITE_EXTERNAL_STORAGE. Declared
+         maxSdk 28 so newer versions never see it; requested at
+         runtime only when the save button is tapped on those
+         versions. Documented in PERMISSIONS.md and allowed by
+         .github/scripts/permissions-manifeste.py. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
     <!-- Phone state (dual SIM) -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />

@@ -82,11 +82,64 @@ class StickerPackOfferTest {
         assertThat(offer.link).isEqualTo(PackLink.Signal(packId, packKey))
     }
 
+    @Test
+    fun `transfers group chunks for the pack bubble, both directions`() {
+        val messages = listOf(
+            message(1, attachments = listOf(10L to stickerPackChunkFileName(transfer, 1, 2))),
+            message(2, attachments = listOf(11L to stickerPackChunkFileName(transfer, 2, 2))),
+            // The same pack sent back is its own transfer.
+            message(
+                3,
+                incoming = false,
+                attachments = listOf(12L to stickerPackChunkFileName(transfer, 1, 1)),
+            ),
+        )
+        val transfers = stickerPackTransfers(messages)
+        assertThat(transfers).hasSize(2)
+        val received = transfers.single { it.incoming }
+        assertThat(received.complete).isTrue()
+        assertThat(received.leaderMessageId).isEqualTo(1L)
+        assertThat(received.lastMessageId).isEqualTo(2L)
+        assertThat(received.parts.map { it.attachmentId }).containsExactly(10L, 11L).inOrder()
+        assertThat(transfers.single { !it.incoming }.complete).isTrue()
+    }
+
+    @Test
+    fun `an incomplete transfer still groups, incomplete`() {
+        val messages = listOf(
+            message(1, attachments = listOf(11L to stickerPackChunkFileName(transfer, 2, 3))),
+        )
+        val transfer = stickerPackTransfers(messages).single()
+        assertThat(transfer.complete).isFalse()
+        assertThat(transfer.total).isEqualTo(3)
+        assertThat(transfer.leaderMessageId).isEqualTo(1L)
+    }
+
+    @Test
+    fun `transfers from different senders never merge`() {
+        val messages = listOf(
+            message(
+                1,
+                address = "+15550001111",
+                attachments = listOf(10L to stickerPackChunkFileName(transfer, 1, 2)),
+            ),
+            message(
+                2,
+                address = "+15550002222",
+                attachments = listOf(11L to stickerPackChunkFileName(transfer, 2, 2)),
+            ),
+        )
+        val transfers = stickerPackTransfers(messages)
+        assertThat(transfers).hasSize(2)
+        assertThat(transfers.none { it.complete }).isTrue()
+    }
+
     private fun message(
         id: Long,
         incoming: Boolean = true,
         body: String = "",
         attachments: List<Pair<Long, String>> = emptyList(),
+        address: String = "",
     ): StickerPackOfferMessage = StickerPackOfferMessage(
         messageId = id,
         incoming = incoming,
@@ -94,5 +147,6 @@ class StickerPackOfferTest {
         attachments = attachments.map { (attachmentId, name) ->
             StickerPackOfferAttachment(attachmentId, name)
         },
+        address = address,
     )
 }

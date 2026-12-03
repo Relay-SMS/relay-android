@@ -14,10 +14,17 @@ package com.relay.sms.data.stickers
  */
 object StickerPackLimits {
 
-    /** One side exactly 512px, the other at most 512px. */
+    /**
+     * The normalization target for static stickers (longest side).
+     * Not an import rule: stickers of any size import as-is.
+     */
     const val STICKER_SIDE_PX = 512
 
-    /** Per-sticker file cap (import AND send staging). */
+    /**
+     * The normalization byte target for static stickers. Not an
+     * import rule: oversize stickers import as-is (the send path
+     * has its own MMS cap).
+     */
     const val MAX_STICKER_BYTES = 300L * 1024L
 
     /** Max stickers per pack. */

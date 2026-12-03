@@ -100,6 +100,16 @@ sealed interface ServerFrame {
     data class DisplaySettings(val value: SyncProtocol.DisplaySettings) : ServerFrame
 
     /**
+     * Vault-PIN sync — the hub's Vault PIN gate state (after
+     * every snapshot, right after `display_settings`, and live
+     * whenever the PIN is set, changed, or disabled on the
+     * phone). The tablet stores the verifier wholesale so its
+     * Vault gate checks the same PIN; a disabled frame clears
+     * the stored verifier. The raw PIN never crosses the link.
+     */
+    data class VaultPin(val value: SyncProtocol.VaultPin) : ServerFrame
+
+    /**
      * Round 74 — profile sync: the hub's own profile (after
      * every snapshot, right after `display_settings`, and live
      * whenever the name or avatar changes on the phone). The
@@ -344,6 +354,15 @@ object ServerFrameParser {
         "display_settings" -> decode<SyncProtocol.DisplaySettings>(obj)
             ?.takeIf { it.previewLines in 1..2 }
             ?.let(ServerFrame::DisplaySettings) ?: ServerFrame.Malformed
+        // Vault-PIN sync — the hub only ever sends a well-formed
+        // gate state (verifier present exactly when enabled,
+        // PBKDF2-HMAC-SHA512, 16-byte salt, 32-byte hash,
+        // 210,000..4,000,000 iterations): a frame that fails
+        // the DTO's own `isValid()` is malformed, never a gate
+        // state to half-apply.
+        "vault_pin" -> decode<SyncProtocol.VaultPin>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::VaultPin) ?: ServerFrame.Malformed
         // Round 74 — profile sync: the hub only ever sends a
         // well-formed profile frame (the name is already capped
         // at 50 chars, the avatar at 8 KB decoded) — a frame
@@ -355,10 +374,17 @@ object ServerFrameParser {
         "peer_profiles" -> decode<SyncProtocol.PeerProfiles>(obj)
             ?.takeIf { it.isValid() }
             ?.let(ServerFrame::PeerProfiles) ?: ServerFrame.Malformed
-        // Sticker Round B — pack sync: the hub only ever sends
-        // a well-formed snapshot / chunk (safe names, bounded
-        // counts and sizes) — a frame that fails the DTO's own
-        // `isValid()` is malformed, not a pack set to merge.
+        else -> parseStickerFrames(type, obj)
+    }
+
+    /**
+     * Sticker Round B — pack sync: the hub only ever sends a
+     * well-formed snapshot / chunk (safe names, bounded counts
+     * and sizes) — a frame that fails the DTO's own `isValid()`
+     * is malformed, not a pack set to merge. Split out of
+     * [parseCallFrames] to keep it under the complexity cap.
+     */
+    private fun parseStickerFrames(type: String, obj: JsonObject): ServerFrame = when (type) {
         "sticker_packs" -> decode<SyncProtocol.StickerPacks>(obj)
             ?.takeIf { it.isValid() }
             ?.let(ServerFrame::StickerPacks) ?: ServerFrame.Malformed

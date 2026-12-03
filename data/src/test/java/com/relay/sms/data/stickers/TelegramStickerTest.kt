@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
 
-/** Telegram `.tgs` validation: gunzip, Lottie shape, canvas size, caps. */
+/** Telegram `.tgs` validation: gunzip, Lottie shape, caps (canvas size never rejects). */
 class TelegramStickerTest {
 
     @Test
@@ -30,9 +30,9 @@ class TelegramStickerTest {
     }
 
     @Test
-    fun `a wrong-sized tgs canvas needs resize`() {
+    fun `a tgs canvas validates at any size`() {
         assertThat(validateStickerImage(tgs(json(w = 256, h = 256))))
-            .isEqualTo(Result.failure(StickerImageError.AnimatedNeedsResize))
+            .isEqualTo(Result.success(StickerImageFormat.TGS))
     }
 
     @Test

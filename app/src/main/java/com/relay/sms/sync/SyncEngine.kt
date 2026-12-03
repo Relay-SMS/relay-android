@@ -317,6 +317,7 @@ class SyncEngine(
         scope.launch { collectE2eNotices() }
         scope.launch { collectEncryptionSettings() }
         scope.launch { collectDisplaySettings() }
+        scope.launch { collectVaultPin() }
         scope.launch { collectOwnProfile() }
         scope.launch { collectPeerProfiles() }
         scope.launch { collectMediaKeyArrivals() }
@@ -1158,6 +1159,12 @@ class SyncEngine(
         // connection learns the phone's display choices without
         // waiting for a change.
         sendDisplaySettingsSnapshot()
+        // Vault-PIN sync — the vault PIN gate state rides right
+        // after the display settings, so a fresh connection
+        // learns whether the Vault is PIN-gated (and the
+        // verifier to check against) without waiting for a
+        // change.
+        sendVaultPinSnapshot()
         // Round 74 — profile sync: the own profile and the peer
         // profiles ride right after the display settings, so a
         // fresh connection learns the phone's profile and its
@@ -1287,6 +1294,27 @@ class SyncEngine(
             throw e
         } catch (t: Throwable) {
             Timber.w(t, "SyncEngine: display settings unreadable, skipping")
+        }
+    }
+
+    /**
+     * Vault-PIN sync — sends the vault PIN gate state after
+     * the display settings. A null read (settings unreadable)
+     * skips the frame — sending "disabled" would wrongly clear
+     * a linked device's gate — and the collector sends the
+     * state on the next change. A failure here must never fail
+     * the message sync. A session without an E2E source sends
+     * nothing.
+     */
+    private suspend fun sendVaultPinSnapshot() {
+        val e2e = e2eSource ?: return
+        try {
+            val vaultPin = e2e.vaultPin() ?: return
+            send(SyncProtocol.encodeVaultPin(vaultPin))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Timber.w(t, "SyncEngine: vault pin state unreadable, skipping")
         }
     }
 
@@ -1884,6 +1912,23 @@ class SyncEngine(
         val e2e = e2eSource ?: return
         e2e.observeDisplaySettings().drop(1).distinctUntilChanged().collect { settings ->
             send(SyncProtocol.encodeDisplaySettings(settings))
+        }
+    }
+
+    /**
+     * Vault-PIN sync — vault-PIN collector: the first emission
+     * is the baseline — silent (the snapshot sends the state
+     * itself) — and every later change (PIN set, changed, or
+     * disabled on the phone) pushes a `vault_pin` with the full
+     * gate state, so a linked device replaces its verifier
+     * wholesale. `distinctUntilChanged` swallows the
+     * re-emissions an unrelated settings write causes upstream.
+     * A session without an E2E source collects nothing.
+     */
+    private suspend fun collectVaultPin() {
+        val e2e = e2eSource ?: return
+        e2e.observeVaultPin().drop(1).distinctUntilChanged().collect { vaultPin ->
+            send(SyncProtocol.encodeVaultPin(vaultPin))
         }
     }
 

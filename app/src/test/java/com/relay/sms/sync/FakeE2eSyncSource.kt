@@ -272,6 +272,28 @@ internal class FakeE2eSyncSource : E2eSyncSource {
         return displaySettingResult
     }
 
+    // Vault-PIN sync — the vault PIN gate state: the engine
+    // sends it after every sync and pushes it live on change.
+    // No write-back.
+    val vaultPinFlow =
+        MutableSharedFlow<SyncProtocol.VaultPin>(replay = 1)
+
+    /** What [vaultPin] answers (null = unreadable, the frame is skipped). */
+    var vaultPinSnapshot: SyncProtocol.VaultPin? =
+        SyncProtocol.VaultPin(enabled = false, verifier = null)
+
+    init {
+        vaultPinFlow.tryEmit(
+            SyncProtocol.VaultPin(enabled = false, verifier = null),
+        )
+    }
+
+    override suspend fun vaultPin(): SyncProtocol.VaultPin? =
+        vaultPinSnapshot
+
+    override fun observeVaultPin(): Flow<SyncProtocol.VaultPin> =
+        vaultPinFlow
+
     // Round 74 — profile sync: the own profile, the peer
     // profiles, and the set_profile write-back. The engine
     // sends own_profile + peer_profiles after every sync,

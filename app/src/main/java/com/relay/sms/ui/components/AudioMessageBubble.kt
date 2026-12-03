@@ -493,6 +493,7 @@ fun AudioMessageBubble(
                                 icon = Icons.Outlined.Refresh,
                                 labelRes = R.string.thread_retry_sending,
                                 onClick = { toggles?.onRetryFailed?.invoke() },
+                                contentColor = labelColor,
                                 modifier = Modifier.padding(top = 8.dp).align(Alignment.Start),
                             )
                         }

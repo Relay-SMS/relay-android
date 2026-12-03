@@ -97,7 +97,36 @@ class StickerPackViewModel @Inject constructor(
         },
     )
 
+    /**
+     * A nameless pack assembled and waiting on the name field
+     * ([InstallUiState.NeedsName]): held here, NOT installed, until
+     * [confirmPackName] installs it under the chosen name or
+     * [cancelPackName] drops it.
+     */
+    private var pendingNamePack: Pair<StickerPackImporter.AssembleResult.Ready, StickerPackInstallSource>? =
+        null
+
     fun resetInstallState() {
+        pendingNamePack = null
+        _installState.update { InstallUiState.Idle }
+    }
+
+    /** Completes a nameless pack's import under the name the user confirmed. */
+    fun confirmPackName(name: String) {
+        val (assembled, source) = pendingNamePack ?: return
+        pendingNamePack = null
+        viewModelScope.launch {
+            _installState.update { InstallUiState.Working }
+            installReady(
+                StickerPackImporter.AssembleResult.Ready(assembled.pack.withTitle(name)),
+                source,
+            )
+        }
+    }
+
+    /** Aborts a nameless pack's import: nothing was installed, nothing to clean up. */
+    fun cancelPackName() {
+        pendingNamePack = null
         _installState.update { InstallUiState.Idle }
     }
 
@@ -122,7 +151,7 @@ class StickerPackViewModel @Inject constructor(
                 is PackLink.Signal -> {
                     when (val downloaded = signalDownloader.download(link.packId, link.packKeyHex)) {
                         is SignalStickerPackDownloader.DownloadResult.Ready ->
-                            installReady(downloaded.assembled, StickerPackInstallSource.SELF_IMPORT)
+                            installOrPromptName(downloaded.assembled, StickerPackInstallSource.SELF_IMPORT)
                         is SignalStickerPackDownloader.DownloadResult.Rejected ->
                             _installState.update { InstallUiState.Rejected(downloaded.reason) }
                     }
@@ -160,21 +189,48 @@ class StickerPackViewModel @Inject constructor(
         installFromAssembled(
             assemble = { importer.importZip(zipBytes, zipFileName) },
             source = StickerPackInstallSource.RECEIVED_PACK,
+            // No install sheet is observing here, so no name field:
+            // a received nameless pack keeps its derived title.
+            promptForName = false,
         )
     }
 
     private fun installFromAssembled(
         assemble: () -> StickerPackImporter.AssembleResult,
         source: StickerPackInstallSource,
+        promptForName: Boolean = true,
     ) {
         viewModelScope.launch {
             _installState.update { InstallUiState.Working }
             val assembled = withContext(io) { assemble() }
             when (assembled) {
-                is StickerPackImporter.AssembleResult.Ready -> installReady(assembled, source)
+                is StickerPackImporter.AssembleResult.Ready ->
+                    if (promptForName) {
+                        installOrPromptName(assembled, source)
+                    } else {
+                        installReady(assembled, source)
+                    }
                 is StickerPackImporter.AssembleResult.Rejected ->
                     _installState.update { InstallUiState.Rejected(assembled.reason) }
             }
+        }
+    }
+
+    /**
+     * A pack with its own name installs as-is. A nameless pack
+     * (derived title — a bare-image zip, a blank manifest title)
+     * waits in [pendingNamePack] while the sheet shows the name
+     * field prefilled with the derived title.
+     */
+    private suspend fun installOrPromptName(
+        assembled: StickerPackImporter.AssembleResult.Ready,
+        source: StickerPackInstallSource,
+    ) {
+        if (assembled.pack.titleIsDerived) {
+            pendingNamePack = assembled to source
+            _installState.update { InstallUiState.NeedsName(assembled.pack.pack.title) }
+        } else {
+            installReady(assembled, source)
         }
     }
 
@@ -390,6 +446,14 @@ class StickerPackViewModel @Inject constructor(
 sealed interface InstallUiState {
     data object Idle : InstallUiState
     data object Working : InstallUiState
+
+    /**
+     * The pack has no name of its own: show the name field
+     * prefilled with [suggestedName] (the derived title) and wait
+     * for [StickerPackViewModel.confirmPackName] /
+     * [StickerPackViewModel.cancelPackName]. Nothing is installed yet.
+     */
+    data class NeedsName(val suggestedName: String) : InstallUiState
     data class Installed(val pack: StickerPack) : InstallUiState
     data class AlreadyInstalled(val pack: StickerPack) : InstallUiState
     data class Rejected(val reason: StickerPackRepository.InstallRejection) : InstallUiState

@@ -118,6 +118,7 @@ Slice 2 — no bytes cross the channel yet.
 | Client → server | `set_encryption_setting` | `{"type":"set_encryption_setting","setting":"read_receipts","value":false}` |
 | Server → client | `display_settings` | `{"type":"display_settings","show_avatars":true,"show_categories":true,"preview_lines":2}` |
 | Client → server | `set_display_setting` | `{"type":"set_display_setting","setting":"preview_lines","value":1}` |
+| Server → client | `vault_pin` | `{"type":"vault_pin","vault_pin_enabled":true,"vault_pin_verifier":{"algorithm":"PBKDF2-HMAC-SHA512","salt_base64":"AAECAwQFBgcICQoLDA0ODw==","hash_base64":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=","iterations":210000}}` |
 | Client → server | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 | Server → client | `set_chat_background` | `{"type":"set_chat_background","conversation_id":"123","kind":"image","image_b64":"<base64 JPEG>","brightness":75}` |
 | Server → client | `sticker_packs` | `{"type":"sticker_packs","packs":[{"id":"3f2a…","title":"Cats","author":"…","cover_file":"0.webp","created_at":1732800000000,"stickers":[{"file":"0.webp","emoji":"😀","size_bytes":41234,"sha256":"ab12…"}]}]}` |
@@ -417,6 +418,36 @@ writes) and answers `action_result`: `ok: true` when applied,
 `ok: false` with code `unknown_setting` for a key it does not
 know — the sender reverts its optimistic change on refusal. One
 setting, one in-flight write at most.
+
+`vault_pin` (vault-PIN sync) is the Vault PIN gate-state
+snapshot, hub → client only, with NO write-back: whether the
+phone's Vault PIN gate is on, after every `sync_request`
+(right after `display_settings`) and whenever the PIN is set,
+changed, or disabled on the phone. The phone is the source of
+truth: the receiver replaces its verifier wholesale, so the
+same PIN unlocks the Vault on every linked device. The raw PIN
+never crosses the link. Fields, both required:
+`vault_pin_enabled` (boolean) and `vault_pin_verifier` (object
+or explicit `null`). When the gate is off the verifier is
+`null` and the receiver clears any verifier it holds. When the
+gate is on the verifier is the phone's existing salted verifier
+material, exactly as stored: `algorithm` is always
+`"PBKDF2-HMAC-SHA512"`, `salt_base64` is standard base64 (with
+padding) of the 16-byte random salt, `hash_base64` is standard
+base64 of the 32-byte derived hash, and `iterations` is the
+phone's calibrated PBKDF2 iteration count (210000 floor,
+4000000 cap). To check a typed PIN the receiver runs
+PBKDF2-HMAC-SHA512 over the PIN's characters encoded as UTF-8
+(PINs are digits, so the encoding is unambiguous) with that
+salt and iteration count, derives 32 bytes, and compares
+against the hash in constant time, under its own attempt
+backoff. A frame whose verifier is present exactly when the
+gate is off (or absent when on), whose algorithm differs, whose
+salt/hash do not decode to 16/32 bytes, or whose iterations fall
+outside 210000..4000000 is malformed and must not half-apply. A
+null read on the phone skips the frame (sending "disabled"
+would wrongly clear a linked device's gate). The frame only
+ever rides the authenticated, encrypted device link.
 
 `send_typing` (round 70) is the typing request frame, client →
 server only: a linked device whose user is typing in a thread

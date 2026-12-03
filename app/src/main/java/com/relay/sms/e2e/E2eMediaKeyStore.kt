@@ -136,6 +136,27 @@ class E2eMediaKeyStore @Inject constructor(
         dao.observeByFileId(fileId).map { it?.toMediaKey() }
 
     /**
+     * Live original file names for several files at once, keyed
+     * by file id (absent = no key yet, null value = the sender
+     * sent no name). Names only — no key bytes leave the store
+     * for the thread's sticker-pack transfer detection.
+     */
+    fun observeNames(fileIds: List<String>): Flow<Map<String, String?>> =
+        if (fileIds.isEmpty()) {
+            kotlinx.coroutines.flow.flowOf(emptyMap())
+        } else {
+            // Batched under SQLite's bound-variable limit: a long
+            // thread can carry more encrypted parts than one IN
+            // list may name.
+            val batches = fileIds.chunked(OBSERVE_NAMES_BATCH)
+            kotlinx.coroutines.flow.combine(
+                batches.map { batch -> dao.observeByFileIds(batch) },
+            ) { rowsByBatch ->
+                rowsByBatch.flatMap { it }.associate { it.fileId to it.name }
+            }
+        }
+
+    /**
      * File ids of keys older than [cutoff] (epoch ms) — the prune
      * checks each for an orphaned part before deleting it.
      */
@@ -150,6 +171,9 @@ class E2eMediaKeyStore @Inject constructor(
     companion object {
         /** A media key for a message that never arrived (orphaned) expires after 24 hours. */
         const val MEDIA_KEY_TTL_MS: Long = MS_PER_DAY
+
+        /** File ids per [observeNames] query (SQLite variable limit headroom). */
+        private const val OBSERVE_NAMES_BATCH = 400
     }
 }
 

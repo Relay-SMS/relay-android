@@ -249,6 +249,45 @@ class SyncProtocolE2eTest {
         assertThat(obj["preview_lines"]?.jsonPrimitive?.content).isEqualTo("1")
     }
 
+    // -- Vault-PIN sync: vault_pin ------------------------------------
+
+    @Test fun `vault_pin encodes the enabled gate with its verifier`() {
+        val encoded = SyncProtocol.encodeVaultPin(
+            SyncProtocol.VaultPin(
+                enabled = true,
+                verifier = SyncProtocol.VaultPinVerifier(
+                    algorithm = "PBKDF2-HMAC-SHA512",
+                    saltBase64 = "AAECAwQFBgcICQoLDA0ODw==",
+                    hashBase64 = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+                    iterations = 210_000,
+                ),
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("vault_pin")
+        assertThat(obj["vault_pin_enabled"]?.jsonPrimitive?.content).isEqualTo("true")
+        val verifier = obj["vault_pin_verifier"]?.jsonObject
+        assertThat(verifier?.get("algorithm")?.jsonPrimitive?.content)
+            .isEqualTo("PBKDF2-HMAC-SHA512")
+        assertThat(verifier?.get("salt_base64")?.jsonPrimitive?.content)
+            .isEqualTo("AAECAwQFBgcICQoLDA0ODw==")
+        assertThat(verifier?.get("hash_base64")?.jsonPrimitive?.content)
+            .isEqualTo("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=")
+        assertThat(verifier?.get("iterations")?.jsonPrimitive?.content)
+            .isEqualTo("210000")
+    }
+
+    @Test fun `vault_pin encodes the disabled gate with an explicit null verifier`() {
+        val encoded = SyncProtocol.encodeVaultPin(
+            SyncProtocol.VaultPin(enabled = false, verifier = null),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("vault_pin")
+        assertThat(obj["vault_pin_enabled"]?.jsonPrimitive?.content).isEqualTo("false")
+        assertThat(obj.containsKey("vault_pin_verifier")).isTrue()
+        assertThat(obj["vault_pin_verifier"]?.jsonPrimitive?.content).isEqualTo("null")
+    }
+
     @Test fun `set_display_setting parses a toggle`() {
         assertThat(
             SyncProtocol.parse(

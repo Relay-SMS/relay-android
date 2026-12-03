@@ -133,7 +133,8 @@ class SyncEngineE2eTest {
             assertThat(types).contains("presence_snapshot")
             // The snapshot rides after the E2E sets, and the
             // Encryption settings ride after it, then the
-            // display settings, then the own profile and the
+            // display settings, then the vault PIN state, then
+            // the own profile and the
             // peer profiles, then the scheduled snapshot —
             // the custom categories stay the last post-snapshot
             // frame.
@@ -142,6 +143,7 @@ class SyncEngineE2eTest {
             val snapshot = types.indexOf("presence_snapshot")
             val settings = types.indexOf("encryption_settings")
             val display = types.indexOf("display_settings")
+            val vaultPin = types.indexOf("vault_pin")
             val ownProfile = types.indexOf("own_profile")
             val peerProfiles = types.indexOf("peer_profiles")
             val scheduled = types.indexOf("scheduled_messages")
@@ -150,7 +152,8 @@ class SyncEngineE2eTest {
             assertThat(snapshot).isEqualTo(notices + 1)
             assertThat(settings).isEqualTo(snapshot + 1)
             assertThat(display).isEqualTo(settings + 1)
-            assertThat(ownProfile).isEqualTo(display + 1)
+            assertThat(vaultPin).isEqualTo(display + 1)
+            assertThat(ownProfile).isEqualTo(vaultPin + 1)
             assertThat(peerProfiles).isEqualTo(ownProfile + 1)
             assertThat(scheduled).isEqualTo(peerProfiles + 1)
             assertThat(categories).isEqualTo(scheduled + 1)

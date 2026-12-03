@@ -784,6 +784,21 @@
     <string name="action_edit">Modifier</string>
     <string name="snack_generic_error">Une erreur s\'est produite.</string>
     <string name="attachment_image_label">Image</string>
+    <plurals name="image_group_photo_count">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+        <item quantity="many">%1$d photos</item>
+    </plurals>
+    <string name="image_save_button">Enregistrer l\'image</string>
+    <string name="image_group_save_button">Enregistrer les %1$d images</string>
+    <string name="image_saved">Image enregistrée</string>
+    <plurals name="image_group_saved_all">
+        <item quantity="one">Les %1$d images ont été enregistrées</item>
+        <item quantity="other">Les %1$d images ont été enregistrées</item>
+        <item quantity="many">Les %1$d images ont été enregistrées</item>
+    </plurals>
+    <string name="image_group_saved_count">%1$d images enregistrées</string>
+    <string name="image_save_failed">Impossible d\'enregistrer l\'image</string>
     <string name="attachment_video_label">Vidéo</string>
     <string name="media_gallery_title">Photos et vidéos</string>
     <string name="media_gallery_empty">Aucune photo ni vidéo dans cette conversation.</string>
@@ -1154,7 +1169,6 @@
     <string name="sticker_pack_already_installed">Ce pack est déjà installé</string>
     <string name="sticker_pack_by_author">par %1$s</string>
     <string name="sticker_pack_count">%1$d autocollants</string>
-    <string name="sticker_pack_error_bad_dimensions">Un autocollant de ce pack ne mesure pas 512 px sur son côté le plus long.</string>
     <string name="sticker_pack_error_decrypt">Impossible d\'ouvrir ce pack Signal. Le lien est peut-être incorrect ou expiré.</string>
     <string name="sticker_pack_error_download">Impossible de télécharger ce pack. Vérifiez votre connexion et réessayez.</string>
     <string name="sticker_pack_error_empty">Ce pack ne contient aucun autocollant.</string>
@@ -1162,13 +1176,13 @@
     <string name="sticker_pack_error_io">Un problème est survenu lors de l\'ajout de ce pack.</string>
     <string name="sticker_pack_error_no_valid">Aucun autocollant utilisable trouvé.</string>
     <string name="sticker_pack_error_not_transparent">Un autocollant de ce pack n\'a pas de fond transparent.</string>
-    <string name="sticker_pack_error_too_large">Un autocollant de ce pack dépasse 300 KB.</string>
     <string name="sticker_pack_error_too_many">Ce pack contient plus de 200 autocollants.</string>
     <string name="sticker_pack_error_unsupported">Un autocollant de ce pack n\'est ni au format WebP, ni PNG, ni Telegram (.tgs).</string>
     <string name="sticker_pack_gate_refused">L\'ajout de nouveaux packs nécessite Relay Pro.</string>
     <string name="sticker_pack_images_emoji_hint">Touchez un emoji pour le modifier</string>
     <string name="sticker_pack_images_name_hint">Nom du pack</string>
     <string name="sticker_pack_images_title">Nommer le pack</string>
+    <string name="sticker_pack_name_body">Ce pack n\'a pas de nom. Donnez-lui-en un, ou gardez le nom suggéré.</string>
     <string name="sticker_pack_install_link_button">Obtenir le pack</string>
     <string name="sticker_pack_install_link_hint">Coller un lien de pack (signal.art)</string>
     <string name="sticker_pack_install_pick_images">Choisir des images</string>
@@ -1186,7 +1200,6 @@
     <string name="sticker_pack_share">Partager le pack</string>
     <string name="sticker_pack_view">Voir le pack</string>
     <string name="sticker_pack_remove_short">Supprimer</string>
-    <string name="sticker_pack_error_animated_resize">Un autocollant animé de ce pack dépasse 300 KB ou ne mesure pas 512 px sur son côté le plus long ; il ne peut pas être ajouté sans perdre l\'animation.</string>
     <string name="sticker_pack_error_webm_unsupported">Ce pack contient des autocollants vidéo (.webm), que Relay ne peut pas encore utiliser.</string>
     <string name="sticker_pack_send_title">Envoyer le pack</string>
     <string name="sticker_pack_send_relay_only">Les packs ne peuvent être envoyés qu\'à des contacts Relay.</string>
@@ -1201,6 +1214,9 @@
     <string name="sticker_pack_offer_install">Ajouter le pack</string>
     <string name="sticker_pack_offer_not_now">Pas maintenant</string>
     <string name="sticker_pack_offer_failed">Impossible d\'ajouter ce pack. Réessayez.</string>
+    <string name="sticker_pack_add_stickers">Ajouter des autocollants</string>
+    <string name="sticker_pack_bubble_title">Pack d\'autocollants</string>
+    <string name="sticker_pack_bubble_waiting">En attente du reste de ce pack…</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
     <string name="sticker_too_large">Cet autocollant est trop volumineux pour être envoyé (plus de 280 KB).</string>
     <string name="thread_schedule_action">Programmer…</string>

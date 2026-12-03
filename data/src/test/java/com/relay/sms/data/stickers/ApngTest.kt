@@ -62,12 +62,12 @@ class ApngTest {
     }
 
     @Test
-    fun `an in-spec APNG validates and an out-of-spec one needs resize`() {
+    fun `an APNG validates at any canvas size`() {
         assertThat(validateStickerImage(apngBytes(defaultIsFirstFrame = true)))
             .isEqualTo(Result.success(StickerImageFormat.PNG))
-        val small = apngBytes(defaultIsFirstFrame = true, canvas = 256)
+        val small = apngBytes(defaultIsFirstFrame = true, canvas = 325)
         assertThat(validateStickerImage(small))
-            .isEqualTo(Result.failure(StickerImageError.AnimatedNeedsResize))
+            .isEqualTo(Result.success(StickerImageFormat.PNG))
     }
 
     /** A two-frame APNG: acTL, optional fcTL+IDAT, then fcTL+fdAT. */

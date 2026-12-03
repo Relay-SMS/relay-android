@@ -796,6 +796,19 @@
     <string name="action_edit">Edit</string>
     <string name="snack_generic_error">Something went wrong.</string>
     <string name="attachment_image_label">Image</string>
+    <plurals name="image_group_photo_count">
+        <item quantity="one">%1$d Photo</item>
+        <item quantity="other">%1$d Photos</item>
+    </plurals>
+    <string name="image_save_button">Save image</string>
+    <string name="image_group_save_button">Save all %1$d images</string>
+    <string name="image_saved">Image saved</string>
+    <plurals name="image_group_saved_all">
+        <item quantity="one">All %1$d images saved</item>
+        <item quantity="other">All %1$d images saved</item>
+    </plurals>
+    <string name="image_group_saved_count">%1$d images saved</string>
+    <string name="image_save_failed">Couldn\'t save the image</string>
     <string name="attachment_video_label">Video</string>
     <string name="media_gallery_title">Photos and videos</string>
     <string name="media_gallery_empty">No photos or videos in this conversation.</string>
@@ -1612,22 +1625,20 @@
     <string name="sticker_pack_count">%1$d stickers</string>
     <string name="sticker_pack_by_author">by %1$s</string>
     <string name="sticker_pack_images_title">Name your pack</string>
+    <string name="sticker_pack_name_body">This pack doesn\'t have a name. Give it one, or keep the suggested name.</string>
     <string name="sticker_pack_images_name_hint">Pack name</string>
     <string name="sticker_pack_images_emoji_hint">Tap an emoji to change it</string>
     <string name="sticker_pack_error_invalid">This doesn\'t look like a sticker pack.</string>
     <string name="sticker_pack_error_empty">This pack has no stickers.</string>
     <string name="sticker_pack_error_too_many">This pack has more than 200 stickers.</string>
     <string name="sticker_pack_error_no_valid">No usable stickers found.</string>
-    <string name="sticker_pack_error_too_large">A sticker in this pack is over 300 KB.</string>
     <string name="sticker_pack_error_not_transparent">A sticker in this pack has no transparent background.</string>
-    <string name="sticker_pack_error_bad_dimensions">A sticker in this pack isn\'t 512 px on its longest side.</string>
     <string name="sticker_pack_error_unsupported">A sticker in this pack isn\'t WebP, PNG or Telegram (.tgs).</string>
     <string name="sticker_pack_error_download">Couldn\'t download this pack. Check your connection and try again.</string>
     <string name="sticker_pack_error_decrypt">Couldn\'t open this Signal pack. The link may be wrong or expired.</string>
     <string name="sticker_pack_error_io">Something went wrong while adding this pack.</string>
     <string name="sticker_pack_gate_refused">Adding new packs needs Relay Pro.</string>
     <string name="sticker_pack_remove_short">Remove</string>
-    <string name="sticker_pack_error_animated_resize">An animated sticker in this pack is over 300 KB or isn\'t 512 px on its longest side, so it can\'t be added without flattening the animation.</string>
     <string name="sticker_pack_error_webm_unsupported">This pack contains video stickers (.webm), which Relay can\'t use yet.</string>
     <string name="sticker_pack_send_title">Send pack</string>
     <string name="sticker_pack_send_relay_only">Packs can only be sent to Relay contacts.</string>
@@ -1642,6 +1653,9 @@
     <string name="sticker_pack_offer_install">Add pack</string>
     <string name="sticker_pack_offer_not_now">Not now</string>
     <string name="sticker_pack_offer_failed">Couldn\'t add this pack. Try again.</string>
+    <string name="sticker_pack_add_stickers">Add Stickers</string>
+    <string name="sticker_pack_bubble_title">Sticker pack</string>
+    <string name="sticker_pack_bubble_waiting">Waiting for the rest of this pack…</string>
     <string name="sticker_too_large">This sticker is too large to send (over 280 KB).</string>
     <string name="sticker_send_failed">Couldn\'t send this sticker.</string>
     <string name="settings_glass_bars">Glass bars</string>

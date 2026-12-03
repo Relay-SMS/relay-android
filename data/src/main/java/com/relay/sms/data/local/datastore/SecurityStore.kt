@@ -205,6 +205,23 @@ class SecurityStore(private val store: DataStore<Preferences>) {
     }
 
     /**
+     * Vault-PIN sync — the live version of [vaultPinSnapshot]:
+     * re-emits whenever the vault verifier is set, changed, or
+     * cleared, so the hub can push the new gate state to linked
+     * devices. Null when no verifier is stored.
+     */
+    val vaultPinFlow: Flow<PinSnapshot?> = store.data.map { p ->
+        val salt = p[K.vaultSalt]
+        val hash = p[K.vaultHash]
+        val iters = p[K.vaultIters]
+        if (salt == null || hash == null || iters == null) {
+            null
+        } else {
+            PinSnapshot(salt, hash, iters)
+        }
+    }
+
+    /**
      * v1.27.10 (revue externe GitLab !38458) — compteur d'echecs et temporisation **dedies au
      * PIN du coffre**, sur le meme schema que les cles `auth.*` du verrou d'application :
      * horloge murale + baseline monotone + duree, relues par [LockoutSnapshot.isLockoutActive].

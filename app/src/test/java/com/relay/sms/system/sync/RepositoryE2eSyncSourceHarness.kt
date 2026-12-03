@@ -54,6 +54,9 @@ internal class RepositoryE2eSyncSourceHarness(
     // presence manager's in-memory per-member map. Null by
     // default (the existing tests send 1:1-only snapshots).
     private val presenceManager: com.relay.sms.e2e.PresenceManager? = null,
+    // Vault-PIN sync — the vault verifier store. Null by
+    // default (the existing tests skip the `vault_pin` frame).
+    private val securityStore: com.relay.sms.data.local.datastore.SecurityStore? = null,
 ) {
     val peers = mockk<E2ePeerRepository>()
     val accounts = mockk<E2eAccountManager>()
@@ -119,6 +122,7 @@ internal class RepositoryE2eSyncSourceHarness(
             peerProfileStore = null,
             profileSender = null,
         ),
+        securityStore = securityStore,
     )
 }
 

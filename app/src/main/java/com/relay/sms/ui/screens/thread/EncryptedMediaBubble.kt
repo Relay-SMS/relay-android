@@ -42,6 +42,7 @@ import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BubbleTimestamp
 import com.relay.sms.ui.components.E2eMediaDecryptPendingRow
 import com.relay.sms.ui.components.GroupMessageAvatar
+import com.relay.sms.ui.components.MEDIA_IMAGE_WIDTH
 import com.relay.sms.ui.components.MediaAttachmentBubble
 import com.relay.sms.ui.components.MediaPreviewOverrides
 import com.relay.sms.ui.components.MessageTextWithLinks
@@ -154,6 +155,14 @@ fun EncryptedMediaBubble(
      * needs a bundle like [BubbleMenuToggles].
      */
     isIncomingGroup: Boolean = false,
+    /**
+     * Group-caption fix — `true` in a group thread: forwarded to
+     * [MediaAttachmentBubble], whose caption timestamp drops to
+     * its own row in groups (see [isIncomingGroup] for the
+     * incoming-only row padding; this flag is direction-blind,
+     * though this wrapper itself is incoming-only).
+     */
+    isGroup: Boolean = false,
     playbackProvider: () -> VoicePlaybackController.PlaybackState,
     repliedToPreview: ReplyQuotePreview?,
     /**
@@ -473,6 +482,7 @@ fun EncryptedMediaBubble(
                 senderLabel = senderLabel,
                 senderAvatar = senderAvatar,
                 isIncomingGroup = isIncomingGroup,
+                isGroup = isGroup,
                 searchHighlight = searchHighlight,
                 previewOverrides = overrides,
             )
@@ -486,7 +496,7 @@ fun EncryptedMediaBubble(
  * for an old sender) rendered below the "Waiting to
  * decrypt…" row, in the same incoming-bubble styling as the
  * decrypted caption ([MediaAttachmentBubble]'s caption block —
- * 240dp max width, 24dp corners, the incoming fill, linkified
+ * image-width max, 24dp corners, the incoming fill, linkified
  * text with the timestamp inside). The pending row is
  * incoming-only, so the fill is the incoming colour straight
  * from the scheme (the same value the decrypted caption
@@ -505,7 +515,7 @@ private fun PendingMediaCaption(
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
-            .widthIn(max = 240.dp)
+            .widthIn(max = MEDIA_IMAGE_WIDTH)
             .clip(shape)
             .background(bubbleIncomingColor(cs))
             // Tap-to-jump highlight (desktop mirror): the 3px

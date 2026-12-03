@@ -130,6 +130,19 @@ class MediaAttachmentBubbleTest {
         assertThat(mediaCaptionJoined(true, emptyList())).isFalse()
     }
 
+    /**
+     * Group-caption fix — a group caption's timestamp drops to
+     * its own row below the caption (the inset row put it beside
+     * the caption's last line, under the sender avatar hanging
+     * off the bubble's bottom-start corner). 1:1 threads and
+     * notes pass `isGroup = false` and keep the inset row.
+     */
+    @Test
+    fun `caption timestamp own row in groups only`() {
+        assertThat(mediaCaptionTimestampOwnRow(isGroup = true)).isTrue()
+        assertThat(mediaCaptionTimestampOwnRow(isGroup = false)).isFalse()
+    }
+
     @Test
     fun `joined shapes round only the outer corners`() {
         val media = joinedMediaShape()

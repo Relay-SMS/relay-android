@@ -10,6 +10,7 @@ package com.relay.sms.system.sync
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.datastore.LastViewedStore
 import com.relay.sms.data.local.datastore.PresenceLastSeenStore
+import com.relay.sms.data.local.datastore.SecurityStore
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
@@ -80,6 +81,8 @@ import javax.inject.Singleton
  * peers still sync with their state + verified flag — instead of
  * failing the sync.
  */
+// The DI constructor: one parameter per injected collaborator.
+@Suppress("LongParameterList")
 @Singleton
 class RepositoryE2eSyncSource @Inject constructor(
     private val peerRepository: E2ePeerRepository,
@@ -160,6 +163,16 @@ class RepositoryE2eSyncSource @Inject constructor(
     // reads as "no profile" and drops the write-back — the
     // engine skips the frames, like a null E2E source.
     private val profileDeps: com.relay.sms.profile.ProfileSyncDeps,
+    // Vault-PIN sync — the store holding the phone's vault
+    // verifier (salt / hash / iterations) for `vault_pin`: the
+    // same store [com.relay.sms.security.VaultPinManager]
+    // writes. Nullable, no default (only [presenceManager]
+    // carries one — the round-67 Hilt trap): Hilt provides the
+    // real store in production; a hand-constructed source in a
+    // test passes null and the frame is skipped, like a null
+    // E2E source. The raw PIN is never read here — it is not
+    // stored anywhere; only the salted verifier crosses.
+    private val securityStore: SecurityStore?,
 ) : E2eSyncSource {
 
     override suspend fun safetyNumbers(): List<SyncedE2ePeer> =
@@ -541,6 +554,60 @@ class RepositoryE2eSyncSource @Inject constructor(
         settings.update(fn)
         return ActionResult(ok = true)
     }
+
+    /**
+     * Vault-PIN sync — `vault_pin`: the phone's Vault PIN gate
+     * state. Enabled only when BOTH the settings flag is on and
+     * a verifier is stored — the same "gate really active" rule
+     * [com.relay.sms.security.VaultPinManager] applies (flag ON
+     * with no hash is the documented incoherence and gates
+     * nothing; a hash with the flag OFF is an orphan and its
+     * verifier is NOT sent). Null when the settings are
+     * unreadable or there is no store (tests): the engine skips
+     * the frame instead of sending "disabled", which would
+     * wrongly clear a linked device's gate.
+     */
+    override suspend fun vaultPin(): SyncProtocol.VaultPin? {
+        val store = securityStore ?: return null
+        val flag = settings.hydratedOrNull()?.security?.vaultPinEnabled ?: return null
+        return vaultPinFrame(flag, store.vaultPinSnapshot())
+    }
+
+    /**
+     * Vault-PIN sync — the live version of [vaultPin]: the
+     * settings flag combined with the verifier flow, so setting,
+     * changing, or disabling the PIN on the phone re-sends the
+     * full frame. An empty flow when there is no store (tests).
+     * `distinctUntilChanged` is the collector's job.
+     */
+    override fun observeVaultPin(): Flow<SyncProtocol.VaultPin> {
+        val store = securityStore ?: return kotlinx.coroutines.flow.emptyFlow()
+        return kotlinx.coroutines.flow.combine(
+            settings.flow,
+            store.vaultPinFlow,
+        ) { appSettings, snapshot ->
+            vaultPinFrame(appSettings.security.vaultPinEnabled, snapshot)
+        }
+    }
+
+    /** One `vault_pin` frame from the flag + stored verifier (see [vaultPin]). */
+    private fun vaultPinFrame(
+        flagEnabled: Boolean,
+        snapshot: SecurityStore.PinSnapshot?,
+    ): SyncProtocol.VaultPin =
+        if (flagEnabled && snapshot != null) {
+            SyncProtocol.VaultPin(
+                enabled = true,
+                verifier = SyncProtocol.VaultPinVerifier(
+                    algorithm = SyncProtocol.VaultPinVerifier.ALGORITHM_PBKDF2_HMAC_SHA512,
+                    saltBase64 = java.util.Base64.getEncoder().encodeToString(snapshot.salt),
+                    hashBase64 = java.util.Base64.getEncoder().encodeToString(snapshot.hash),
+                    iterations = snapshot.iterations,
+                ),
+            )
+        } else {
+            SyncProtocol.VaultPin(enabled = false, verifier = null)
+        }
 
     /**
      * Round 74 — profile sync: the phone's OWN profile as a

@@ -114,9 +114,12 @@ class SignalStickerCryptoTest {
     }
 
     @Test
-    fun `a manifest without a title does not parse`() {
+    fun `a manifest without a title parses as a nameless pack`() {
         val bytes = manifestProto(title = "", author = null, coverId = null, stickers = listOf(0 to "😂"))
-        assertThat(SignalStickerCrypto.parseManifestProto(bytes)).isNull()
+        val manifest = SignalStickerCrypto.parseManifestProto(bytes)
+        assertThat(manifest).isNotNull()
+        assertThat(manifest!!.title).isEmpty()
+        assertThat(manifest.stickerIds).containsExactly(0)
     }
 
     @Test

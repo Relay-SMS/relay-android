@@ -311,6 +311,10 @@ class ClientSyncEngineTest {
         // `display_settings` frames write into (null by default:
         // the engine drops the display frames without it).
         settingsSource: AppSettingsSource? = null,
+        // Vault-PIN sync — the security store the `vault_pin`
+        // frames write the verifier into (null by default: the
+        // engine drops the vault frames without it).
+        securityStore: com.relay.sms.data.local.datastore.SecurityStore? = null,
     ): Harness {
         val channel = FakeChannel()
         val mirror = FakeMirror()
@@ -408,6 +412,7 @@ class ClientSyncEngineTest {
                 ownProfileRepository = null,
                 peerProfileStore = null,
                 stickerPackMirror = null,
+                securityStore = securityStore,
             ),
         )
         engine.stallWatchdogTimeoutMs = 0L
@@ -1643,6 +1648,112 @@ class ClientSyncEngineTest {
             ),
         )
         runCurrent()
+    }
+
+    // -- Vault-PIN sync: vault_pin ----------------------------------
+
+    private fun vaultPinVerifier(): SyncProtocol.VaultPinVerifier =
+        SyncProtocol.VaultPinVerifier(
+            algorithm = "PBKDF2-HMAC-SHA512",
+            saltBase64 = java.util.Base64.getEncoder()
+                .encodeToString(ByteArray(16) { it.toByte() }),
+            hashBase64 = java.util.Base64.getEncoder()
+                .encodeToString(ByteArray(32) { (it + 32).toByte() }),
+            iterations = 210_000,
+        )
+
+    @Test fun `a vault_pin frame stores the verifier and turns the gate on`() = runTest {
+        val settings = FakeSettings(AppSettings())
+        val store = mockk<com.relay.sms.data.local.datastore.SecurityStore>(relaxed = true)
+        coEvery { store.vaultPinSnapshot() } returns null
+        val h = harness(settingsSource = settings, securityStore = store)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.VaultPin(
+                SyncProtocol.VaultPin(enabled = true, verifier = vaultPinVerifier()),
+            ),
+        )
+        runCurrent()
+
+        coVerify {
+            store.setVaultPinHash(
+                match { it.contentEquals(ByteArray(16) { i -> i.toByte() }) },
+                match { it.contentEquals(ByteArray(32) { i -> (i + 32).toByte() }) },
+                210_000,
+            )
+        }
+        assertThat(settings.state.value.security.vaultPinEnabled).isTrue()
+    }
+
+    @Test fun `a disabled vault_pin frame clears the verifier and turns the gate off`() = runTest {
+        val settings = FakeSettings(
+            AppSettings(
+                security = com.relay.sms.domain.settings.SecuritySettings(
+                    vaultPinEnabled = true,
+                ),
+            ),
+        )
+        val store = mockk<com.relay.sms.data.local.datastore.SecurityStore>(relaxed = true)
+        val h = harness(settingsSource = settings, securityStore = store)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.VaultPin(
+                SyncProtocol.VaultPin(enabled = false, verifier = null),
+            ),
+        )
+        runCurrent()
+
+        coVerify { store.clearVaultPin() }
+        assertThat(settings.state.value.security.vaultPinEnabled).isFalse()
+    }
+
+    @Test fun `an unchanged vault_pin verifier does not reset the backoff`() = runTest {
+        val settings = FakeSettings(AppSettings())
+        val store = mockk<com.relay.sms.data.local.datastore.SecurityStore>(relaxed = true)
+        coEvery { store.vaultPinSnapshot() } returns
+            com.relay.sms.data.local.datastore.SecurityStore.PinSnapshot(
+                ByteArray(16) { it.toByte() },
+                ByteArray(32) { (it + 32).toByte() },
+                210_000,
+            )
+        val h = harness(settingsSource = settings, securityStore = store)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.VaultPin(
+                SyncProtocol.VaultPin(enabled = true, verifier = vaultPinVerifier()),
+            ),
+        )
+        runCurrent()
+
+        coVerify(exactly = 0) { store.setVaultPinHash(any(), any(), any()) }
+        coVerify(exactly = 0) { store.clearVaultLockout() }
+        assertThat(settings.state.value.security.vaultPinEnabled).isTrue()
+    }
+
+    @Test fun `a vault_pin frame without a security store is dropped`() = runTest {
+        val settings = FakeSettings(AppSettings())
+        val h = harness(settingsSource = settings, securityStore = null)
+        runCurrent()
+        h.channel.connect()
+        advanceUntilIdle()
+
+        h.channel.emit(
+            ServerFrame.VaultPin(
+                SyncProtocol.VaultPin(enabled = true, verifier = vaultPinVerifier()),
+            ),
+        )
+        runCurrent()
+
+        assertThat(settings.state.value.security.vaultPinEnabled).isFalse()
     }
 
     // -- Gap 3: E2E frames ----------------------------------------

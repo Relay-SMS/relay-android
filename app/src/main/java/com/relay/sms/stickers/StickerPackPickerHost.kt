@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -39,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,9 +48,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -65,6 +69,7 @@ import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.STICKER_EMOJIS
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.Dispatchers
@@ -412,6 +417,8 @@ private fun StickerPackInstallSheet(
 
             when (val state = installState) {
                 InstallUiState.Idle -> Unit
+                // The name dialog overlays the sheet (below).
+                is InstallUiState.NeedsName -> Unit
                 InstallUiState.Working -> {
                     Row(
                         modifier = Modifier.padding(top = 16.dp),
@@ -489,6 +496,17 @@ private fun StickerPackInstallSheet(
         }
     }
 
+    // A nameless pack (bare-image zip, blank manifest title):
+    // name it before the import completes. Cancel aborts the
+    // import — nothing was installed.
+    (installState as? InstallUiState.NeedsName)?.let { needsName ->
+        NamePackDialog(
+            suggestedName = needsName.suggestedName,
+            onConfirm = { viewModel.confirmPackName(it) },
+            onCancel = { viewModel.cancelPackName() },
+        )
+    }
+
     emojiTarget?.let { index ->
         RelayDialog(
             onDismissRequest = { emojiTarget = null },
@@ -522,6 +540,60 @@ private fun StickerPackInstallSheet(
             },
         )
     }
+}
+
+/**
+ * The name field for a nameless pack, prefilled with the derived
+ * title (e.g. the zip file name) and editable. Confirming
+ * completes the import under the chosen name; cancelling (button,
+ * backdrop, back) aborts it with nothing installed.
+ */
+@Composable
+private fun NamePackDialog(
+    suggestedName: String,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var draft by remember(suggestedName) { mutableStateOf(suggestedName) }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    RelayDialog(
+        onDismissRequest = onCancel,
+        title = stringResource(R.string.sticker_pack_images_title),
+        content = {
+            Text(
+                text = stringResource(R.string.sticker_pack_name_body),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            RelayTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = stringResource(R.string.sticker_pack_images_name_hint),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (draft.isNotBlank()) onConfirm(draft)
+                }),
+                focusRequester = focusRequester,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            RelayTextButton(
+                text = stringResource(R.string.sticker_pack_offer_install),
+                onClick = { onConfirm(draft) },
+                enabled = draft.isNotBlank(),
+                confirm = true,
+            )
+        },
+        dismissButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_cancel),
+                onClick = onCancel,
+            )
+        },
+    )
 }
 
 @Composable
@@ -563,12 +635,8 @@ private fun rejectionMessage(reason: StickerPackRepository.InstallRejection): St
                 R.string.sticker_pack_error_invalid
             StickerPackRepository.InstallRejection.NO_VALID_STICKER ->
                 R.string.sticker_pack_error_no_valid
-            StickerPackRepository.InstallRejection.STICKER_TOO_LARGE ->
-                R.string.sticker_pack_error_too_large
             StickerPackRepository.InstallRejection.NOT_TRANSPARENT ->
                 R.string.sticker_pack_error_not_transparent
-            StickerPackRepository.InstallRejection.BAD_DIMENSIONS ->
-                R.string.sticker_pack_error_bad_dimensions
             StickerPackRepository.InstallRejection.UNSUPPORTED_FORMAT ->
                 R.string.sticker_pack_error_unsupported
             StickerPackRepository.InstallRejection.DOWNLOAD_FAILED ->
@@ -577,8 +645,6 @@ private fun rejectionMessage(reason: StickerPackRepository.InstallRejection): St
                 R.string.sticker_pack_error_decrypt
             StickerPackRepository.InstallRejection.IO_ERROR ->
                 R.string.sticker_pack_error_io
-            StickerPackRepository.InstallRejection.ANIMATED_NEEDS_RESIZE ->
-                R.string.sticker_pack_error_animated_resize
             StickerPackRepository.InstallRejection.UNSUPPORTED_WEBM ->
                 R.string.sticker_pack_error_webm_unsupported
         },

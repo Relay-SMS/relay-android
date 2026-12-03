@@ -194,6 +194,15 @@ import kotlinx.serialization.serializer
  * categories, preview lines) after every snapshot and whenever
  * any of them changes on the phone. The protocol version stays 1.
  *
+ * The vault-PIN sync adds the vault-PIN snapshot
+ * (`vault_pin`, hub → client only, no write-back): whether the
+ * phone's Vault PIN gate is on and, when it is, the salted
+ * PBKDF2 verifier material a linked device checks the same PIN
+ * against — never the PIN itself. Sent after every snapshot
+ * (right after `display_settings`) and whenever the PIN is set,
+ * changed, or disabled on the phone. The protocol version
+ * stays 1.
+ *
  * Round 74 adds the profile sync in the same envelope: the
  * phone's own profile (`own_profile`, hub → client) and the
  * peer profiles it holds (`peer_profiles`, hub → client),
@@ -2366,6 +2375,96 @@ object SyncProtocol {
     )
 
     /**
+     * Vault-PIN sync — server → client: the phone's Vault PIN
+     * gate state (`vault_pin` frame, sent after every snapshot,
+     * right after `display_settings`, and whenever the PIN is
+     * set, changed, or disabled on the phone). The phone is the
+     * source of truth and there is NO write-back: a linked
+     * device never sets or changes the PIN, it only checks the
+     * PIN its user types against [verifier] so the same PIN
+     * unlocks the Vault everywhere.
+     *
+     * The raw PIN never crosses the link. [verifier] is the
+     * phone's existing salted verifier material, exactly as
+     * stored: PBKDF2-HMAC-SHA512 over the PIN's characters
+     * (UTF-8; PINs are digits, so the encoding is unambiguous),
+     * a 16-byte random salt, a 32-byte derived hash, and the
+     * iteration count the phone calibrated (210,000 floor,
+     * 4,000,000 cap). Salt and hash ride as standard base64
+     * (with padding). The receiver derives with the same
+     * parameters and compares in constant time, under its own
+     * attempt backoff.
+     *
+     * Both fields are REQUIRED (no default, so a disabled gate
+     * still carries an explicit `vault_pin_verifier: null`).
+     * When [enabled] is false, [verifier] is
+     * null and the receiver clears any verifier it holds (the
+     * gate is off everywhere). When it is true, [verifier] is
+     * non-null. The frame only ever rides the authenticated,
+     * encrypted device link, like every other frame here.
+     */
+    @Serializable
+    data class VaultPin(
+        @SerialName("vault_pin_enabled") val enabled: Boolean,
+        @SerialName("vault_pin_verifier") val verifier: VaultPinVerifier?,
+    ) {
+        /**
+         * Whether this frame is well-formed: the verifier is
+         * present exactly when the gate is on, and a present
+         * verifier passes [VaultPinVerifier.isValid]. Anything
+         * else is malformed — the hub only ever sends a valid
+         * frame, so a mismatch means a corrupt frame, and a
+         * corrupt frame must never half-apply (gate on with no
+         * verifier, or a verifier the receiver cannot check).
+         */
+        fun isValid(): Boolean =
+            if (enabled) verifier?.isValid() == true else verifier == null
+    }
+
+    /**
+     * Vault-PIN sync — the salted verifier material inside
+     * [VaultPin]: [algorithm] is always
+     * [ALGORITHM_PBKDF2_HMAC_SHA512], [saltBase64] decodes to
+     * exactly 16 bytes, [hashBase64] to exactly 32 bytes, and
+     * [iterations] is the phone's calibrated PBKDF2 iteration
+     * count (210,000..4,000,000).
+     */
+    @Serializable
+    data class VaultPinVerifier(
+        @SerialName("algorithm") val algorithm: String,
+        @SerialName("salt_base64") val saltBase64: String,
+        @SerialName("hash_base64") val hashBase64: String,
+        @SerialName("iterations") val iterations: Int,
+    ) {
+        /** Whether this verifier is well-formed (see the class doc). */
+        fun isValid(): Boolean =
+            algorithm == ALGORITHM_PBKDF2_HMAC_SHA512 &&
+                iterations in MIN_ITERATIONS..MAX_ITERATIONS &&
+                decodedSize(saltBase64) == SALT_BYTES &&
+                decodedSize(hashBase64) == HASH_BYTES
+
+        private fun decodedSize(base64: String): Int? =
+            runCatching { java.util.Base64.getDecoder().decode(base64).size }.getOrNull()
+
+        companion object {
+            /** The only verifier algorithm: PBKDF2 with HMAC-SHA512. */
+            const val ALGORITHM_PBKDF2_HMAC_SHA512 = "PBKDF2-HMAC-SHA512"
+
+            /** Salt length in bytes (the phone's `PasswordKdf` salt). */
+            const val SALT_BYTES = 16
+
+            /** Derived-hash length in bytes (256-bit output). */
+            const val HASH_BYTES = 32
+
+            /** Iteration floor (OWASP mobile baseline for PBKDF2-SHA512). */
+            const val MIN_ITERATIONS = 210_000
+
+            /** Iteration cap (the phone's calibration ceiling). */
+            const val MAX_ITERATIONS = 4_000_000
+        }
+    }
+
+    /**
      * Client → server: mark (or unmark) one peer verified.
      * [address] is the normalized number; [verified] is REQUIRED
      * (like `set_muted`'s `value` — a missing flag is malformed,
@@ -3201,6 +3300,10 @@ object SyncProtocol {
     /** Display-settings sync — encodes a `display_settings` frame (hub → client). */
     fun encodeDisplaySettings(value: DisplaySettings): String =
         withType(value, "display_settings").toString()
+
+    /** Vault-PIN sync — encodes a `vault_pin` frame (hub → client). */
+    fun encodeVaultPin(value: VaultPin): String =
+        withType(value, "vault_pin").toString()
 
     /** Round 74 — encodes an `own_profile` frame (hub → client). */
     fun encodeOwnProfile(value: OwnProfile): String =

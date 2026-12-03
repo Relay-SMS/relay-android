@@ -165,12 +165,17 @@ data class GroupMemberAvatar(
  *
  * Geometry: two circles of two-thirds the slot (32dp in the 48dp slot),
  * the first at the top-start, the second at the bottom-end, overlapping by
- * a third of the slot. Both minis carry the same 2dp ring in the surface
+ * a third of the slot. Both minis carry the same ring in the surface
  * colour, drawn on top of them: the ring separates the front circle from
  * the one behind, and giving it to both keeps their tint interiors the
  * same apparent size — a ring on the front one alone made it read ~4dp
  * smaller than the back one. `Alignment.TopStart` / `BottomEnd` keep the
  * diagonal correct in right-to-left layouts.
+ *
+ * The ring scales with the slot ([groupAvatarRingWidth]): 2dp at the
+ * list's 48dp, 4dp at the Details header's 96dp — a fixed 2dp read too
+ * thin around the Details minis (Kristin), where the circles are twice
+ * the list size. The 48dp surfaces (list, scheduled) are unchanged.
  */
 @Composable
 fun RelayGroupAvatar(
@@ -180,12 +185,14 @@ fun RelayGroupAvatar(
 ) {
     val cs = MaterialTheme.colorScheme
     val mini = size * 2f / 3f
+    val ringWidth = groupAvatarRingWidth(size)
     Box(modifier = modifier.size(size)) {
         members.getOrNull(0)?.let { first ->
             GroupMiniAvatar(
                 member = first,
                 size = mini,
                 ringColor = cs.surface,
+                ringWidth = ringWidth,
                 modifier = Modifier.align(Alignment.TopStart),
             )
         }
@@ -194,6 +201,7 @@ fun RelayGroupAvatar(
                 member = second,
                 size = mini,
                 ringColor = cs.surface,
+                ringWidth = ringWidth,
                 modifier = Modifier.align(Alignment.BottomEnd),
             )
         }
@@ -201,15 +209,25 @@ fun RelayGroupAvatar(
 }
 
 /**
- * One mini of the group avatar: the member's avatar with a 2dp ring in the
- * surface colour drawn on top of it. Both minis carry the same ring, so
- * their tint interiors read the same size.
+ * The group minis' ring width for a [slotSize] avatar: a twenty-fourth
+ * of the slot, so the ring keeps the same proportion at every size —
+ * 2dp in the 48dp list slot, 4dp in the 96dp Details header. Pure, so
+ * plain-JVM testable.
+ */
+internal fun groupAvatarRingWidth(slotSize: Dp): Dp = slotSize / 24f
+
+/**
+ * One mini of the group avatar: the member's avatar with a ring
+ * ([ringWidth], see [groupAvatarRingWidth]) in the surface colour drawn
+ * on top of it. Both minis carry the same ring, so their tint interiors
+ * read the same size.
  */
 @Composable
 private fun GroupMiniAvatar(
     member: GroupMemberAvatar,
     size: Dp,
     ringColor: Color,
+    ringWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.size(size)) {
@@ -225,7 +243,7 @@ private fun GroupMiniAvatar(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .border(2.dp, ringColor, CircleShape),
+                .border(ringWidth, ringColor, CircleShape),
         )
     }
 }

@@ -133,6 +133,17 @@ class E2eMediaResolver @Inject constructor(
     }
 
     /**
+     * Live ORIGINAL file names for several encrypted parts at
+     * once, keyed by file id (absent = key pending). The thread
+     * uses it to recognise sticker-pack chunk transfers: the
+     * stored attachment row carries only the relay-media part
+     * name, so without the key metadata a received pack reads as
+     * anonymous `.bin` files and never offers its install.
+     */
+    fun observeKeyNames(fileIds: List<String>): Flow<Map<String, String?>> =
+        mediaKeys.observeNames(fileIds)
+
+    /**
      * Decrypts the attachment fully into memory. For images and
      * thumbnails (feed the bytes to Coil) and for the sync path
      * (streamed to the linked device). Plaintext never touches

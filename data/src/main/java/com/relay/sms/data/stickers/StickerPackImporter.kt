@@ -38,14 +38,18 @@ import java.util.zip.ZipOutputStream
  *    tappable to change before installing).
  *
  * Every sticker is validated before ANY file is written: format,
- * ≤300 KB, one side exactly 512px, transparent background (header
- * check here + the device pixel scan via [imageInspector] when the
- * caller supplies one). A sticker that fails only on size or
- * dimensions is first normalized to the spec ([StickerImageNormalizer.normalize]:
- * scaled to 512px on its longest side, re-encoded as WebP under the
- * cap) and re-validated — only a sticker that still cannot meet the
- * spec is rejected. A pack with zero valid stickers is rejected,
- * never installed half-empty.
+ * readable dimensions, transparent background (header check here +
+ * the device pixel scan via [imageInspector] when the caller
+ * supplies one). Size and dimensions never reject a pack: an
+ * animated sticker of any size imports as-is (resizing would
+ * flatten it), and a static sticker that is out of spec is
+ * normalized to the spec when possible
+ * ([StickerImageNormalizer.normalize]: scaled to 512px on its
+ * longest side, re-encoded as WebP under the cap) and imported
+ * as-is when normalization cannot run or fails. Only a genuinely
+ * unreadable / unsupported / opaque (non-Signal) sticker rejects.
+ * A pack with zero valid stickers is rejected, never installed
+ * half-empty.
  *
  * A `t.me/addstickers` link is NOT an import path (see
  * [classifyPackLink]): the UI guides the user to convert it first
@@ -70,7 +74,12 @@ class StickerPackImporter(
 
     /**
      * Imports a `.zip`'s bytes. [zipFileName] (e.g. `cats.zip`) is the
-     * fallback title when the zip carries no manifest.
+     * fallback title when the zip carries no manifest. Non-image
+     * entries (`readme.txt`, `LICENSE`, `.DS_Store`, `__MACOSX/…`
+     * resource forks, …) are ignored silently — never read, never
+     * an error — and the images import without them. A zip with no
+     * usable sticker at all is [InstallRejection.NO_VALID_STICKER],
+     * never an empty pack.
      */
     fun importZip(zipBytes: ByteArray, zipFileName: String): AssembleResult {
         val entries = readZipEntries(zipBytes) ?: return AssembleResult.Rejected(InstallRejection.IO_ERROR)
@@ -79,24 +88,48 @@ class StickerPackImporter(
         if (entries.keys.any { it.substringAfterLast('.', "").lowercase() == "webm" }) {
             return AssembleResult.Rejected(InstallRejection.UNSUPPORTED_WEBM)
         }
-        val manifestBytes = entries[StickerPackLimits.MANIFEST_FILE_NAME]
-        if (manifestBytes != null) return importRelayZip(manifestBytes, entries)
+        // Only a manifest in Relay's own format steers the import.
+        // A foreign pack's manifest.json is just another non-image
+        // auxiliary file: ignore it and assemble from the images.
+        val manifest = entries[StickerPackLimits.MANIFEST_FILE_NAME]
+            ?.let(::parseRelayManifest)
+            ?.takeIf { it.format == StickerPackLimits.MANIFEST_FORMAT }
+        if (manifest != null) return importRelayZip(manifest, entries, zipFileName)
+        // No name in the pack: the title is derived from the zip
+        // file name and flagged, so the import UI can offer it in
+        // an editable name field before installing.
         return assembleFromImages(
             images = entries.filterKeys { it != StickerPackLimits.MANIFEST_FILE_NAME },
-            title = zipFileName.substringAfterLast('/').substringAfterLast('\\')
-                .substringBeforeLast('.', zipFileName).ifBlank { "Stickers" },
+            title = derivedZipTitle(zipFileName),
             author = null,
+            titleIsDerived = true,
         )
     }
 
+    /** The fallback title for a nameless zip: its file name without the extension. */
+    private fun derivedZipTitle(zipFileName: String): String =
+        zipFileName.substringAfterLast('/').substringAfterLast('\\')
+            .substringBeforeLast('.', zipFileName).trim().ifBlank { "Stickers" }
+
     /** Imports a Relay pack zip from its manifest + entries. */
-    private fun importRelayZip(manifestBytes: ByteArray, entries: Map<String, ByteArray>): AssembleResult {
-        val manifest = parseRelayManifest(manifestBytes)
-            ?: return AssembleResult.Rejected(InstallRejection.INVALID_MANIFEST)
-        val structural = validateParsedPack(manifest, entries.keys)
+    private fun importRelayZip(
+        manifest: RelayPackManifest,
+        entries: Map<String, ByteArray>,
+        zipFileName: String,
+    ): AssembleResult {
+        // A manifest with a blank title is a nameless pack, not a
+        // broken one: derive the title from the zip file name and
+        // flag it for the import UI's name field.
+        val titleIsDerived = manifest.title.isBlank()
+        val named = if (titleIsDerived) {
+            manifest.copy(title = derivedZipTitle(zipFileName))
+        } else {
+            manifest
+        }
+        val structural = validateParsedPack(named, entries.keys)
         if (structural != null) return AssembleResult.Rejected(structural.toRejection())
-        val stickerBytes = manifest.stickers.associate { it.file to entries.getValue(it.file) }
-        return validateAndAssemble(manifest, stickerBytes)
+        val stickerBytes = named.stickers.associate { it.file to entries.getValue(it.file) }
+        return validateAndAssemble(named, stickerBytes, titleIsDerived = titleIsDerived)
     }
 
     /**
@@ -111,14 +144,27 @@ class StickerPackImporter(
         title: String,
         author: String?,
         emojis: Map<String, String> = emptyMap(),
+        /** True when [title] was derived (nameless zip), not chosen — see [ParsedPack.titleIsDerived]. */
+        titleIsDerived: Boolean = false,
     ): AssembleResult {
         if (images.keys.any { it.substringAfterLast('.', "").lowercase() == "webm" }) {
             return AssembleResult.Rejected(InstallRejection.UNSUPPORTED_WEBM)
         }
         val cleanTitle = title.trim().ifEmpty { "Stickers" }
+        // Non-image files are ignored silently (a zip's readme.txt,
+        // a stray .DS_Store): only sticker-extension files and files
+        // whose bytes are a WebP/PNG image (extensionless Signal-zip
+        // stickers, a misnamed file) take part. `.tgs` is extension-
+        // only — its gzip magic would also match any .gz archive.
         val sorted = images.entries
-            .filter { (name, _) ->
-                name.substringAfterLast('.', "").lowercase() in StickerPackLimits.SUPPORTED_EXTENSIONS
+            .filter { (name, bytes) ->
+                val base = name.substringAfterLast('/').substringAfterLast('\\')
+                !base.startsWith(".") &&
+                    (
+                        base.substringAfterLast('.', "").lowercase() in
+                            StickerPackLimits.SUPPORTED_EXTENSIONS ||
+                            detectStickerFormat(bytes) in RASTER_FORMATS
+                        )
             }
             .sortedBy { it.key }
         if (sorted.isEmpty()) return AssembleResult.Rejected(InstallRejection.NO_VALID_STICKER)
@@ -128,7 +174,11 @@ class StickerPackImporter(
         val stickerBytes = mutableMapOf<String, ByteArray>()
         val stickers = mutableListOf<RelayPackSticker>()
         for ((index, entry) in sorted.withIndex()) {
-            val ext = entry.key.substringAfterLast('.', "").lowercase()
+            // The stored extension follows the bytes for rasters, so
+            // an extensionless or misnamed image is filed correctly.
+            val detected = detectStickerFormat(entry.value)?.takeIf { it in RASTER_FORMATS }
+            val ext = detected?.extension
+                ?: entry.key.substringAfterLast('.', "").lowercase()
             val fileName = "$index.$ext"
             stickerBytes[fileName] = entry.value
             stickers += RelayPackSticker(file = fileName, emoji = emojis[entry.key] ?: DEFAULT_EMOJI)
@@ -140,7 +190,7 @@ class StickerPackImporter(
             cover = stickers.first().file,
             stickers = stickers,
         )
-        return validateAndAssemble(manifest, stickerBytes)
+        return validateAndAssemble(manifest, stickerBytes, titleIsDerived = titleIsDerived)
     }
 
     /**
@@ -183,9 +233,13 @@ class StickerPackImporter(
                 detectStickerFormat(bytes)?.let { format -> "$coverId.${format.extension}" }
             }
         }?.takeIf { it in stickerBytes } ?: stickers.first().file
+        // A Signal manifest with a blank title is a nameless pack:
+        // flag the generic fallback so the import UI offers its
+        // name field instead of silently installing "Stickers".
+        val titleIsDerived = manifest.title.isBlank()
         val relayManifest = RelayPackManifest(
             id = packId,
-            title = manifest.title,
+            title = manifest.title.trim().ifEmpty { "Stickers" },
             author = manifest.author,
             cover = coverFile,
             stickers = stickers,
@@ -194,7 +248,12 @@ class StickerPackImporter(
         // Signal packs may contain opaque stickers (full-bleed art
         // is common there): the transparency rule applies to
         // own-image / zip imports only, never to Signal imports.
-        return validateAndAssemble(relayManifest, stickerBytes, allowOpaque = true)
+        return validateAndAssemble(
+            relayManifest,
+            stickerBytes,
+            allowOpaque = true,
+            titleIsDerived = titleIsDerived,
+        )
     }
 
     /** Validates every sticker's bytes, then returns the installable pack. */
@@ -202,6 +261,7 @@ class StickerPackImporter(
         manifest: RelayPackManifest,
         stickerBytes: Map<String, ByteArray>,
         allowOpaque: Boolean = false,
+        titleIsDerived: Boolean = false,
     ): AssembleResult {
         val outcome = normalizeStickers(stickerBytes, allowOpaque)
         val normalizedBytes = when (outcome) {
@@ -226,7 +286,14 @@ class StickerPackImporter(
             },
             signalPackKey = updatedManifest.signalPackKey,
         )
-        return AssembleResult.Ready(ParsedPack(updatedManifest.copy(id = packId), normalizedBytes, pack))
+        return AssembleResult.Ready(
+            ParsedPack(
+                updatedManifest.copy(id = packId),
+                normalizedBytes,
+                pack,
+                titleIsDerived = titleIsDerived,
+            ),
+        )
     }
 
     /** Outcome of validating (and normalizing where needed) every sticker in a pack. */
@@ -240,11 +307,13 @@ class StickerPackImporter(
     }
 
     /**
-     * Validates every sticker, normalizing the ones that fail only on
-     * size or dimensions (a wrong-sized image is scaled + re-encoded
-     * to the spec; a normalized PNG becomes a `.webp` file, tracked in
-     * [NormalizeOutcome.Ready.renames] so the manifest follows). The
-     * first sticker that cannot be made valid rejects the whole pack.
+     * Validates every sticker, normalizing static ones that are out
+     * of spec on size or dimensions (scaled + re-encoded to the
+     * spec; a normalized PNG becomes a `.webp` file, tracked in
+     * [NormalizeOutcome.Ready.renames] so the manifest follows).
+     * Animated stickers and statics that cannot be normalized are
+     * kept as-is. The first genuinely invalid sticker rejects the
+     * whole pack.
      */
     private fun normalizeStickers(
         stickerBytes: Map<String, ByteArray>,
@@ -264,10 +333,13 @@ class StickerPackImporter(
     }
 
     /**
-     * Validates one sticker, normalizing it when it fails only on size
-     * or dimensions. Returns the rejection, or null when the sticker
-     * is installable — its bytes (original or normalized) land in [out]
-     * under its final file name, recorded in [renames].
+     * Validates one sticker. A static sticker out of spec on size
+     * or dimensions is normalized when possible; an animated one
+     * (any size) and a static one normalization cannot fix are
+     * kept exactly as supplied — never flattened, never refused
+     * for size. Returns the rejection, or null when the sticker
+     * is installable — its bytes (original or normalized) land in
+     * [out] under its final file name, recorded in [renames].
      */
     private fun normalizeOne(
         file: String,
@@ -277,53 +349,46 @@ class StickerPackImporter(
         renames: MutableMap<String, String>,
         allowOpaque: Boolean,
     ): InstallRejection? {
-        return when (val checked = validateStickerImage(bytes, allowOpaque)) {
-            is Result.Success -> {
-                if (!allowOpaque && failsTransparencyScan(bytes)) {
-                    InstallRejection.NOT_TRANSPARENT
-                } else {
-                    out[file] = bytes
-                    null
-                }
-            }
-            is Result.Failure -> {
-                val normalized = tryNormalize(bytes, checked.error)
-                    ?: return checked.error.toRejection()
-                when (val rechecked = validateStickerImage(normalized.bytes)) {
-                    is Result.Failure -> rechecked.error.toRejection()
-                    is Result.Success -> {
-                        if (!allowOpaque && failsTransparencyScan(normalized.bytes)) {
-                            InstallRejection.NOT_TRANSPARENT
-                        } else {
-                            val newFile = renamedFile(file, normalized.format, takenNames)
-                            renames[file] = newFile
-                            out[newFile] = normalized.bytes
-                            null
-                        }
-                    }
-                }
-            }
+        val checked = validateStickerImage(bytes, allowOpaque)
+        if (checked is Result.Failure) return checked.error.toRejection()
+        if (!allowOpaque && failsTransparencyScan(bytes)) {
+            return InstallRejection.NOT_TRANSPARENT
         }
+        val normalized = normalizeStaticIfOutOfSpec(bytes)
+        // The normalized bytes must still validate and keep a
+        // transparent pixel; if either check fails the original
+        // imports as-is instead of the pack being refused.
+        val usable = normalized != null &&
+            validateStickerImage(normalized.bytes) is Result.Success &&
+            (allowOpaque || !failsTransparencyScan(normalized.bytes))
+        if (normalized == null || !usable) {
+            out[file] = bytes
+            return null
+        }
+        val newFile = renamedFile(file, normalized.format, takenNames)
+        renames[file] = newFile
+        out[newFile] = normalized.bytes
+        return null
     }
 
     /**
-     * Attempts to normalize a sticker that failed validation for size
-     * or dimensions. Other failures (unsupported format, unreadable,
-     * not transparent) cannot be fixed by resizing and are rejected
-     * as-is. Returns null when normalization is not applicable or
-     * fails — on plain JVM the Bitmap stubs always fail, so callers
-     * keep the original rejection there.
+     * Normalizes a STATIC sticker that is out of spec (longest
+     * side not 512px, or over the byte cap). Returns null — keep
+     * the original bytes — for an in-spec sticker, for any
+     * animated sticker (resizing would flatten it; animated
+     * stickers import as-is at any size), and when normalization
+     * fails (on plain JVM the Bitmap stubs always fail).
      */
-    private fun tryNormalize(
+    private fun normalizeStaticIfOutOfSpec(
         bytes: ByteArray,
-        error: StickerImageError,
-    ): StickerImageNormalizer.NormalizedSticker? = when (error) {
-        // Animated stickers never reach here out-of-spec (validation
-        // reports AnimatedNeedsResize), and this guard keeps it so:
-        // resizing would flatten the animation into a still.
-        StickerImageError.TooLarge, StickerImageError.BadDimensions ->
-            if (isAnimatedSticker(bytes)) null else StickerImageNormalizer.normalize(bytes)
-        else -> null
+    ): StickerImageNormalizer.NormalizedSticker? {
+        if (isAnimatedSticker(bytes)) return null
+        val format = detectStickerFormat(bytes) ?: return null
+        val dimensions = stickerDimensions(bytes, format)
+        val outOfSpec = bytes.size.toLong() > StickerPackLimits.MAX_STICKER_BYTES ||
+            dimensions == null ||
+            maxOf(dimensions.first, dimensions.second) != StickerPackLimits.STICKER_SIDE_PX
+        return if (outOfSpec) StickerImageNormalizer.normalize(bytes) else null
     }
 
     /** True when the device pixel scan finds no transparent pixel. Null inspector = header-only. */
@@ -349,13 +414,23 @@ class StickerPackImporter(
         return renamed
     }
 
-    /** Reads a zip fully into memory (packs are small: ≤200 × 300 KB). */
+    /**
+     * Reads a zip's sticker entries into memory (packs are small:
+     * ≤200 × 300 KB). Non-image entries are skipped unread — a
+     * `readme.txt` or `LICENSE` can never fail or bloat the import —
+     * as are `__MACOSX/…` resource forks and other dotfiles (a
+     * `._cat.webp` fork carries a sticker extension but no image).
+     * Kept: the manifest, sticker-extension files, `.webm` (so the
+     * caller can refuse it clearly), and extensionless files (a
+     * Signal zip names stickers by id; [assembleFromImages] then
+     * keeps only the ones whose bytes are an image).
+     */
     private fun readZipEntries(zipBytes: ByteArray): Map<String, ByteArray>? = runCatching {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
             var entry: ZipEntry? = zip.nextEntry
             while (entry != null) {
-                if (!entry.isDirectory) {
+                if (!entry.isDirectory && isStickerZipEntry(entry.name)) {
                     val name = entry.name.substringAfterLast('/').substringAfterLast('\\')
                     if (name.isNotEmpty() && name !in entries) {
                         entries[name] = zip.readBytes()
@@ -367,9 +442,22 @@ class StickerPackImporter(
         entries
     }.getOrNull()
 
+    /** Whether a zip entry could be a sticker (or the manifest) — see [readZipEntries]. */
+    private fun isStickerZipEntry(entryName: String): Boolean {
+        if (entryName.split('/', '\\').any { it == "__MACOSX" }) return false
+        val base = entryName.substringAfterLast('/').substringAfterLast('\\')
+        if (base.isEmpty() || base.startsWith(".")) return false
+        if (base == StickerPackLimits.MANIFEST_FILE_NAME) return true
+        val ext = base.substringAfterLast('.', "").lowercase()
+        return ext.isEmpty() || ext == "webm" || ext in StickerPackLimits.SUPPORTED_EXTENSIONS
+    }
+
     companion object {
         /** The emoji slot default for an assembled pack. */
         const val DEFAULT_EMOJI = "😀"
+
+        /** Raster formats recognised by content alone (see [assembleFromImages]). */
+        private val RASTER_FORMATS = setOf(StickerImageFormat.WEBP, StickerImageFormat.PNG)
 
         /** Builds a Relay `.zip` (manifest + sticker files) for export/share. */
         fun buildExportZip(pack: StickerPack, stickerBytes: Map<String, ByteArray>): ByteArray {
@@ -411,9 +499,6 @@ private fun PackValidationError.toRejection(): InstallRejection = when (this) {
 
 private fun StickerImageError.toRejection(): InstallRejection = when (this) {
     StickerImageError.UnsupportedFormat -> InstallRejection.UNSUPPORTED_FORMAT
-    StickerImageError.TooLarge -> InstallRejection.STICKER_TOO_LARGE
-    StickerImageError.BadDimensions -> InstallRejection.BAD_DIMENSIONS
     StickerImageError.NotTransparent -> InstallRejection.NOT_TRANSPARENT
     StickerImageError.Unreadable -> InstallRejection.UNSUPPORTED_FORMAT
-    StickerImageError.AnimatedNeedsResize -> InstallRejection.ANIMATED_NEEDS_RESIZE
 }

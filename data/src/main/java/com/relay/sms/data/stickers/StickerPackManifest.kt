@@ -63,7 +63,25 @@ data class ParsedPack(
     val manifest: RelayPackManifest,
     val stickerBytes: Map<String, ByteArray>,
     val pack: com.relay.sms.domain.stickers.StickerPack,
-)
+    /**
+     * True when the pack itself carried no name and [pack]'s title
+     * was derived instead (from the zip file name, or the generic
+     * fallback): the import UI offers that title in an editable
+     * name field before installing. A pack with its own name
+     * (Relay / Signal manifest title) installs as-is, no prompt.
+     */
+    val titleIsDerived: Boolean = false,
+) {
+    /** This pack renamed to [title] (trimmed; blank keeps the current title). */
+    fun withTitle(title: String): ParsedPack {
+        val clean = title.trim().ifEmpty { pack.title }
+        return copy(
+            manifest = manifest.copy(title = clean),
+            pack = pack.copy(title = clean),
+            titleIsDerived = false,
+        )
+    }
+}
 
 sealed interface PackValidationError {
     data object InvalidFormat : PackValidationError

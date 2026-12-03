@@ -15,7 +15,9 @@ import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -37,6 +39,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -105,6 +108,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -162,8 +166,11 @@ import com.relay.sms.e2e.E2eNoticesForItem
 import com.relay.sms.e2e.E2eThreadNotices
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.smartactions.SmartActionIntents
+import com.relay.sms.stickers.StickerPackBubble
 import com.relay.sms.stickers.StickerPackOfferHost
 import com.relay.sms.stickers.StickerPackPickerHost
+import com.relay.sms.stickers.StickerPackTransferUi
+import com.relay.sms.stickers.rememberStickerPackTransfers
 import com.relay.sms.sync.client.ClientCallState
 import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.AttachmentKind
@@ -182,6 +189,7 @@ import com.relay.sms.ui.components.EmojiPickerTabStore
 import com.relay.sms.ui.components.GlassBarBackground
 import com.relay.sms.ui.components.GlassBarEdge
 import com.relay.sms.ui.components.GroupMessageAvatar
+import com.relay.sms.ui.components.ImageGroupStackBubble
 import com.relay.sms.ui.components.LocalJumpHighlightAlpha
 import com.relay.sms.ui.components.MapOpenRequest
 import com.relay.sms.ui.components.MapProviderSheet
@@ -221,8 +229,10 @@ import com.relay.sms.ui.theme.resolveComposerButtonColors
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberChatFormatters
 import com.relay.sms.ui.util.rememberSimLabeler
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Date
@@ -505,11 +515,12 @@ fun ThreadScreen(
     // full height stops at its bottom edge instead of overlapping it.
     var topBarHeightPx by remember { mutableStateOf(0) }
     // Round 73 — height (px) of the whole bottom bar (composer + reply
-    // chip + attachments + delayed-send bar + picker), measured live:
-    // the floating bottom bar overlays the list, so the list's bottom
-    // content padding is this height — no message hides under it, and
-    // the padding adapts when the picker or a chip appears above the
-    // composer. The top bar's twin is [topBarHeightPx] above.
+    // chip + attachments + delayed-send bar + picker + IME padding),
+    // measured live: the floating bottom bar overlays the list, so the
+    // list's bottom content padding is this height — no message hides
+    // under it, and the padding adapts when the keyboard opens, the
+    // picker appears, or a chip appears above the composer. The top
+    // bar's twin is [topBarHeightPx] above.
     var bottomBarHeightPx by remember { mutableStateOf(0) }
     val onPickerTabSelected: (EmojiPickerTab) -> Unit = { tab ->
         emojiPickerTab = tab
@@ -663,6 +674,76 @@ fun ThreadScreen(
     val e2eNoticePlacement = remember(state.messages, state.e2eNotices) {
         E2eThreadNotices.place(state.messages, state.e2eNotices)
     }
+    // Photo stacking: 2+ consecutive photos from one sender
+    // collapse into one stack bubble (see [computeImageGroups]
+    // for the exact rule; an E2E notice above a message breaks
+    // the stack so the notice is never hidden inside it).
+    // Expansion is view state only — remembered per conversation,
+    // never persisted — so leaving the thread (or switching
+    // conversation in the tablet two-pane, which reuses this
+    // composition) regroups every stack.
+    val imageGroups = remember(state.messages, e2eNoticePlacement) {
+        computeImageGroups(
+            state.messages,
+            breakBeforeIndices = e2eNoticePlacement.before
+                .mapIndexedNotNull { index, notices -> index.takeIf { notices.isNotEmpty() } }
+                .toSet(),
+        )
+    }
+    // Sticker-pack transfers: a custom pack sent to/from this
+    // thread travels as numbered chunk messages; they collapse
+    // into ONE pack bubble (the leader renders it, the rest
+    // render nothing) titled with the pack's own name, with an
+    // "Add Stickers" install button on the receiving side — see
+    // [rememberStickerPackTransfers]. Detection resolves the
+    // encrypted parts' original names through the media keys, so
+    // a received encrypted pack is recognised too.
+    val stickerPackTransfers = rememberStickerPackTransfers(state.messages)
+    var expandedImageGroups by remember(conversationId) {
+        mutableStateOf<Set<Long>>(emptySet())
+    }
+    // The group currently unfolding from a tap. While it is set,
+    // its member items animate their height (a spring with a
+    // very subtle bounce) and report every height change, and
+    // the collector below scrolls the list by the same amount:
+    // in this reversed list a growing item's bottom edge is the
+    // anchored one, so without compensation the stack's top
+    // would climb the screen as it grows. Scrolling forward by
+    // the growth moves the content back down by exactly that
+    // much — the top stays where the tap found it, the photos
+    // unfold DOWNWARD over the messages below, and the user
+    // scrolls down through them. The channel serialises the
+    // per-frame deltas from every member item into one scroll
+    // stream (concurrent scrollBy calls would cancel each
+    // other). Cleared once the spring has settled, so later
+    // height changes never scroll the thread.
+    var expandingImageGroupKey by remember(conversationId) {
+        mutableStateOf<Long?>(null)
+    }
+    val imageGroupHeightDeltas = remember { Channel<Int>(Channel.UNLIMITED) }
+    LaunchedEffect(listState) {
+        imageGroupHeightDeltas.receiveAsFlow().collect { delta ->
+            listState.scrollBy(delta.toFloat())
+        }
+    }
+    val onImageGroupHeightDelta: (Int) -> Unit =
+        remember(imageGroupHeightDeltas) {
+            {
+                delta: Int ->
+                imageGroupHeightDeltas.trySend(delta)
+                Unit
+            }
+        }
+    fun expandImageGroup(key: Long) {
+        if (key in expandedImageGroups) return
+        expandingImageGroupKey = key
+        expandedImageGroups = expandedImageGroups + key
+    }
+    LaunchedEffect(expandingImageGroupKey) {
+        val key = expandingImageGroupKey ?: return@LaunchedEffect
+        delay(IMAGE_GROUP_EXPAND_SETTLE_MS)
+        if (expandingImageGroupKey == key) expandingImageGroupKey = null
+    }
     // Round 43 — the trailing E2E notice item (notices newer than
     // every message) renders BELOW the newest message, so it leads
     // the reversed list at index 0 when present and the messages
@@ -770,6 +851,24 @@ fun ThreadScreen(
         if (jumpHighlightId == null) return@LaunchedEffect
         delay(1500)
         jumpHighlightId = null
+    }
+    // A jump (pin banner, reply quote) or a search match landing
+    // inside a collapsed photo stack opens the stack instantly —
+    // no unfold animation, no scroll compensation, the jump's own
+    // scroll owns the landing — so the target photo is actually
+    // on screen instead of hidden behind the stack.
+    LaunchedEffect(jumpHighlightId, imageGroups) {
+        val group = jumpHighlightId?.let { imageGroups[it] } ?: return@LaunchedEffect
+        if (group.key !in expandedImageGroups) {
+            expandedImageGroups = expandedImageGroups + group.key
+        }
+    }
+    LaunchedEffect(threadSearchCurrentMatch?.messageId, imageGroups) {
+        val group = threadSearchCurrentMatch?.messageId?.let { imageGroups[it] }
+            ?: return@LaunchedEffect
+        if (group.key !in expandedImageGroups) {
+            expandedImageGroups = expandedImageGroups + group.key
+        }
     }
     val pinJumpTarget by viewModel.pinJumpTarget.collectAsStateWithLifecycle()
     LaunchedEffect(pinJumpTarget, state.messages) {
@@ -1688,6 +1787,51 @@ fun ThreadScreen(
             } else {
                 msg
             }
+            // Photo stacking: this message's stack (if any) and
+            // whether it is open. A collapsed stack's avatar rides
+            // its FIRST item (the stack itself) when the group's
+            // LAST photo ends the sender run — the avatar marks
+            // the run's end, and the last photo is hidden inside
+            // the stack. Expanded, the normal per-bubble rule
+            // below applies unchanged.
+            val imageGroup = imageGroups[msg.id]
+            val imageGroupExpanded = imageGroup != null &&
+                imageGroup.key in expandedImageGroups
+            val collapsedStackFirst = imageGroup != null && !imageGroupExpanded &&
+                msg.id == imageGroup.key
+            val groupIncoming = state.conversation?.isGroup == true && msg.isIncoming
+            val stackAvatar = if (collapsedStackFirst && groupIncoming &&
+                isLastOfGroupSenderRun(
+                    imageGroup.last,
+                    state.messages.getOrNull(chronoIndex + imageGroup.members.size),
+                )
+            ) {
+                groupSenderAvatar(
+                    imageGroup.last.address,
+                    state.memberNames,
+                    state.memberPhotos,
+                    ringColor = avatarRingColor,
+                )
+            } else {
+                null
+            }
+            // Sticker-pack transfer: the pack bubble's avatar
+            // rides its leader when the transfer's LAST chunk ends
+            // the sender run (the other chunks render nothing, so
+            // the normal per-bubble rule would lose the avatar).
+            val stickerPack = stickerPackTransfers[msg.id]
+            val packAvatar = if (stickerPack?.isLeader == true && groupIncoming &&
+                stickerPack.showSenderAvatar
+            ) {
+                groupSenderAvatar(
+                    msg.address,
+                    state.memberNames,
+                    state.memberPhotos,
+                    ringColor = avatarRingColor,
+                )
+            } else {
+                null
+            }
             ThreadMessageItem(
                 msg = displayMsg,
                 prev = state.messages.getOrNull(chronoIndex - 1),
@@ -1714,7 +1858,8 @@ fun ThreadScreen(
                 // on every bubble of the run (see [ThreadMessageItem]),
                 // so the run stays aligned and only the avatar
                 // appears/disappears.
-                senderAvatar = if (state.conversation?.isGroup == true && msg.isIncoming &&
+                senderAvatar = stackAvatar ?: packAvatar ?: if (
+                    groupIncoming && stickerPack == null &&
                     isLastOfGroupSenderRun(msg, state.messages.getOrNull(chronoIndex + 1))
                 ) {
                     groupSenderAvatar(
@@ -1772,6 +1917,25 @@ fun ThreadScreen(
                 // bubble while [jumpHighlightId] names it.
                 onQuoteClick = { quotedId -> viewModel.jumpToQuotedMessage(quotedId) },
                 isJumpHighlighted = msg.id == jumpHighlightId,
+                // Photo stacking (see [computeImageGroups]): the
+                // stack this message belongs to, whether it is
+                // open, and the unfold plumbing — the height
+                // animation runs while collapsed (ready for the
+                // tap) and through the tap's spring, and height
+                // changes report for scroll compensation only
+                // during that spring.
+                imageGroup = imageGroup,
+                imageGroupExpanded = imageGroupExpanded,
+                imageGroupAnimated = imageGroup != null &&
+                    (!imageGroupExpanded || imageGroup.key == expandingImageGroupKey),
+                imageGroupCompensating = imageGroup != null &&
+                    imageGroup.key == expandingImageGroupKey,
+                onExpandImageGroup = ::expandImageGroup,
+                onImageGroupHeightDelta = onImageGroupHeightDelta,
+                // Sticker-pack transfer (see
+                // [rememberStickerPackTransfers]): the leader
+                // renders the one pack bubble, members nothing.
+                stickerPack = stickerPack,
             )
         }
             }
@@ -2195,12 +2359,20 @@ fun ThreadScreen(
         // padding + picker — so the padding adapts when the
         // keyboard opens or the picker appears above the
         // composer, and no message hides under either.
+        // The modifier ORDER is load-bearing: `onSizeChanged`
+        // must sit OUTSIDE (before) `imePadding`, or it reports
+        // the Column's size WITHOUT the IME padding — the
+        // composer still lifted above the keyboard, but the
+        // list's reserve never grew, so the keyboard overlaid
+        // the newest messages instead of pushing them up
+        // (Kristin, 2026-12-02). NoteThreadScreen measures an
+        // outer Box around its `imePadding` Column the same way.
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .imePadding()
-                .onSizeChanged { bottomBarHeightPx = it.height },
+                .onSizeChanged { bottomBarHeightPx = it.height }
+                .imePadding(),
         ) {
             // Round 14 — the composer stays visible ABOVE the picker
             // (Kristin's screenshot): picked emojis land in the draft box
@@ -2421,8 +2593,9 @@ fun ThreadScreen(
         }
     }
 
-    // Pack sending, receiving side: a Signal pack link or a complete
-    // custom pack file in this thread offers the install.
+    // Pack sending, receiving side: a Signal pack link in this
+    // thread offers the install dialog. A custom pack file offers
+    // its install in the pack bubble itself (see StickerPackBubble).
     StickerPackOfferHost(messages = state.messages)
 
     // Audit R3 (v1.14.8) — Dialog confirmation retry WATCHDOG_TIMEOUT (risque doublon).
@@ -4705,6 +4878,52 @@ private const val STICKY_DATE_HIDE_DELAY_MS: Long = 1_000L
  */
 private const val AUTO_LOAD_TOP_THRESHOLD: Int = 5
 
+/**
+ * How long a tapped photo stack's unfold spring may report
+ * height changes for scroll compensation before the thread
+ * stops compensating (see `expandingImageGroupKey`): comfortably
+ * past the spring's settle, short enough that a later layout
+ * change in the same items never scrolls the thread.
+ */
+private const val IMAGE_GROUP_EXPAND_SETTLE_MS: Long = 1_200L
+
+/**
+ * The photo-stack unfold on a member item: its height animates
+ * with a spring carrying a very subtle bounce, clipped so the
+ * photos reveal as the item grows instead of painting over the
+ * messages below mid-animation. While the tap's spring runs
+ * ([compensating]), every height change reports upward so the
+ * list can scroll by the same amount and the stack's top stays
+ * put (see `expandingImageGroupKey` in [ThreadScreen]).
+ */
+private fun Modifier.imageGroupUnfold(
+    animated: Boolean,
+    compensating: Boolean,
+    previousHeightPx: androidx.compose.runtime.MutableState<Int?>,
+    onHeightDelta: (Int) -> Unit,
+): Modifier = this
+    .then(
+        if (animated) {
+            Modifier
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                )
+                .clipToBounds()
+        } else {
+            Modifier
+        },
+    )
+    .onSizeChanged { size ->
+        val previous = previousHeightPx.value
+        previousHeightPx.value = size.height
+        if (compensating && previous != null && size.height != previous) {
+            onHeightDelta(size.height - previous)
+        }
+    }
+
 /** True when [a] and [b] fall on the same calendar day. */
 private fun sameDay(a: Long, b: Long): Boolean {
     val ca = java.util.Calendar.getInstance().apply { timeInMillis = a }
@@ -5110,6 +5329,33 @@ private fun ThreadMessageItem(
      * name their wording needs. Null (or empty) for plain threads.
      */
     e2eNotices: E2eNoticesForItem? = null,
+    /**
+     * Photo stacking: the stack this message belongs to (see
+     * [computeImageGroups]), or null when it renders on its own.
+     * Collapsed, the first member renders the stack and the rest
+     * render nothing; expanded, every member renders its normal
+     * bubble.
+     */
+    imageGroup: ImageGroup? = null,
+    imageGroupExpanded: Boolean = false,
+    /**
+     * Whether this item's height animates: true while its stack
+     * is collapsed (so the tap's unfold has the animation ready)
+     * and through the unfold spring; false once settled, and for
+     * a stack a jump opened instantly.
+     */
+    imageGroupAnimated: Boolean = false,
+    /** Report height changes for scroll compensation (unfold only). */
+    imageGroupCompensating: Boolean = false,
+    onExpandImageGroup: (Long) -> Unit = {},
+    onImageGroupHeightDelta: (Int) -> Unit = {},
+    /**
+     * Sticker-pack transfer: this message is one chunk of a pack
+     * file (see [rememberStickerPackTransfers]). The leader
+     * renders the one pack bubble; every other chunk renders
+     * nothing. Null for ordinary messages.
+     */
+    stickerPack: StickerPackTransferUi? = null,
 ) {
     // Taille du texte des messages : tout l'élément (séparateur, bulle, citation, horodatage).
     MessageTextSize {
@@ -5126,9 +5372,17 @@ private fun ThreadMessageItem(
         // Column stacks its children top-to-bottom whatever the list's
         // direction, so the separator stays above the bubble it belongs to.
         // Same pattern as NoteMessageItem.
+        // Photo-stack unfold (see [imageGroupUnfold]).
+        val previousItemHeightPx = remember(msg.id) { mutableStateOf<Int?>(null) }
         Column(
             modifier = Modifier
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .imageGroupUnfold(
+                    animated = imageGroupAnimated,
+                    compensating = imageGroupCompensating,
+                    previousHeightPx = previousItemHeightPx,
+                    onHeightDelta = onImageGroupHeightDelta,
+                ),
         ) {
             // Date separator (calendar day boundary) — affiché au-dessus du 1er msg du jour.
             daySeparatorLabel?.let { label ->
@@ -5298,24 +5552,18 @@ private fun ThreadMessageItem(
             // deux messages entrants consécutifs de deux personnes différentes partageaient
             // un seul burst, donc un seul nom. Le suffixe SIM (ci-dessous) est conservé : il
             // ne s'applique que quand une étiquette existe, donc uniquement en groupe.
-            val baseSenderLabel: String? = if (isGroup && isFirstOfSenderRun(prev, msg)) {
-                if (msg.isOutgoing) {
-                    stringResource(R.string.bubble_sender_self)
-                } else {
-                    conversationDisplayName?.takeIf { it.isNotBlank() } ?: msg.address
-                }
-            } else {
-                null
-            }
+            val baseSenderLabel: String? = resolveBaseSenderLabel(
+                isGroup = isGroup,
+                prev = prev,
+                msg = msg,
+                conversationDisplayName = conversationDisplayName,
+                selfLabel = stringResource(R.string.bubble_sender_self),
+            )
             // v1.22.0 (double SIM) — suffixe le libellé SIM au nom de l'expéditeur sur la 1ʳᵉ bulle du
             // burst ("Marie · SIM 2"), ce qui distingue d'un coup d'œil les conversations reçues sur la
             // puce locale vs étrangère. `simLabel` vaut déjà `null` hors multi-SIM (ou message sans
             // `sub_id`), donc les cas mono-SIM et les messages historiques restent strictement inchangés.
-            val senderLabel: String? = when {
-                baseSenderLabel == null -> null
-                simLabel.isNullOrBlank() -> baseSenderLabel
-                else -> "$baseSenderLabel · $simLabel"
-            }
+            val senderLabel: String? = resolveSenderLabel(baseSenderLabel, simLabel)
 
             // Round 73 — the row's group start (21dp) holds on EVERY
             // incoming group bubble, avatar or not: the avatar shows
@@ -5336,11 +5584,74 @@ private fun ThreadMessageItem(
 
             CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
                 when {
+                    // Sticker-pack transfer, non-leader chunk: the
+                    // leader's pack bubble represents the whole
+                    // transfer — this chunk renders nothing (its
+                    // day separator / notices above still render).
+                    stickerPack != null && !stickerPack.isLeader -> Unit
+                    // Photo stacking, collapsed: the first member
+                    // renders the stack; the rest render nothing
+                    // (their items are zero-height until the tap
+                    // unfolds them below the stack). The stack's
+                    // menu acts on the first member, like its
+                    // long-press always did.
+                    imageGroup != null && !imageGroupExpanded &&
+                        msg.id != imageGroup.key -> Unit
+                    imageGroup != null && !imageGroupExpanded -> {
+                        ImageGroupStackBubble(
+                            // The display copy rides along so a
+                            // live Read on the first member shows
+                            // on the stack like on its bubble.
+                            members = imageGroup.members.map { member ->
+                                if (member.id == msg.id) msg else member
+                            },
+                            imageCount = imageGroup.imageCount,
+                            senderLabel = senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = isIncomingGroup,
+                            customBubbleColorArgb = bubbleColorArgb,
+                            onExpand = { onExpandImageGroup(imageGroup.key) },
+                            onDelete = gatedOnDelete,
+                            onReply = gatedOnReply,
+                            onReact = gatedOnReact,
+                            quickReactions = gatedQuickReactions,
+                            onForward = gatedOnForward,
+                            toggles = gatedToggles,
+                        )
+                    }
                     // E2E — the undecryptable-message placeholder: a
                     // notice-style row, not a bubble — no lock, no menu,
                     // and tapping it does nothing in v1.
                     msg.decryptFailed -> {
                         E2eDecryptFailedRow()
+                    }
+                    // Sticker-pack transfer leader: the one pack
+                    // bubble (title from the pack manifest, "Add
+                    // Stickers" install button when received) —
+                    // before the encrypted-media branch, whose
+                    // effective-name file row is what a received
+                    // pack used to render as, chunk by chunk.
+                    stickerPack != null -> {
+                        StickerPackBubble(
+                            message = msg,
+                            ui = stickerPack,
+                            senderLabel = senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = isIncomingGroup,
+                            customBubbleColorArgb = bubbleColorArgb,
+                            downloadStates = downloadStates,
+                            onRequestDownload = if (isClientMode) {
+                                onRequestDownload
+                            } else {
+                                null
+                            },
+                            onDelete = gatedOnDelete,
+                            onReply = gatedOnReply,
+                            onReact = gatedOnReact,
+                            quickReactions = gatedQuickReactions,
+                            onForward = gatedOnForward,
+                            toggles = gatedToggles,
+                        )
                     }
                     // Round 48 — an incoming encrypted-media MMS: the
                     // wrapper renders the pending row while any part's
@@ -5361,6 +5672,10 @@ private fun ThreadMessageItem(
                             senderLabel = senderLabel,
                             senderAvatar = senderAvatar,
                             isIncomingGroup = isIncomingGroup,
+                            // Group-caption fix — a group caption's
+                            // time drops to its own row (either
+                            // direction); 1:1 keeps it inset.
+                            isGroup = isGroup,
                             playbackProvider = playbackProvider,
                             repliedToPreview = repliedToPreview,
                             onQuoteClick = quoteTap,
@@ -5453,6 +5768,10 @@ private fun ThreadMessageItem(
                             senderLabel = senderLabel,
                             senderAvatar = senderAvatar,
                             isIncomingGroup = isIncomingGroup,
+                            // Group-caption fix — a group caption's
+                            // time drops to its own row (either
+                            // direction); 1:1 keeps it inset.
+                            isGroup = isGroup,
                             searchHighlight = searchHighlight,
                             // Round 71 item 14 — the media bubble takes
                             // the same per-bubble colour as the text and
@@ -5509,4 +5828,29 @@ private fun ThreadMessageItem(
             }
         }
     }
+}
+
+// Sender-label decisions for [ThreadMessageItem], extracted so the
+// item stays under Detekt's cyclomatic-complexity threshold. The
+// self label is resolved by the caller (a composable read).
+private fun resolveBaseSenderLabel(
+    isGroup: Boolean,
+    prev: Message?,
+    msg: Message,
+    conversationDisplayName: String?,
+    selfLabel: String,
+): String? = if (isGroup && isFirstOfSenderRun(prev, msg)) {
+    if (msg.isOutgoing) {
+        selfLabel
+    } else {
+        conversationDisplayName?.takeIf { it.isNotBlank() } ?: msg.address
+    }
+} else {
+    null
+}
+
+private fun resolveSenderLabel(baseSenderLabel: String?, simLabel: String?): String? = when {
+    baseSenderLabel == null -> null
+    simLabel.isNullOrBlank() -> baseSenderLabel
+    else -> "$baseSenderLabel · $simLabel"
 }

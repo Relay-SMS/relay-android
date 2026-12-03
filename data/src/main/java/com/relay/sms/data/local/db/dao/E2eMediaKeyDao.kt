@@ -54,6 +54,16 @@ interface E2eMediaKeyDao {
     @Query("SELECT * FROM e2e_media_keys WHERE file_id = :fileId LIMIT 1")
     fun observeByFileId(fileId: String): Flow<E2eMediaKeyEntity?>
 
+    /**
+     * Live view of several files' key rows at once (absent = no
+     * key yet). One query for the thread's sticker-pack transfer
+     * detection, which needs every encrypted part's ORIGINAL file
+     * name (the stored row only carries the relay-media part
+     * name) without collecting a flow per part.
+     */
+    @Query("SELECT * FROM e2e_media_keys WHERE file_id IN (:fileIds)")
+    fun observeByFileIds(fileIds: List<String>): Flow<List<E2eMediaKeyEntity>>
+
     /** Deletes a key row (its file was decrypted — the key has served). */
     @Query("DELETE FROM e2e_media_keys WHERE file_id = :fileId")
     suspend fun deleteByFileId(fileId: String)

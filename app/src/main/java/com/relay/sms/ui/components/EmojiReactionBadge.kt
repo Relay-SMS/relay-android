@@ -65,13 +65,12 @@ fun EmojiReactionBadge(
     // emojis (multi-react feature). A single-emoji badge keeps a compact pill
     // appearance (min 24 dp, rounded-rect with corner radius half the height). Adding
     // a 2nd, 3rd or 4th emoji lets the Box widen naturally, so "❤️👍🎉" renders as a
-    // horizontal pill instead of being cropped inside a circle. The 1 dp border in
-    // `cs.outlineVariant` outlines the pill against the thread canvas where it overhangs
-    // the bubble, since the pill now shares the bubble's own background colour.
-    // Feedback round 7 — `outlineVariant`, not `outline`: the round-6 palette
-    // restore made `outline` a mid-contrast grey (dark in light mode, light in
-    // dark mode), so the badge border read as swapped. `outlineVariant` is the
-    // subtle same-side grey in both themes, as it was before round 6.
+    // horizontal pill instead of being cropped inside a circle. The 1 dp border
+    // is the theme BACKGROUND colour (white in light mode — Kristin: the old
+    // grey `outlineVariant` ring read as a grey outline around the emoji):
+    // where the pill overhangs the bubble the ring blends into the canvas and
+    // cuts the badge out of the bubble it straddles, the same trick as the
+    // group avatar's backing circle.
     val shape = RoundedCornerShape(12.dp)
     // v1.6.0 (audit U2) — a11y : TalkBack annonce "Réaction <emoji>, double-tap
     // pour retirer" au lieu d'un Box muet. `Role.Button` cible explicitement
@@ -84,7 +83,7 @@ fun EmojiReactionBadge(
             .widthIn(min = 24.dp)
             .clip(shape)
             .background(bubbleColor)
-            .border(width = 1.dp, color = cs.outlineVariant, shape = shape)
+            .border(width = 1.dp, color = cs.background, shape = shape)
             .semantics {
                 contentDescription = badgeContentDescription
                 role = Role.Button
@@ -151,6 +150,13 @@ fun BubbleReactionOverlay(
      * outgoing bubbles even when non-null.
      */
     senderAvatar: GroupMessageAvatar? = null,
+    /**
+     * How far the badge's end corner sits inside the content's
+     * end edge: a received photo's save button widens the media
+     * stack past the photo, and the badge belongs on the PHOTO's
+     * corner, not under the button. Zero everywhere else.
+     */
+    badgeEndInset: androidx.compose.ui.unit.Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
     // Round 52 emoji fix — a blank or invisible-only stored emoji must
@@ -198,7 +204,7 @@ fun BubbleReactionOverlay(
                     // and clears both the text and the time while still
                     // straddling the edge.
                     .offset(
-                        x = if (isOutgoing) (-8).dp else 8.dp,
+                        x = if (isOutgoing) (-8).dp else 8.dp - badgeEndInset,
                         y = 20.dp,
                     ),
             )

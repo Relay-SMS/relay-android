@@ -1,0 +1,194 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms. The original work
+ * is copyright its respective holders and is licensed under the Apache
+ * License 2.0. See LICENSE.
+ */
+
+package com.relay.sms.ui.screens.thread
+
+import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.model.Attachment
+import com.relay.sms.domain.model.Message
+import org.junit.jupiter.api.Test
+import java.util.Calendar
+
+/**
+ * Photo stacking: 2+ consecutive photos from one sender render as
+ * one stack (see [computeImageGroups]). The rule is adjacency in
+ * the thread — same sender, same day, nothing between — and
+ * anything carrying extra visible content (caption, quote, a
+ * non-photo attachment, a GIF, a sticker, bytes not yet landed)
+ * never joins, because the stack would hide it.
+ */
+class ImageGroupingTest {
+
+    private fun at(hour: Int, dayOffset: Int = 0): Long =
+        Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DATE, dayOffset)
+        }.timeInMillis
+
+    private fun attachment(
+        id: Long,
+        messageId: Long,
+        mimeType: String = "image/jpeg",
+        fileName: String? = "photo$id.jpg",
+        localUri: String = "/data/photo$id.jpg",
+    ) = Attachment(
+        id = id,
+        messageId = messageId,
+        mimeType = mimeType,
+        fileName = fileName,
+        sizeBytes = 1_000L,
+        localUri = localUri,
+        width = null,
+        height = null,
+        durationMs = null,
+    )
+
+    private fun msg(
+        id: Long,
+        date: Long,
+        outgoing: Boolean = false,
+        address: String = if (outgoing) "me" else "+33612345678",
+        body: String = "",
+        attachments: List<Attachment> = listOf(attachment(id * 10, id)),
+        replyToMessageId: Long? = null,
+    ) = Message(
+        id = id,
+        conversationId = 1L,
+        address = address,
+        body = body,
+        type = Message.Type.MMS,
+        direction = if (outgoing) Message.Direction.OUTGOING else Message.Direction.INCOMING,
+        date = date,
+        dateSent = null,
+        read = true,
+        starred = false,
+        status = Message.Status.RECEIVED,
+        errorCode = null,
+        attachmentsCount = attachments.size,
+        subId = null,
+        scheduledAt = null,
+        attachments = attachments,
+        replyToMessageId = replyToMessageId,
+    )
+
+    private fun text(id: Long, date: Long, outgoing: Boolean = false) =
+        msg(id, date, outgoing = outgoing, body = "hi", attachments = emptyList())
+
+    @Test
+    fun `two consecutive photos from one sender stack`() {
+        val groups = computeImageGroups(listOf(msg(1, at(10)), msg(2, at(10))))
+        assertThat(groups.keys).containsExactly(1L, 2L)
+        assertThat(groups.getValue(1L).key).isEqualTo(1L)
+        assertThat(groups.getValue(2L).imageCount).isEqualTo(2)
+        assertThat(groups.getValue(1L).members.map { it.id }).containsExactly(1L, 2L).inOrder()
+    }
+
+    @Test
+    fun `a single photo does not stack`() {
+        assertThat(computeImageGroups(listOf(msg(1, at(10))))).isEmpty()
+    }
+
+    @Test
+    fun `one message carrying several photos stacks on its own`() {
+        val multi = msg(
+            1,
+            at(10),
+            attachments = listOf(attachment(10, 1), attachment(11, 1), attachment(12, 1)),
+        )
+        val groups = computeImageGroups(listOf(multi))
+        assertThat(groups.getValue(1L).imageCount).isEqualTo(3)
+    }
+
+    @Test
+    fun `a text between photos breaks the stack`() {
+        val groups = computeImageGroups(
+            listOf(msg(1, at(10)), text(2, at(10)), msg(3, at(10)), msg(4, at(10))),
+        )
+        assertThat(groups.keys).containsExactly(3L, 4L)
+    }
+
+    @Test
+    fun `a sender change breaks the stack`() {
+        val groups = computeImageGroups(
+            listOf(
+                msg(1, at(10), address = "+33612345678"),
+                msg(2, at(10), address = "+33687654321"),
+                msg(3, at(10), address = "+33687654321"),
+            ),
+        )
+        assertThat(groups.keys).containsExactly(2L, 3L)
+    }
+
+    @Test
+    fun `a direction change breaks the stack`() {
+        val groups = computeImageGroups(
+            listOf(msg(1, at(10)), msg(2, at(10), outgoing = true), msg(3, at(10), outgoing = true)),
+        )
+        assertThat(groups.keys).containsExactly(2L, 3L)
+    }
+
+    @Test
+    fun `a day change breaks the stack`() {
+        val groups = computeImageGroups(
+            listOf(msg(1, at(23)), msg(2, at(1, dayOffset = 1)), msg(3, at(2, dayOffset = 1))),
+        )
+        assertThat(groups.keys).containsExactly(2L, 3L)
+    }
+
+    @Test
+    fun `a notice index breaks the stack`() {
+        val groups = computeImageGroups(
+            listOf(msg(1, at(10)), msg(2, at(10)), msg(3, at(10))),
+            breakBeforeIndices = setOf(1),
+        )
+        assertThat(groups.keys).containsExactly(2L, 3L)
+    }
+
+    @Test
+    fun `captioned quoted gif sticker and pending photos never join`() {
+        val captioned = msg(1, at(10), body = "look")
+        val quoted = msg(2, at(10), replyToMessageId = 99L)
+        val gif = msg(
+            3,
+            at(10),
+            attachments = listOf(attachment(30, 3, mimeType = "image/gif", fileName = "x.gif")),
+        )
+        val sticker = msg(
+            4,
+            at(10),
+            attachments = listOf(
+                attachment(40, 4, mimeType = "image/webp", fileName = "sticker-cat.webp"),
+            ),
+        )
+        val pending = msg(
+            5,
+            at(10),
+            attachments = listOf(attachment(50, 5, localUri = "")),
+        )
+        val plain = msg(6, at(10))
+        val groups = computeImageGroups(listOf(captioned, quoted, gif, sticker, pending, plain))
+        assertThat(groups).isEmpty()
+    }
+
+    @Test
+    fun `a mixed photo and video message never joins`() {
+        val mixed = msg(
+            1,
+            at(10),
+            attachments = listOf(
+                attachment(10, 1),
+                attachment(11, 1, mimeType = "video/mp4", fileName = "x.mp4"),
+            ),
+        )
+        assertThat(computeImageGroups(listOf(mixed, msg(2, at(10))))).isEmpty()
+    }
+}

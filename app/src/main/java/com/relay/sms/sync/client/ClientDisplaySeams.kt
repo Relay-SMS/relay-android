@@ -8,6 +8,7 @@
 package com.relay.sms.sync.client
 
 import com.relay.sms.data.local.datastore.PeerProfileStore
+import com.relay.sms.data.local.datastore.SecurityStore
 import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eNoticeStore
@@ -83,6 +84,14 @@ import javax.inject.Inject
  * applies what the hub sends; a hub-side change on the
  * tablet goes through the action sender instead.
  *
+ * Vault-PIN sync — the security store the `vault_pin` frames
+ * write the synced verifier into ([SecurityStore]): the same
+ * store the tablet's Vault gate already checks
+ * ([com.relay.sms.security.VaultPinManager]), so the phone's
+ * PIN unlocks the tablet's Vault with no UI change. The raw
+ * PIN never crosses the link — only the salted verifier. The
+ * client never writes a PIN back to the hub.
+ *
  * NOTE: the parameters have NO defaults on purpose. An @Inject
  * constructor whose parameters ALL have defaults makes Kotlin
  * generate a second, parameterless @Inject constructor, and
@@ -102,4 +111,5 @@ class ClientDisplaySeams @Inject constructor(
     val ownProfileRepository: OwnProfileRepository?,
     val peerProfileStore: PeerProfileStore?,
     val stickerPackMirror: ClientStickerPackMirror?,
+    val securityStore: SecurityStore?,
 )

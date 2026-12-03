@@ -20,9 +20,16 @@ import java.io.ByteArrayInputStream
  * blue-background regression: a non-transparent sticker must be
  * rejected at import, not discovered in a thread.
  *
+ * Size and dimensions are NOT rejection rules: an animated
+ * sticker of any size imports as-is (resizing would flatten it),
+ * and a static sticker that is out of spec is normalized by the
+ * importer when it can be and imported as-is when it cannot.
+ * Only an unsupported format, an unreadable header, or (outside
+ * Signal imports) a missing alpha channel rejects a sticker.
+ *
  * Two layers, deliberately split:
  * - [validateStickerImage] (here, pure JVM, unit-tested): format,
- *   size, dimensions, and the HEADER alpha signal — a PNG whose
+ *   readable dimensions, and the HEADER alpha signal — a PNG whose
  *   IHDR colour type carries no alpha channel (types 0/2/3 without
  *   a tRNS chunk) and a WebP whose VP8X/VP8L header carries no
  *   alpha flag are rejected without decoding a pixel. Lossy VP8
@@ -36,17 +43,8 @@ import java.io.ByteArrayInputStream
  */
 sealed interface StickerImageError {
     data object UnsupportedFormat : StickerImageError
-    data object TooLarge : StickerImageError
-    data object BadDimensions : StickerImageError
     data object NotTransparent : StickerImageError
     data object Unreadable : StickerImageError
-
-    /**
-     * An animated sticker (WebP / APNG) that is over the byte cap or
-     * not 512px: resizing it would flatten the animation into a
-     * still, so it is refused with its own message instead.
-     */
-    data object AnimatedNeedsResize : StickerImageError
 }
 
 /** The detected format of a sticker file, from its magic bytes. */
@@ -60,8 +58,9 @@ enum class StickerImageFormat(val extension: String, val mimeType: String) {
 
 /**
  * Validates one sticker's bytes. Returns the format on success, or
- * the first failing rule (checked in this order: format → size →
- * dimensions → transparency header).
+ * the first failing rule (checked in this order: format → readable
+ * dimensions → transparency header). Neither the byte size nor the
+ * pixel dimensions reject: see the file doc.
  */
 fun validateStickerImage(
     bytes: ByteArray,
@@ -75,28 +74,20 @@ fun validateStickerImage(
 
 /**
  * The failing rule for a sticker whose format is known (checked
- * in this order: size → dimensions → transparency header), or
- * null when the bytes pass every rule.
+ * in this order: readable dimensions → transparency header), or
+ * null when the bytes pass every rule. A header whose dimensions
+ * cannot be read (or read as zero) is genuinely unreadable; any
+ * readable size, animated or not, passes.
  */
 private fun stickerError(
     bytes: ByteArray,
     format: StickerImageFormat,
     allowOpaque: Boolean,
 ): StickerImageError? {
-    val animated = format == StickerImageFormat.TGS || isAnimatedSticker(bytes)
-    if (bytes.size.toLong() > StickerPackLimits.MAX_STICKER_BYTES) {
-        return if (animated) StickerImageError.AnimatedNeedsResize else StickerImageError.TooLarge
-    }
-    val dimensions = when (format) {
-        StickerImageFormat.PNG -> probePngDimensions(ByteArrayInputStream(bytes))
-        StickerImageFormat.WEBP -> probeWebpDimensions(ByteArrayInputStream(bytes))
-        StickerImageFormat.TGS -> parseTelegramSticker(bytes)?.let { it.width to it.height }
-    }
+    val dimensions = stickerDimensions(bytes, format)
     return when {
-        dimensions == null -> StickerImageError.Unreadable
-        maxOf(dimensions.first, dimensions.second) != StickerPackLimits.STICKER_SIDE_PX ||
-            minOf(dimensions.first, dimensions.second) > StickerPackLimits.STICKER_SIDE_PX ->
-            if (animated) StickerImageError.AnimatedNeedsResize else StickerImageError.BadDimensions
+        dimensions == null || dimensions.first <= 0 || dimensions.second <= 0 ->
+            StickerImageError.Unreadable
         // .tgs (Lottie) has no baked-in background to reject, and
         // Signal imports allow opaque stickers; every other path
         // keeps the transparency rule.
@@ -105,6 +96,14 @@ private fun stickerError(
         else -> null
     }
 }
+
+/** The pixel dimensions from the header, or null when unreadable. */
+fun stickerDimensions(bytes: ByteArray, format: StickerImageFormat): Pair<Int, Int>? =
+    when (format) {
+        StickerImageFormat.PNG -> probePngDimensions(ByteArrayInputStream(bytes))
+        StickerImageFormat.WEBP -> probeWebpDimensions(ByteArrayInputStream(bytes))
+        StickerImageFormat.TGS -> parseTelegramSticker(bytes)?.let { it.width to it.height }
+    }
 
 /** Detects WebP vs PNG vs .tgs (gzip) from magic bytes; `null` for anything else. */
 fun detectStickerFormat(bytes: ByteArray): StickerImageFormat? {

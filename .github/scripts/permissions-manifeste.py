@@ -93,6 +93,13 @@ AUTORISEES = {
     # depuis l'ecran Appareils lies, jamais au lancement.
     # Documentee dans PERMISSIONS.md.
     "android.permission.WRITE_CONTACTS",
+    # WRITE_EXTERNAL_STORAGE (maxSdk 28), pour enregistrer une
+    # photo recue dans la galerie sur API 26-28 : MediaStore
+    # n'exige rien depuis Android 10, mais les anciennes versions
+    # exigent la permission pour ecrire dans Pictures/Relay.
+    # Demandee a l'execution, au tap du bouton d'enregistrement.
+    # Documentee dans PERMISSIONS.md.
+    "android.permission.WRITE_EXTERNAL_STORAGE",
     "android.permission.READ_PHONE_STATE",
     "android.permission.READ_PHONE_NUMBERS",
     # Live calls — READ_CALL_LOG, pour le numero de l'appelant

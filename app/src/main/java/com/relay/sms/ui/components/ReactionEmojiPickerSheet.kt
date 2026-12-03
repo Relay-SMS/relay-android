@@ -65,14 +65,16 @@ import com.relay.sms.R
  * is unknown.
  *
  * Round 54 — the search at the top is the composer's search bar
- * ([EmojiPickerSearchBar]): the same 48dp pill, close button,
- * placeholder ("Search emoji") and live per-keystroke filtering as the
+ * ([EmojiPickerSearchBar]): the same 48dp pill, placeholder
+ * ("Search emoji") and live per-keystroke filtering as the
  * composer panel's emoji tab — it previously used [RelaySearchField]
- * (36dp, 10dp corners, magnifier, no close button back then), which read as a
- * different search. The only deliberate difference from the composer
- * bar: this picker is emoji-only, so the composer's tab icons on the
- * right are replaced by a clear button, shown only while the query is
- * non-empty (the clear affordance this sheet already had).
+ * (36dp, 10dp corners, magnifier), which read as a different search.
+ * No leading icon (Kristin 2026-12-02: the close X is gone from the
+ * emoji search box, here as on the composer's emoji tab). The only
+ * deliberate difference from the composer bar: this picker is
+ * emoji-only, so the composer's tab icons on the right are replaced
+ * by a clear button, shown only while the query is non-empty (the
+ * clear affordance this sheet already had).
  *
  * [onPicked] receives the reaction to store, or `null` when the tap
  * removed the reaction. Back / drag down / outside tap → [onDismiss]
@@ -121,8 +123,8 @@ fun ReactionEmojiPickerSheet(
                 )
             }
             // Round 54 — the composer's search bar ([EmojiPickerSearchBar]):
-            // same pill, close button and placeholder as the composer
-            // panel's emoji tab. The right end is a clear button (shown
+            // same pill and placeholder as the composer panel's emoji
+            // tab, no leading icon. The right end is a clear button (shown
             // only while typing) instead of the composer's tab icons —
             // this picker is emoji-only.
             // Hoisted: stringResource is @Composable and cannot run
@@ -134,7 +136,6 @@ fun ReactionEmojiPickerSheet(
                 placeholder = stringResource(R.string.emoji_picker_search_emoji),
                 onSearchSubmit = { keyboardController?.hide() },
                 modifier = Modifier.fillMaxWidth(),
-                leadingContent = { PickerSearchCloseButton(onClick = onDismiss) },
                 trailingContent = {
                     if (searchQuery.isNotEmpty()) {
                         Box(

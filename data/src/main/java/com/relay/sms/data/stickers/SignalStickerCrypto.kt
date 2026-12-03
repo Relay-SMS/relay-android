@@ -146,7 +146,9 @@ object SignalStickerCrypto {
      * title = 1; string author = 2; Sticker cover = 3; repeated
      * Sticker stickers = 4 }`, `Sticker { uint32 id = 1; string
      * emoji = 2 }`. Unknown fields are skipped per the wire format.
-     * `null` on malformed input or a missing/blank title.
+     * `null` on malformed input or no stickers. A missing/blank
+     * title parses as an empty title — a nameless pack, which the
+     * importer flags so the import UI can offer a name field.
      */
     fun parseManifestProto(bytes: ByteArray): SignalManifest? = runCatching {
         var title: String? = null
@@ -176,7 +178,7 @@ object SignalStickerCrypto {
             }
         }
         val cleanTitle = title?.trim().orEmpty()
-        if (cleanTitle.isEmpty() || ids.isEmpty()) return@runCatching null
+        if (ids.isEmpty()) return@runCatching null
         SignalManifest(
             title = cleanTitle,
             author = author?.trim()?.takeIf { it.isNotEmpty() },

@@ -32,6 +32,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 
 /**
@@ -477,6 +478,13 @@ internal class FakeE2eMediaKeyDao : E2eMediaKeyDao {
 
     override fun observeByFileId(fileId: String): Flow<E2eMediaKeyEntity?> =
         flows.getOrPut(fileId) { MutableStateFlow(keys[fileId]) }
+
+    override fun observeByFileIds(fileIds: List<String>): Flow<List<E2eMediaKeyEntity>> =
+        if (fileIds.isEmpty()) {
+            flowOf(emptyList())
+        } else {
+            combine(fileIds.map { observeByFileId(it) }) { rows -> rows.filterNotNull() }
+        }
 
     override suspend fun deleteByFileId(fileId: String) {
         keys.remove(fileId)

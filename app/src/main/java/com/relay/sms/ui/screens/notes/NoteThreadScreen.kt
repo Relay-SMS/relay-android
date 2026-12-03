@@ -13,9 +13,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,7 +42,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -113,6 +116,7 @@ import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.screens.details.NoteDetailsPanel
 import com.relay.sms.ui.security.copyToClipboardSensitive
 import com.relay.sms.ui.theme.RelayText
+import com.relay.sms.ui.util.ChatFormatters
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberChatFormatters
 import kotlinx.coroutines.CoroutineScope
@@ -139,13 +143,16 @@ import java.io.File
  *   - the screen pops when the note disappears (deleted from the
  *     list, or from its own panel).
  *
- * Round 36 — the header and the composer live in the Scaffold's
- * `topBar`/`bottomBar` slots (the thread's shape), NOT inside the
- * content: the content padding already carries the status bar (top)
- * and the navigation bar (bottom), so a header with its own
- * `statusBarsPadding` — or a bottom bar with its own
- * `navigationBarsPadding` — inside the content is padded TWICE
- * (the round-34 header gap + the floating composer).
+ * The header and the composer are plain overlay Boxes over a
+ * full-screen list (the thread's shape): entries scroll UNDER the
+ * floating bars, so the bars' gradient feather ([GlassBarBackground],
+ * honouring the Appearance glass-bars switch) dissolves over the
+ * entries instead of ending at a hard edge. They used to live in a
+ * Scaffold's `topBar`/`bottomBar` slots (round 36), whose padding
+ * kept the list clear of the bars — nothing ever scrolled under the
+ * feather, so on notes it was invisible (Kristin, 2026-12-02: the
+ * gradient missing on notes screens). The list reserves the bars'
+ * measured heights as content padding instead, like the thread.
  */
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
@@ -221,18 +228,7 @@ fun NoteThreadScreen(
     val todayLabel = stringResource(R.string.date_today)
     val yesterdayLabel = stringResource(R.string.date_yesterday)
     val daySeparatorLabels: List<String?> = remember(messages, todayLabel, yesterdayLabel) {
-        messages.mapIndexed { index, msg ->
-            val prev = messages.getOrNull(index - 1)
-            if (prev == null || !sameDay(prev.date, msg.date)) {
-                formatters.daySeparatorLabel(
-                    timestampMillis = msg.date,
-                    todayLabel = todayLabel,
-                    yesterdayLabel = yesterdayLabel,
-                )
-            } else {
-                null
-            }
-        }
+        noteDaySeparatorLabels(messages, formatters, todayLabel, yesterdayLabel)
     }
 
     // Round 71 item 18 — the reply-quote lookup: each entry
@@ -265,6 +261,9 @@ fun NoteThreadScreen(
     // picker before this).
     androidx.activity.compose.BackHandler(enabled = picker.isOpen) { picker.onClose() }
     var topBarHeightPx by remember { mutableStateOf(0) }
+    // The floating bottom bar overlays the list, so the list's bottom
+    // content padding is its measured height (the thread's shape).
+    var bottomBarHeightPx by remember { mutableStateOf(0) }
     NoteThreadScrollEffects(
         listState = listState,
         messages = messages,
@@ -394,52 +393,28 @@ fun NoteThreadScreen(
     )
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
 
-    Scaffold(
-        snackbarHost = { RelaySnackbarHost(snackbarHost) },
-        topBar = {
-            // Round 36 — the header lives in the `topBar` slot (the
-            // thread's shape): the slot does NOT add the status-bar
-            // inset itself, so the header's own `statusBarsPadding`
-            // applies it exactly once. Measured so the picker panel
-            // can stop at its bottom edge.
-            if (note != null) {
-                Box(modifier = Modifier.onSizeChanged { topBarHeightPx = it.height }) {
-                    NoteThreadHeader(
-                        title = note.title,
-                        onBack = onBack,
-                        onDetails = { detailsPanelOpen = true },
-                    )
-                }
-            }
-        },
-        bottomBar = {
-            NoteThreadBottomBar(
-                state = state,
-                viewModel = viewModel,
-                permissionGranted = micPermissionGranted,
-                onRequestPermission = { micPermission.launchPermissionRequest() },
-                onAttachClick = { attachmentSheetOpen = true },
-                onCameraClick = onCameraClick,
-                picker = picker,
-                topBarHeightPx = topBarHeightPx,
-            )
-        },
-    ) { padding ->
-        // Round 36 — the content is the list only: the Scaffold
-        // padding already accounts for the top and bottom bars, so
-        // nothing here adds its own system-bar padding (the
-        // round-34 double insets lived here).
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
+    // The floating bars overlay the full-screen list (see the KDoc
+    // above): the list reserves their measured heights as content
+    // padding, so the first entry starts below the header and the
+    // last sits above the composer, while scrolling carries entries
+    // under the bars' gradient feather. Before the first measure
+    // both heights are 0; the bars land within a frame.
+    val topBarHeightDp = with(LocalDensity.current) { topBarHeightPx.toDp() }
+    val bottomBarHeightDp = with(LocalDensity.current) { bottomBarHeightPx.toDp() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             if (messages.isEmpty() && !state.isLoading) {
                 RelayEmptyState(
                     iconRes = R.drawable.ic_note,
                     headline = stringResource(R.string.note_empty_title),
                     body = stringResource(R.string.note_empty_body),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topBarHeightDp, bottom = bottomBarHeightDp),
                 )
             } else {
                 LazyColumn(
@@ -454,6 +429,17 @@ fun NoteThreadScreen(
                     // each item is recovered inside.
                     reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
+                    // The bars' measured heights, reserved so no entry
+                    // hides under the glass at rest. NOTE the swap:
+                    // with reverseLayout the PaddingValues top/bottom
+                    // apply to the layout's start/end, which are the
+                    // screen's bottom/top — so the composer reserve
+                    // goes in `top` and the header reserve in
+                    // `bottom` (the thread's rule).
+                    contentPadding = PaddingValues(
+                        top = bottomBarHeightDp,
+                        bottom = topBarHeightDp,
+                    ),
                 ) {
                     itemsIndexed(
                         items = reversedMessages,
@@ -546,15 +532,43 @@ fun NoteThreadScreen(
             // of the list (the thread's shape), so the first entry
             // peeks out from behind it. Lives in [NotePinnedBannerSlot]
             // so this screen stays under the Detekt long-method limit.
-            NotePinnedBannerSlot(
-                listState = listState,
-                messages = messages,
-                pinnedOutsideWindow = state.pinnedOutsideWindow,
-                note = note,
-                viewModel = viewModel,
-                formatters = formatters,
-            )
+            // Below the floating header (the list Box is full-screen
+            // now), where the Scaffold padding used to put it.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(top = topBarHeightDp),
+            ) {
+                NotePinnedBannerSlot(
+                    listState = listState,
+                    messages = messages,
+                    pinnedOutsideWindow = state.pinnedOutsideWindow,
+                    note = note,
+                    viewModel = viewModel,
+                    formatters = formatters,
+                )
+            }
         }
+        // The floating header + composer + snackbar overlays (see
+        // [NoteThreadFloatingBars]).
+        NoteThreadFloatingBars(
+            title = note?.title,
+            onBack = onBack,
+            onDetails = { detailsPanelOpen = true },
+            state = state,
+            viewModel = viewModel,
+            micPermissionGranted = micPermissionGranted,
+            onRequestPermission = { micPermission.launchPermissionRequest() },
+            onAttachClick = { attachmentSheetOpen = true },
+            onCameraClick = onCameraClick,
+            picker = picker,
+            topBarHeightPx = topBarHeightPx,
+            onTopBarHeightPx = { topBarHeightPx = it },
+            onBottomBarHeightPx = { bottomBarHeightPx = it },
+            bottomBarHeightDp = bottomBarHeightDp,
+            snackbarHost = snackbarHost,
+        )
     }
 
     NoteThreadDialogs(
@@ -957,6 +971,87 @@ private fun NoteThreadDialogs(
 }
 
 /**
+ * Notes — the floating bars over the note list: the header overlay,
+ * the composer overlay, and the snackbar above the composer. Plain
+ * overlay Boxes in the screen's root Box (the thread's shape), NOT a
+ * Scaffold: the list scrolls under them, so their gradient feather
+ * ([GlassBarBackground]) dissolves over the entries. Each overlay is
+ * only as tall as its bar, so touches between them reach the list.
+ * Both bars report their measured height: the list reserves them as
+ * content padding and the picker panel stops at the header's bottom
+ * edge. Extracted from [NoteThreadScreen] so the screen stays under
+ * the Detekt long-method limit.
+ */
+@Composable
+private fun BoxScope.NoteThreadFloatingBars(
+    title: String?,
+    onBack: () -> Unit,
+    onDetails: () -> Unit,
+    state: NoteThreadViewModel.UiState,
+    viewModel: NoteThreadViewModel,
+    micPermissionGranted: Boolean,
+    onRequestPermission: () -> Unit,
+    onAttachClick: () -> Unit,
+    onCameraClick: () -> Unit,
+    picker: NotePickerState,
+    topBarHeightPx: Int,
+    onTopBarHeightPx: (Int) -> Unit,
+    onBottomBarHeightPx: (Int) -> Unit,
+    bottomBarHeightDp: Dp,
+    snackbarHost: SnackbarHostState,
+) {
+    // The header overlay: only as tall as the bar itself, so
+    // touches below it reach the list. Its own
+    // `statusBarsPadding` applies the inset exactly once.
+    // Measured so the picker panel can stop at its bottom edge
+    // and the list can reserve its height.
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .onSizeChanged { onTopBarHeightPx(it.height) },
+    ) {
+        if (title != null) {
+            NoteThreadHeader(
+                title = title,
+                onBack = onBack,
+                onDetails = onDetails,
+            )
+        }
+    }
+    // The composer overlay, measured like the header: the whole
+    // bar (reply chip, pending chips, composer, picker, IME
+    // padding) is the list's bottom reserve.
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .onSizeChanged { onBottomBarHeightPx(it.height) },
+    ) {
+        NoteThreadBottomBar(
+            state = state,
+            viewModel = viewModel,
+            permissionGranted = micPermissionGranted,
+            onRequestPermission = onRequestPermission,
+            onAttachClick = onAttachClick,
+            onCameraClick = onCameraClick,
+            picker = picker,
+            topBarHeightPx = topBarHeightPx,
+        )
+    }
+    // The snackbar floats above the composer (where the Scaffold
+    // used to place it): bottom-aligned, lifted by the measured
+    // bottom-bar height.
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = bottomBarHeightDp),
+    ) {
+        RelaySnackbarHost(snackbarHost)
+    }
+}
+
+/**
  * Notes — the bottom bar, extracted from [NoteThreadScreen] so the
  * screen stays under the Detekt long-method limit: pending chips
  * over the composer, and — when open — the emoji/GIF/sticker
@@ -967,8 +1062,8 @@ private fun NoteThreadDialogs(
  * round-20 rule — `imePadding` lives on the outer Column, not on
  * the composer). The navigation-bar padding lives on the inner
  * Column and drops while the panel is open — the panel carries it
- * (the thread's round-14 rule). The slot itself adds no insets,
- * so the bar is padded exactly once (round 36 — the round-34
+ * (the thread's round-14 rule). The overlay adds no insets of its
+ * own, so the bar is padded exactly once (round 36 — the round-34
  * floating composer was the content padding + this padding).
  *
  * A GIF or sticker tap stages the file through the note
@@ -1365,3 +1460,26 @@ private data class NoteQuoteJump(
     val highlightId: Long?,
     val onQuoteClick: (Long) -> Unit,
 )
+
+/**
+ * The day-separator label per entry (null when the entry shares
+ * its predecessor's day), extracted from [NoteThreadScreen] for
+ * the same reason as [noteEntryToggles].
+ */
+private fun noteDaySeparatorLabels(
+    messages: List<NoteMessage>,
+    formatters: ChatFormatters,
+    todayLabel: String,
+    yesterdayLabel: String,
+): List<String?> = messages.mapIndexed { index, msg ->
+    val prev = messages.getOrNull(index - 1)
+    if (prev == null || !sameDay(prev.date, msg.date)) {
+        formatters.daySeparatorLabel(
+            timestampMillis = msg.date,
+            todayLabel = todayLabel,
+            yesterdayLabel = yesterdayLabel,
+        )
+    } else {
+        null
+    }
+}

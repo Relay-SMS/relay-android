@@ -249,7 +249,7 @@ class ClientSyncEngine @Inject constructor(
      * packs merge into the tablet's own pack store).
      */
     private val displaySeams: ClientDisplaySeams =
-        ClientDisplaySeams(null, null, null, null, null, null, null, null, null, null, null),
+        ClientDisplaySeams(null, null, null, null, null, null, null, null, null, null, null, null),
 ) {
 
     private val _ui = MutableStateFlow(ClientSyncUiState())
@@ -1199,20 +1199,7 @@ class ClientSyncEngine @Inject constructor(
         // the counter or complete a run that is parked. Live frames
         // (`message_new`, updates, acks) still apply: they are
         // independent of the run.
-        if (ui.value.phase == ClientSyncPhase.Paused) {
-            when (frame) {
-                is ServerFrame.SyncStarted,
-                is ServerFrame.Conversations,
-                is ServerFrame.MessagesBatch,
-                is ServerFrame.Notes,
-                is ServerFrame.NoteMessagesBatch,
-                is ServerFrame.NoteMessageIds,
-                is ServerFrame.SyncComplete,
-                is ServerFrame.SyncError,
-                -> return
-                else -> Unit
-            }
-        }
+        if (ui.value.phase == ClientSyncPhase.Paused && isPausedRunFrame(frame)) return
         when (frame) {
             is ServerFrame.SyncStarted -> onSyncStarted(frame.value)
             is ServerFrame.Conversations -> onConversations(frame.value)
@@ -1303,6 +1290,12 @@ class ClientSyncEngine @Inject constructor(
             // into its own settings, so its list renders the
             // same avatars, tabs and preview lines as the phone's.
             is ServerFrame.DisplaySettings -> onDisplaySettings(frame.value)
+
+            // Vault-PIN sync — the hub's Vault PIN gate state,
+            // from the snapshot and live: the tablet stores the
+            // verifier (or clears it), so its Vault gate checks
+            // the same PIN as the phone's.
+            is ServerFrame.VaultPin -> onVaultPin(frame.value)
             is ServerFrame.OwnProfile -> onOwnProfile(frame.value)
             is ServerFrame.PeerProfiles -> onPeerProfiles(frame.value)
 
@@ -1356,6 +1349,21 @@ class ClientSyncEngine @Inject constructor(
 
             else -> onOtherFrame(frame)
         }
+    }
+
+    /** Whether [frame] is a sync-run frame a paused engine must drop (see [onFrame]). */
+    private fun isPausedRunFrame(frame: ServerFrame): Boolean = when (frame) {
+        is ServerFrame.SyncStarted,
+        is ServerFrame.Conversations,
+        is ServerFrame.MessagesBatch,
+        is ServerFrame.Notes,
+        is ServerFrame.NoteMessagesBatch,
+        is ServerFrame.NoteMessageIds,
+        is ServerFrame.SyncComplete,
+        is ServerFrame.SyncError,
+        -> true
+
+        else -> false
     }
 
     /**
@@ -2254,6 +2262,58 @@ class ClientSyncEngine @Inject constructor(
                         previewLines = value.previewLines.coerceIn(1, 2),
                     ),
                 )
+            }
+        }
+    }
+
+    /**
+     * Vault-PIN sync — one `vault_pin` frame from the hub: the
+     * full gate state, applied wholesale (hub wins) into the
+     * tablet's own [SecurityStore] + settings flag — the same
+     * pair the tablet's Vault gate already reads, so the
+     * phone's PIN unlocks the tablet's Vault and a PIN change
+     * or disable on the phone propagates here. The raw PIN
+     * never crosses the link; only the salted verifier does.
+     *
+     * Ordering mirrors [com.relay.sms.security.VaultPinManager]:
+     * enabling writes the verifier first, then flips the flag
+     * (never a gate with no verifier behind it); disabling
+     * flips the flag first, then clears the verifier. An
+     * unchanged verifier is a no-op for the store — in
+     * particular it must NOT reset the attempt backoff, or
+     * reconnecting would clear a lockout; a changed verifier
+     * (PIN changed on the phone) resets the backoff, like a
+     * fresh configuration. Best-effort throughout: a missing
+     * seam drops the frame (a hand-constructed engine in a
+     * test has none), and a throwing write is swallowed — a
+     * bad frame must never take the client down; the next
+     * snapshot re-sends the full state.
+     */
+    private suspend fun onVaultPin(value: SyncProtocol.VaultPin) {
+        val store = displaySeams.securityStore ?: return
+        val settings = displaySeams.settingsSource ?: return
+        runCatching {
+            val verifier = value.verifier
+            if (value.enabled && verifier != null) {
+                val salt = java.util.Base64.getDecoder().decode(verifier.saltBase64)
+                val hash = java.util.Base64.getDecoder().decode(verifier.hashBase64)
+                val current = store.vaultPinSnapshot()
+                val unchanged = current != null &&
+                    current.salt.contentEquals(salt) &&
+                    current.hash.contentEquals(hash) &&
+                    current.iterations == verifier.iterations
+                if (!unchanged) {
+                    store.setVaultPinHash(salt, hash, verifier.iterations)
+                    store.clearVaultLockout()
+                }
+                settings.update {
+                    it.copy(security = it.security.copy(vaultPinEnabled = true))
+                }
+            } else {
+                settings.update {
+                    it.copy(security = it.security.copy(vaultPinEnabled = false))
+                }
+                store.clearVaultPin()
             }
         }
     }

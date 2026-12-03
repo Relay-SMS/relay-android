@@ -794,6 +794,21 @@
     <string name="action_edit">Editar</string>
     <string name="snack_generic_error">Algo ha ido mal.</string>
     <string name="attachment_image_label">Imagen</string>
+    <plurals name="image_group_photo_count">
+        <item quantity="one">%1$d foto</item>
+        <item quantity="other">%1$d fotos</item>
+        <item quantity="many">%1$d fotos</item>
+    </plurals>
+    <string name="image_save_button">Guardar imagen</string>
+    <string name="image_group_save_button">Guardar las %1$d imágenes</string>
+    <string name="image_saved">Imagen guardada</string>
+    <plurals name="image_group_saved_all">
+        <item quantity="one">Las %1$d imágenes se guardaron</item>
+        <item quantity="other">Las %1$d imágenes se guardaron</item>
+        <item quantity="many">Las %1$d imágenes se guardaron</item>
+    </plurals>
+    <string name="image_group_saved_count">%1$d imágenes guardadas</string>
+    <string name="image_save_failed">No se pudo guardar la imagen</string>
     <string name="attachment_video_label">Vídeo</string>
     <string name="media_gallery_title">Fotos y vídeos</string>
     <string name="media_gallery_empty">No hay fotos ni vídeos en esta conversación.</string>
@@ -1169,7 +1184,6 @@
     <string name="sticker_pack_already_installed">Este paquete ya está instalado</string>
     <string name="sticker_pack_by_author">de %1$s</string>
     <string name="sticker_pack_count">%1$d pegatinas</string>
-    <string name="sticker_pack_error_bad_dimensions">Una pegatina de este paquete no mide 512 px en su lado más largo.</string>
     <string name="sticker_pack_error_decrypt">No se ha podido abrir este paquete de Signal. Es posible que el enlace sea incorrecto o haya caducado.</string>
     <string name="sticker_pack_error_download">No se ha podido descargar este paquete. Compruebe su conexión e inténtelo de nuevo.</string>
     <string name="sticker_pack_error_empty">Este paquete no contiene pegatinas.</string>
@@ -1177,13 +1191,13 @@
     <string name="sticker_pack_error_io">Se ha producido un error al añadir este paquete.</string>
     <string name="sticker_pack_error_no_valid">No se han encontrado pegatinas utilizables.</string>
     <string name="sticker_pack_error_not_transparent">Una pegatina de este paquete no tiene fondo transparente.</string>
-    <string name="sticker_pack_error_too_large">Una pegatina de este paquete supera los 300 KB.</string>
     <string name="sticker_pack_error_too_many">Este paquete contiene más de 200 pegatinas.</string>
     <string name="sticker_pack_error_unsupported">Una pegatina de este paquete no es WebP, PNG ni Telegram (.tgs).</string>
     <string name="sticker_pack_gate_refused">Para añadir paquetes nuevos se necesita Relay Pro.</string>
     <string name="sticker_pack_images_emoji_hint">Toque un emoji para cambiarlo</string>
     <string name="sticker_pack_images_name_hint">Nombre del paquete</string>
     <string name="sticker_pack_images_title">Ponga un nombre al paquete</string>
+    <string name="sticker_pack_name_body">Este paquete no tiene nombre. Póngale uno o conserve el nombre sugerido.</string>
     <string name="sticker_pack_install_link_button">Obtener el paquete</string>
     <string name="sticker_pack_install_link_hint">Pegar un enlace de paquete (signal.art)</string>
     <string name="sticker_pack_install_pick_images">Elegir imágenes</string>
@@ -1201,7 +1215,6 @@
     <string name="sticker_pack_share">Compartir el paquete</string>
     <string name="sticker_pack_view">Ver el paquete</string>
     <string name="sticker_pack_remove_short">Eliminar</string>
-    <string name="sticker_pack_error_animated_resize">Una pegatina animada de este paquete supera los 300 KB o no mide 512 px en su lado más largo, así que no se puede añadir sin perder la animación.</string>
     <string name="sticker_pack_error_webm_unsupported">Este paquete contiene pegatinas de vídeo (.webm), que Relay aún no puede usar.</string>
     <string name="sticker_pack_send_title">Enviar paquete</string>
     <string name="sticker_pack_send_relay_only">Los paquetes solo se pueden enviar a contactos de Relay.</string>
@@ -1216,6 +1229,9 @@
     <string name="sticker_pack_offer_install">Añadir paquete</string>
     <string name="sticker_pack_offer_not_now">Ahora no</string>
     <string name="sticker_pack_offer_failed">No se ha podido añadir este paquete. Inténtelo de nuevo.</string>
+    <string name="sticker_pack_add_stickers">Añadir pegatinas</string>
+    <string name="sticker_pack_bubble_title">Paquete de pegatinas</string>
+    <string name="sticker_pack_bubble_waiting">Esperando el resto de este paquete…</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
     <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla (más de 280 KB).</string>
     <string name="thread_schedule_action">Programar…</string>

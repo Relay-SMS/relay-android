@@ -790,6 +790,19 @@
     <string name="action_edit">Bearbeiten</string>
     <string name="snack_generic_error">Etwas ist schiefgelaufen.</string>
     <string name="attachment_image_label">Bild</string>
+    <plurals name="image_group_photo_count">
+        <item quantity="one">%1$d Foto</item>
+        <item quantity="other">%1$d Fotos</item>
+    </plurals>
+    <string name="image_save_button">Bild speichern</string>
+    <string name="image_group_save_button">Alle %1$d Bilder speichern</string>
+    <string name="image_saved">Bild gespeichert</string>
+    <plurals name="image_group_saved_all">
+        <item quantity="one">Alle %1$d Bilder gespeichert</item>
+        <item quantity="other">Alle %1$d Bilder gespeichert</item>
+    </plurals>
+    <string name="image_group_saved_count">%1$d Bilder gespeichert</string>
+    <string name="image_save_failed">Bild konnte nicht gespeichert werden</string>
     <string name="attachment_video_label">Video</string>
     <string name="media_gallery_title">Fotos und Videos</string>
     <string name="media_gallery_empty">Keine Fotos oder Videos in dieser Unterhaltung.</string>
@@ -1165,7 +1178,6 @@
     <string name="sticker_pack_already_installed">Dieses Pack ist bereits installiert</string>
     <string name="sticker_pack_by_author">von %1$s</string>
     <string name="sticker_pack_count">%1$d Sticker</string>
-    <string name="sticker_pack_error_bad_dimensions">Ein Sticker in diesem Pack ist auf seiner längsten Seite nicht 512 px groß.</string>
     <string name="sticker_pack_error_decrypt">Dieses Signal-Pack konnte nicht geöffnet werden. Der Link ist möglicherweise falsch oder abgelaufen.</string>
     <string name="sticker_pack_error_download">Dieses Pack konnte nicht heruntergeladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.</string>
     <string name="sticker_pack_error_empty">Dieses Pack enthält keine Sticker.</string>
@@ -1173,13 +1185,13 @@
     <string name="sticker_pack_error_io">Beim Hinzufügen dieses Packs ist ein Fehler aufgetreten.</string>
     <string name="sticker_pack_error_no_valid">Keine verwendbaren Sticker gefunden.</string>
     <string name="sticker_pack_error_not_transparent">Ein Sticker in diesem Pack hat keinen transparenten Hintergrund.</string>
-    <string name="sticker_pack_error_too_large">Ein Sticker in diesem Pack ist größer als 300 KB.</string>
     <string name="sticker_pack_error_too_many">Dieses Pack enthält mehr als 200 Sticker.</string>
     <string name="sticker_pack_error_unsupported">Ein Sticker in diesem Pack ist weder WebP noch PNG noch Telegram (.tgs).</string>
     <string name="sticker_pack_gate_refused">Zum Hinzufügen neuer Packs ist Relay Pro erforderlich.</string>
     <string name="sticker_pack_images_emoji_hint">Tippen Sie auf ein Emoji, um es zu ändern.</string>
     <string name="sticker_pack_images_name_hint">Packname</string>
     <string name="sticker_pack_images_title">Pack benennen</string>
+    <string name="sticker_pack_name_body">Dieses Pack hat keinen Namen. Geben Sie ihm einen, oder behalten Sie den vorgeschlagenen Namen.</string>
     <string name="sticker_pack_install_link_button">Pack laden</string>
     <string name="sticker_pack_install_link_hint">Pack-Link einfügen (signal.art)</string>
     <string name="sticker_pack_install_pick_images">Bilder auswählen</string>
@@ -1197,7 +1209,6 @@
     <string name="sticker_pack_share">Pack teilen</string>
     <string name="sticker_pack_view">Pack ansehen</string>
     <string name="sticker_pack_remove_short">Entfernen</string>
-    <string name="sticker_pack_error_animated_resize">Ein animierter Sticker in diesem Pack ist größer als 300 KB oder auf seiner längsten Seite nicht 512 px groß und kann nicht hinzugefügt werden, ohne die Animation zu verlieren.</string>
     <string name="sticker_pack_error_webm_unsupported">Dieses Pack enthält Video-Sticker (.webm), die Relay noch nicht verwenden kann.</string>
     <string name="sticker_pack_send_title">Pack senden</string>
     <string name="sticker_pack_send_relay_only">Packs können nur an Relay-Kontakte gesendet werden.</string>
@@ -1212,6 +1223,9 @@
     <string name="sticker_pack_offer_install">Pack hinzufügen</string>
     <string name="sticker_pack_offer_not_now">Nicht jetzt</string>
     <string name="sticker_pack_offer_failed">Dieses Pack konnte nicht hinzugefügt werden. Versuchen Sie es erneut.</string>
+    <string name="sticker_pack_add_stickers">Sticker hinzufügen</string>
+    <string name="sticker_pack_bubble_title">Sticker-Pack</string>
+    <string name="sticker_pack_bubble_waiting">Warten auf den Rest dieses Packs…</string>
     <string name="sticker_send_failed">Dieser Sticker konnte nicht gesendet werden.</string>
     <string name="sticker_too_large">Dieser Sticker ist zu groß zum Senden (über 280 KB).</string>
     <string name="thread_schedule_action">Planen…</string>

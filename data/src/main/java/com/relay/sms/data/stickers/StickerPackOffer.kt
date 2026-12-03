@@ -77,6 +77,9 @@ data class StickerPackOfferMessage(
     val incoming: Boolean,
     val body: String,
     val attachments: List<StickerPackOfferAttachment>,
+    /** The sender's address — transfers group per sender, so two
+     * group members sending packs at once never merge. */
+    val address: String = "",
 )
 
 /** A complete pack offer found in a thread, ready to prompt for install. */
@@ -99,6 +102,82 @@ sealed interface StickerPackOffer {
         val attachmentIds: List<Long>,
     ) : StickerPackOffer {
         override val offerId: String get() = "file:$transferId"
+    }
+}
+
+/** One present chunk of a pack transfer, with its carrying message. */
+data class StickerPackTransferPart(
+    /** 1-based position in the zip. */
+    val index: Int,
+    val messageId: Long,
+    val attachmentId: Long,
+)
+
+/**
+ * Every chunk of one pack-file transfer found in a thread, for
+ * the thread bubble: the chunk messages collapse into ONE pack
+ * bubble (the leader renders it, the rest render nothing), the
+ * pack's own title comes from the zip manifest inside chunk 1,
+ * and an incoming complete transfer offers the install in the
+ * bubble itself — never a hash-named file row per chunk.
+ */
+data class StickerPackTransfer(
+    val transferId: String,
+    val incoming: Boolean,
+    /** Chunks the sender split the zip into. */
+    val total: Int,
+    /** The chunks present, in chunk order (a re-sent chunk's
+     * latest copy wins its slot). */
+    val parts: List<StickerPackTransferPart>,
+    /** The first chunk message chronologically — it renders the
+     * one pack bubble. */
+    val leaderMessageId: Long,
+    /** The last chunk message chronologically — its time/status
+     * rides the pack bubble. */
+    val lastMessageId: Long,
+) {
+    /** Every chunk has arrived — the zip can be reassembled. */
+    val complete: Boolean
+        get() = parts.size == total && parts.map { it.index } == (1..total).toList()
+}
+
+/**
+ * All pack-file transfers in [messages] (oldest first), both
+ * directions — the sender's thread collapses its chunk messages
+ * into the same friendly bubble the recipient sees, minus the
+ * install button. Grouped per transfer + direction + sender, so
+ * a pack we sent and the same pack sent back never merge.
+ */
+fun stickerPackTransfers(messages: List<StickerPackOfferMessage>): List<StickerPackTransfer> {
+    class Accumulator(val total: Int, val leaderMessageId: Long) {
+        val partsByIndex = mutableMapOf<Int, StickerPackTransferPart>()
+        var lastMessageId: Long = leaderMessageId
+    }
+
+    // Keyed by (transferId, incoming, sender address).
+    val byKey = linkedMapOf<Triple<String, Boolean, String>, Accumulator>()
+    for (message in messages) {
+        for (attachment in message.attachments) {
+            val chunk = parseStickerPackChunk(attachment.fileName) ?: continue
+            val key = Triple(chunk.transferId, message.incoming, message.address)
+            val acc = byKey.getOrPut(key) { Accumulator(chunk.total, message.messageId) }
+            acc.partsByIndex[chunk.index] = StickerPackTransferPart(
+                index = chunk.index,
+                messageId = message.messageId,
+                attachmentId = attachment.attachmentId,
+            )
+            acc.lastMessageId = message.messageId
+        }
+    }
+    return byKey.map { (key, acc) ->
+        StickerPackTransfer(
+            transferId = key.first,
+            incoming = key.second,
+            total = acc.total,
+            parts = acc.partsByIndex.values.sortedBy { it.index },
+            leaderMessageId = acc.leaderMessageId,
+            lastMessageId = acc.lastMessageId,
+        )
     }
 }
 

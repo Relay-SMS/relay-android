@@ -555,6 +555,7 @@ fun MessageBubble(
                                         icon = pill.icon,
                                         labelRes = pill.labelRes,
                                         labelArg = pill.labelArg,
+                                        contentColor = textColor,
                                         onClick = {
                                             val number = pill.phoneNumber
                                             if (number != null) {
@@ -586,6 +587,7 @@ fun MessageBubble(
                                 icon = Icons.Outlined.Refresh,
                                 labelRes = R.string.thread_retry_sending,
                                 onClick = onTap,
+                                contentColor = textColor,
                                 modifier = Modifier.padding(top = 12.dp).align(Alignment.Start),
                             )
                         }

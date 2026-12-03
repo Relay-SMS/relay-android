@@ -11,10 +11,9 @@ package com.relay.sms.data.stickers
  * Animated-sticker detection from container headers only (pure JVM):
  * an animated WebP carries the VP8X animation flag and/or an `ANIM`
  * chunk; an APNG carries an `acTL` chunk before the first `IDAT`.
- * The importer uses this to refuse flattening: an animated sticker
- * that is out of spec (over the byte cap or not 512px) is rejected
- * with a clear message instead of being resized into a still image,
- * while an in-spec animated sticker's bytes are preserved untouched.
+ * The importer uses this to never flatten: an animated sticker of
+ * any size imports with its bytes preserved untouched, while only
+ * static stickers are ever normalized.
  */
 
 /** True when [bytes] is an animated WebP or an APNG. */
