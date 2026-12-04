@@ -10,11 +10,16 @@ package com.relay.sms.e2e
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
+import android.os.Looper
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import com.relay.sms.data.sms.PhoneNumberWireFormatter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -43,6 +48,17 @@ import javax.inject.Singleton
  * the radio refuses the send (no SIM, airplane mode) so the caller
  * does not consume probe budget or the bundle-reply rate limit on
  * a send that never left the phone.
+ *
+ * The radio call is a binder transaction that can block for
+ * seconds (ANR 2026-12-04: the main thread sat in
+ * `ISms.sendDataForSubscriber` for over 5 s on a presence send
+ * when re-entering a thread). It must never run on the main
+ * thread: a call made from the main thread is queued onto the
+ * sender's own background thread instead, in call order, and
+ * returns `true` once queued — the send itself, and any failure
+ * recording, happens there. Off-main callers keep the
+ * synchronous verdict above, so probe-budget and bundle
+ * rate-limit accounting is unchanged.
  */
 interface E2eDataSmsSender {
 
@@ -238,6 +254,27 @@ class E2eDataSmsSenderImpl @Inject constructor(
     private val sentIntentFactory: E2eSentIntentFactory,
 ) : E2eDataSmsSender {
 
+    /**
+     * The offload for main-thread calls (see the interface doc):
+     * one daemon thread, so queued sends run in call order — a
+     * presence VIEWING can never land after its STOP, a typing
+     * START never after its STOP. Bounded queue: if the radio
+     * binder wedges, heartbeats must not pile up without limit —
+     * a full queue refuses the send (`false`) instead. Created
+     * lazily, only when a main-thread call actually arrives.
+     */
+    private val mainThreadOffload: ThreadPoolExecutor by lazy {
+        ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            LinkedBlockingQueue(MAIN_THREAD_QUEUE_CAPACITY),
+        ) { runnable ->
+            Thread(runnable, "e2e-data-sms-send").apply { isDaemon = true }
+        }
+    }
+
     override fun sendDataMessage(
         address: String,
         subId: Int?,
@@ -335,6 +372,49 @@ class E2eDataSmsSenderImpl @Inject constructor(
         port: Int?,
         radioSend: (manager: SmsManager, destination: String, sentIntent: PendingIntent?) -> Unit,
     ): Boolean {
+        // Never block the main thread on the radio binder (ANR
+        // 2026-12-04): queue the whole send — manager resolution,
+        // formatting, radio call, recording — onto the offload
+        // thread and report queued as accepted. The callers that
+        // run on main (presence / typing / read receipts from the
+        // thread ViewModel, group variants included) already
+        // treat their group/client paths as optimistic-true with
+        // a heartbeat retry, so this matches their contract.
+        if (isMainThread()) {
+            return try {
+                mainThreadOffload.execute {
+                    sendBlocking(address, subId, kind, failureLabel, channel, length, port, radioSend)
+                }
+                true
+            } catch (t: RejectedExecutionException) {
+                Timber.w(t, "E2E: %s (offload queue full)", failureLabel)
+                false
+            }
+        }
+        return sendBlocking(address, subId, kind, failureLabel, channel, length, port, radioSend)
+    }
+
+    /**
+     * Whether the caller is on the Android main thread. Plain-JVM
+     * unit tests run against stubbed framework classes whose
+     * methods throw — that reads as "not main", keeping the
+     * synchronous path (and its verdict) under test.
+     */
+    private fun isMainThread(): Boolean =
+        runCatching { Looper.myLooper() != null && Looper.myLooper() == Looper.getMainLooper() }
+            .getOrDefault(false)
+
+    /** The blocking send core — see [send] for the threading contract. */
+    private fun sendBlocking(
+        address: String,
+        subId: Int?,
+        kind: DataSmsKind,
+        failureLabel: String,
+        channel: HandshakeChannel,
+        length: Int,
+        port: Int?,
+        radioSend: (manager: SmsManager, destination: String, sentIntent: PendingIntent?) -> Unit,
+    ): Boolean {
         return try {
             val manager = subscriptionAwareManager(subId)
             // E.164 normalization (same as the message text path): a
@@ -369,6 +449,9 @@ class E2eDataSmsSenderImpl @Inject constructor(
     private companion object {
         /** Error-log tag for every radio-accepted handshake send. */
         const val ACCEPTED_TAG = "e2e-sms-accepted"
+
+        /** Bound on queued main-thread sends — see [mainThreadOffload]. */
+        const val MAIN_THREAD_QUEUE_CAPACITY = 64
     }
 
     /**

@@ -95,7 +95,8 @@ interface AttachmentDao {
         JOIN messages m ON m.id = a.message_id
         WHERE m.conversation_id = :conversationId
           AND m.hidden = 0
-          AND (a.mime_type LIKE 'image/%' OR a.mime_type LIKE 'video/%')
+          AND (a.mime_type LIKE 'image/%' OR a.mime_type LIKE 'video/%'
+               OR a.file_name LIKE 'relay-media-%')
         ORDER BY m.date DESC, m.id DESC, a.id ASC
         """,
     )

@@ -15,15 +15,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.data.media.probePngDimensions
 import com.relay.sms.data.media.probeWebpDimensions
+import com.relay.sms.data.mms.RelayMediaFilename
+import com.relay.sms.data.stickers.StickerPackOfferAttachment
+import com.relay.sms.data.stickers.StickerPackOfferMessage
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.stickerPackTransfers
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.e2e.E2eMediaResolver
+import com.relay.sms.stickers.reassembleChunkAttachments
 import com.relay.sms.sync.client.ClientAttachmentDownloader
 import com.relay.sms.sync.client.ClientDownloadState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -45,6 +55,7 @@ class MediaGalleryViewModel @Inject constructor(
     repo: ConversationRepository,
     /** Client mode C5 — the download states + request hook for not-yet-downloaded tiles. */
     private val downloader: ClientAttachmentDownloader,
+    private val resolver: E2eMediaResolver,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -61,12 +72,24 @@ class MediaGalleryViewModel @Inject constructor(
     private val probeAttempted = ConcurrentHashMap.newKeySet<Long>()
 
     /** `null` tant que la première lecture n'a pas répondu : l'écran ne dit pas « aucune photo » avant de savoir. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val media: StateFlow<List<Attachment>?> = repo.observeMedia(conversationId)
-        // Round 33 — dimension-less PNGs are probed from their bytes
-        // before the panel's sticker filter sees them (see
-        // [Attachment.withProbedDimensions]). Round 36 — WebP too,
-        // plus the system-store fallback for pruned cache files.
-        .map { list -> list?.map { it.withProbedDimensions() } }
+        .flatMapLatest { list ->
+            if (list == null) {
+                flowOf(null)
+            } else {
+                // Encrypted chunk parts carry only their ciphertext
+                // name; the chunk name rides the media key (the
+                // thread's rule) — resolve before collapsing.
+                val fileIds = list
+                    .mapNotNull { RelayMediaFilename.parse(it.fileName) }
+                    .distinct()
+                resolver.observeKeyNames(fileIds).map { keyNames ->
+                    collapseChunkedMedia(list, keyNames)
+                        .map { it.withProbedDimensions() }
+                }
+            }
+        }
         .flowOn(Dispatchers.IO)
         .stateIn<List<Attachment>?>(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
@@ -112,6 +135,114 @@ class MediaGalleryViewModel @Inject constructor(
      * [Attachment.probeSystemStoreBytes]): an old sticker whose
      * file was pruned still has its bytes in the system store.
      */
+
+    /**
+     * Chunked HD media in the Photos/Videos tabs (Kristin
+     * 2026-12-04 — HD photos/videos were missing there): the media
+     * query also returns chunk rows (`relay-media-…`), and each
+     * COMPLETE HD transfer collapses into ONE synthetic attachment
+     * over the reassembled cache file (the thread bubble's file),
+     * with the real MIME type from the chunk extension — so the
+     * panel's Photos/Videos filters and tiles treat it like any
+     * photo/video. Chunk rows themselves never list; an incomplete
+     * transfer lists nothing until its last chunk lands. Grouping
+     * is by transfer id + extension (the attachment rows carry no
+     * direction/address; a transfer id is random per send).
+     */
+    private suspend fun collapseChunkedMedia(
+        list: List<Attachment>,
+        keyNames: Map<String, String?>,
+    ): List<Attachment> {
+        fun effectiveName(attachment: Attachment): String? {
+            val fileId = RelayMediaFilename.parse(attachment.fileName)
+            return if (fileId != null) keyNames[fileId] else attachment.fileName
+        }
+        val chunkRows = list.filter { parseMediaChunk(effectiveName(it)) != null }
+        if (chunkRows.isEmpty()) {
+            // Still drop encrypted pack/sticker chunk rows the
+            // widened query returned — they are not media.
+            return list.filter { RelayMediaFilename.parse(it.fileName) == null }
+        }
+        val offerMessages = chunkRows.map { attachment ->
+            StickerPackOfferMessage(
+                messageId = attachment.messageId,
+                incoming = false,
+                body = attachment.messageBody ?: "",
+                attachments = listOf(
+                    StickerPackOfferAttachment(
+                        attachmentId = attachment.id,
+                        fileName = effectiveName(attachment),
+                    ),
+                ),
+            )
+        }
+        val byId = list.associateBy { it.id }
+        val synthetic = stickerPackTransfers(offerMessages)
+            .filter { it.complete && it.mediaExtension != null }
+            .mapNotNull { transfer ->
+                val ext = transfer.mediaExtension ?: return@mapNotNull null
+                val parts = transfer.parts.mapNotNull { byId[it.attachmentId] }
+                if (parts.size != transfer.parts.size) return@mapNotNull null
+                val leader = parts.first()
+                val dir = File(context.cacheDir, "chunked_media").apply { mkdirs() }
+                val out = File(dir, "${transfer.transferId}.$ext")
+                if (!out.exists() || out.length() == 0L) {
+                    // Client mode (tablet): chunk bytes may not have
+                    // landed — ask for them; the flow re-emits as
+                    // they download and the file then reassembles.
+                    parts.filter { it.localUri.isBlank() && it.hubAttachmentId != null }
+                        .forEach { part ->
+                            viewModelScope.launch {
+                                runCatching { downloader.request(part.id) }
+                            }
+                        }
+                    reassembleChunkAttachments(context, resolver, parts)?.let { bytes ->
+                        runCatching { out.outputStream().use { it.write(bytes) } }
+                    }
+                }
+                leader.copy(
+                    mimeType = chunkedMediaMimeType(ext),
+                    fileName = "relay-media-${transfer.transferId}.$ext",
+                    sizeBytes = parts.sumOf { it.sizeBytes },
+                    localUri = if (out.exists() && out.length() > 0L) {
+                        out.absolutePath
+                    } else {
+                        ""
+                    },
+                    width = null,
+                    height = null,
+                    durationMs = null,
+                    messageDate = parts.mapNotNull { it.messageDate }.maxOrNull()
+                        ?: leader.messageDate,
+                )
+            }
+        val chunkIds = chunkRows.map { it.id }.toSet()
+        val rest = list.filter {
+            it.id !in chunkIds && RelayMediaFilename.parse(it.fileName) == null
+        }
+        return (rest + synthetic).sortedWith(
+            compareByDescending<Attachment> { it.messageDate ?: 0L }
+                .thenByDescending { it.id },
+        )
+    }
+
+    /** MIME type for a chunked-media extension. */
+    private fun chunkedMediaMimeType(extension: String): String =
+        when (extension.lowercase()) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
+            "mp4" -> "video/mp4"
+            "mov" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "3gp" -> "video/3gpp"
+            "mkv" -> "video/x-matroska"
+            else -> "application/octet-stream"
+        }
+
     private fun Attachment.withProbedDimensions(): Attachment {
         if (!isProbedImageType() || width != null || height != null) {
             return this

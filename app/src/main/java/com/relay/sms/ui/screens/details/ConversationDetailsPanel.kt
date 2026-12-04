@@ -103,6 +103,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
@@ -648,7 +649,9 @@ private fun DetailsPanelContent(
                     // a `relay-media-<16 hex>.bin` row is a dead
                     // download that only reads as a glitch (the
                     // desktop round-60 (d) rule, ported here).
-                    val fileRows = files?.filter { !it.isUndecryptableMedia() }
+                    val fileRows = files?.filter {
+                        !it.isUndecryptableMedia() && parseChunkTransfer(it.fileName) == null
+                    }
                     when {
                         fileRows == null -> Unit
                         fileRows.isEmpty() -> item(key = "empty-files") {

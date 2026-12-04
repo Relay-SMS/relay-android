@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import android.app.PendingIntent
 import android.content.Context
+import android.os.Looper
 import android.telephony.SmsManager
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.sms.PhoneNumberWireFormatter
@@ -21,6 +22,9 @@ import io.mockk.verify
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The handshake data-SMS sender: a send the radio refuses is
@@ -346,6 +350,41 @@ class E2eDataSmsSenderTest {
         sender.sendTextMessage(ADDRESS, null, TEXT, kind = DataSmsKind.BUNDLE)
 
         verify(exactly = 1) { sentIntentFactory.sentIntent(DataSmsKind.BUNDLE, ADDRESS) }
+    }
+
+    @Test
+    fun `a main-thread send is queued off the main thread and returns true`() {
+        // ANR 2026-12-04: the radio binder blocked the main thread
+        // for over 5 s on a presence send. A main-thread call must
+        // queue onto the sender's background thread instead.
+        val mainLooper = mockk<Looper>()
+        mockkStatic(Looper::class)
+        try {
+            every { Looper.myLooper() } returns mainLooper
+            every { Looper.getMainLooper() } returns mainLooper
+            val radioThread = AtomicReference<String>()
+            val radioCalled = CountDownLatch(1)
+            every {
+                manager.sendDataMessage(any(), any(), any(), any(), any(), any())
+            } answers {
+                radioThread.set(Thread.currentThread().name)
+                radioCalled.countDown()
+            }
+
+            val sent = sender.sendDataMessage(
+                ADDRESS,
+                null,
+                E2eHandshake.E2E_DATA_SMS_PORT,
+                byteArrayOf(1),
+                kind = DataSmsKind.PRESENCE,
+            )
+
+            assertThat(sent).isTrue()
+            assertThat(radioCalled.await(5, TimeUnit.SECONDS)).isTrue()
+            assertThat(radioThread.get()).isEqualTo("e2e-data-sms-send")
+        } finally {
+            unmockkStatic(Looper::class)
+        }
     }
 
     private companion object {

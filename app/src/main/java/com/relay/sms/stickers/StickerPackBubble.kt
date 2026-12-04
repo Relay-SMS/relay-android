@@ -1365,9 +1365,21 @@ private suspend fun reassemblePackZip(
     context: Context,
     resolver: E2eMediaResolver,
     ui: StickerPackTransferUi,
+): ByteArray? = reassembleChunkAttachments(context, resolver, ui.chunkAttachments)
+
+/**
+ * Concatenates chunk attachments' plaintext bytes in order; null
+ * when any part is unreadable. Shared with the media gallery,
+ * which collapses a complete HD transfer into one Photos/Videos
+ * tile over the same reassembled cache file.
+ */
+internal suspend fun reassembleChunkAttachments(
+    context: Context,
+    resolver: E2eMediaResolver,
+    attachments: List<Attachment>,
 ): ByteArray? {
     val out = java.io.ByteArrayOutputStream()
-    for (attachment in ui.chunkAttachments) {
+    for (attachment in attachments) {
         val bytes = readChunkBytes(context, resolver, attachment) ?: return null
         out.write(bytes)
     }
