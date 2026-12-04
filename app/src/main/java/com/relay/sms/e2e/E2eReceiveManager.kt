@@ -196,10 +196,6 @@ class E2eReceiveManager @Inject constructor(
     // always provides the real restorer. A null restorer skips
     // the restore; the thread still shows the caption live.
     private val captionRestorer: E2eMediaCaptionRestorer? = null,
-    // Chunked transfers notify once on completion: a caption
-    // restored for an early chunk must not re-post per chunk.
-    // Nullable default, same reason as [activatedNotifier].
-    private val chunkGate: com.relay.sms.system.notifications.ChunkNotificationGate? = null,
 ) {
     private val processedLock = Any()
     private val processedSets = LinkedHashSet<Pair<String, String>>()
@@ -1086,7 +1082,7 @@ class E2eReceiveManager @Inject constructor(
             ?: return
         if (!restored.wasUnread) return
         val decision = runCatchingCancellable {
-            chunkGate?.decisionForMessage(restored.conversationId, restored.messageId)
+            activityDeps.chunkGate?.decisionForMessage(restored.conversationId, restored.messageId)
         }.getOrNull()
         if (
             decision is

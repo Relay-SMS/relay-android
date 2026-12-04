@@ -26,7 +26,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1226,9 +1225,10 @@ fun ThreadScreen(
         // beat, then re-check before scrolling. A normal
         // encrypted photo scrolls after the same short beat.
         val soleAttachment = newest.attachments.singleOrNull()
+        val maybeChunk = newest.isIncoming && newest.encrypted && soleAttachment != null
         if (
-            newest.isIncoming && newest.encrypted && soleAttachment != null &&
-            com.relay.sms.data.mms.RelayMediaFilename.parse(soleAttachment.fileName) != null
+            maybeChunk &&
+            com.relay.sms.data.mms.RelayMediaFilename.parse(soleAttachment?.fileName) != null
         ) {
             delay(300)
             val transfer = latestTransfers.value[newest.id]
