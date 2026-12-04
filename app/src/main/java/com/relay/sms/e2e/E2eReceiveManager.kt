@@ -794,6 +794,7 @@ class E2eReceiveManager @Inject constructor(
             return
         }
         mediaKeys.store(key, now)
+        captionRestorer?.storeChunkThumbnail(key)
         // Round 71 — the key-arrival caption restore: a group
         // MMS that arrived before its key gets its caption
         // restored into the body + preview now (see
@@ -1055,6 +1056,7 @@ class E2eReceiveManager @Inject constructor(
             return
         }
         mediaKeys.store(key, now)
+        captionRestorer?.storeChunkThumbnail(key)
         // Round 71 — the key-arrival caption restore: an MMS
         // that arrived before its key gets its caption restored
         // into the body + preview now (see [restoreCaption]).
@@ -1078,7 +1080,13 @@ class E2eReceiveManager @Inject constructor(
      */
     private suspend fun restoreCaption(fileId: String) {
         val restorer = captionRestorer ?: return
-        val restored = runCatchingCancellable { restorer.restoreForFileId(fileId) }.getOrNull()
+        // Caption restore first; when there is no caption to
+        // restore, the key-arrival notice still posts the one
+        // notification the MMS ingest suppressed while the key
+        // was pending (HD chunk or plain encrypted media alike).
+        val restored = runCatchingCancellable { restorer.restoreForFileId(fileId) }
+            .getOrNull()
+            ?: runCatchingCancellable { restorer.noticeForFileId(fileId) }.getOrNull()
             ?: return
         if (!restored.wasUnread) return
         val decision = runCatchingCancellable {

@@ -109,7 +109,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -119,11 +118,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -142,7 +139,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -211,6 +207,7 @@ import com.relay.sms.ui.components.SchedulePresetMenu
 import com.relay.sms.ui.components.SearchHighlight
 import com.relay.sms.ui.components.ThreadBackground
 import com.relay.sms.ui.components.groupSenderAvatar
+import com.relay.sms.ui.components.imageGroupUnfold
 import com.relay.sms.ui.components.replyQuoteSenderLabel
 import com.relay.sms.ui.components.resolveGroupTypingAvatars
 import com.relay.sms.ui.components.resolveQuoteTap
@@ -241,7 +238,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Date
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 // v1.2.3 audit U21: BrandDanger is defined once in `com.relay.sms.ui.theme.Color`.
 // References below resolve via the file-level import.
@@ -485,6 +481,14 @@ fun ThreadScreen(
     // v1.28.3 — nommer le groupe (panneau latéral de détails).
     var renameOpen by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Message?>(null) }
+    // Chunked HD/sticker delete: the transfer ids the UI classified,
+    // carried into the delete so every chunk goes even when the
+    // leader's media-key row no longer resolves (remnant fix).
+    var pendingDeleteTransferIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Whole collapsed HD group delete: member leader ids + transfer ids.
+    var pendingDeleteGroup by remember {
+        mutableStateOf<List<Pair<Long, Set<String>>>>(emptyList())
+    }
     // Round 17 — unpin confirmation: non-null = the "Remove the pin?"
     // dialog is open for this message (menu Unpin + banner X both land
     // here, so a stray tap can never drop the pin).
@@ -730,6 +734,13 @@ fun ThreadScreen(
                     "chunked_media/${ui.transfer.transferId}.$ext",
                 )
                 leader.id to leader.copy(
+                    // The stack pill reads the LAST member: carry
+                    // the transfer's last chunk time/status, not
+                    // the leader chunk's (sender Delivered).
+                    date = ui.lastMessage.date,
+                    status = ui.lastMessage.status,
+                    read = ui.lastMessage.read,
+                    readAt = ui.lastMessage.readAt,
                     attachments = listOf(
                         com.relay.sms.domain.model.Attachment(
                             id = ui.chunkAttachments.firstOrNull()?.id ?: leader.id,
@@ -760,13 +771,14 @@ fun ThreadScreen(
     // incoming, front preview file).
     val chunkedGroupProgress = remember(imageGroups, stickerPackTransfers) {
         imageGroups.values.distinctBy { it.key }.mapNotNull { group ->
-            val transfers = group.members.mapNotNull { member ->
-                stickerPackTransfers[member.id]?.takeIf { it.isLeader }?.transfer
+            val memberUis = group.members.mapNotNull { member ->
+                stickerPackTransfers[member.id]?.takeIf { it.isLeader }
             }
-            if (transfers.none { !it.complete && it.mediaExtension != null }) {
-                return@mapNotNull null
-            }
+            val transfers = memberUis.map { it.transfer }
+                .filter { it.mediaExtension != null }
+            if (transfers.isEmpty()) return@mapNotNull null
             val front = transfers.firstOrNull()
+            val incomplete = transfers.filter { !it.complete }
             group.key to ChunkedGroupProgress(
                 parts = transfers.sumOf { it.parts.size },
                 total = transfers.sumOf { it.total },
@@ -777,6 +789,23 @@ fun ThreadScreen(
                         "chunked_media/${it.transferId}.${it.mediaExtension}",
                     )
                 },
+                frontThumb = front?.let {
+                    java.io.File(
+                        context.cacheDir,
+                        "chunked_media/${it.transferId}.thumb.jpg",
+                    )
+                },
+                complete = incomplete.isEmpty(),
+                expired = incomplete.isNotEmpty() && incomplete.all { transfer ->
+                    transfer.incoming &&
+                        System.currentTimeMillis() -
+                        memberUis.first { it.transfer == transfer }.lastMessage.date >
+                        CHUNKED_RECEIVING_EXPIRY_MS
+                },
+                members = memberUis.map { ui ->
+                    ui.transfer.leaderMessageId to setOf(ui.transfer.transferId)
+                },
+                lastMessage = memberUis.last().lastMessage,
             )
         }.toMap()
     }
@@ -1758,7 +1787,21 @@ fun ThreadScreen(
                         viewModel.retry(msg.id)
                     }
                 },
-                onDelete = { msg -> pendingDelete = msg },
+                onDelete = { msg ->
+                    pendingDeleteTransferIds = emptySet()
+                    pendingDeleteGroup = emptyList()
+                    pendingDelete = msg
+                },
+                onDeleteChunked = { msg, transferIds ->
+                    pendingDeleteTransferIds = transferIds
+                    pendingDeleteGroup = emptyList()
+                    pendingDelete = msg
+                },
+                onDeleteChunkedGroup = { msg, members ->
+                    pendingDeleteTransferIds = emptySet()
+                    pendingDeleteGroup = members
+                    pendingDelete = msg
+                },
                 onReply = { msg -> viewModel.startReply(msg) },
                 onReact = { msgId -> pickingReactionFor = msgId },
                 // Round 12 — quick-reaction bar: sends the emoji immediately
@@ -2049,11 +2092,28 @@ fun ThreadScreen(
                 imageGroup.key in expandedImageGroups
             val collapsedStackFirst = imageGroup != null && !imageGroupExpanded &&
                 msg.id == imageGroup.key
+            // First VISIBLE message after the whole group. HD
+            // members are transfer leaders with hidden chunk
+            // messages between them, so chronoIndex + members.size
+            // landed on a hidden chunk inside the group — the run
+            // never ended and a sent stack lost its timestamp /
+            // Delivered pill (Kristin 2026-12-04).
+            val nextAfterImageGroup = imageGroup?.let { group ->
+                val lastIndex = state.messages.indexOfFirst { it.id == group.last.id }
+                if (lastIndex < 0) {
+                    null
+                } else {
+                    state.messages.drop(lastIndex + 1).firstOrNull { candidate ->
+                        stickerPackTransfers[candidate.id]?.isLeader != false &&
+                            imageGroups[candidate.id]?.key != group.key
+                    }
+                }
+            }
             val groupIncoming = state.conversation?.isGroup == true && msg.isIncoming
             val stackAvatar = if (collapsedStackFirst && groupIncoming &&
                 isLastOfGroupSenderRun(
                     imageGroup.last,
-                    state.messages.getOrNull(chronoIndex + imageGroup.members.size),
+                    nextAfterImageGroup,
                 )
             ) {
                 groupSenderAvatar(
@@ -2177,9 +2237,7 @@ fun ThreadScreen(
                 // settled, or opened instantly by a jump).
                 imageGroup = imageGroup,
                 imageGroupExpanded = imageGroupExpanded,
-                nextAfterImageGroup = imageGroup?.let { group ->
-                    state.messages.getOrNull(chronoIndex + group.members.size)
-                },
+                nextAfterImageGroup = nextAfterImageGroup,
                 imageGroupExpandProgress = if (
                     imageGroup != null && imageGroup.key == expandingImageGroupKey
                 ) {
@@ -2669,11 +2727,11 @@ fun ThreadScreen(
             // being covered. An emoji tap appends to the draft (visible in
             // the box above — the draft is a plain String, no cursor is
             // tracked, so insert-at-cursor is not available) and leaves the
-            // panel open for more picks. A sticker or GIF tap stages the file
-            // through the existing attachment path (`onAttachmentPicked`, the
-            // same one the attach button uses) and closes the panel — the
-            // staged chip sits in the composer bar above, and Send dispatches
-            // it as one MMS. The sticker URI comes from `stickerSendUri`, not
+            // panel open for more picks. A sticker tap sends immediately
+            // (`sendStickerNow`, Kristin 2026-12-04 — chunked stickers
+            // already did); a GIF tap stages through `onAttachmentPicked`
+            // and closes the panel — the staged chip sits in the composer
+            // bar above, and Send dispatches it as one MMS. The sticker URI comes from `stickerSendUri`, not
             // `stickerAssetUri`: the latter is a `file:///android_asset/`
             // URI the send path cannot read, while the former copies the PNG
             // into the outgoing-MMS cache and returns a FileProvider
@@ -2691,7 +2749,7 @@ fun ThreadScreen(
                         onPickerTabSelected(EmojiPickerTab.STICKER)
                         scope.launch {
                             stickerSendUri(context, unicode)?.let { uri ->
-                                viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                                viewModel.sendStickerNow(uri)
                             }
                         }
                         emojiPickerOpen = false
@@ -2701,13 +2759,13 @@ fun ThreadScreen(
                         viewModel.onAttachmentPicked(Uri.parse(uri), AttachmentKind.PHOTO)
                         emojiPickerOpen = false
                     },
-                    // Round A — a custom-pack sticker stages through
-                    // the same attachment path; the host already
-                    // resolved the send URI (plain: WebP → PNG,
-                    // E2E: the original) and closes the panel.
+                    // A custom-pack sticker tap sends immediately
+                    // (Kristin 2026-12-04), like the chunked one;
+                    // the host already resolved the send URI
+                    // (plain: WebP → PNG, E2E: the original).
                     onCustomStickerReady = { uri ->
                         onPickerTabSelected(EmojiPickerTab.STICKER)
-                        viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                        viewModel.sendStickerNow(uri)
                     },
                     onCustomStickerTooLarge = { overPartsCap ->
                         scope.launch {
@@ -3105,10 +3163,20 @@ fun ThreadScreen(
             message = stringResource(R.string.thread_confirm_delete_message),
             confirmLabel = stringResource(R.string.action_delete),
             onConfirm = {
-                viewModel.deleteMessage(msg.id)
+                if (pendingDeleteGroup.isNotEmpty()) {
+                    viewModel.deleteChunkedGroup(pendingDeleteGroup)
+                } else {
+                    viewModel.deleteMessage(msg.id, pendingDeleteTransferIds)
+                }
                 pendingDelete = null
+                pendingDeleteTransferIds = emptySet()
+                pendingDeleteGroup = emptyList()
             },
-            onDismiss = { pendingDelete = null },
+            onDismiss = {
+                pendingDelete = null
+                pendingDeleteTransferIds = emptySet()
+                pendingDeleteGroup = emptyList()
+            },
         )
     }
     // Round 17 — unpin confirmation (menu Unpin + banner X): a stray tap
@@ -5149,55 +5217,6 @@ private const val STICKY_DATE_HIDE_DELAY_MS: Long = 1_000L
 private const val AUTO_LOAD_TOP_THRESHOLD: Int = 5
 
 /**
- * The photo-stack unfold on a member item: while the tap's
- * spring runs, the item reports [fraction] of its natural
- * height (the staggered share from
- * [imageGroupMemberExpandFraction], overshooting a touch for
- * the subtle bounce), clipped so the photo reveals as the
- * slot grows instead of painting over the messages below,
- * sliding down into its slot and fading in as it comes — a
- * card sliding out of the deck. An explicit fraction, not
- * animateContentSize: a member item first composed
- * mid-unfold (it was below the viewport while collapsed)
- * starts at the fraction's height and grows with the spring,
- * instead of appearing full-height in one frame.
- *
- * The leader is anchored at the top of the screen before the
- * unfold starts (see `expandImageGroup` in [ThreadScreen]), so
- * members growing below it never move it — no scroll
- * compensation while the spring runs.
- */
-private fun Modifier.imageGroupUnfold(
-    fraction: Float?,
-): Modifier = if (fraction != null) {
-    this
-        .graphicsLayer {
-            alpha = 0.35f + 0.65f * fraction.coerceIn(0f, 1f)
-        }
-        .clipToBounds()
-        .layout { measurable, constraints ->
-            val placeable = measurable.measure(
-                constraints.copy(maxHeight = Constraints.Infinity),
-            )
-            val height = (placeable.height * fraction)
-                .roundToInt()
-                .coerceAtLeast(0)
-            layout(placeable.width, height) {
-                val slidePx = (
-                    (1f - fraction.coerceIn(0f, 1f)) *
-                        IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()
-                    ).roundToInt()
-                placeable.placeRelative(0, -slidePx)
-            }
-        }
-} else {
-    this
-}
-
-/** How far an unfolding photo slides down into its slot, in dp. */
-private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
-
-/**
  * Phase 1 of a stack expansion: the scroll that slides the
  * top photo under the header, before the members spill out
  * below it (Kristin 2026-12-03 — both at once flashed).
@@ -5495,12 +5514,28 @@ private fun DatePill(
  * data class générerait un `equals` par référence — fragile). Class simple suffisante.
  */
 @androidx.compose.runtime.Stable
+/** Receiving-card expiry, mirroring StickerPackBubble's. */
+private const val CHUNKED_RECEIVING_EXPIRY_MS = 24L * 60 * 60 * 1000
+
 /** Aggregate chunk progress for a collapsed HD image stack. */
 private data class ChunkedGroupProgress(
     val parts: Int,
     val total: Int,
     val incoming: Boolean,
     val frontPreview: java.io.File?,
+    val frontThumb: java.io.File? = null,
+    /** Every member transfer complete (stack renders, no loader). */
+    val complete: Boolean,
+    /**
+     * Every incomplete member is an expired receiving card (>24 h
+     * without a new chunk): the collapsed group hides like the
+     * individual cards do, instead of showing a loader forever.
+     */
+    val expired: Boolean,
+    /** Member leader message ids + transfer ids, for whole-group delete. */
+    val members: List<Pair<Long, Set<String>>>,
+    /** Last member transfer's last chunk: the card's time/status. */
+    val lastMessage: Message,
 )
 
 private class ThreadMessageItemActions(
@@ -5519,6 +5554,11 @@ private class ThreadMessageItemActions(
     /** Tap sur bulle FAILED — l'action interne distingue WATCHDOG_TIMEOUT vs SYNCHRONOUS. */
     val onTapFailed: (Message) -> Unit,
     val onDelete: (Message) -> Unit,
+    /** Delete a chunked HD/sticker leader with its UI-known transfer ids. */
+    val onDeleteChunked: (Message, Set<String>) -> Unit = { msg, _ -> onDelete(msg) },
+    /** Delete a whole collapsed HD group (member leaders + transfer ids). */
+    val onDeleteChunkedGroup: (Message, List<Pair<Long, Set<String>>>) -> Unit =
+        { msg, _ -> onDelete(msg) },
     val onReply: (Message) -> Unit,
     val onReact: (Long) -> Unit,
     /** Round 12 — quick-reaction bar: sends [String] emoji for [Long] message id at once. */
@@ -5563,6 +5603,124 @@ private class ThreadMessageItemActions(
  * Round 71 — the 20th parameter ([senderAvatar]) trips the Detekt
  * long-parameter-list threshold, suppressed like the bubbles.
  */
+
+/** Collapsed photo stack branches (chunked card / stack bubble / expired). */
+@Suppress("LongParameterList")
+@Composable
+private fun CollapsedImageGroupBranch(
+    msg: Message,
+    imageGroup: ImageGroup,
+    chunkedGroupProgress: ChunkedGroupProgress?,
+    nextAfterImageGroup: Message?,
+    senderLabel: String?,
+    senderAvatar: GroupMessageAvatar?,
+    isIncomingGroup: Boolean,
+    bubbleColorArgb: Int?,
+    isClientMode: Boolean,
+    actions: ThreadMessageItemActions,
+    gatedOnDelete: (() -> Unit)?,
+    gatedOnReply: (() -> Unit)?,
+    gatedOnReact: (() -> Unit)?,
+    gatedQuickReactions: com.relay.sms.ui.components.QuickReactionConfig?,
+    gatedOnForward: (() -> Unit)?,
+    gatedToggles: BubbleMenuToggles?,
+    onExpandImageGroup: (Long) -> Unit,
+    stackArrivalKey: Int,
+) {
+    when {
+        chunkedGroupProgress != null &&
+            !chunkedGroupProgress.complete &&
+            chunkedGroupProgress.expired -> Unit
+        chunkedGroupProgress != null &&
+            !chunkedGroupProgress.complete -> {
+            com.relay.sms.stickers.ChunkedGroupCard(
+                parts = chunkedGroupProgress.parts,
+                total = chunkedGroupProgress.total,
+                incoming = chunkedGroupProgress.incoming,
+                imageCount = imageGroup.imageCount,
+                frontPreview = chunkedGroupProgress.frontPreview,
+                frontThumb = chunkedGroupProgress.frontThumb,
+                isIncomingGroup = isIncomingGroup,
+                timestampMessage = chunkedGroupProgress.lastMessage,
+                showTimestamp = imageGroupShowTimestamp(
+                    imageGroup,
+                    nextAfterImageGroup,
+                ),
+                showStatus = imageGroupShowStatus(
+                    imageGroup,
+                    nextAfterImageGroup,
+                ),
+                onExpand = { onExpandImageGroup(imageGroup.key) },
+                onDeleteGroup = if (isClientMode) {
+                    null
+                } else {
+                    {
+                        actions.onDeleteChunkedGroup(
+                            msg,
+                            chunkedGroupProgress.members,
+                        )
+                    }
+                },
+            )
+        }
+        else -> {
+            ImageGroupStackBubble(
+                // The display copy rides along so a
+                // live Read on the first member shows
+                // on the stack like on its bubble.
+                members = imageGroup.members.map { member ->
+                    // Live fields from msg, but keep the
+                    // member's EFFECTIVE attachment: for
+                    // an HD group that is the reassembled
+                    // cache photo, while msg's own row is
+                    // a raw chunk part Coil cannot decode
+                    // (front card grey/invisible, Kristin
+                    // 2026-12-04).
+                    if (member.id == msg.id) {
+                        msg.copy(attachments = member.attachments)
+                    } else {
+                        member
+                    }
+                },
+                imageCount = imageGroup.imageCount,
+                showTimestamp = imageGroupShowTimestamp(
+                    imageGroup,
+                    nextAfterImageGroup,
+                ),
+                showStatus = imageGroupShowStatus(
+                    imageGroup,
+                    nextAfterImageGroup,
+                ),
+                senderLabel = senderLabel,
+                senderAvatar = senderAvatar,
+                isIncomingGroup = isIncomingGroup,
+                customBubbleColorArgb = bubbleColorArgb,
+                onExpand = { onExpandImageGroup(imageGroup.key) },
+                onDelete = if (
+                    !isClientMode &&
+                    chunkedGroupProgress?.members?.isNotEmpty() == true
+                ) {
+                    {
+                        actions.onDeleteChunkedGroup(
+                            msg,
+                            chunkedGroupProgress.members,
+                        )
+                    }
+                } else {
+                    gatedOnDelete
+                },
+                onReply = gatedOnReply,
+                onReact = gatedOnReact,
+                quickReactions = gatedQuickReactions,
+                onForward = gatedOnForward,
+                toggles = gatedToggles,
+                onPhoneClick = actions.onPhoneClick,
+                arrivalKey = stackArrivalKey,
+            )
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun ThreadMessageItem(
@@ -5699,7 +5857,10 @@ private fun ThreadMessageItem(
         // member's staggered share of the spring, or null when
         // no unfold is running (the first member — the stack
         // itself — never folds).
-        val expandFraction = imageGroupExpandFraction(imageGroupExpandProgress, imageGroup, msg)
+        val expandFraction =
+            imageGroupItemExpandFraction(imageGroupExpandProgress, imageGroup, msg)
+        val attachmentExpandFractions =
+            imageGroupAttachmentExpandFractions(imageGroupExpandProgress, imageGroup, msg)
         // Arrival slide: a newly arrived photo joining this
         // lone photo/stack slides the deepest peek up into the
         // deck (ImageGroupStackBubble's arrivalKey); a stack
@@ -5764,7 +5925,16 @@ private fun ThreadMessageItem(
                     if (audio != null) actions.onTogglePlayback(audio)
                 }
             }
-            val onDelete = remember(msg, actions) { { actions.onDelete(msg) } }
+            val onDelete = remember(msg, actions, stickerPack) {
+                {
+                    val transferId = stickerPack?.transfer?.transferId
+                    if (transferId != null) {
+                        actions.onDeleteChunked(msg, setOf(transferId))
+                    } else {
+                        actions.onDelete(msg)
+                    }
+                }
+            }
             val onReply = remember(msg, actions) { { actions.onReply(msg) } }
             val onReact = remember(msg, actions) {
                 {
@@ -5915,48 +6085,26 @@ private fun ThreadMessageItem(
                     // long-press always did.
                     imageGroup != null && !imageGroupExpanded &&
                         msg.id != imageGroup.key -> Unit
-                    imageGroup != null && !imageGroupExpanded &&
-                        chunkedGroupProgress != null -> {
-                        com.relay.sms.stickers.ChunkedGroupCard(
-                            parts = chunkedGroupProgress.parts,
-                            total = chunkedGroupProgress.total,
-                            incoming = chunkedGroupProgress.incoming,
-                            imageCount = imageGroup.imageCount,
-                            frontPreview = chunkedGroupProgress.frontPreview,
-                            isIncomingGroup = isIncomingGroup,
-                            onExpand = { onExpandImageGroup(imageGroup.key) },
-                        )
-                    }
                     imageGroup != null && !imageGroupExpanded -> {
-                        ImageGroupStackBubble(
-                            // The display copy rides along so a
-                            // live Read on the first member shows
-                            // on the stack like on its bubble.
-                            members = imageGroup.members.map { member ->
-                                if (member.id == msg.id) msg else member
-                            },
-                            imageCount = imageGroup.imageCount,
-                            showTimestamp = imageGroupShowTimestamp(
-                                imageGroup,
-                                nextAfterImageGroup,
-                            ),
-                            showStatus = imageGroupShowStatus(
-                                imageGroup,
-                                nextAfterImageGroup,
-                            ),
+                        CollapsedImageGroupBranch(
+                            msg = msg,
+                            imageGroup = imageGroup,
+                            chunkedGroupProgress = chunkedGroupProgress,
+                            nextAfterImageGroup = nextAfterImageGroup,
                             senderLabel = senderLabel,
                             senderAvatar = senderAvatar,
                             isIncomingGroup = isIncomingGroup,
-                            customBubbleColorArgb = bubbleColorArgb,
-                            onExpand = { onExpandImageGroup(imageGroup.key) },
-                            onDelete = gatedOnDelete,
-                            onReply = gatedOnReply,
-                            onReact = gatedOnReact,
-                            quickReactions = gatedQuickReactions,
-                            onForward = gatedOnForward,
-                            toggles = gatedToggles,
-                            onPhoneClick = actions.onPhoneClick,
-                            arrivalKey = stackArrivalKey,
+                            bubbleColorArgb = bubbleColorArgb,
+                            isClientMode = isClientMode,
+                            actions = actions,
+                            gatedOnDelete = gatedOnDelete,
+                            gatedOnReply = gatedOnReply,
+                            gatedOnReact = gatedOnReact,
+                            gatedQuickReactions = gatedQuickReactions,
+                            gatedOnForward = gatedOnForward,
+                            gatedToggles = gatedToggles,
+                            onExpandImageGroup = onExpandImageGroup,
+                            stackArrivalKey = stackArrivalKey,
                         )
                     }
                     // E2E — the undecryptable-message placeholder: a
@@ -6134,6 +6282,7 @@ private fun ThreadMessageItem(
                             // aspect; the collapsed stack
                             // cover-crops to the uniform tile.
                             naturalImageAspect = imageGroupExpanded,
+                            groupExpandFractions = attachmentExpandFractions,
                         )
                     }
                     else -> {

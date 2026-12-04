@@ -159,6 +159,13 @@ object E2eMediaKeyMessage {
          * stored rows) keep compiling: no caption.
          */
         val captionB64: String? = null,
+        /**
+         * Tiny blurry preview (HD chunk leader only): base64 of
+         * the AEAD envelope over a <=2 KB JPEG thumbnail, AAD
+         * file id + ":thumb". Null for non-HD / old senders.
+         * Optional JSON field: old receivers ignore unknown keys.
+         */
+        val thumbB64: String? = null,
     ) {
 
         init {
@@ -180,7 +187,8 @@ object E2eMediaKeyMessage {
                 sizeBytes == other.sizeBytes &&
                 sha256Hex == other.sha256Hex &&
                 fileName == other.fileName &&
-                captionB64 == other.captionB64
+                captionB64 == other.captionB64 &&
+                thumbB64 == other.thumbB64
         }
 
         override fun hashCode(): Int {
@@ -190,13 +198,14 @@ object E2eMediaKeyMessage {
             result = 31 * result + sizeBytes.hashCode()
             result = 31 * result + sha256Hex.hashCode()
             result = 31 * result + (fileName?.hashCode() ?: 0)
-            result = 31 * result + (captionB64?.hashCode() ?: 0)
+            result = 31 * result + (captionB64?.hashCode() ?: 0) * 31 + (thumbB64?.hashCode() ?: 0)
             return result
         }
 
         override fun toString(): String =
             "MediaKey(id=$id, key=<32-byte key>, mime=$mime, sizeBytes=$sizeBytes, " +
-                "sha256Hex=$sha256Hex, fileName=$fileName, captionPresent=${captionB64 != null})"
+                "sha256Hex=$sha256Hex, fileName=$fileName, captionPresent=${captionB64 != null}, " +
+                "thumbPresent=${thumbB64 != null})"
     }
 
     /** A random file id: 16 lowercase hex chars. */
@@ -252,6 +261,7 @@ object E2eMediaKeyMessage {
                 sha256 = key.sha256Hex,
                 name = key.fileName,
                 cap = key.captionB64,
+                thumb = key.thumbB64,
             ),
         )
     }
@@ -312,6 +322,48 @@ object E2eMediaKeyMessage {
         return plaintext.toString(Charsets.UTF_8)
     }
 
+    /** Max tiny-preview JPEG bytes before base64 (fragment budget). */
+    const val MAX_THUMB_BYTES: Int = 2048
+
+    /** Encrypts a tiny preview JPEG under the file key (see [MediaKey.thumbB64]). */
+    fun encryptThumb(
+        cipher: AeadCipher,
+        key: ByteArray,
+        fileId: String,
+        thumbJpeg: ByteArray,
+    ): String? {
+        if (thumbJpeg.isEmpty() || thumbJpeg.size > MAX_THUMB_BYTES) return null
+        val envelope = when (
+            val result = cipher.encryptRaw(
+                key,
+                thumbJpeg,
+                "$fileId:thumb".toByteArray(Charsets.UTF_8),
+            )
+        ) {
+            is Outcome.Success -> result.value
+            is Outcome.Failure -> return null
+        }
+        return runCatching { Base64.getEncoder().encodeToString(envelope) }.getOrNull()
+    }
+
+    /** Decrypts [MediaKey.thumbB64]; null when absent/malformed. Never throws. */
+    fun decryptThumb(cipher: AeadCipher, key: MediaKey): ByteArray? {
+        val encoded = key.thumbB64 ?: return null
+        val envelope = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+            ?: return null
+        val plaintext = when (
+            val result = cipher.decryptRaw(
+                key.key,
+                envelope,
+                "${key.id}:thumb".toByteArray(Charsets.UTF_8),
+            )
+        ) {
+            is Outcome.Success -> result.value
+            is Outcome.Failure -> return null
+        }
+        return plaintext.takeIf { it.isNotEmpty() && it.size <= MAX_THUMB_BYTES }
+    }
+
     /**
      * Decode a key message's JSON plaintext. Returns null for
      * anything malformed — bad JSON, an unknown version, a
@@ -350,6 +402,7 @@ object E2eMediaKeyMessage {
                 // value never rejects the key, it just decrypts
                 // to nothing on the receive side.
                 captionB64 = parsed.cap,
+                thumbB64 = parsed.thumb,
             )
         } else {
             null
@@ -374,5 +427,6 @@ object E2eMediaKeyMessage {
         val sha256: String,
         val name: String? = null,
         val cap: String? = null,
+        val thumb: String? = null,
     )
 }

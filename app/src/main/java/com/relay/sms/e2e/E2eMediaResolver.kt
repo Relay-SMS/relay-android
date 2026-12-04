@@ -97,6 +97,29 @@ class E2eMediaResolver @Inject constructor(
     fun decryptCaption(key: MediaKey): String? = E2eMediaKeyMessage.decryptCaption(cipher, key)
 
     /**
+     * Stores an HD leader key's tiny preview as
+     * `chunked_media/<transferId>.thumb.jpg` for the receiving
+     * card (50% + centered progress). Best-effort, atomic write;
+     * no thumbnail / old sender is a no-op.
+     */
+    fun storeChunkThumbnail(key: MediaKey) {
+        runCatching {
+            val chunk = com.relay.sms.data.stickers.parseMediaChunk(key.fileName)
+                ?: return
+            if (chunk.index != 1) return
+            val bytes = E2eMediaKeyMessage.decryptThumb(cipher, key) ?: return
+            val dir = File(context.cacheDir, "chunked_media").apply { mkdirs() }
+            val out = File(dir, "${chunk.transferId}.thumb.jpg")
+            val tmp = File(dir, "${out.name}.tmp")
+            tmp.outputStream().use { it.write(bytes) }
+            if (!tmp.renameTo(out)) {
+                tmp.copyTo(out, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    /**
      * Round 69 — the caption to DISPLAY for a message: the first
      * decrypted caption among [keysInOrder] (the message's
      * relay-media keys, in attachment order — only the first

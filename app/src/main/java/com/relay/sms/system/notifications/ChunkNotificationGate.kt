@@ -36,8 +36,12 @@ import javax.inject.Singleton
  * distinct part indices present in the conversation, so chunks
  * arriving out of order still complete exactly once, on whichever
  * part lands last. A chunk whose key has not arrived yet cannot
- * be recognised and notifies as before — the key-first send order
- * makes that the rare race, not the norm.
+ * be recognised as a chunk — but its encrypted part name is
+ * recognisable, so it suppresses too (Kristin 2026-12-04: HD
+ * chunks landing before their keys each notified). The
+ * key-arrival hook re-decides and posts the one notification
+ * then: completion for a chunk transfer, the media label for a
+ * plain encrypted photo/video.
  */
 @Singleton
 class ChunkNotificationGate @Inject constructor(
@@ -59,7 +63,24 @@ class ChunkNotificationGate @Inject constructor(
     suspend fun decisionForMessage(conversationId: Long, messageId: Long): Decision {
         val own = attachmentDao.findForMessage(messageId)
         val ownRefs = effectiveRefs(own.map { it.fileName })
-        val ref = ownRefs.firstOrNull() ?: return Decision.NotChunk
+        val ref = ownRefs.firstOrNull()
+        if (ref == null) {
+            // Encrypted part, key not yet arrived: it may be a
+            // chunk — suppress now, the key-arrival hook posts
+            // the one notification when it can tell.
+            val pendingFileIds = own
+                .filter {
+                    RelayMediaFilename.isEncryptedPart(it.mimeType, it.fileName)
+                }
+                .mapNotNull { RelayMediaFilename.parse(it.fileName) }
+            if (pendingFileIds.isNotEmpty()) {
+                val known = mediaKeys.namesFor(pendingFileIds.distinct())
+                if (pendingFileIds.any { it !in known }) {
+                    return Decision.Suppress
+                }
+            }
+            return Decision.NotChunk
+        }
         val present = effectiveRefs(
             attachmentDao.findForConversation(conversationId).map { it.fileName },
         ).filter {

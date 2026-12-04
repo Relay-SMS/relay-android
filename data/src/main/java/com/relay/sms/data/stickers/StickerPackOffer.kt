@@ -374,6 +374,29 @@ fun latestStickerPackOffer(messages: List<StickerPackOfferMessage>): StickerPack
 }
 
 /**
+ * True when [fileName]/[mimeType] identify a single sticker send:
+ * the `sticker-` send-name prefix every sticker path stages under
+ * (built-in, custom pack, desktop upload) or the Telegram type.
+ * An ordinary (non-chunked) encrypted sticker's stored part is an
+ * octet-stream `relay-media-*.bin`; its identity lives in the
+ * media key's original name, so label sites must ask here with
+ * that name instead of reading the part as a generic attachment.
+ */
+fun isStickerSend(fileName: String?, mimeType: String? = null): Boolean =
+    fileName?.startsWith("sticker-", ignoreCase = true) == true ||
+        fileName?.endsWith(".tgs", ignoreCase = true) == true ||
+        mimeType.equals("application/x-tgsticker", ignoreCase = true)
+
+/** The sticker preview/notification label, or null when not a sticker. */
+fun stickerPreviewLabel(fileName: String?, mimeType: String? = null): String? =
+    when {
+        parseStickerPackChunk(fileName) != null -> "\uD83C\uDFF7\uFE0F Sticker pack"
+        parseSingleStickerChunk(fileName) != null || isStickerSend(fileName, mimeType) ->
+            "\uD83C\uDFF7\uFE0F Sticker"
+        else -> null
+    }
+
+/**
  * Any chunked transfer (HD media, single sticker, sticker pack)
  * reduced to what notification gating needs: which transfer, which
  * part, how many parts, and the label the ONE completion

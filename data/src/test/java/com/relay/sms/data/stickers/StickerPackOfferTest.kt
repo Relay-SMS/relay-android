@@ -249,6 +249,31 @@ class StickerPackOfferTest {
         assertThat(parseChunkTransfer(null)).isNull()
     }
 
+    @Test
+    fun `ordinary sticker send names label as stickers, not attachments`() {
+        // Kristin 2026-12-04: an ordinary same-pack sticker
+        // previewed/notified as a paperclip while the chunked
+        // one showed the sticker icon.
+        assertThat(stickerPreviewLabel("sticker-123-512.png", "image/png"))
+            .isEqualTo("🏷️ Sticker")
+        assertThat(stickerPreviewLabel("sticker-0.webp", "image/webp"))
+            .isEqualTo("🏷️ Sticker")
+        assertThat(stickerPreviewLabel("sticker-1.tgs", "application/x-tgsticker"))
+            .isEqualTo("🏷️ Sticker")
+        assertThat(stickerPreviewLabel(null, "application/x-tgsticker"))
+            .isEqualTo("🏷️ Sticker")
+        assertThat(
+            stickerPreviewLabel(singleStickerChunkFileName(transfer, 1, 2, "webp")),
+        ).isEqualTo("🏷️ Sticker")
+        assertThat(stickerPreviewLabel(stickerPackChunkFileName(transfer, 1, 2)))
+            .isEqualTo("🏷️ Sticker pack")
+        // The encrypted part name itself carries no identity.
+        assertThat(stickerPreviewLabel("relay-media-0123456789abcdef.bin"))
+            .isNull()
+        assertThat(stickerPreviewLabel("photo.jpg", "image/jpeg")).isNull()
+        assertThat(stickerPreviewLabel(null)).isNull()
+    }
+
     private fun message(
         id: Long,
         incoming: Boolean = true,

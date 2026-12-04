@@ -238,7 +238,17 @@ interface ConversationRepository {
         force: Boolean = false,
         apresPurge: suspend (VaultPurgeResult) -> Unit = {},
     ): VaultPurgeResult
-    suspend fun deleteMessage(messageId: Long)
+
+    /**
+     * Deletes one message. [chunkTransferIds] carries chunked
+     * HD/sticker transfer ids the caller already knows (the thread
+     * UI classified them): deleting any chunk leader must take the
+     * WHOLE transfer, and the UI-known id stays authoritative even
+     * when the leader's media-key row no longer resolves its chunk
+     * name — that gap left "Receiving HD image…" remnants behind
+     * (Kristin 2026-12-04).
+     */
+    suspend fun deleteMessage(messageId: Long, chunkTransferIds: Set<String> = emptySet())
 
     /**
      * Round 62 — deletes EVERY message of the given conversations

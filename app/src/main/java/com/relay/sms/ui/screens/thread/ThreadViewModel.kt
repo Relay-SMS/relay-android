@@ -1676,6 +1676,9 @@ class ThreadViewModel @Inject constructor(
      */
     private var draftRevision = 0L
 
+    /** Sticker tap awaiting the confirm-before-send dialog, if any. */
+    private var pendingStickerConfirm: (() -> Unit)? = null
+
     fun updateDraft(text: String) {
         updateDraftInternal(text, notifyTyping = true)
     }
@@ -2522,12 +2525,20 @@ class ThreadViewModel @Inject constructor(
      */
     fun confirmPendingAttachmentSend() {
         _state.update { it.copy(pendingAttachmentSend = false) }
+        // A sticker tap held for confirmation sends only itself;
+        // the staged attachments/draft are not part of it.
+        pendingStickerConfirm?.let { action ->
+            pendingStickerConfirm = null
+            action()
+            return
+        }
         if (_state.value.isSending) return
         viewModelScope.launch { dispatchPendingAttachments() }
     }
 
     /** v1.28.3 (F30) — l'utilisateur refuse : rien ne part, les pièces jointes restent stagées. */
     fun cancelPendingAttachmentSend() {
+        pendingStickerConfirm = null
         _state.update { it.copy(pendingAttachmentSend = false) }
     }
 
@@ -3215,6 +3226,81 @@ class ThreadViewModel @Inject constructor(
         kind: com.relay.sms.ui.components.AttachmentKind,
     ) {
         viewModelScope.launch { stageAttachmentPicked(uri, kind) }
+    }
+
+    /**
+     * Kristin 2026-12-04 — a sticker tap sends immediately, like
+     * the chunked/oversized sticker already did; ordinary
+     * same-pack stickers staging for the blue send button was
+     * the inconsistency. The sticker sends alone: composer text
+     * and staged attachments are neither consumed nor sent.
+     * Confirm-before-send still gates it (the dialog then sends
+     * only this sticker). Notes never call this — their picker
+     * host stages into the note.
+     */
+    fun sendStickerNow(uri: android.net.Uri) {
+        if (cachedSettings.value.sending.confirmBeforeBroadcast) {
+            pendingStickerConfirm = { dispatchStickerNow(uri) }
+            _state.update { it.copy(pendingAttachmentSend = true) }
+            return
+        }
+        dispatchStickerNow(uri)
+    }
+
+    private fun dispatchStickerNow(uri: android.net.Uri) {
+        val conv = _state.value.conversation ?: return
+        viewModelScope.launch {
+            val sourceName = resolveDisplayName(uri)
+            val mime = com.relay.sms.data.stickers.stickerMimeTypeForFileName(sourceName)
+                ?: context.contentResolver.getType(uri) ?: "image/png"
+            val displayName = sourceName
+                ?: context.getString(com.relay.sms.R.string.attachment_generic_name)
+            val file = copyAttachmentToCache(uri, mime, sourceName)
+            if (file == null) {
+                _events.tryEmit(
+                    Event.ShowSnackbar(
+                        snackEchecPieceJointe(
+                            com.relay.sms.ui.components.AttachmentKind.PHOTO,
+                        ),
+                        isError = true,
+                    ),
+                )
+                return@launch
+            }
+            if (file.length() > CARRIER_PAYLOAD_CAP_BYTES) {
+                runCatching { file.delete() }
+                _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge()))
+                return@launch
+            }
+            val res = withContext(NonCancellable + io) {
+                envoyer.invoke(
+                    conv.addresses,
+                    "",
+                    attachments = listOf(
+                        SendMediaMmsUseCase.AttachmentPayload(
+                            file = file,
+                            mimeType = mime,
+                            displayName = displayName,
+                        ),
+                    ),
+                    conversationId = conversationId,
+                )
+            }
+            if (res is Outcome.Failure) {
+                // Re-stage for retry, like a failed staged send.
+                _state.update {
+                    it.copy(
+                        pendingAttachments = it.pendingAttachments + PendingAttachment(
+                            file = file,
+                            mimeType = mime,
+                            displayName = displayName,
+                            sizeBytes = file.length(),
+                        ),
+                    )
+                }
+                _events.tryEmit(Event.SendError(res.error))
+            }
+        }
     }
 
     /** Gallery multi-select: stage each pick in order. */
@@ -4091,8 +4177,21 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
-    fun deleteMessage(messageId: Long) {
-        viewModelScope.launch { repo.deleteMessage(messageId) }
+    fun deleteMessage(messageId: Long, chunkTransferIds: Set<String> = emptySet()) {
+        viewModelScope.launch { repo.deleteMessage(messageId, chunkTransferIds) }
+    }
+
+    /**
+     * Deletes a whole collapsed HD image group: every member
+     * leader with its transfer id, sequentially in one coroutine
+     * so the deletes cannot race each other's chunk scans.
+     */
+    fun deleteChunkedGroup(members: List<Pair<Long, Set<String>>>) {
+        viewModelScope.launch {
+            for ((messageId, transferIds) in members) {
+                repo.deleteMessage(messageId, transferIds)
+            }
+        }
     }
 
     /**
@@ -5270,6 +5369,17 @@ class ThreadViewModel @Inject constructor(
             _state.value.e2eGroupState == GroupEncryptionState.Encrypted
 
     fun sendChunkedSticker(packId: String, itemFile: String) {
+        // Confirm-before-send gates the chunked sticker too —
+        // it used to bypass the setting ordinary stickers obeyed.
+        if (cachedSettings.value.sending.confirmBeforeBroadcast) {
+            pendingStickerConfirm = { dispatchChunkedSticker(packId, itemFile) }
+            _state.update { it.copy(pendingAttachmentSend = true) }
+            return
+        }
+        dispatchChunkedSticker(packId, itemFile)
+    }
+
+    private fun dispatchChunkedSticker(packId: String, itemFile: String) {
         val conv = _state.value.conversation ?: return
         val encrypted = _state.value.e2ePeerState ==
             com.relay.sms.data.local.db.entity.E2ePeerState.ENCRYPTED ||

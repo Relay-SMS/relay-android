@@ -20,8 +20,7 @@ import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
 import com.relay.sms.data.local.db.mapper.toDomain
 import com.relay.sms.data.stickers.parseMediaChunk
-import com.relay.sms.data.stickers.parseSingleStickerChunk
-import com.relay.sms.data.stickers.parseStickerPackChunk
+import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.clientmode.ClientAction
@@ -919,8 +918,8 @@ class NoteRepositoryImpl @Inject constructor(
     }
 
     private fun mediaPreviewLabel(a: Attachment): String = when {
-        parseStickerPackChunk(a.fileName) != null -> "🏷️ Sticker pack"
-        parseSingleStickerChunk(a.fileName) != null -> "🏷️ Sticker"
+        stickerPreviewLabel(a.fileName, a.mimeType) != null ->
+            stickerPreviewLabel(a.fileName, a.mimeType)!!
         parseMediaChunk(a.fileName)?.isVideo == true -> "🎞️ Video"
         parseMediaChunk(a.fileName) != null -> "🖼️ Photo"
         a.mimeType.startsWith("image/") -> "🖼️ " + (a.fileName ?: "Image")

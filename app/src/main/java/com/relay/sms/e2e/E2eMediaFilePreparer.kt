@@ -8,10 +8,14 @@
 package com.relay.sms.e2e
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import com.relay.sms.core.crypto.AeadCipher
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.e2e.MediaFileInput
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -111,6 +115,21 @@ class E2eMediaFilePreparer @Inject constructor(
                                 E2eMediaKeyMessage.encryptCaption(cipher, key, id, caption)
                                     ?: return PrepareOneResult.Failed("caption encryption failed")
                             }
+                            // Tiny blurry preview on the HD leader
+                            // chunk's key: the receiver shows it at
+                            // 50% under centered progress instead of
+                            // the grey Receiving card. Best-effort:
+                            // no preview file / decode failure just
+                            // omits the field (old behavior).
+                            val thumbB64 = chunkLeaderThumbJpeg(input.file.name)
+                                ?.let { thumb ->
+                                    E2eMediaKeyMessage.encryptThumb(
+                                        cipher,
+                                        key,
+                                        id,
+                                        thumb,
+                                    )
+                                }
                             val mediaKey = E2eMediaKeyMessage.MediaKey(
                                 id = id,
                                 key = key,
@@ -119,6 +138,7 @@ class E2eMediaFilePreparer @Inject constructor(
                                 sha256Hex = sha256Hex(plaintext),
                                 fileName = input.file.name,
                                 captionB64 = captionB64,
+                                thumbB64 = thumbB64,
                             )
                             val keyJson = E2eMediaKeyMessage.encode(mediaKey)
                             PrepareOneResult.Ok(PreparedMediaFile(outFile, keyJson, mediaKey))
@@ -150,6 +170,55 @@ class E2eMediaFilePreparer @Inject constructor(
                 ?.forEach { runCatching { it.delete() } }
         }
     }
+
+    /**
+     * Tiny preview JPEG for an HD media chunk leader, from the
+     * sender preview copy (`chunked_media/<tid>.<ext>`, written
+     * before chunk 1 sends). Null for non-leader / non-media
+     * chunks and any decode failure. Longest side 48px, quality
+     * stepped down until under the wire cap.
+     */
+    private fun chunkLeaderThumbJpeg(chunkFileName: String): ByteArray? =
+        runCatching {
+            val chunk = com.relay.sms.data.stickers.parseMediaChunk(chunkFileName)
+                ?: return@runCatching null
+            if (chunk.index != 1) return@runCatching null
+            val preview = File(
+                context.cacheDir,
+                "chunked_media/${chunk.transferId}.${chunk.extension}",
+            ).takeIf { it.exists() && it.length() > 0L } ?: return@runCatching null
+            val bitmap = if (chunk.isVideo) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(preview.absolutePath)
+                    retriever.getFrameAtTime(0)
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            } else {
+                BitmapFactory.decodeFile(preview.absolutePath)
+            } ?: return@runCatching null
+            val scale = 48f / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            var quality = 45
+            var bytes: ByteArray
+            do {
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                bytes = out.toByteArray()
+                quality -= 15
+            } while (bytes.size > E2eMediaKeyMessage.MAX_THUMB_BYTES && quality > 0)
+            bytes.takeIf { it.size <= E2eMediaKeyMessage.MAX_THUMB_BYTES }
+        }.getOrNull()
 
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

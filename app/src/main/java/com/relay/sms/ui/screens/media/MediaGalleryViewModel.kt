@@ -197,7 +197,9 @@ class MediaGalleryViewModel @Inject constructor(
                             }
                         }
                     reassembleChunkAttachments(context, resolver, parts)?.let { bytes ->
-                        runCatching { out.outputStream().use { it.write(bytes) } }
+                        runCatching {
+                            com.relay.sms.stickers.writeChunkedMediaAtomically(out, bytes)
+                        }
                     }
                 }
                 leader.copy(

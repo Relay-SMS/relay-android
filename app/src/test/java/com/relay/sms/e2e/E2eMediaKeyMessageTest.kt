@@ -24,7 +24,11 @@ class E2eMediaKeyMessageTest {
 
     private val cipher = AeadCipher()
 
-    private fun sampleKey(name: String? = "photo.jpg", captionB64: String? = null) =
+    private fun sampleKey(
+        name: String? = "photo.jpg",
+        captionB64: String? = null,
+        thumbB64: String? = null,
+    ) =
         E2eMediaKeyMessage.MediaKey(
             id = "0123456789abcdef",
             key = ByteArray(32) { it.toByte() },
@@ -33,6 +37,7 @@ class E2eMediaKeyMessageTest {
             sha256Hex = "a".repeat(64),
             fileName = name,
             captionB64 = captionB64,
+            thumbB64 = thumbB64,
         )
 
     @Test
@@ -279,5 +284,40 @@ class E2eMediaKeyMessageTest {
         assertThat(text).doesNotContain("secret caption")
         assertThat(text).doesNotContain(cap)
         assertThat(text).contains("captionPresent=true")
+    }
+
+    @Test
+    fun `thumb encrypts and decrypts round-trip through encode and decode`() {
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3)
+        val thumb = E2eMediaKeyMessage.encryptThumb(
+            cipher,
+            ByteArray(32) { it.toByte() },
+            "0123456789abcdef",
+            jpeg,
+        )
+        val decoded = E2eMediaKeyMessage.decode(
+            E2eMediaKeyMessage.encode(sampleKey(thumbB64 = thumb)),
+        )
+        assertThat(E2eMediaKeyMessage.decryptThumb(cipher, decoded!!))
+            .isEqualTo(jpeg)
+    }
+
+    @Test
+    fun `decode of a key without thumb yields no preview`() {
+        val decoded = E2eMediaKeyMessage.decode(
+            E2eMediaKeyMessage.encode(sampleKey()),
+        )
+        assertThat(decoded!!.thumbB64).isNull()
+    }
+
+    @Test
+    fun `encryptThumb refuses oversize previews`() {
+        val thumb = E2eMediaKeyMessage.encryptThumb(
+            cipher,
+            ByteArray(32) { it.toByte() },
+            "0123456789abcdef",
+            ByteArray(E2eMediaKeyMessage.MAX_THUMB_BYTES + 1),
+        )
+        assertThat(thumb).isNull()
     }
 }

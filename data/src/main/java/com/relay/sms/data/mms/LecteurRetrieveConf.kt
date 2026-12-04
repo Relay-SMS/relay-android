@@ -11,8 +11,7 @@ package com.relay.sms.data.mms
 import com.relay.sms.core.ext.stripInvisibleChars
 import com.relay.sms.core.ext.stripMmsAddressSuffix
 import com.relay.sms.data.stickers.parseMediaChunk
-import com.relay.sms.data.stickers.parseSingleStickerChunk
-import com.relay.sms.data.stickers.parseStickerPackChunk
+import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.pdu.CharacterSets
 import com.relay.sms.pdu.EncodedStringValue
 import com.relay.sms.pdu.PduBody
@@ -169,8 +168,7 @@ object LecteurRetrieveConf {
         val mediaChunk = parseMediaChunk(name)
         val m = mime?.lowercase()
         return when {
-            parseStickerPackChunk(name) != null -> "🏷️ Sticker pack"
-            parseSingleStickerChunk(name) != null -> "🏷️ Sticker"
+            stickerPreviewLabel(name, mime) != null -> stickerPreviewLabel(name, mime)!!
             mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
             m == null -> "[MMS]"
             m.startsWith("audio/") -> "🎤"

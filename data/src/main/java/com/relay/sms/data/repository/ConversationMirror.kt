@@ -25,8 +25,7 @@ import com.relay.sms.data.media.probePngDimensions
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.data.stickers.parseMediaChunk
-import com.relay.sms.data.stickers.parseSingleStickerChunk
-import com.relay.sms.data.stickers.parseStickerPackChunk
+import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.mms.MediaAttachmentSpec
 import com.relay.sms.domain.model.MessageDirection
@@ -1353,8 +1352,8 @@ class ConversationMirror @Inject constructor(
     }
 
     private fun mediaPreviewLabel(a: MediaAttachmentSpec): String = when {
-        parseStickerPackChunk(a.file.name) != null -> "🏷️ Sticker pack"
-        parseSingleStickerChunk(a.file.name) != null -> "🏷️ Sticker"
+        stickerPreviewLabel(a.file.name, a.mimeType) != null ->
+            stickerPreviewLabel(a.file.name, a.mimeType)!!
         parseMediaChunk(a.file.name)?.isVideo == true -> "🎞️ Video"
         parseMediaChunk(a.file.name) != null -> "🖼️ Photo"
         a.mimeType.startsWith("image/") -> "🖼️ " + a.file.name
@@ -1892,8 +1891,8 @@ class ConversationMirror @Inject constructor(
     private fun firstAttachmentPreviewLabel(parts: List<com.relay.sms.data.sms.TelephonyReader.MmsPartImport>): String {
         val first = parts.firstOrNull() ?: return ""
         return when {
-            parseStickerPackChunk(first.filename) != null -> "🏷️ Sticker pack"
-            parseSingleStickerChunk(first.filename) != null -> "🏷️ Sticker"
+            stickerPreviewLabel(first.filename, first.contentType) != null ->
+                stickerPreviewLabel(first.filename, first.contentType)!!
             parseMediaChunk(first.filename)?.isVideo == true -> "🎞️ Video"
             parseMediaChunk(first.filename) != null -> "🖼️ Photo"
             first.contentType.startsWith("audio/") -> "🎤 " + (first.filename ?: "Audio")
@@ -3270,8 +3269,8 @@ private fun syncedMessagePreview(data: SyncedMessageData): String {
     return when {
         data.body.isNotBlank() -> data.body
         first == null -> ""
-        parseStickerPackChunk(first.fileName) != null -> "🏷️ Sticker pack"
-        parseSingleStickerChunk(first.fileName) != null -> "🏷️ Sticker"
+        stickerPreviewLabel(first.fileName, first.mimeType) != null ->
+            stickerPreviewLabel(first.fileName, first.mimeType)!!
         mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
         else -> {
             val label = when {

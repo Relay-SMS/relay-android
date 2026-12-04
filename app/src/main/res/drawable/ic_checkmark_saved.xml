@@ -1,0 +1,15 @@
+<!-- Kristin's checkmark (checkmark-393f46b7.svg, 17x17 viewBox):
+     shown on the save disc after a download, stroke #CECECE. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="17dp"
+    android:height="17dp"
+    android:viewportWidth="17"
+    android:viewportHeight="17">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M13.8125 4.25L6.375 12.75L3.1875 9.5625"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFCECECE"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

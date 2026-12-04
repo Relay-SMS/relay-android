@@ -75,6 +75,24 @@ class ChunkNotificationGateTest {
     }
 
     @Test
+    fun `encrypted part with key not yet arrived suppresses`() = runTest {
+        // Kristin 2026-12-04: HD chunks landing before their keys
+        // each posted a notification. The part name alone must
+        // suppress; the key-arrival hook re-decides.
+        val pending = attachment(1, 1, "relay-media-aaaaaaaaaaaaaaaa.bin")
+        assertThat(gate(listOf(pending), listOf(pending)).decisionForMessage(9, 1))
+            .isEqualTo(ChunkNotificationGate.Decision.Suppress)
+    }
+
+    @Test
+    fun `encrypted part with key known non-chunk notifies as before`() = runTest {
+        val part = attachment(1, 1, "relay-media-aaaaaaaaaaaaaaaa.bin")
+        val names = mapOf("aaaaaaaaaaaaaaaa" to "photo.jpg")
+        assertThat(gate(listOf(part), listOf(part), names).decisionForMessage(9, 1))
+            .isEqualTo(ChunkNotificationGate.Decision.NotChunk)
+    }
+
+    @Test
     fun `plain media is not a chunk`() = runTest {
         val photo = attachment(1, 1, "photo.jpg")
         assertThat(gate(listOf(photo), listOf(photo)).decisionForMessage(9, 1))

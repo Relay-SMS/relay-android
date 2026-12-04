@@ -11,10 +11,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +38,6 @@ import com.relay.sms.e2e.withMediaKey
 import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BubbleTimestamp
-import com.relay.sms.ui.components.E2eMediaDecryptPendingRow
 import com.relay.sms.ui.components.GroupMessageAvatar
 import com.relay.sms.ui.components.MEDIA_IMAGE_WIDTH
 import com.relay.sms.ui.components.MediaAttachmentBubble
@@ -255,7 +252,9 @@ fun EncryptedMediaBubble(
             }
         }
         Column(modifier = Modifier.fillMaxWidth()) {
-            E2eMediaDecryptPendingRow()
+            // No "Waiting to decrypt…" pill (Kristin 2026-12-04):
+            // a pending part renders nothing until its key lands
+            // (the caption below still shows when one is known).
             // Round 69 — the caption: the EFFECTIVE caption
             // (decrypted from the first landed key, else the
             // plain text part for an old sender) renders below
@@ -264,7 +263,6 @@ fun EncryptedMediaBubble(
             // shows nothing, and a caption-less part shows the
             // row alone.
             if (displayMessage.body.isNotBlank()) {
-                Spacer(Modifier.size(4.dp))
                 PendingMediaCaption(
                     message = displayMessage,
                     showTimestamp = showTimestamp,

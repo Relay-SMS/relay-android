@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -106,6 +107,14 @@ internal val SAVE_IMAGE_BUTTON_GAP = 23.dp
 internal val SAVE_IMAGE_STACK_BUTTON_GAP = 21.dp
 
 /**
+ * Save discs already downloaded this session, by attachment-id
+ * set: after a save lands the disc disables at 75% circle
+ * opacity with Kristin's checkmark on top (2026-12-04).
+ * Process-wide so scrolling away and back keeps the state.
+ */
+private val savedSaveButtonKeys = mutableStateOf<Set<String>>(emptySet())
+
+/**
  * The download disc that sits to the right of every RECEIVED
  * photo (the mockup's grey circle). One photo saves itself
  * ("Image saved"); a collapsed stack's button saves the whole
@@ -156,12 +165,17 @@ internal fun SaveImageButton(
     }
 
     var saving by remember { mutableStateOf(false) }
+    val saveKey = images.joinToString(",") { it.attachment.id.toString() }
+    val downloaded = saveKey in savedSaveButtonKeys.value
     fun save() {
-        if (saving) return
+        if (saving || downloaded) return
         saving = true
         scope.launch {
             val saved = saveImagesToGallery(context, images)
             saving = false
+            if (saved == images.size && saved > 0) {
+                savedSaveButtonKeys.value = savedSaveButtonKeys.value + saveKey
+            }
             val label = when {
                 saved == 0 -> failedLabel
                 images.size == 1 -> savedOneLabel
@@ -186,8 +200,10 @@ internal fun SaveImageButton(
         modifier = modifier
             .size(SAVE_IMAGE_BUTTON_SIZE)
             .clip(CircleShape)
-            .background(cs.surfaceVariant)
-            .clickable(role = Role.Button) {
+            // Downloaded: the circle at 75% opacity, disabled,
+            // checkmark on top (Kristin 2026-12-04).
+            .background(cs.surfaceVariant.copy(alpha = if (downloaded) 0.75f else 1f))
+            .clickable(enabled = !downloaded, role = Role.Button) {
                 val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                     ContextCompat.checkSelfPermission(
                         context,
@@ -206,12 +222,21 @@ internal fun SaveImageButton(
         // use for their download affordance, not the Material
         // download glyph. 20dp: its ink measures ~13×17dp in
         // the mockup disc, which is what a 20dp box renders.
-        Icon(
-            painter = painterResource(R.drawable.ic_download_outline),
-            contentDescription = contentDescription,
-            tint = cs.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
+        if (downloaded) {
+            Icon(
+                painter = painterResource(R.drawable.ic_checkmark_saved),
+                contentDescription = contentDescription,
+                tint = Color(0xFFCECECE),
+                modifier = Modifier.size(17.dp),
+            )
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_download_outline),
+                contentDescription = contentDescription,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 

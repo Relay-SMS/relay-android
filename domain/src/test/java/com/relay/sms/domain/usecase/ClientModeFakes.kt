@@ -303,7 +303,8 @@ internal class FakeConversationRepository(
         apresPurge: suspend (VaultPurgeResult) -> Unit,
     ): VaultPurgeResult = TODO("not needed by this test")
 
-    override suspend fun deleteMessage(messageId: Long) = TODO("not needed by this test")
+    override suspend fun deleteMessage(messageId: Long, chunkTransferIds: Set<String>) =
+        TODO("not needed by this test")
     override suspend fun deleteAllMessagesInConversations(conversationIds: List<Long>): Int =
         TODO("not needed by this test")
     override suspend fun findOneToOneConversationId(address: String): Long? =

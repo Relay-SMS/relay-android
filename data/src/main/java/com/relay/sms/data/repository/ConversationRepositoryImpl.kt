@@ -1147,27 +1147,48 @@ class ConversationRepositoryImpl @Inject constructor(
 
     /** Transfer ids carried by one message's attachments. */
     private suspend fun chunkTransferIdsFor(messageId: Long): Set<String> =
-        attachmentDao.findForMessage(messageId)
-            .mapNotNull { chunkTransferIdOf(it.fileName) }
-            .toSet()
+        chunkTransferIdsOf(attachmentDao.findForMessage(messageId)).values.toSet()
 
-    /** One attachment's chunk transfer id, encrypted or plain. */
-    private suspend fun chunkTransferIdOf(fileName: String?): String? {
-        parseChunkTransfer(fileName)?.let { return it.transferId }
-        val fileId = RelayMediaFilename.parse(fileName) ?: return null
-        val original = database.e2eMediaKeyDao()
-            .findByFileIds(listOf(fileId))
-            .firstOrNull()?.name
-        return parseChunkTransfer(original)?.transferId
+    /**
+     * Transfer ids for a batch of attachments, resolving encrypted
+     * parts' original chunk names through their media keys in ONE
+     * query (the per-attachment lookup this replaced could strand
+     * chunks when a single key row was missing).
+     */
+    private suspend fun chunkTransferIdsOf(
+        attachments: List<com.relay.sms.data.local.db.entity.AttachmentEntity>,
+    ): Map<Long, String> {
+        val fileIds = attachments.mapNotNull { RelayMediaFilename.parse(it.fileName) }
+            .distinct()
+        val keyNames = if (fileIds.isEmpty()) {
+            emptyMap()
+        } else {
+            database.e2eMediaKeyDao().findByFileIds(fileIds)
+                .associate { it.fileId to it.name }
+        }
+        return attachments.mapNotNull { attachment ->
+            val direct = parseChunkTransfer(attachment.fileName)?.transferId
+            val viaKey = RelayMediaFilename.parse(attachment.fileName)
+                ?.let { keyNames[it] }
+                ?.let { parseChunkTransfer(it)?.transferId }
+            (direct ?: viaKey)?.let { attachment.id to it }
+        }.toMap()
     }
 
-    override suspend fun deleteMessage(messageId: Long) = withContext(io) {
+    override suspend fun deleteMessage(
+        messageId: Long,
+        chunkTransferIds: Set<String>,
+    ) = withContext(io) {
         // Chunked HD/sticker: deleting the leader must take the
         // whole transfer — leftover chunk rows resurfaced as a
         // "Receiving HD image 6/7" placeholder (Kristin
-        // 2026-12-03). Resolve the transfer from the plain
-        // chunk name, or the key's original name when encrypted.
-        val transferIds = chunkTransferIdsFor(messageId)
+        // 2026-12-03), and a leader whose media-key row no longer
+        // resolves left every other chunk behind as a near-complete
+        // "Receiving…" remnant with the front preview still showing
+        // (Kristin 2026-12-04). The caller-supplied ids (the thread
+        // UI classified the transfer) union with the resolved ones,
+        // so either source alone is enough to take every chunk.
+        val transferIds = chunkTransferIdsFor(messageId) + chunkTransferIds
         if (transferIds.isNotEmpty()) {
             val conversationId = messageDao.findById(messageId)?.conversationId
             val siblings = if (conversationId != null) {
@@ -1175,15 +1196,24 @@ class ConversationRepositoryImpl @Inject constructor(
             } else {
                 emptyList()
             }
+            val siblingTransfers = chunkTransferIdsOf(siblings)
             val doomed = mutableSetOf(messageId)
+            val doomedFileIds = mutableSetOf<String>()
             for (attachment in siblings) {
-                if (chunkTransferIdOf(attachment.fileName) in transferIds) {
+                if (siblingTransfers[attachment.id] in transferIds) {
                     doomed += attachment.messageId
+                    RelayMediaFilename.parse(attachment.fileName)
+                        ?.let { doomedFileIds += it }
                 }
             }
             for (id in doomed) {
                 eraser.eraseMessage(id)
                 conversationDao.clearPinnedMessageIfMessage(id)
+            }
+            // The chunks' media keys go too — an orphaned key row
+            // would otherwise keep naming a transfer that is gone.
+            for (fileId in doomedFileIds) {
+                runCatching { database.e2eMediaKeyDao().deleteByFileId(fileId) }
             }
             // Reassembled/preview cache copies go too.
             appContext?.let { context ->

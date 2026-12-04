@@ -239,15 +239,61 @@ internal fun imageGroupExpandFraction(
     msg: Message,
 ): Float? {
     val imageGroupMemberIndex = imageGroupMemberIndexOf(imageGroup, msg)
-    return imageGroupExpandProgress
-        ?.takeIf { imageGroup != null && imageGroupMemberIndex > 0 }
-        ?.let {
-            imageGroupMemberExpandFraction(
-                it.value,
-                imageGroupMemberIndex,
-                imageGroup?.members?.size ?: 0,
-            )
-        }
+    if (imageGroup == null || imageGroupMemberIndex <= 0) return null
+    // Stagger by the member's first PHOTO, not its member slot:
+    // a multi-photo MMS ahead of it holds several places in the
+    // spill, and this member flows out after all of them.
+    val offset = imageGroup.members
+        .take(imageGroupMemberIndex)
+        .sumOf { it.attachments.size }
+    return imageGroupExpandProgress?.let {
+        imageGroupMemberExpandFraction(it.value, offset, imageGroup.imageCount)
+    }
+}
+
+/**
+ * The member-ITEM unfold fraction: only a single-photo member
+ * folds as an item. A multi-photo message folds per photo
+ * inside its bubble ([imageGroupAttachmentExpandFractions]),
+ * so nothing folds twice.
+ */
+internal fun imageGroupItemExpandFraction(
+    imageGroupExpandProgress: androidx.compose.runtime.State<Float>?,
+    imageGroup: ImageGroup?,
+    msg: Message,
+): Float? = if (msg.attachments.size <= 1) {
+    imageGroupExpandFraction(imageGroupExpandProgress, imageGroup, msg)
+} else {
+    null
+}
+
+/**
+ * Per-photo unfold fractions for one member message's own
+ * attachments, in attachment order — empty when no unfold is
+ * running. A standard multi-photo MMS is ONE message carrying
+ * every photo, so the member-item fraction above never folds
+ * its extra photos (the leader is member 0, always fully out):
+ * they appeared at once while separate-message HD groups
+ * spilled out phased (Kristin 2026-12-04). Indexing by the
+ * photo's place in the whole group gives both shapes the same
+ * staggered spill.
+ */
+internal fun imageGroupAttachmentExpandFractions(
+    imageGroupExpandProgress: androidx.compose.runtime.State<Float>?,
+    imageGroup: ImageGroup?,
+    msg: Message,
+): List<Float> {
+    if (imageGroupExpandProgress == null || imageGroup == null) return emptyList()
+    val memberIndex = imageGroupMemberIndexOf(imageGroup, msg)
+    if (memberIndex < 0) return emptyList()
+    val offset = imageGroup.members.take(memberIndex).sumOf { it.attachments.size }
+    return msg.attachments.indices.map { index ->
+        imageGroupMemberExpandFraction(
+            imageGroupExpandProgress.value,
+            offset + index,
+            imageGroup.imageCount,
+        )
+    }
 }
 
 /**

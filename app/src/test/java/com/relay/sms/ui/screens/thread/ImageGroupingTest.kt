@@ -222,6 +222,40 @@ class ImageGroupingTest {
     }
 
     @Test
+    fun `multi-photo message folds its extra photos phased`() {
+        // One standard MMS carrying three photos: the leader is
+        // member 0, so the member-item fraction never folds —
+        // the per-photo fractions must (Kristin 2026-12-04: HD
+        // groups spilled phased, standard groups opened fast).
+        val multi = msg(
+            1,
+            at(10),
+            attachments = listOf(attachment(10, 1), attachment(11, 1), attachment(12, 1)),
+        )
+        val group = computeImageGroups(listOf(multi)).getValue(1L)
+        val folded = imageGroupAttachmentExpandFractions(
+            androidx.compose.runtime.mutableStateOf(0f),
+            group,
+            multi,
+        )
+        assertThat(folded).containsExactly(1f, 0f, 0f).inOrder()
+        val mid = imageGroupAttachmentExpandFractions(
+            androidx.compose.runtime.mutableStateOf(0.5f),
+            group,
+            multi,
+        )
+        assertThat(mid[1]).isGreaterThan(mid[2])
+        val done = imageGroupAttachmentExpandFractions(
+            androidx.compose.runtime.mutableStateOf(1f),
+            group,
+            multi,
+        )
+        assertThat(done).containsExactly(1f, 1f, 1f).inOrder()
+        // No unfold running: no fractions, photos render plain.
+        assertThat(imageGroupAttachmentExpandFractions(null, group, multi)).isEmpty()
+    }
+
+    @Test
     fun `chunked images stack while sending and receiving`() {
         // Two chunked HD images: leaders 1 and 4, hidden parts
         // between. Both carry the effective photo form (sender

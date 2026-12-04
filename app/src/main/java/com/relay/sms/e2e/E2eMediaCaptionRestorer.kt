@@ -13,6 +13,7 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.stickers.parseChunkTransfer
+import com.relay.sms.data.stickers.stickerPreviewLabel
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -86,6 +87,11 @@ class E2eMediaCaptionRestorer @Inject constructor(
         val wasUnread: Boolean,
     )
 
+    /** Stores an HD leader key's tiny preview (see resolver). */
+    fun storeChunkThumbnail(key: E2eMediaKeyMessage.MediaKey) {
+        resolver.storeChunkThumbnail(key)
+    }
+
     /**
      * Restores the caption for the message carrying the
      * ciphertext part named for [fileId]
@@ -99,6 +105,43 @@ class E2eMediaCaptionRestorer @Inject constructor(
             attachmentDao.findByFileName(RelayMediaFilename.fileNameFor(fileId))
         } ?: return null
         return restoreForMessage(attachment.messageId)
+    }
+
+    /**
+     * The key-arrival notification payload for the message
+     * carrying [fileId]'s part, whether or not a caption was
+     * restored: an encrypted part that arrived before its key
+     * was notification-suppressed at MMS ingest (it might have
+     * been an HD chunk), so the key landing is what posts the
+     * one notification — caption when there is one, else the
+     * chunk/media label. Null when the part or key is absent
+     * (key-first order: the MMS ingest notifies as before).
+     */
+    suspend fun noticeForFileId(fileId: String): RestoredCaption? {
+        val attachment = bestEffort {
+            attachmentDao.findByFileName(RelayMediaFilename.fileNameFor(fileId))
+        } ?: return null
+        val message = bestEffort { messageDao.findById(attachment.messageId) }
+            ?: return null
+        val key = bestEffort { mediaKeys.get(fileId) } ?: return null
+        val body = captionForFileId(fileId)
+            ?: message.body.takeIf { it.isNotBlank() }
+            ?: stickerPreviewLabel(key.fileName, key.mime)
+            ?: parseChunkTransfer(key.fileName)?.label
+            ?: when {
+                key.mime.startsWith("image/") ->
+                    "\uD83D\uDDBC\uFE0F " + (key.fileName ?: "Photo")
+                key.mime.startsWith("video/") ->
+                    "\uD83C\uDF9E\uFE0F " + (key.fileName ?: "Video")
+                else -> "\uD83D\uDCCE " + (key.fileName ?: "Attachment")
+            }
+        return RestoredCaption(
+            messageId = message.id,
+            conversationId = message.conversationId,
+            address = message.address,
+            caption = body,
+            wasUnread = !message.read,
+        )
     }
 
     /**
@@ -170,8 +213,13 @@ class E2eMediaCaptionRestorer @Inject constructor(
         }
         val names = bestEffort { mediaKeys.namesFor(fileIds) }.orEmpty()
         for (name in names.values) {
-            val ref = parseChunkTransfer(name) ?: continue
-            return ref.label
+            // Chunk names AND ordinary sticker send names: an
+            // ordinary encrypted sticker's part is octet-stream,
+            // so without this its preview/notification stayed
+            // the paperclip while a chunked sticker's was right.
+            val label = stickerPreviewLabel(name)
+                ?: parseChunkTransfer(name)?.label ?: continue
+            return label
         }
         return null
     }

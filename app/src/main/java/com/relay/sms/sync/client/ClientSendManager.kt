@@ -21,8 +21,7 @@ import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.mms.durableAttachmentFileName
 import com.relay.sms.data.mms.resolveDurableTarget
 import com.relay.sms.data.stickers.parseMediaChunk
-import com.relay.sms.data.stickers.parseSingleStickerChunk
-import com.relay.sms.data.stickers.parseStickerPackChunk
+import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoteSaveAttachment
@@ -1165,8 +1164,8 @@ class ClientSendManager @Inject constructor(
         return when {
             body.isNotBlank() -> body
             first == null -> ""
-            parseStickerPackChunk(first.fileName) != null -> "🏷️ Sticker pack"
-            parseSingleStickerChunk(first.fileName) != null -> "🏷️ Sticker"
+            stickerPreviewLabel(first.fileName, first.mimeType) != null ->
+                stickerPreviewLabel(first.fileName, first.mimeType)!!
             mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
             else -> {
                 val label = when {

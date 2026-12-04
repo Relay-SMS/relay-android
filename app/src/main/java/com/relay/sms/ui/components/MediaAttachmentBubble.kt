@@ -47,16 +47,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,6 +82,7 @@ import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.resolveBubbleColors
 import timber.log.Timber
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * The photo tile's size, everywhere a photo renders (thread,
@@ -92,6 +96,49 @@ import java.io.File
  */
 internal val MEDIA_IMAGE_WIDTH = 240.dp
 internal val MEDIA_IMAGE_HEIGHT = 325.dp
+
+/**
+ * The photo-stack unfold on one slot (a member item, or one
+ * photo inside a multi-photo message): while the tap's phased
+ * spill runs, the slot reports [fraction] of its natural
+ * height (the staggered share from the grouping rule), clipped
+ * so the photo reveals as the slot grows instead of painting
+ * over the messages below, sliding down into its slot and
+ * fading in as it comes — a card sliding out of the deck. An
+ * explicit fraction, not animateContentSize: a slot first
+ * composed mid-unfold starts at the fraction's height and
+ * grows with the spill, instead of appearing full-height in
+ * one frame.
+ */
+internal fun Modifier.imageGroupUnfold(
+    fraction: Float?,
+): Modifier = if (fraction != null && fraction != 1f) {
+    this
+        .graphicsLayer {
+            alpha = 0.35f + 0.65f * fraction.coerceIn(0f, 1f)
+        }
+        .clipToBounds()
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(
+                constraints.copy(maxHeight = Constraints.Infinity),
+            )
+            val height = (placeable.height * fraction)
+                .roundToInt()
+                .coerceAtLeast(0)
+            layout(placeable.width, height) {
+                val slidePx = (
+                    (1f - fraction.coerceIn(0f, 1f)) *
+                        IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()
+                    ).roundToInt()
+                placeable.placeRelative(0, -slidePx)
+            }
+        }
+} else {
+    this
+}
+
+/** How far an unfolding photo slides down into its slot, in dp. */
+private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
 
 /**
  * v1.3.3 bug #2 — bulle dédiée aux pièces jointes **non-audio** (image / vidéo /
@@ -257,6 +304,15 @@ fun MediaAttachmentBubble(
      * height from its real dimensions). False everywhere else.
      */
     naturalImageAspect: Boolean = false,
+    /**
+     * Photo-stack unfold, per attachment (first attachment
+     * first): while this message's stack spills out from a tap,
+     * each photo's staggered share. A multi-photo MMS carries
+     * the whole stack in one message, so its extra photos fold
+     * here — the member-item unfold alone left them appearing
+     * at once (Kristin 2026-12-04). Empty when no unfold runs.
+     */
+    groupExpandFractions: List<Float> = emptyList(),
 ) {
     val isOut = message.isOutgoing
     val cs = MaterialTheme.colorScheme
@@ -443,44 +499,60 @@ fun MediaAttachmentBubble(
             // keeps it too.
             val separateCaption = hasCaption && !joinedCaption
             val previewsContent: @Composable () -> Unit = {
-                MediaPreviewRow(
-                    attachment = attachment,
-                    previewShape = if (joinedCaption) joinedMediaShape() else shape,
-                    bgColor = bgColor,
-                    isOutgoing = isOut,
-                    onLongClick = onLongPress,
-                    onClick = { ouvrir(attachment) },
-                    downloadState = downloadStates[attachment.id],
-                    onRequestDownload = onRequestDownload,
-                    previewOverrides = previewOverrides,
-                    outgoingTextColor = outgoingTextColor,
-                    naturalImageAspect = naturalImageAspect,
-                )
-                // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
-                // propre tap-to-view. La réaction et la légende restent celles du message.
-                // On a joined bubble they stack flush (square
-                // corners, no gap) so the stack stays one bubble.
-                autres.forEach { autre ->
-                    if (!joinedCaption) {
-                        Spacer(Modifier.size(4.dp))
-                    }
+                Box(Modifier.imageGroupUnfold(groupExpandFractions.getOrNull(0))) {
                     MediaPreviewRow(
-                        attachment = autre,
-                        previewShape = if (joinedCaption) {
-                            RoundedCornerShape(0.dp)
-                        } else {
-                            shape
-                        },
+                        attachment = attachment,
+                        previewShape = if (joinedCaption) joinedMediaShape() else shape,
                         bgColor = bgColor,
                         isOutgoing = isOut,
                         onLongClick = onLongPress,
-                        onClick = { ouvrir(autre) },
-                        downloadState = downloadStates[autre.id],
+                        onClick = { ouvrir(attachment) },
+                        downloadState = downloadStates[attachment.id],
                         onRequestDownload = onRequestDownload,
                         previewOverrides = previewOverrides,
                         outgoingTextColor = outgoingTextColor,
                         naturalImageAspect = naturalImageAspect,
                     )
+                }
+                // X-04 — les pièces jointes suivantes, empilées sous la première, chacune avec son
+                // propre tap-to-view. La réaction et la légende restent celles du message.
+                // On a joined bubble they stack flush (square
+                // corners, no gap) so the stack stays one bubble.
+                // Each extra photo carries its own unfold slot
+                // (gap included), so a multi-photo MMS spills out
+                // phased like separate-message groups.
+                autres.forEachIndexed { index, autre ->
+                    Column(
+                        horizontalAlignment = if (isOut) {
+                            Alignment.End
+                        } else {
+                            Alignment.Start
+                        },
+                        modifier = Modifier.imageGroupUnfold(
+                            groupExpandFractions.getOrNull(index + 1),
+                        ),
+                    ) {
+                        if (!joinedCaption) {
+                            Spacer(Modifier.size(4.dp))
+                        }
+                        MediaPreviewRow(
+                            attachment = autre,
+                            previewShape = if (joinedCaption) {
+                                RoundedCornerShape(0.dp)
+                            } else {
+                                shape
+                            },
+                            bgColor = bgColor,
+                            isOutgoing = isOut,
+                            onLongClick = onLongPress,
+                            onClick = { ouvrir(autre) },
+                            downloadState = downloadStates[autre.id],
+                            onRequestDownload = onRequestDownload,
+                            previewOverrides = previewOverrides,
+                            outgoingTextColor = outgoingTextColor,
+                            naturalImageAspect = naturalImageAspect,
+                        )
+                    }
                 }
             }
             val captionContent: @Composable () -> Unit = {
@@ -1714,6 +1786,26 @@ private fun ImagePreview(
                     .data(modelOverride ?: attachment.modeleImage())
                     .size(THUMBNAIL_PX)
                     .crossfade(true)
+                    // HD stack front/peek: the reassembled cache
+                    // file lands AFTER first compose at the same
+                    // path (size 0 → full). Keying the cache on
+                    // size forces a reload when it lands, instead
+                    // of staying grey until scroll remounts it
+                    // (Kristin 2026-12-04).
+                    .memoryCacheKey(
+                        if (hasOverride) {
+                            null
+                        } else {
+                            "${attachment.localUri}:${attachment.sizeBytes}"
+                        },
+                    )
+                    .diskCacheKey(
+                        if (hasOverride) {
+                            null
+                        } else {
+                            "${attachment.localUri}:${attachment.sizeBytes}"
+                        },
+                    )
                     // Round 48 — an override model is decrypted
                     // plaintext (notes / encrypted media): Coil
                     // must never write it to its disk cache (the
