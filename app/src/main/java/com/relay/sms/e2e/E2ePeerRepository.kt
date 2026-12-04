@@ -439,8 +439,13 @@ class E2ePeerRepository @Inject constructor(
 
     /**
      * Records a probe send: bumps the attempt count (resetting the window when 30
-     * days have elapsed) and moves the peer to PROBING. Call AFTER the probe data
-     * SMS is sent — a failed send must not consume budget.
+     * days have elapsed) and moves the peer to PROBING — unless the peer is
+     * ENCRYPTED (the decrypt-failure rescue probe): downgrading that state
+     * would send the user's next message PLAIN until the bundle returns, so
+     * an encrypted peer stays ENCRYPTED while the rescue is in flight and
+     * the bundle handler accepts the fresh bundle in the rescue window.
+     * Call AFTER the probe data SMS is sent — a failed send must not
+     * consume budget.
      */
     suspend fun recordProbeSent(address: String, now: Long = System.currentTimeMillis()) {
         val key = address.canonicalPhone()
@@ -453,7 +458,9 @@ class E2ePeerRepository @Inject constructor(
                 peer.probeAttempts + 1 to windowStart
             }
         peerDao.recordProbe(key, attempts, windowStartedAt, now, now)
-        peerDao.updateState(key, E2ePeerState.PROBING, now)
+        if (peer.state != E2ePeerState.ENCRYPTED) {
+            peerDao.updateState(key, E2ePeerState.PROBING, now)
+        }
     }
 
     /**

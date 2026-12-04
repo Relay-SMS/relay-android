@@ -49,7 +49,10 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  *   to one already used (same keys + a live current session) is ignored
  *   — but only while already ENCRYPTED (round 70): after a DEACTIVATED
  *   teardown the session survives while the state does not, so the
- *   same bundle is the re-establishment, not a duplicate.
+ *   same bundle is the re-establishment, not a duplicate. A bundle
+ *   answering a recent decrypt-failure rescue probe is likewise the
+ *   re-establishment (the rescue preserves ENCRYPTED, so the state
+ *   alone cannot tell it apart from a duplicate).
  *   A bundle with different keys from a known peer is a key change: the
  *   new session becomes current, the old one stays as a fallback, and kept
  *   ciphertext is retried. Round 48 — the bundle's arrival channel is
@@ -227,7 +230,15 @@ internal class E2eHandshakeSessionHandler(
         // teardown writes only the peer row, never the session store)
         // — the bundle is the re-establishment we need, so it falls
         // through to the normal path below instead of being ignored.
+        // Rescue window: a bundle answering a recent decrypt-failure
+        // rescue probe is likewise the re-establishment, even with
+        // the same identity keys and a live (desynced) session — the
+        // rescue preserves ENCRYPTED, so without this the fresh
+        // bundle was ignored as a duplicate and healing dead-ended.
+        val rescueWindow = peer?.lastProbeAt?.let { now - it in 0..RESCUE_BUNDLE_WINDOW_MS }
+            ?: false
         if (wasEncrypted &&
+            !rescueWindow &&
             !keysChanged(peer, curveB64, edB64) &&
             sessions.get().currentSessionId(address) != null
         ) {
@@ -445,5 +456,15 @@ internal class E2eHandshakeSessionHandler(
             val raw = PhoneAddress.list(conv.addressesCsv).firstOrNull()?.raw
             raw != null && ident.matches(raw, address)
         }?.id
+    }
+
+    private companion object {
+        /**
+         * How long after a rescue probe a same-identity bundle is
+         * accepted as the re-establishment instead of ignored as a
+         * duplicate. Generous against carrier delay; the next
+         * decrypt failure re-arms the rescue if it lapses.
+         */
+        const val RESCUE_BUNDLE_WINDOW_MS: Long = 10 * 60 * 1000L
     }
 }

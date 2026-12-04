@@ -55,8 +55,17 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * The decrypt-failure re-probe ([reprobeAfterDecryptFailure]) is the
  * one path that probes an ENCRYPTED peer: an undecryptable message from
  * a known contact usually means they reinstalled, and the re-probe
- * re-establishes the session (design §3.5, §4.4). It respects the same
- * budget — the state exclusion is the only thing lifted.
+ * re-establishes the session (design §3.5, §4.4). It is a RESCUE, not
+ * discovery: the undecryptable encrypted message is itself proof the
+ * peer runs Relay, so neither the discovery toggle nor the probe
+ * budget gates it (both dead-ended healing for a peer whose session
+ * desynced on upgrade — discovery defaults OFF since round 63, and a
+ * spent budget stalls rescue for up to 30 days). A short per-peer
+ * throttle ([RESCUE_MIN_INTERVAL_MS]) keeps a burst of undecryptable
+ * messages from spending a probe per message, and the probe carries
+ * the manual flag so the receiver's one-bundle-per-day limit cannot
+ * refuse the rescue bundle (the same justification as the automatic
+ * fallback's manual-flagged probe).
  *
  * Round 40 — the discovery toggle (Encryption settings, default
  * OFF since round 63, opt-in): when OFF, this phone stops SENDING
@@ -302,6 +311,14 @@ class E2eProbeManager @Inject constructor(
 
         /** Error-log tag for automatic probe sends (round 57). */
         const val AUTO_SENT_TAG = "e2e-probe-sent"
+
+        /**
+         * Minimum spacing between decrypt-failure rescue probes to
+         * one peer: a burst of undecryptable messages fires one
+         * rescue, and a lost bundle is retried by the next failure
+         * after this interval.
+         */
+        const val RESCUE_MIN_INTERVAL_MS: Long = 60_000L
     }
 
     /**
@@ -441,12 +458,20 @@ class E2eProbeManager @Inject constructor(
     /**
      * Decrypt-failure re-probe (design §3.5): an undecryptable message
      * from a known contact usually means they reinstalled. Probes even
-     * an ENCRYPTED peer; the budget still applies.
+     * an ENCRYPTED peer, as a rescue: the discovery toggle and the
+     * probe budget do not gate it (see the class KDoc), only the
+     * rescue throttle does.
      */
     fun reprobeAfterDecryptFailure(address: String, subId: Int?) {
         scope.launch {
             runCatching {
-                probeAddress(address, subId, allowEncrypted = true, trigger = ProbeTrigger.DECRYPT_FAILURE)
+                probeAddress(
+                    address,
+                    subId,
+                    allowEncrypted = true,
+                    rescue = true,
+                    trigger = ProbeTrigger.DECRYPT_FAILURE,
+                )
             }.onFailure { Timber.w(it, "E2E: re-probe after decrypt failure failed") }
         }
     }
@@ -662,7 +687,10 @@ class E2eProbeManager @Inject constructor(
      * SMS went out. [allowEncrypted] lifts the ENCRYPTED exclusion for
      * the decrypt-failure re-probe only. [manual] lifts the budget and
      * discovery-toggle gates for an explicit user retry (round 41);
-     * the address, blocked, and ENCRYPTED gates still apply.
+     * [rescue] lifts the same gates for the decrypt-failure re-probe
+     * (the undecryptable message is the evidence — see the class KDoc)
+     * and marks the probe manual on the wire; the address, blocked,
+     * ENCRYPTED, and rescue-throttle gates still apply.
      */
     suspend fun probeAddress(
         address: String,
@@ -671,8 +699,16 @@ class E2eProbeManager @Inject constructor(
         manual: Boolean = false,
         now: Long = System.currentTimeMillis(),
         trigger: ProbeTrigger? = null,
-    ): Boolean =
-        probeAddressDetailed(address, subId, allowEncrypted, manual, now, trigger = trigger) is ProbeResult.Sent
+        rescue: Boolean = false,
+    ): Boolean = probeAddressDetailed(
+        address,
+        subId,
+        allowEncrypted,
+        manual,
+        now,
+        trigger = trigger,
+        rescue = rescue,
+    ) is ProbeResult.Sent
 
     /**
      * Detailed core of [probeAddress]: the same probe, with the
@@ -694,9 +730,10 @@ class E2eProbeManager @Inject constructor(
         now: Long = System.currentTimeMillis(),
         channel: HandshakeChannel = HandshakeChannel.DATA_SMS,
         trigger: ProbeTrigger? = null,
+        rescue: Boolean = false,
     ): ProbeResult = probeMutex.withLock {
         val state = peers.state(address)
-        val gate = gateFor(address, state, allowEncrypted, manual, now)
+        val gate = gateFor(address, state, allowEncrypted, manual, rescue, now)
         if (gate != null) {
             // Round 48 — an ENCRYPTED peer refuses the probe, but
             // the trigger is still a contact point: send our
@@ -718,9 +755,17 @@ class E2eProbeManager @Inject constructor(
         // who never use E2E pay nothing (design §4.1).
         val keys = accountManager.get().ensureAccount()
         // Round 47 — a manual probe carries the manual flag, so the
-        // receiver bypasses its bundle rate limit for it. Automatic
-        // probes are never marked manual (manual = false here).
-        val probe = E2eHandshake.encodeProbe(keys.curve25519, keys.ed25519, manual = manual)
+        // receiver bypasses its bundle rate limit for it. The
+        // decrypt-failure rescue carries it too: the peer already
+        // answered a probe within the day in exactly the desync
+        // case, and a rate-limited bundle would dead-end healing
+        // for a day (the automatic fallback's justification).
+        // Other automatic probes are never marked manual.
+        val probe = E2eHandshake.encodeProbe(
+            keys.curve25519,
+            keys.ed25519,
+            manual = manual || rescue,
+        )
         val sent = when (channel) {
             HandshakeChannel.DATA_SMS -> dataSmsSender.sendDataMessage(
                 address = address,
@@ -760,7 +805,10 @@ class E2eProbeManager @Inject constructor(
         // the reset. The flag rides on the result for manual AND
         // automatic sends; automatic callers ignore it.
         val budgetExhausted = attempts >= E2ePeerRepository.MAX_PROBE_ATTEMPTS
-        if (!manual && budgetExhausted) {
+        // A rescue probe never flips the peer to NOT_RELAY: the peer
+        // provably runs Relay (it sent the undecryptable message),
+        // and the ENCRYPTED state is preserved while rescue flies.
+        if (!manual && !rescue && budgetExhausted) {
             peers.setState(address, StoredPeerState.NOT_RELAY, now)
         }
         // Round 60 — arm the automatic fallback's 10-second check
@@ -790,24 +838,32 @@ class E2eProbeManager @Inject constructor(
      * OFF since round 63, opt-in): OFF stops outbound probes. An
      * unreadable store fails CLOSED: the default is OFF, and a cold
      * process must not silently start probing — the probe shows up
-     * as a garbled text on an iPhone.
+     * as a garbled text on an iPhone. The decrypt-failure rescue is
+     * the one exception: its peer is proven Relay by the
+     * undecryptable message itself, so discovery and budget do not
+     * apply — only the rescue throttle does.
      */
     private suspend fun gateFor(
         address: String,
         state: StoredPeerState,
         allowEncrypted: Boolean,
         manual: Boolean,
+        rescue: Boolean,
         now: Long,
     ): ProbeGate? {
         // The settings read happens only after the address, blocked
         // and ENCRYPTED gates pass (and never for a manual retry):
         // a settings read must not precede a cheap refusal.
+        val lastProbeAt = if (rescue) peers.getPeer(address)?.lastProbeAt else null
         return when {
             !E2eProbePolicy.isProbeableAddress(address) -> ProbeGate.InvalidAddress
             blockedRepo.isBlocked(address) -> ProbeGate.Blocked
             state == StoredPeerState.ENCRYPTED && !allowEncrypted ->
                 ProbeGate.AlreadyEncrypted
             manual -> null
+            rescue && lastProbeAt != null && now - lastProbeAt < RESCUE_MIN_INTERVAL_MS ->
+                ProbeGate.ProbeTooSoon
+            rescue -> null
             !(settings.hydratedOrNull()?.encryption?.autoDiscoverRelayContacts ?: false) ->
                 ProbeGate.DiscoveryOff
             else -> peers.canProbeReason(address, now)

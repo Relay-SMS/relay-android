@@ -486,6 +486,65 @@ class E2eProbeManagerTest {
         assertThat(harness.sender.sent).isEmpty()
     }
 
+    @Test
+    fun `the rescue re-probe bypasses discovery and budget and keeps ENCRYPTED`() = runTest {
+        val harness = Harness(
+            scope = this,
+            settings = SettingsWithSubId(CHOSEN_SUB_ID, autoDiscover = false),
+        )
+        harness.seedPeer(
+            state = E2ePeerState.ENCRYPTED,
+            attempts = 3,
+            windowStartedAt = NOW - 2 * MS_PER_DAY,
+            lastProbeAt = NOW - 2 * MS_PER_DAY,
+        )
+
+        val probed = harness.manager.probeAddress(
+            ALICE,
+            null,
+            allowEncrypted = true,
+            now = NOW,
+            rescue = true,
+        )
+
+        assertThat(probed).isTrue()
+        assertThat(harness.sender.sent).hasSize(1)
+        // Manual-flagged on the wire, so the receiver's
+        // one-bundle-per-day limit cannot refuse the rescue bundle.
+        val packet = E2eHandshake.decode(harness.sender.sent.single().data)
+        val probe = packet as E2eHandshake.HandshakePacket.Probe
+        assertThat(probe.manual).isTrue()
+        // ENCRYPTED is preserved while the rescue flies: the next
+        // user send must not go plain waiting for the bundle.
+        assertThat(harness.peerDao.peers[ALICE]?.state).isEqualTo(E2ePeerState.ENCRYPTED)
+        assertThat(harness.peerDao.peers[ALICE]?.lastProbeAt).isEqualTo(NOW)
+    }
+
+    @Test
+    fun `the rescue re-probe is throttled inside a minute`() = runTest {
+        val harness = Harness(
+            scope = this,
+            settings = SettingsWithSubId(CHOSEN_SUB_ID, autoDiscover = false),
+        )
+        harness.seedPeer(
+            state = E2ePeerState.ENCRYPTED,
+            attempts = 3,
+            windowStartedAt = NOW - 2 * MS_PER_DAY,
+            lastProbeAt = NOW - 30_000L,
+        )
+
+        val probed = harness.manager.probeAddress(
+            ALICE,
+            null,
+            allowEncrypted = true,
+            now = NOW,
+            rescue = true,
+        )
+
+        assertThat(probed).isFalse()
+        assertThat(harness.sender.sent).isEmpty()
+    }
+
     // ──────────────────────────── Manual probe retry (round 41) ────────────────────────────
 
     @Test

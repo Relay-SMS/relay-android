@@ -91,6 +91,33 @@ class E2eHandshakeHandlerSessionTest {
     }
 
     @Test
+    fun `a bundle answering a rescue probe re-establishes while ENCRYPTED`() = runTest {
+        val harness = E2eHandshakeHandlerHarness()
+        harness.handler.handleDataSms(HANDLER_BOB, harness.bundleFrom(harness.bobCrypto), null, HANDLER_NOW)
+        val firstSessionId = harness.sessions.currentSessionId(HANDLER_BOB)
+        // The decrypt-failure rescue: ENCRYPTED is preserved and the
+        // probe time is recorded, so the fresh same-identity bundle
+        // is the re-establishment, not a duplicate to ignore.
+        harness.peers.recordProbeSent(HANDLER_BOB, HANDLER_NOW + 1000)
+        assertThat(harness.peerDao.peers[HANDLER_BOB]?.state).isEqualTo(E2ePeerState.ENCRYPTED)
+        harness.bobCrypto.generateOneTimeKeys()
+
+        val handled = harness.handler.handleDataSms(
+            HANDLER_BOB,
+            harness.bundleFrom(harness.bobCrypto),
+            null,
+            HANDLER_NOW + 2000,
+        )
+
+        assertThat(handled).isTrue()
+        assertThat(harness.sessionDao.sessions).hasSize(2)
+        val current = harness.sessions.currentSessionId(HANDLER_BOB)
+        assertThat(current).isNotNull()
+        assertThat(current).isNotEqualTo(firstSessionId)
+        assertThat(harness.peerDao.peers[HANDLER_BOB]?.state).isEqualTo(E2ePeerState.ENCRYPTED)
+    }
+
+    @Test
     fun `a bundle re-establishes when the state was torn down but the session survived`() = runTest {
         val harness = E2eHandshakeHandlerHarness()
         // First establishment: one ACTIVATED notice, one session.
