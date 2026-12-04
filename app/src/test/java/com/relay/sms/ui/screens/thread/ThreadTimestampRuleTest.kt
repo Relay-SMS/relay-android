@@ -272,4 +272,34 @@ class ThreadTimestampRuleTest {
             ),
         ).isEqualTo(180 + 270 + 1100 - 2400)
     }
+
+    @Test
+    fun `expansion offset grows one to one with the leader`() {
+        // Kristin 2026-12-04: the first photo pins to the top
+        // while the rest expand downward. Re-pinning from the
+        // leader's measured size only holds the top still if
+        // the offset tracks growth exactly, whatever the
+        // group size — folded stack, 2, 9 or 16 photos.
+        val tilePx = 850
+        val folded = expansionScrollOffsetPx(180, 270, tilePx, 2400)
+        for (photos in listOf(2, 9, 16)) {
+            val expandedSize = tilePx * photos
+            val expanded = expansionScrollOffsetPx(
+                topBarHeightPx = 180,
+                bottomContentPaddingPx = 270,
+                leaderSizePx = expandedSize,
+                viewportHeightPx = 2400,
+            )
+            assertThat(expanded - folded)
+                .isEqualTo(expandedSize - tilePx)
+            // The offset never reaches the item's own size:
+            // the leader stays the first visible item with its
+            // top under the header, never scrolled past into
+            // the middle of the group.
+            assertThat(expanded).isLessThan(expandedSize)
+        }
+        // Folded, the offset is negative: the stack slides UP
+        // from the bottom-anchored start edge to the header.
+        assertThat(folded).isLessThan(0)
+    }
 }

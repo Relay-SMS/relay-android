@@ -831,14 +831,16 @@ fun ThreadScreen(
     // delta to compensate, pushing the tapped stack up out of
     // view (Kristin's device report).
     //
-    // Expansion sequence (Kristin 2026-12-02): tapping a stack
-    // first scrolls its top photo quickly to the top of the
-    // screen (one animateScrollToItem, in expandImageGroup
-    // below), THEN the rest flow out below it in the staggered
-    // unfold — she ends at the top photo and scrolls down
-    // through the rest. No per-frame scroll compensation: the
-    // old height-delta collector threw her up the screen and
-    // the unfold was too fast to see.
+    // Expansion sequence (Kristin 2026-12-02, reaffirmed
+    // 2026-12-04): tapping a stack first scrolls it smoothly
+    // to the top of the screen (one animateScrollToItem, in
+    // expandImageGroup below), THEN the rest flow out below
+    // it in the staggered unfold, pushing the thread down —
+    // she ends at the top photo and scrolls down through the
+    // rest. During the spill the leader is re-pinned to the
+    // top from its measured size each frame; without that,
+    // growth below it in the reversed list displaced it
+    // upward and she landed in the middle of the group.
     var expandingImageGroupKey by remember(conversationId) {
         mutableStateOf<Long?>(null)
     }
@@ -889,23 +891,32 @@ fun ThreadScreen(
         // exactly that reserve (Kristin 2026-12-03).
         val leaderSize = listState.layoutInfo.visibleItemsInfo
             .firstOrNull { it.key == key }?.size ?: 0
-        // A single message carrying several photos grows by
-        // one tile (+ gap) per extra photo when it expands,
-        // upward from its anchored bottom in the reversed
-        // list. Target the EXPANDED height so the first photo
-        // lands under the header after the growth, not behind
-        // it. Separate-member stacks keep their leader height.
-        val leaderAttachments = state.messages[chronoIndex].attachments.size
-        val expandedLeaderSize = if (leaderAttachments > 1) {
-            leaderSize + with(expansionDensity) {
-                (329.dp * (leaderAttachments - 1).coerceAtLeast(0)).roundToPx()
-            }
+        val bottomContentPaddingPx = bottomBarHeightPx +
+            with(expansionDensity) { 24.dp.roundToPx() }
+        val viewportHeightPx = listState.layoutInfo.viewportSize.height
+
+        // The scroll offset that pins the leader item's top
+        // just under the header for a given CURRENT leader
+        // height. As a multi-photo leader grows during the
+        // spill, the offset grows 1:1 with its measured size,
+        // so the first photo stays at the top while the rest
+        // expand downward and push the thread down (Kristin
+        // 2026-12-04). A separate-member leader keeps its
+        // height, so its offset stays put while the member
+        // items below it grow.
+        fun pinOffsetPx(currentLeaderSizePx: Int): Int =
+            expansionScrollOffsetPx(
+                topBarHeightPx = topBarHeightPx,
+                bottomContentPaddingPx = bottomContentPaddingPx,
+                leaderSizePx = currentLeaderSizePx,
+                viewportHeightPx = viewportHeightPx,
+            )
+        // Collapsed leader height, measured: the stack tile
+        // plus label/captions. Only a fallback estimate when
+        // the leader is somehow not laid out.
+        val collapsedLeaderSize = if (leaderSize > 0) {
+            leaderSize
         } else {
-            // Separate-member stack: expanded, the leader item
-            // is just its photo (+ sender label in a group, row
-            // padding) — the captions leave with their members.
-            // The collapsed size (photo + captions) would land
-            // it too high.
             val labelDp = if (
                 state.conversation?.isGroup == true &&
                 state.messages[chronoIndex].isIncoming
@@ -916,87 +927,63 @@ fun ThreadScreen(
             }
             with(expansionDensity) { (331.dp + labelDp).roundToPx() }
         }
-        val scrollOffset = expansionScrollOffsetPx(
-            topBarHeightPx = topBarHeightPx,
-            bottomContentPaddingPx = bottomBarHeightPx +
-                with(expansionDensity) { 24.dp.roundToPx() },
-            leaderSizePx = expandedLeaderSize,
-            viewportHeightPx = listState.layoutInfo.viewportSize.height,
-        )
-        // Newer content below the group: expand IN PLACE.
-        // Scrolling the leader to the top only ever worked at
-        // the thread bottom (clamped); mid-thread it landed
-        // at the last image, worse for large groups (Kristin
-        // 2026-12-04, three videos). Anchor at the leader's
-        // current offset and unfold downward from there.
-        val hasNewerBelow = lazyIndex > leadingItemCount
-        val leaderOffset = listState.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.key == key }?.offset
-        val targetOffset = if (hasNewerBelow && leaderOffset != null) {
-            leaderOffset
-        } else {
-            scrollOffset
-        }
         scope.launch {
-            // Expand FIRST, then scroll the leader to the top
-            // (Kristin 2026-12-03): scrolling first and growing
-            // the members below afterwards pushed the leader up
-            // behind the header in the reversed list — the
-            // photos flowed up/backwards instead of down the
-            // thread. Expanding first, the members flow DOWN
-            // below the leader and the scroll animation targets
-            // the leader's final spot under the header; she
-            // scrolls down through the rest. A user drag
-            // interrupting the scroll still leaves it expanded.
+            // Phase 1 (Kristin 2026-12-04): the collapsed
+            // stack itself slides smoothly up to the top of
+            // the screen first — every group, newest or with
+            // newer messages below it. Expanding in place
+            // mid-thread landed her in the middle of the
+            // group; scrolling to an offset computed from the
+            // EXPANDED height while the item was still folded
+            // overshot into the middle/last photos. The
+            // collapsed height is measured, so this target is
+            // exact.
+            runCatching {
+                listState.animateScrollToItem(
+                    lazyIndex,
+                    pinOffsetPx(collapsedLeaderSize),
+                )
+            }
+            delay(EXPAND_PHASE_ONE_MS)
+            // Phase 2: expand, then spill. The leader's
+            // height changes as the stack becomes the first
+            // photo at natural aspect (and, for a multi-photo
+            // message, as its extra photos unfold inside the
+            // same item); member items below grow too. In the
+            // reversed list that growth displaces the leader
+            // upward, so re-pin it every frame from its
+            // MEASURED size — the first photo holds the top
+            // and the rest flow down below it. A user drag
+            // breaks the anchoring and the final snap.
             val progress = Animatable(0f)
             expandingImageGroupKey = key
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
-            val scrollJob = launch {
-                if (!hasNewerBelow) {
-                    runCatching {
-                        listState.animateScrollToItem(
-                            lazyIndex,
-                            scrollOffset,
-                        )
+            var anchorInterrupted = false
+            val anchorJob = launch {
+                while (progress.value < 1f) {
+                    if (listState.isScrollInProgress) {
+                        anchorInterrupted = true
+                        break
                     }
+                    val measuredSize = listState.layoutInfo
+                        .visibleItemsInfo
+                        .firstOrNull { it.key == key }?.size
+                    if (measuredSize != null && measuredSize > 0) {
+                        runCatching {
+                            listState.scrollToItem(
+                                lazyIndex,
+                                pinOffsetPx(measuredSize),
+                            )
+                        }
+                    }
+                    delay(16)
                 }
             }
-            // Phased (Kristin 2026-12-03): phase 1 is the
-            // scroll alone — the top photo slides up under
-            // the header while the members stay folded
-            // (progress 0). Only then does phase 2 spill
-            // them out below. Running both at once read as
-            // a screen flash on device. The pause is a
-            // fixed beat, not scroll tracking: no per-frame
-            // compensation, and a user drag interrupting
-            // the scroll still gets the unfold.
-            // Wait for the scroll itself, then a beat: a fixed
-            // delay raced the scroll (long scrolls unfolded
-            // mid-flight, short ones flashed) — Kristin
-            // 2026-12-03 saw no phasing at all.
-            scrollJob.join()
-            delay(EXPAND_PHASE_ONE_MS)
             // Fluid, slower spill (Kristin 2026-12-03: the
             // spring read as a snap): a long eased tween that
             // lands exactly at 1, so clearing the progress
             // never snaps the last fraction.
-            // Re-anchor the leader during the spill: in the
-            // reversed list, member growth below the leader
-            // displaces it upward when newer messages exist
-            // below the group (at the thread bottom the clamp
-            // hid this) — Kristin landed at the LAST image and
-            // had to scroll back up. Snapping the leader to
-            // its target offset each frame keeps the first
-            // image under the header while members unfold
-            // downward. A user drag breaks the anchoring.
-            val anchorJob = launch {
-                while (progress.value < 1f) {
-                    if (listState.isScrollInProgress) break
-                    runCatching { listState.scrollToItem(lazyIndex, targetOffset) }
-                    delay(16)
-                }
-            }
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
@@ -1005,8 +992,18 @@ fun ThreadScreen(
                 ),
             )
             anchorJob.cancel()
-            if (!listState.isScrollInProgress) {
-                runCatching { listState.scrollToItem(lazyIndex, targetOffset) }
+            if (!anchorInterrupted && !listState.isScrollInProgress) {
+                val measuredSize = listState.layoutInfo
+                    .visibleItemsInfo
+                    .firstOrNull { it.key == key }?.size
+                if (measuredSize != null && measuredSize > 0) {
+                    runCatching {
+                        listState.scrollToItem(
+                            lazyIndex,
+                            pinOffsetPx(measuredSize),
+                        )
+                    }
+                }
             }
             if (expandingImageGroupKey == key) {
                 expandingImageGroupKey = null
