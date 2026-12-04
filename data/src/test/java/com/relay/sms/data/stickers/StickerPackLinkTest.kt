@@ -120,4 +120,42 @@ class StickerPackLinkTest {
         )
         assertThat(link).isEqualTo(PackLink.Signal(packId, packKey))
     }
+
+    @Test
+    fun `a Relay sent Signal pack carries its name over the internal link`() {
+        val body = signalPackMessage("  Cats\nand   Dogs  ", packId, packKey)
+        assertThat(body).isEqualTo(
+            "Cats and Dogs\nhttps://signal.art/addstickers/#pack_id=$packId&pack_key=$packKey",
+        )
+        assertThat(parseSignalPackMessage(body)).isEqualTo(
+            SignalPackMessage("Cats and Dogs", PackLink.Signal(packId, packKey)),
+        )
+        assertThat(signalPackPreviewLabel(body))
+            .isEqualTo("🏷️ Sticker pack: Cats and Dogs")
+    }
+
+    @Test
+    fun `a legacy link only pack message has a generic label`() {
+        val body = signalPackLink(packId, packKey)
+        assertThat(parseSignalPackMessage(body)).isEqualTo(
+            SignalPackMessage(null, PackLink.Signal(packId, packKey)),
+        )
+        assertThat(hideSignalPackLink(body)).isEqualTo("🏷️ Sticker pack")
+    }
+
+    @Test
+    fun `a Signal link embedded in prose is not a pack card message`() {
+        val body = "here is that pack ${signalPackLink(packId, packKey)} enjoy"
+        assertThat(parseSignalPackMessage(body)).isNull()
+        assertThat(hideSignalPackLink(body)).isEqualTo(body)
+    }
+
+    @Test
+    fun `a search excerpt replaces the pack link and keeps its words`() {
+        val excerpt = "Cats and Dogs ${signalPackLink(packId, packKey)}…"
+        assertThat(hideSignalPackLinksInText(excerpt))
+            .isEqualTo("Cats and Dogs 🏷️ Sticker pack…")
+        assertThat(hideSignalPackLinksInText("ordinary https://example.com text"))
+            .isEqualTo("ordinary https://example.com text")
+    }
 }

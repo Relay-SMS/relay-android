@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -1751,11 +1752,17 @@ private fun ImagePreview(
         widthPx = attachment.width,
         heightPx = attachment.height,
     )
+    val isStickerCandidate = attachment.isAnimatedStickerCandidate()
     Box(
         modifier = Modifier
             .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
             .heightIn(min = 80.dp, max = tileHeight)
-            .clip(shape)
+            // A lone sticker floats bare: no rounded bubble clip
+            // over its canvas (Kristin 2026-12-04 — an animated
+            // thumbs-up cut off at the top). The collapsed photo
+            // stack keeps its uniform rounded tile; stickers are
+            // excluded from grouping, so that path is photos.
+            .clip(imagePreviewClipShape(isStickerCandidate, uniformTile, shape))
             .then(if (showPlaceholderBackground) Modifier.background(bgColor) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
@@ -1764,15 +1771,18 @@ private fun ImagePreview(
         // bitmap and scaling on the GPU. Without the cap, a thread with 10 photo MMS easily
         // allocates 120 MiB of Bitmap on the Java heap → OOM on Android Go (Redmi 9A, 2 GiB RAM).
         // 480 px ≈ 240 dp × 2 density factor (xxhdpi) — sharp on every device, ~230 KiB per image.
-        if ((!hasOverride || modelOverride != null) && attachment.isAnimatedStickerCandidate()) {
+        if ((!hasOverride || modelOverride != null) && isStickerCandidate) {
             // Animated WebP / APNG / .tgs stickers animate through
             // the own-code renderer; Coil alone would show a still
-            // (or nothing).
+            // (or nothing). Fit, never Crop: the whole sticker
+            // canvas stays inside the square box, so artwork
+            // moving toward an edge is not cut off (the central
+            // renderer coerces Crop too — this states it here).
             StickerImage(
                 model = modelOverride ?: attachment.modeleImage(),
                 contentDescription = attachment.fileName
                     ?: stringResource(R.string.attachment_image_label),
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.size(
                     width = MEDIA_IMAGE_WIDTH,
                     height = if (uniformTile) tileHeight else MEDIA_IMAGE_WIDTH,
@@ -2227,6 +2237,19 @@ internal fun Attachment.isAnimatedStickerCandidate(): Boolean =
         // narrower than the Details sticker filter's.
         fileName?.contains("sticker", ignoreCase = true) == true ||
         isStickerShapedRaster()
+
+/**
+ * The clip shape for an [ImagePreview]: a lone sticker gets the
+ * plain rectangle (no rounded bubble clip over its canvas);
+ * photos, and the collapsed stack's uniform tile, keep the
+ * caller's rounded [shape]. Pure, unit-tested.
+ */
+internal fun imagePreviewClipShape(
+    isStickerCandidate: Boolean,
+    uniformTile: Boolean,
+    shape: androidx.compose.ui.graphics.Shape,
+): androidx.compose.ui.graphics.Shape =
+    if (isStickerCandidate && !uniformTile) RectangleShape else shape
 
 /** WebP/PNG no larger than the 512px sticker side (dimensions must be known). */
 private fun Attachment.isStickerShapedRaster(): Boolean {

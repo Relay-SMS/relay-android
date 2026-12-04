@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.scheduled
 
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.domain.model.ScheduledMessage
 import java.util.Calendar
 import java.util.Locale
@@ -31,7 +32,9 @@ sealed interface ScheduledBubbleContent {
 
 fun scheduledBubbleContent(body: String, hasAttachments: Boolean): ScheduledBubbleContent =
     when {
-        body.isNotBlank() -> ScheduledBubbleContent.Text(body)
+        // A scheduled Signal pack offer shows its label, never
+        // the install URL (the stored body still sends as-is).
+        body.isNotBlank() -> ScheduledBubbleContent.Text(hideSignalPackLink(body))
         hasAttachments -> ScheduledBubbleContent.AttachmentOnly
         else -> ScheduledBubbleContent.Text(body)
     }

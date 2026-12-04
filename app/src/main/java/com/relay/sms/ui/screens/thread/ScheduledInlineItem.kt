@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.ui.components.SmartActionPill
 import com.relay.sms.ui.theme.FixedTypeSize
@@ -106,7 +107,9 @@ fun ScheduledInlineItem(
     // with neither body nor attachments cannot be scheduled (the
     // repository rejects it), so the fallback below is unreachable.
     val displayBody = when {
-        scheduled.body.isNotBlank() -> scheduled.body
+        // A scheduled Signal pack offer shows its label, never
+        // the install URL (the stored body still sends as-is).
+        scheduled.body.isNotBlank() -> hideSignalPackLink(scheduled.body)
         scheduled.attachments.isNotEmpty() -> stringResource(
             ScheduledInline.scheduledAttachmentLabelRes(
                 scheduled.attachments.first().mimeType,

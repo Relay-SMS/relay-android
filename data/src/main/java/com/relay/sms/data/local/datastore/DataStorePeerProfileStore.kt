@@ -11,6 +11,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.relay.sms.core.ext.canonicalPhone
@@ -113,6 +114,12 @@ class DataStorePeerProfileStore @Inject constructor(
             val dir = File(context.filesDir, AVATAR_DIR).apply { mkdirs() }
             val file = File(dir, "$canonical.jpg")
             file.writeBytes(bytes)
+            // Emit: downstream (list, hub sync) keys off the
+            // record flow; a silent file write left the avatar
+            // invisible until restart/reconnect.
+            dataStore.edit { prefs ->
+                prefs[KEY_AVATAR_VERSION] = (prefs[KEY_AVATAR_VERSION] ?: 0L) + 1L
+            }
             file
         }.onFailure { t ->
             Timber.w(t, "PeerProfileStore: avatar write failed")
@@ -140,6 +147,7 @@ class DataStorePeerProfileStore @Inject constructor(
         const val AVATAR_DIR = "peer_avatars"
 
         private val KEY_PROFILES = stringPreferencesKey("peer.profiles")
+        private val KEY_AVATAR_VERSION = longPreferencesKey("peer.avatar.version")
 
         /**
          * Whether [incoming] wins last-writer-wins against

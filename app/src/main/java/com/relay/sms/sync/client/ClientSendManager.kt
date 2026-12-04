@@ -20,6 +20,7 @@ import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.mms.durableAttachmentFileName
 import com.relay.sms.data.mms.resolveDurableTarget
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.ApplicationScope
@@ -1145,7 +1146,11 @@ class ClientSendManager @Inject constructor(
         conversationDao.update(
             current.copy(
                 lastMessageAt = maxOf(now, current.lastMessageAt),
-                lastMessagePreview = if (isNewest) preview.take(MAX_PREVIEW) else current.lastMessagePreview,
+                lastMessagePreview = if (isNewest) {
+                    hideSignalPackLink(preview).take(MAX_PREVIEW)
+                } else {
+                    current.lastMessagePreview
+                },
                 unreadCount = 0,
             ),
         )

@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.relay.sms.data.stickers.hideSignalPackLinksInText
 import com.relay.sms.domain.model.MessageSearchHit
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
@@ -69,7 +70,17 @@ fun MessageSearchRow(
     val formatters = rememberChatFormatters()
     val dateLabel = remember(hit.date) { formatters.relativeRowLabel(hit.date) }
     val surligne = SpanStyle(fontWeight = FontWeight.SemiBold, color = cs.primary)
-    val extrait = remember(hit.excerpt, surligne) { extraitSurligne(hit.excerpt, surligne) }
+    val extrait = remember(hit.excerpt, surligne) {
+        // A Signal pack offer's excerpt carries its install URL;
+        // the search preview shows the pack label instead (the
+        // highlight markers come off first so the link parses).
+        val clean = hit.excerpt.filterNot {
+            it == MessageSearchHit.MARK_START.single() ||
+                it == MessageSearchHit.MARK_END.single()
+        }
+        val safe = hideSignalPackLinksInText(clean)
+        if (safe != clean) AnnotatedString(safe) else extraitSurligne(hit.excerpt, surligne)
+    }
     // Facteur taille du texte, lu au-dessus de [MessageTextSize] comme dans [ConversationRow].
     val textFactor = LocalMessageTextFactor.current
     Row(

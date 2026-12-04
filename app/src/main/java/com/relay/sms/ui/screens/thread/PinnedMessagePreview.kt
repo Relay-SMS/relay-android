@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.thread
 
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.NoteMessage
 
@@ -35,7 +36,7 @@ fun pinnedPreviewText(
     voiceLabel: String,
     fileLabel: String,
 ): String {
-    if (message.body.isNotBlank()) return message.body
+    if (message.body.isNotBlank()) return hideSignalPackLink(message.body)
     val attachment = message.attachments.firstOrNull() ?: return fileLabel
     return when {
         attachment.isAudio -> voiceLabel
@@ -58,7 +59,7 @@ fun pinnedPreviewText(
     voiceLabel: String,
     fileLabel: String,
 ): String {
-    if (message.body.isNotBlank()) return message.body
+    if (message.body.isNotBlank()) return hideSignalPackLink(message.body)
     val attachment = message.attachments.firstOrNull() ?: return fileLabel
     return when {
         attachment.isAudio -> voiceLabel

@@ -15,6 +15,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.settings.AppSettingsSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -299,6 +300,12 @@ class E2eProbeManager @Inject constructor(
     // default, same reason as [autoFallback]; Hilt always
     // provides the real one.
     private val simSelfNumber: SimSelfNumber? = null,
+    // Profile self-heal on thread open: when an ENCRYPTED
+    // peer's pushed name/avatar never arrived, ask for it via
+    // a boot-status request (the answer carries the profile).
+    // Nullable, same precedent as [autoFallback].
+    private val peerProfileStore: com.relay.sms.data.local.datastore.PeerProfileStore? = null,
+    private val bootStatusRequester: BootStatusRequester? = null,
 ) {
     private val probeMutex = Mutex()
 
@@ -319,6 +326,40 @@ class E2eProbeManager @Inject constructor(
          * after this interval.
          */
         const val RESCUE_MIN_INTERVAL_MS: Long = 60_000L
+
+        /** Minimum spacing between missing-profile requests to one peer. */
+        const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 6 * 60 * 60 * 1000L
+    }
+
+    private val profileRequestedAtMs = mutableMapOf<String, Long>()
+
+    /**
+     * Profile self-heal: an ENCRYPTED 1:1 peer whose pushed
+     * profile never arrived (no record, or a hash with no
+     * thumbnail file) is asked for it via a boot-status
+     * request, throttled per peer. Covers profiles saved
+     * before encryption existed or before this build
+     * understood profile packets — no edit or reboot needed.
+     */
+    private suspend fun requestMissingProfile(conversationId: Long, address: String) {
+        val store = peerProfileStore
+        val requester = bootStatusRequester
+        val encrypted =
+            runCatching { peers.state(address) }.getOrNull() == StoredPeerState.ENCRYPTED
+        if (store != null && requester != null && encrypted) {
+            val canonical = address.canonicalPhone()
+            val record = runCatching { store.flow.first()[canonical] }.getOrNull()
+            val missing = record == null ||
+                (record.avatarHashHex != null && store.avatarFile(canonical) == null)
+            val now = System.currentTimeMillis()
+            val due = missing && synchronized(profileRequestedAtMs) {
+                val last = profileRequestedAtMs[canonical] ?: 0L
+                (now - last >= PROFILE_REQUEST_MIN_INTERVAL_MS).also { ok ->
+                    if (ok) profileRequestedAtMs[canonical] = now
+                }
+            }
+            if (due) runCatching { requester.requestProfile(address, conversationId) }
+        }
     }
 
     /**
@@ -360,6 +401,10 @@ class E2eProbeManager @Inject constructor(
                     .onFailure { Timber.w(it, "E2E: probe on thread open failed") }
                 runCatching { checkAutoFallback(conversationId) }
                     .onFailure { Timber.w(it, "E2E: auto fallback check on thread open failed") }
+                addresses.singleOrNull()?.let { address ->
+                    runCatching { requestMissingProfile(conversationId, address) }
+                        .onFailure { Timber.w(it, "E2E: profile request on thread open failed") }
+                }
             }
         }
     }

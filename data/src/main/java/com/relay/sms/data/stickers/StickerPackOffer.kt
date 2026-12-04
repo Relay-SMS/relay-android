@@ -175,6 +175,12 @@ fun splitMediaChunks(bytes: ByteArray, extension: String): List<ByteArray>? {
     }
 }
 
+/** True when [fileName] is any chunk wire name (pack, single sticker, HD media). */
+fun isChunkWireName(fileName: String?): Boolean =
+    parseMediaChunk(fileName) != null ||
+        parseStickerPackChunk(fileName) != null ||
+        parseSingleStickerChunk(fileName) != null
+
 fun parseStickerPackChunk(fileName: String?): StickerPackChunk? {
     val match = fileName?.let { CHUNK_NAME.matchEntire(it.trim()) } ?: return null
     val index = match.groupValues[2].toIntOrNull() ?: return null

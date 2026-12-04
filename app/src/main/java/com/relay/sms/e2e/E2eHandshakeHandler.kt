@@ -134,6 +134,7 @@ class E2eHandshakeHandler @Inject constructor(
             groupSessions = groupSessions,
             activatedNotifier = activatedNotifier,
             autoFallback = autoFallback,
+            profileSender = optionalStores.profileSender,
         )
     }
 

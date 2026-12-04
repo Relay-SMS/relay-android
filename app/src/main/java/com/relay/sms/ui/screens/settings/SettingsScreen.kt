@@ -1367,7 +1367,7 @@ private fun SendingSectionContent(
             }
             item {
                 RelaySwitchRow(
-                    iconPainter = painterResource(R.drawable.ic_sticker),
+                    iconPainter = painterResource(R.drawable.ic_image_outline),
                     title = stringResource(R.string.settings_chunked_hd_title),
                     checked = sending.chunkedHdSending,
                     onCheckedChange = { v ->

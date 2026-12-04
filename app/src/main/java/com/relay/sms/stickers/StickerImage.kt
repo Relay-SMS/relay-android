@@ -103,6 +103,14 @@ fun stickerImageLoader(context: android.content.Context): ImageLoader =
  * model, animating APNG / .tgs / animated WebP as above. Bytes are
  * read off the main thread only to sniff the format; a model whose
  * bytes cannot be read falls back to plain Coil rendering.
+ *
+ * A sticker's whole canvas always fits inside the caller's box:
+ * [ContentScale.Crop] is coerced to [ContentScale.Fit] here, at
+ * the one rendering path, so no surface (thread, drawer, pack
+ * view, staged chip) can crop an animated frame whose artwork
+ * moves toward a canvas edge (Kristin 2026-12-04: a thumbs-up
+ * cut off at the top). Photos keep their own crop path and never
+ * render through here.
  */
 @Composable
 fun StickerImage(
@@ -113,6 +121,7 @@ fun StickerImage(
     error: Painter? = null,
     fallback: Painter? = null,
 ) {
+    val effectiveContentScale = stickerContentScale(contentScale)
     val context = LocalContext.current
     val imageLoader = rememberStickerImageLoader()
     val bytes by produceState<ByteArray?>(initialValue = null, model) {
@@ -128,16 +137,16 @@ fun StickerImage(
             imageLoader,
             contentDescription,
             modifier,
-            contentScale,
+            effectiveContentScale,
             error,
             fallback,
         )
     }
     when {
         loaded != null && isApng(loaded) ->
-            ApngImage(loaded, contentDescription, modifier, contentScale, coilFallback)
+            ApngImage(loaded, contentDescription, modifier, effectiveContentScale, coilFallback)
         loaded != null && detectStickerFormat(loaded)?.extension == "tgs" ->
-            TgsImage(loaded, modifier, contentScale)
+            TgsImage(loaded, modifier, effectiveContentScale)
         loaded != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             isAnimatedWebP(loaded) ->
@@ -146,12 +155,19 @@ fun StickerImage(
                 loaded,
                 contentDescription,
                 modifier,
-                contentScale,
+                effectiveContentScale,
                 coilFallback,
             )
         else -> coilFallback()
     }
 }
+
+/**
+ * The scale a sticker actually renders at: never
+ * [ContentScale.Crop] (see [StickerImage]). Pure, unit-tested.
+ */
+internal fun stickerContentScale(requested: ContentScale): ContentScale =
+    if (requested == ContentScale.Crop) ContentScale.Fit else requested
 
 /**
  * The plain Coil sticker render. The disk cache is disabled: the
@@ -330,9 +346,12 @@ private fun decodeAnimatedWebP(
     }
 }.getOrNull()
 
-/** The [ImageView] scale type matching a Compose [ContentScale] (sticker callers use Fit / Crop). */
+/**
+ * The [ImageView] scale type matching a Compose [ContentScale].
+ * No crop arm: [stickerContentScale] already coerced Crop to Fit,
+ * so an animated sticker can never center-crop here either.
+ */
 private fun ContentScale.toImageViewScaleType(): ImageView.ScaleType = when (this) {
-    ContentScale.Crop -> ImageView.ScaleType.CENTER_CROP
     ContentScale.FillBounds -> ImageView.ScaleType.FIT_XY
     ContentScale.Inside -> ImageView.ScaleType.CENTER_INSIDE
     ContentScale.None -> ImageView.ScaleType.CENTER

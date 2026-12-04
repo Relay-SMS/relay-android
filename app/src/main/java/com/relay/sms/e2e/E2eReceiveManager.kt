@@ -335,6 +335,7 @@ class E2eReceiveManager @Inject constructor(
                     // capability on the channel the exchange
                     // proved. Best-effort (never throws).
                     mediaCapability.announceNow(address, subId, now)
+                    runCatching { activityDeps.profileSender?.sendCurrentProfile(address, subId) }
                 } else if (peers.getPeer(address)?.state != StoredPeerState.ENCRYPTED) {
                     // Round 70 — self-heal: a decrypt that succeeds
                     // on an EXISTING session is cryptographic proof
@@ -353,6 +354,7 @@ class E2eReceiveManager @Inject constructor(
                     // heal on; the bundle-dedup fix is what restores
                     // that case.
                     peers.setState(address, StoredPeerState.ENCRYPTED, now)
+                    runCatching { activityDeps.profileSender?.sendCurrentProfile(address, subId) }
                 }
                 when (payload.payloadType) {
                     E2eWireFormat.PayloadType.TEXT ->

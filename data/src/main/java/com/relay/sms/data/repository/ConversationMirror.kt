@@ -24,6 +24,7 @@ import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.media.probePngDimensions
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.sms.PhoneIdentity
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.IoDispatcher
@@ -2589,7 +2590,7 @@ class ConversationMirror @Inject constructor(
             current.copy(
                 lastMessageAt = maxOf(date, current.lastMessageAt),
                 lastMessagePreview =
-                if (isNewest) preview.take(MAX_PREVIEW) else current.lastMessagePreview,
+                if (isNewest) hideSignalPackLink(preview).take(MAX_PREVIEW) else current.lastMessagePreview,
                 unreadCount = if (resetUnread) 0 else (current.unreadCount + deltaUnread).coerceAtLeast(0),
                 stickyCategory = if (resetUnread) null else current.stickyCategory,
                 archived = if (unarchive) false else current.archived,
@@ -2687,7 +2688,7 @@ class ConversationMirror @Inject constructor(
                     displayName = data.displayName ?: row.displayName,
                     customName = data.customName,
                     lastMessageAt = data.lastMessageAt,
-                    lastMessagePreview = data.lastMessagePreview,
+                    lastMessagePreview = data.lastMessagePreview?.let(::hideSignalPackLink),
                     unreadCount = data.unreadCount,
                     pinned = data.pinned,
                     archived = data.archived,
@@ -2763,6 +2764,11 @@ class ConversationMirror @Inject constructor(
                     }
                     messageDao.update(
                         existing.copy(
+                            // Body rides the update: a hub row
+                            // revived in place by E2E rescue
+                            // (same id, placeholder → plaintext)
+                            // otherwise stayed an empty bubble.
+                            body = data.body,
                             status = data.status,
                             read = data.read,
                             starred = data.starred,
@@ -2974,7 +2980,7 @@ class ConversationMirror @Inject constructor(
                 displayName = data.displayName,
                 customName = data.customName,
                 lastMessageAt = data.lastMessageAt,
-                lastMessagePreview = data.lastMessagePreview,
+                lastMessagePreview = data.lastMessagePreview?.let(::hideSignalPackLink),
                 unreadCount = data.unreadCount,
                 pinned = data.pinned,
                 archived = data.archived,
@@ -3267,7 +3273,7 @@ private fun syncedMessagePreview(data: SyncedMessageData): String {
     val first = data.attachments.firstOrNull()
     val mediaChunk = first?.let { parseMediaChunk(it.fileName) }
     return when {
-        data.body.isNotBlank() -> data.body
+        data.body.isNotBlank() -> hideSignalPackLink(data.body)
         first == null -> ""
         stickerPreviewLabel(first.fileName, first.mimeType) != null ->
             stickerPreviewLabel(first.fileName, first.mimeType)!!

@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Note
@@ -195,7 +196,9 @@ fun NoteRow(
                             text = if (!draftText.isNullOrBlank()) {
                                 stringResource(R.string.conversations_draft_prefix, draftText)
                             } else {
-                                val preview = note.lastMessagePreview.orEmpty()
+                                val preview = hideSignalPackLink(
+                                    note.lastMessagePreview.orEmpty(),
+                                )
                                 if (preview.isBlank() && note.lastMessageAt != null) {
                                     stringResource(R.string.conversations_preview_attachment)
                                 } else {

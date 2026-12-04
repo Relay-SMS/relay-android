@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.ui.theme.RelayText
 
 /**
@@ -176,7 +177,13 @@ fun ForwardMessageSheet(
                             headlineContent = { Text(label) },
                             supportingContent = conv.lastMessagePreview
                                 ?.takeIf { it.isNotBlank() }
-                                ?.let { preview -> { Text(preview, maxLines = 1) } },
+                                // A stored legacy preview may still
+                                // carry a Signal pack URL.
+                                ?.let { preview ->
+                                    {
+                                        Text(hideSignalPackLink(preview), maxLines = 1)
+                                    }
+                                },
                             leadingContent = avatarContent,
                             modifier = Modifier
                                 .fillMaxWidth()

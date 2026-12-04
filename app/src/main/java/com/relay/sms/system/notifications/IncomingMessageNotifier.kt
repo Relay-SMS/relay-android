@@ -29,6 +29,7 @@ import com.relay.sms.MainActivity
 import com.relay.sms.R
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.model.PhoneAddress
@@ -73,6 +74,8 @@ class IncomingMessageNotifier @Inject constructor(
         messageId: Long,
         conversationId: Long,
     ) = withContext(io) {
+        // A Signal pack offer shows its pack label, never its URL.
+        val displayBody = hideSignalPackLink(body)
         // v1.11.0 — Vault gate. Si la conversation est dans le coffre, on
         // n'affiche AUCUNE notification — ni nom, ni preview, ni heads-up,
         // ni icône silencieuse. Cohérent avec la promesse Vault "les conv
@@ -163,7 +166,7 @@ class IncomingMessageNotifier @Inject constructor(
         val mutedCategories = appSettings?.conversations?.mutedCategories.orEmpty()
         if (mutedCategories.isNotEmpty()) {
             val freshCategory = MessageClassifier.classify(
-                body = body,
+                body = displayBody,
                 sender = PhoneAddress.of(address),
                 isContact = contact != null,
                 isGroup = false,
@@ -226,7 +229,7 @@ class IncomingMessageNotifier @Inject constructor(
             PreviewMode.WHEN_UNLOCKED, PreviewMode.NEVER -> true
         }
         val redactedPreview = context.getString(R.string.notif_preview_hidden_content)
-        val visiblePreview = if (hidePreview) redactedPreview else body
+        val visiblePreview = if (hidePreview) redactedPreview else displayBody
 
         // Round 73 — the sender's photo rides on the Person (it
         // renders inside the notification's circle, replacing the
@@ -305,7 +308,7 @@ class IncomingMessageNotifier @Inject constructor(
                 // the code must not leave the app through the clipboard either.
                 // The code is never logged — it travels only in the action's
                 // intent extra, like the reply text does.
-                val otpCode = OtpCodeDetector.detect(body)
+                val otpCode = OtpCodeDetector.detect(displayBody)
                 if (otpCode != null && !hidePreview) {
                     b.addAction(
                         buildCopyCodeAction(
@@ -325,8 +328,8 @@ class IncomingMessageNotifier @Inject constructor(
                 // app through the shade.
                 if (!hidePreview) {
                     val smartAction = pickNotificationSmartAction(
-                        SmartActionDetector.firstAction(body),
-                        firstPhoneMatch(body),
+                        SmartActionDetector.firstAction(displayBody),
+                        firstPhoneMatch(displayBody),
                     )
                     if (smartAction != null) {
                         b.addAction(

@@ -157,7 +157,11 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.core.result.AppError
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.data.stickers.SignalPackMessage
+import com.relay.sms.data.stickers.hideSignalPackLink
+import com.relay.sms.data.stickers.parseSignalPackMessage
 import com.relay.sms.data.voice.VoicePlaybackController
+import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendErrorCode
@@ -167,6 +171,7 @@ import com.relay.sms.e2e.E2eNoticesForItem
 import com.relay.sms.e2e.E2eThreadNotices
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.smartactions.SmartActionIntents
+import com.relay.sms.stickers.SignalStickerPackBubble
 import com.relay.sms.stickers.StickerPackBubble
 import com.relay.sms.stickers.StickerPackOfferHost
 import com.relay.sms.stickers.StickerPackPickerHost
@@ -918,6 +923,20 @@ fun ThreadScreen(
             leaderSizePx = expandedLeaderSize,
             viewportHeightPx = listState.layoutInfo.viewportSize.height,
         )
+        // Newer content below the group: expand IN PLACE.
+        // Scrolling the leader to the top only ever worked at
+        // the thread bottom (clamped); mid-thread it landed
+        // at the last image, worse for large groups (Kristin
+        // 2026-12-04, three videos). Anchor at the leader's
+        // current offset and unfold downward from there.
+        val hasNewerBelow = lazyIndex > leadingItemCount
+        val leaderOffset = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == key }?.offset
+        val targetOffset = if (hasNewerBelow && leaderOffset != null) {
+            leaderOffset
+        } else {
+            scrollOffset
+        }
         scope.launch {
             // Expand FIRST, then scroll the leader to the top
             // (Kristin 2026-12-03): scrolling first and growing
@@ -934,11 +953,13 @@ fun ThreadScreen(
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
             val scrollJob = launch {
-                runCatching {
-                    listState.animateScrollToItem(
-                        lazyIndex,
-                        scrollOffset,
-                    )
+                if (!hasNewerBelow) {
+                    runCatching {
+                        listState.animateScrollToItem(
+                            lazyIndex,
+                            scrollOffset,
+                        )
+                    }
                 }
             }
             // Phased (Kristin 2026-12-03): phase 1 is the
@@ -960,6 +981,22 @@ fun ThreadScreen(
             // spring read as a snap): a long eased tween that
             // lands exactly at 1, so clearing the progress
             // never snaps the last fraction.
+            // Re-anchor the leader during the spill: in the
+            // reversed list, member growth below the leader
+            // displaces it upward when newer messages exist
+            // below the group (at the thread bottom the clamp
+            // hid this) — Kristin landed at the LAST image and
+            // had to scroll back up. Snapping the leader to
+            // its target offset each frame keeps the first
+            // image under the header while members unfold
+            // downward. A user drag breaks the anchoring.
+            val anchorJob = launch {
+                while (progress.value < 1f) {
+                    if (listState.isScrollInProgress) break
+                    runCatching { listState.scrollToItem(lazyIndex, targetOffset) }
+                    delay(16)
+                }
+            }
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
@@ -967,6 +1004,10 @@ fun ThreadScreen(
                     easing = FastOutSlowInEasing,
                 ),
             )
+            anchorJob.cancel()
+            if (!listState.isScrollInProgress) {
+                runCatching { listState.scrollToItem(lazyIndex, targetOffset) }
+            }
             if (expandingImageGroupKey == key) {
                 expandingImageGroupKey = null
                 expandingImageGroupProgress = null
@@ -1593,7 +1634,7 @@ fun ThreadScreen(
             conversationDisplayName = state.conversation?.displayName,
             youLabel = youLabel,
         ),
-        body = tgt.body.take(140),
+        body = hideSignalPackLink(tgt.body).take(140),
         isFromSelf = tgt.isOutgoing,
     )
     // v1.24.0 (finding A) — avec la fenêtre glissante, la cible d'une citation peut être hors
@@ -1636,7 +1677,11 @@ fun ThreadScreen(
         } else {
             state.conversation?.displayName ?: "—"
         }
-        return ReplyQuotePreview(senderLabel = label, body = text, isFromSelf = isOutgoing)
+        return ReplyQuotePreview(
+            senderLabel = label,
+            body = hideSignalPackLink(text),
+            isFromSelf = isOutgoing,
+        )
     }
     fun previewFor(msg: Message): ReplyQuotePreview? {
         val tgtId = msg.replyToMessageId
@@ -6020,55 +6065,20 @@ private fun ThreadMessageItem(
             // are wired on a linked device. Copy, Translate, playback
             // and phone-click are not gated — they never write.
             val gatedOnDelete = if (isClientMode) null else onDelete
-            val gatedOnReply = onReply
-            val gatedOnReact = onReact
-            val gatedQuickReactions = quickReactions
-            val gatedOnForward = onForward
-            val gatedToggles = menuToggles
             // v1.3.3 bug #2 — pour les pièces jointes NON-audio (image/video/file), on délègue à
             // MediaAttachmentBubble qui ajoute le tap-to-view (ACTION_VIEW via FileProvider).
             // v1.28.3 (audit global, X-04 — mesuré sur le S9) — TOUTES, pas la première : F16 gardait
             // toutes les parties d'un MMS, l'écran n'en montrait qu'une.
-            // Feedback round 6 — the media filter ran on every composition,
-            // allocating a new list per bubble; remembered on the attachments
-            // (structural list equals: a re-mapped identical list keeps it).
-            val mediaAttachments = remember(msg.attachments) { msg.attachments.filter { !it.isAudio } }
-            val mediaAttachment = mediaAttachments.firstOrNull()
-            // v1.3.3 #7 — étiquette d'expéditeur uniquement sur la 1ʳᵉ bulle d'une suite du
-            // même expéditeur, pour ne pas surcharger visuellement les suites consécutives.
-            // Relay — uniquement dans les groupes : en 1:1, l'expéditeur est évident et
-            // l'étiquette ne fait que du bruit. Round 61 — la suite est celle de
-            // l'EXPÉDITEUR ([isFirstOfSenderRun]), pas du burst de direction : en groupe,
-            // deux messages entrants consécutifs de deux personnes différentes partageaient
-            // un seul burst, donc un seul nom. Le suffixe SIM (ci-dessous) est conservé : il
-            // ne s'applique que quand une étiquette existe, donc uniquement en groupe.
-            val baseSenderLabel: String? = resolveBaseSenderLabel(
-                isGroup = isGroup,
-                prev = prev,
-                msg = msg,
-                conversationDisplayName = conversationDisplayName,
-                selfLabel = stringResource(R.string.bubble_sender_self),
-            )
-            // v1.22.0 (double SIM) — suffixe le libellé SIM au nom de l'expéditeur sur la 1ʳᵉ bulle du
-            // burst ("Marie · SIM 2"), ce qui distingue d'un coup d'œil les conversations reçues sur la
-            // puce locale vs étrangère. `simLabel` vaut déjà `null` hors multi-SIM (ou message sans
-            // `sub_id`), donc les cas mono-SIM et les messages historiques restent strictement inchangés.
-            val senderLabel: String? = resolveSenderLabel(baseSenderLabel, simLabel)
-
-            // Round 73 — the row's group start (21dp) holds on EVERY
-            // incoming group bubble, avatar or not: the avatar shows
-            // only on the last bubble of a sender run, and keying the
-            // padding on it would drop the earlier bubbles to 12dp
-            // and make the run ragged. The bubbles take this flag
-            // (not [senderAvatar]) for their start padding.
-            val isIncomingGroup = isGroup && msg.isIncoming
-
-            // Round 72 — tap-to-jump: the quote tap for THIS
-            // message. The quoted id is fixed per row, so the
-            // bubbles get a plain `() -> Unit` that jumps to it.
-            // Null when this message is not a reply or the screen
-            // did not wire jumping.
-            val quoteTap: (() -> Unit)? = resolveQuoteTap(msg.replyToMessageId, onQuoteClick)
+            val derived =
+                rememberThreadItemDerived(
+                    msg = msg,
+                    prev = prev,
+                    isGroup = isGroup,
+                    conversationDisplayName = conversationDisplayName,
+                    simLabel = simLabel,
+                    onQuoteClick = onQuoteClick,
+                )
+            val mediaAttachment = derived.mediaAttachments.firstOrNull()
 
             CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
                 when {
@@ -6091,18 +6101,18 @@ private fun ThreadMessageItem(
                             imageGroup = imageGroup,
                             chunkedGroupProgress = chunkedGroupProgress,
                             nextAfterImageGroup = nextAfterImageGroup,
-                            senderLabel = senderLabel,
+                            senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
-                            isIncomingGroup = isIncomingGroup,
+                            isIncomingGroup = derived.isIncomingGroup,
                             bubbleColorArgb = bubbleColorArgb,
                             isClientMode = isClientMode,
                             actions = actions,
                             gatedOnDelete = gatedOnDelete,
-                            gatedOnReply = gatedOnReply,
-                            gatedOnReact = gatedOnReact,
-                            gatedQuickReactions = gatedQuickReactions,
-                            gatedOnForward = gatedOnForward,
-                            gatedToggles = gatedToggles,
+                            gatedOnReply = onReply,
+                            gatedOnReact = onReact,
+                            gatedQuickReactions = quickReactions,
+                            gatedOnForward = onForward,
+                            gatedToggles = menuToggles,
                             onExpandImageGroup = onExpandImageGroup,
                             stackArrivalKey = stackArrivalKey,
                         )
@@ -6123,9 +6133,9 @@ private fun ThreadMessageItem(
                         StickerPackBubble(
                             message = msg,
                             ui = stickerPack,
-                            senderLabel = senderLabel,
+                            senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
-                            isIncomingGroup = isIncomingGroup,
+                            isIncomingGroup = derived.isIncomingGroup,
                             customBubbleColorArgb = bubbleColorArgb,
                             downloadStates = downloadStates,
                             onRequestDownload = if (isClientMode) {
@@ -6134,16 +6144,36 @@ private fun ThreadMessageItem(
                                 null
                             },
                             onDelete = gatedOnDelete,
-                            onReply = gatedOnReply,
-                            onReact = gatedOnReact,
-                            quickReactions = gatedQuickReactions,
-                            onForward = gatedOnForward,
-                            toggles = gatedToggles,
+                            onReply = onReply,
+                            onReact = onReact,
+                            quickReactions = quickReactions,
+                            onForward = onForward,
+                            toggles = menuToggles,
                             onRetryChunkedTransfer = if (isClientMode) {
                                 null
                             } else {
                                 actions.onRetryChunkedTransfer
                             },
+                        )
+                    }
+                    derived.signalPack != null -> {
+                        SignalStickerPackBubble(
+                            message = msg,
+                            pack = derived.signalPack,
+                            senderLabel = derived.senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = derived.isIncomingGroup,
+                            customBubbleColorArgb = bubbleColorArgb,
+                            showTimestamp = showTimestamp,
+                            showStatus = showStatus,
+                            repliedToPreview = repliedToPreview,
+                            onQuoteClick = derived.quoteTap,
+                            onDelete = gatedOnDelete,
+                            onReply = onReply,
+                            onReact = onReact,
+                            quickReactions = quickReactions,
+                            onForward = onForward,
+                            toggles = menuToggles,
                         )
                     }
                     // Round 48 — an incoming encrypted-media MMS: the
@@ -6162,23 +6192,23 @@ private fun ThreadMessageItem(
                             message = msg,
                             showTimestamp = showTimestamp,
                             showStatus = showStatus,
-                            senderLabel = senderLabel,
+                            senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
-                            isIncomingGroup = isIncomingGroup,
+                            isIncomingGroup = derived.isIncomingGroup,
                             // Group-caption fix — a group caption's
                             // time drops to its own row (either
                             // direction); 1:1 keeps it inset.
                             isGroup = isGroup,
                             playbackProvider = playbackProvider,
                             repliedToPreview = repliedToPreview,
-                            onQuoteClick = quoteTap,
+                            onQuoteClick = derived.quoteTap,
                             searchHighlight = searchHighlight,
                             onDelete = gatedOnDelete,
-                            onReply = gatedOnReply,
-                            onReact = gatedOnReact,
-                            quickReactions = gatedQuickReactions,
-                            onForward = gatedOnForward,
-                            toggles = gatedToggles,
+                            onReply = onReply,
+                            onReact = onReact,
+                            quickReactions = quickReactions,
+                            onForward = onForward,
+                            toggles = menuToggles,
                             onCopy = if (msg.body.isNotBlank()) onCopy else null,
                             onPhoneClick = actions.onPhoneClick,
                             onSeekPlayback = actions.onSeekPlayback,
@@ -6193,27 +6223,27 @@ private fun ThreadMessageItem(
                             onTogglePlay = onTogglePlay,
                             onSeekTo = actions.onSeekPlayback,
                             onDelete = gatedOnDelete,
-                            onReply = gatedOnReply,
+                            onReply = onReply,
                             // Round 23 — "Réagir" on EVERY message: the v1.3.1
                             // incoming-only gate is gone (it made reactions vanish
                             // on outgoing messages — see [quickReactions] above).
                             // The picker's "+" and the menu row both use it.
-                            onReact = gatedOnReact,
+                            onReact = onReact,
                             // Round 23 — the menu's top row IS the quick-reaction
                             // row (same bundle as the text bubble).
-                            quickReactions = gatedQuickReactions,
-                            onForward = gatedOnForward,
+                            quickReactions = quickReactions,
+                            onForward = onForward,
                             // Feedback round 5 — bascule « épingler » sur les
                             // trois types de bulle. Round 23 — pin only: the star
                             // toggle is gone with the menu's "Star" entry.
-                            toggles = gatedToggles,
+                            toggles = menuToggles,
                             repliedToPreview = repliedToPreview,
-                            onQuoteClick = quoteTap,
+                            onQuoteClick = derived.quoteTap,
                             showTimestamp = showTimestamp,
                             showStatus = showStatus,
-                            senderLabel = senderLabel,
+                            senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
-                            isIncomingGroup = isIncomingGroup,
+                            isIncomingGroup = derived.isIncomingGroup,
                             // Round 69 — the per-chat colour on the voice
                             // bubble too (outgoing only, like the text
                             // bubble: resolveBubbleColors ignores it
@@ -6234,33 +6264,33 @@ private fun ThreadMessageItem(
                         com.relay.sms.ui.components.MediaAttachmentBubble(
                             message = msg,
                             attachment = mediaAttachment,
-                            autres = mediaAttachments.drop(1),
+                            autres = derived.mediaAttachments.drop(1),
                             showTimestamp = showTimestamp,
                             showStatus = showStatus,
                             onDelete = gatedOnDelete,
-                            onReply = gatedOnReply,
+                            onReply = onReply,
                             // Round 23 — "Réagir" on EVERY message: the v1.3.1
                             // incoming-only gate is gone (see [quickReactions]
                             // above). The menu row's "+" uses it.
-                            onReact = gatedOnReact,
+                            onReact = onReact,
                             // Round 23 — the menu's top row IS the quick-reaction
                             // row: long-press opens the menu, tap still opens the
                             // viewer. The round-22 long-press quick bar is gone,
                             // replaced by the menu row.
-                            quickReactions = gatedQuickReactions,
+                            quickReactions = quickReactions,
                             // v1.3.11 (F3) — copy exposed only when the bubble carries a user-typed caption.
                             onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                            onForward = gatedOnForward,
+                            onForward = onForward,
                             // Feedback round 5 — bascule « épingler » sur les
                             // trois types de bulle. Round 23 — pin only: the star
                             // toggle is gone with the menu's "Star" entry.
-                            toggles = gatedToggles,
+                            toggles = menuToggles,
                             onPhoneClick = actions.onPhoneClick,
                             repliedToPreview = repliedToPreview,
-                            onQuoteClick = quoteTap,
-                            senderLabel = senderLabel,
+                            onQuoteClick = derived.quoteTap,
+                            senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
-                            isIncomingGroup = isIncomingGroup,
+                            isIncomingGroup = derived.isIncomingGroup,
                             // Group-caption fix — a group caption's
                             // time drops to its own row (either
                             // direction); 1:1 keeps it inset.
@@ -6293,7 +6323,7 @@ private fun ThreadMessageItem(
                             burstPosition = burstPosition,
                             onTap = onTapFailed,
                             onDelete = gatedOnDelete,
-                            onReply = gatedOnReply,
+                            onReply = onReply,
                             // v1.7.1 — Translate via ACTION_PROCESS_TEXT system intent. Only wired when
                             // the body is non-blank (nothing to translate on attachment-only messages).
                             onTranslate = if (msg.body.isNotBlank()) onTranslate else null,
@@ -6301,22 +6331,22 @@ private fun ThreadMessageItem(
                             // incoming-only gate is gone (see [quickReactions]
                             // above). The tap bar's "+" and the menu row's "+"
                             // both use it.
-                            onReact = gatedOnReact,
+                            onReact = onReact,
                             // Round 12 — quick-reaction bar on tap (round 23:
                             // every message, not just incoming).
-                            quickReactions = gatedQuickReactions,
+                            quickReactions = quickReactions,
                             onCopy = if (msg.body.isNotBlank()) onCopy else null,
-                            onForward = gatedOnForward,
+                            onForward = onForward,
                             // Feedback round 5 — bascule « épingler » sur les
                             // trois types de bulle. Round 23 — pin only: the star
                             // toggle is gone with the menu's "Star" entry.
-                            toggles = gatedToggles,
+                            toggles = menuToggles,
                             onPhoneClick = actions.onPhoneClick,
                             repliedToPreview = repliedToPreview,
-                            onQuoteClick = quoteTap,
-                            senderLabel = senderLabel,
+                            onQuoteClick = derived.quoteTap,
+                            senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
-                            isIncomingGroup = isIncomingGroup,
+                            isIncomingGroup = derived.isIncomingGroup,
                             customBubbleColorArgb = bubbleColorArgb,
                             smishingReasons = smishingReasons,
                             searchHighlight = searchHighlight,
@@ -6326,6 +6356,54 @@ private fun ThreadMessageItem(
             }
         }
     }
+}
+
+/** Per-item derived values for [ThreadMessageItem] (see [rememberThreadItemDerived]). */
+private data class ThreadItemDerived(
+    val mediaAttachments: List<Attachment>,
+    val signalPack: SignalPackMessage?,
+    val senderLabel: String?,
+    val isIncomingGroup: Boolean,
+    val quoteTap: (() -> Unit)?,
+)
+
+/**
+ * The derived half of [ThreadMessageItem], extracted so the item
+ * stays under Detekt's long-method threshold: the non-audio media
+ * list (remembered — the filter ran on every composition before,
+ * allocating a new list per bubble), the Signal pack offer (a
+ * card, never a linkified URL bubble or a link-preview fetch),
+ * the group sender label with its SIM suffix, the incoming-group
+ * row flag (the 21dp group start holds on every incoming group
+ * bubble, avatar or not), and the reply-quote tap.
+ */
+@Composable
+private fun rememberThreadItemDerived(
+    msg: Message,
+    prev: Message?,
+    isGroup: Boolean,
+    conversationDisplayName: String?,
+    simLabel: String?,
+    onQuoteClick: ((Long) -> Unit)?,
+): ThreadItemDerived {
+    val mediaAttachments = remember(msg.attachments) { msg.attachments.filter { !it.isAudio } }
+    val signalPack = remember(msg.body, msg.attachments) {
+        if (msg.attachments.isEmpty()) parseSignalPackMessage(msg.body) else null
+    }
+    val baseSenderLabel: String? = resolveBaseSenderLabel(
+        isGroup = isGroup,
+        prev = prev,
+        msg = msg,
+        conversationDisplayName = conversationDisplayName,
+        selfLabel = stringResource(R.string.bubble_sender_self),
+    )
+    return ThreadItemDerived(
+        mediaAttachments = mediaAttachments,
+        signalPack = signalPack,
+        senderLabel = resolveSenderLabel(baseSenderLabel, simLabel),
+        isIncomingGroup = isGroup && msg.isIncoming,
+        quoteTap = resolveQuoteTap(msg.replyToMessageId, onQuoteClick),
+    )
 }
 
 // Header rows for [ThreadMessageItem], extracted so the item

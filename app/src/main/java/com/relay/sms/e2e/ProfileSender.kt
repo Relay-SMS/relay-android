@@ -46,6 +46,11 @@ import javax.inject.Singleton
  * - on peer boot: [BootStatusResponder] answers a boot
  *   request with our profile (the booting peer asked what it
  *   missed — our profile is part of the answer);
+ * - on session establishment / rescue: [sendCurrentProfile]
+ *   from the bundle-received and first-decrypt paths, so a
+ *   profile saved before the peer was ENCRYPTED (or before
+ *   their build understood profile packets) self-heals
+ *   instead of waiting for an edit or a reboot;
  * - on group join / rename: the group-name sender's
  *   callers pass the member list through [sendToGroupMembers]
  *   when the group is encrypted.
@@ -64,7 +69,27 @@ import javax.inject.Singleton
 class ProfileSender @Inject constructor(
     private val dataSmsSender: E2eDataSmsSender,
     private val peerRepository: E2ePeerRepository,
+    private val ownProfileRepository: OwnProfileRepository,
 ) {
+
+    /**
+     * Sends the CURRENT profile to [address] when that peer is
+     * ENCRYPTED — the self-heal trigger for session
+     * establishment / rescue. A profile saved before the peer
+     * became ENCRYPTED (or before the peer's build understood
+     * profile packets) was never delivered, and no edit or
+     * reboot may ever come to retry it; establishment is the
+     * moment both sides prove Relay, so the profile goes out
+     * then. No-op when there is no name and no avatar to send.
+     */
+    suspend fun sendCurrentProfile(address: String, subId: Int?): Boolean {
+        val state = runCatching { peerRepository.state(address) }.getOrNull()
+        if (state != E2ePeerState.ENCRYPTED) return false
+        val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
+            ?: return false
+        if (snapshot.displayName == null && snapshot.avatarHashHex == null) return false
+        return sendProfile(address, subId, snapshot)
+    }
 
     /**
      * Sends our profile to [address] (the name packet, then

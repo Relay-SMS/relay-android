@@ -25,15 +25,18 @@ import com.relay.sms.data.stickers.StickerPackOffer
 import com.relay.sms.data.stickers.StickerPackOfferAttachment
 import com.relay.sms.data.stickers.StickerPackOfferMessage
 import com.relay.sms.data.stickers.latestStickerPackOffer
+import com.relay.sms.data.stickers.parseSignalPackMessage
 import com.relay.sms.domain.model.Message
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
 import kotlinx.coroutines.launch
 
 /**
- * The receiving side of pack sending, Signal-link arm: when the
- * latest incoming message in this thread carries a Signal pack
- * link, the recipient is offered the install here. Installing
+ * The receiving side of pack sending, embedded Signal-link arm:
+ * when the latest incoming message carries a Signal pack link in
+ * ordinary prose, the recipient is offered the install here. An
+ * exact Relay pack message renders as its own card with the Add
+ * Stickers button, so it never also prompts here. Installing
  * reuses the existing import path and is never gated (a received
  * pack is free). "Not now" is remembered per offer, and an
  * already-installed pack never prompts.
@@ -60,7 +63,7 @@ fun StickerPackOfferHost(
                 StickerPackOfferMessage(
                     messageId = message.id,
                     incoming = message.isIncoming,
-                    body = message.body,
+                    body = if (parseSignalPackMessage(message.body) != null) "" else message.body,
                     attachments = message.attachments.map { attachment ->
                         StickerPackOfferAttachment(attachment.id, attachment.fileName)
                     },

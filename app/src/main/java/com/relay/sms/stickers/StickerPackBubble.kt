@@ -63,6 +63,7 @@ import com.relay.sms.R
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.stickers.RelayPackManifest
+import com.relay.sms.data.stickers.SignalPackMessage
 import com.relay.sms.data.stickers.StickerPackOfferAttachment
 import com.relay.sms.data.stickers.StickerPackOfferMessage
 import com.relay.sms.data.stickers.StickerPackTransfer
@@ -578,6 +579,205 @@ fun StickerPackBubble(
                         message = ui.lastMessage,
                         showTimestamp = ui.showTimestamp,
                         showStatus = ui.showStatus,
+                        textColor = textColor,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .padding(top = 4.dp),
+                    )
+                }
+            }
+            BubbleMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                onCopy = null,
+                onForward = onForward,
+                onReply = onReply,
+                onReact = onReact,
+                quickReactions = quickReactions,
+                currentReaction = message.reactionEmoji.takeIf { message.reactionIsOwn },
+                toggles = toggles,
+                onDelete = onDelete,
+            )
+        }
+    }
+}
+
+/**
+ * A Signal-origin pack sent Relay-to-Relay: the same card shape
+ * as a custom pack transfer — pack name (generic title for a
+ * legacy link-only message) plus, on the receiving side, an
+ * "Add Stickers" button that installs inside Relay. The install
+ * link stays internal to [pack]; it is never rendered, linkified
+ * or handed to another app. Tapping the received card installs
+ * too; long-press keeps the usual bubble menu.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun SignalStickerPackBubble(
+    message: Message,
+    pack: SignalPackMessage,
+    senderLabel: String?,
+    senderAvatar: GroupMessageAvatar?,
+    isIncomingGroup: Boolean,
+    customBubbleColorArgb: Int?,
+    showTimestamp: Boolean,
+    showStatus: Boolean,
+    repliedToPreview: com.relay.sms.ui.components.ReplyQuotePreview?,
+    onQuoteClick: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    onReply: (() -> Unit)?,
+    onReact: (() -> Unit)?,
+    quickReactions: QuickReactionConfig?,
+    onForward: (() -> Unit)?,
+    toggles: BubbleMenuToggles?,
+    viewModel: StickerPackViewModel = hiltViewModel(),
+) {
+    val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
+    val isOut = message.isOutgoing
+    val bubbleColors = resolveBubbleColors(
+        isOutgoing = isOut,
+        encrypted = message.encrypted,
+        customBubbleColorArgb = customBubbleColorArgb,
+        defaultBlue = brandBlue(),
+        onDefaultBlue = onBrandBlue(),
+        incomingBackground = bubbleIncomingColor(cs),
+        incomingText = cs.onSurface,
+    )
+    val textColor = if (isOut) bubbleColors.text else cs.onSurface
+    val shape = RoundedCornerShape(24.dp)
+    val packs by viewModel.packs.collectAsStateWithLifecycle()
+    var installing by remember(message.id, pack.link.packId) { mutableStateOf(false) }
+    var failed by remember(message.id, pack.link.packId) { mutableStateOf(false) }
+    var installedHere by remember(message.id, pack.link.packId) { mutableStateOf(false) }
+    val installed = installedHere || packs.any { it.id == pack.link.packId }
+    val canInstall = message.isIncoming && !installed && !installing
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    fun install() {
+        if (!canInstall) return
+        installing = true
+        failed = false
+        scope.launch {
+            val ok = viewModel.installReceivedSignalLink(pack.link)
+            installing = false
+            if (ok) installedHere = true else failed = true
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = groupMessageRowStartPadding(isIncomingGroup),
+                end = 12.dp,
+                top = 3.dp,
+                bottom = 3.dp,
+            ),
+        horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start,
+    ) {
+        Column(
+            horizontalAlignment = if (isOut) Alignment.End else Alignment.Start,
+            modifier = Modifier.then(jumpHighlightRing(shape)),
+        ) {
+            if (!senderLabel.isNullOrBlank()) {
+                Text(
+                    text = senderLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(
+                        start = if (isOut) 0.dp else 4.dp,
+                        end = if (isOut) 4.dp else 0.dp,
+                        bottom = 2.dp,
+                    ),
+                )
+            }
+            BubbleReactionOverlay(
+                reactionEmoji = message.reactionEmoji,
+                isOutgoing = isOut,
+                bubbleColor = bubbleColors.background,
+                onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
+                senderAvatar = senderAvatar,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 200.dp, max = 280.dp)
+                        .clip(shape)
+                        .background(bubbleColors.background)
+                        .combinedClickable(
+                            onClick = {
+                                if (canInstall) install() else menuExpanded = true
+                            },
+                            onLongClick = { menuExpanded = true },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    if (repliedToPreview != null) {
+                        com.relay.sms.ui.components.ReplyQuoteCard(
+                            preview = repliedToPreview,
+                            bubbleColor = bubbleColors.background,
+                            textColor = textColor,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                            onClick = onQuoteClick,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_sticker),
+                            contentDescription = stringResource(
+                                R.string.sticker_pack_bubble_title,
+                            ),
+                            tint = textColor,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = pack.title?.takeIf { it.isNotBlank() }
+                                    ?: stringResource(R.string.sticker_pack_bubble_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = textColor,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!pack.title.isNullOrBlank()) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.sticker_pack_bubble_title,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = textColor.copy(alpha = 0.7f),
+                                )
+                            }
+                        }
+                    }
+                    if (message.isIncoming) {
+                        AddStickersPill(
+                            label = stringResource(
+                                when {
+                                    installed -> R.string.sticker_pack_installed
+                                    installing -> R.string.sticker_pack_installing
+                                    else -> R.string.sticker_pack_add_stickers
+                                },
+                            ),
+                            contentColor = textColor,
+                            enabled = canInstall,
+                            onClick = { install() },
+                        )
+                        if (failed) {
+                            Text(
+                                text = stringResource(R.string.sticker_pack_offer_failed),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColor.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
+                    BubbleTimestamp(
+                        message = message,
+                        showTimestamp = showTimestamp,
+                        showStatus = showStatus,
                         textColor = textColor,
                         modifier = Modifier
                             .align(Alignment.End)
@@ -1216,21 +1416,9 @@ private fun ChunkedSendingCard(
             .background(cs.surfaceContainerHigh),
     ) {
         if (preview != null) {
-            // Icon underneath: visible while a
-            // video's first frame decodes, and
-            // if it never does.
-            if (isVideo) {
-                Icon(
-                    painter = painterResource(
-                        R.drawable.ic_videocam_outline_hd,
-                    ),
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(85.dp),
-                )
-            }
+            // No icon underneath: through the 50% preview it
+            // showed behind the progress bar (Kristin
+            // 2026-12-04).
             coil.compose.AsyncImage(
                 model = preview,
                 imageLoader = videoImageLoader,

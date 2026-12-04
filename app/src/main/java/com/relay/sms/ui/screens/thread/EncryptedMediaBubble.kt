@@ -285,6 +285,18 @@ fun EncryptedMediaBubble(
             if (key != null) attachment.withMediaKey(key) else attachment
         }
     }
+    // Chunk guard: a sole attachment whose ORIGINAL name is a
+    // chunk wire name belongs to a transfer card, never a
+    // generic file bubble. The transfer classification reads
+    // key names through its own async flow, so for a frame
+    // after this bubble's key lands the chunk is unclassified
+    // here — rendering it flashed a relay-media file bubble
+    // and jumped the thread per part (Kristin 2026-12-04).
+    // Render nothing; the leader card owns the transfer.
+    val soleEffectiveName = effective.singleOrNull()?.fileName
+    val isChunkName = soleEffectiveName != null &&
+        com.relay.sms.data.stickers.isChunkWireName(soleEffectiveName)
+    if (isChunkName) return
     val effectiveById = remember(effective) { effective.associateBy { it.id } }
 
     // Decrypted Coil models, keyed by attachment id — a re-render

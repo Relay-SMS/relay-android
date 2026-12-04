@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.ui.theme.BrandBlocked
 import com.relay.sms.ui.theme.BrandDanger
@@ -322,7 +323,7 @@ fun ConversationRow(
                             // never a paperclip/tag emoji
                             // (Kristin 2026-12-03).
                             val stickerPreview = draftText.isNullOrBlank() &&
-                                conversation.lastMessagePreview.orEmpty()
+                                hideSignalPackLink(conversation.lastMessagePreview.orEmpty())
                                     .let {
                                         it.startsWith("🏷️") ||
                                             it.contains("relay-sticker")
@@ -369,7 +370,7 @@ fun ConversationRow(
                                     // so instead of falling back to the attachment label
                                     // (the message is not an attachment, it just could
                                     // not be decrypted). The stored body is untouched.
-                                    val preview = conversation.lastMessagePreview.orEmpty()
+                                    val preview = hideSignalPackLink(conversation.lastMessagePreview.orEmpty())
                                     if (conversation.lastMessageDecryptFailed) {
                                         androidx.compose.ui.res.stringResource(
                                             id = com.relay.sms.R.string.e2e_decrypt_failed,

@@ -928,12 +928,12 @@ private fun InstalledPackRow(
                 modifier = Modifier.size(24.dp),
             )
         }
+        // No rounded clip over the cover artwork: the whole
+        // sticker canvas shows.
         StickerImage(
             model = File(context.filesDir, "sticker_packs/${pack.id}/${pack.coverFile}"),
             contentDescription = pack.title,
-            modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(10.dp)),
+            modifier = Modifier.size(52.dp),
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {

@@ -8,9 +8,13 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.model.Attachment
+import com.relay.sms.stickers.stickerContentScale
 import org.junit.jupiter.api.Test
 
 /**
@@ -148,6 +152,25 @@ class MediaAttachmentBubbleTest {
     fun `caption timestamp own row in groups only`() {
         assertThat(mediaCaptionTimestampOwnRow(isGroup = true)).isTrue()
         assertThat(mediaCaptionTimestampOwnRow(isGroup = false)).isFalse()
+    }
+
+    /**
+     * Kristin 2026-12-04 — an animated thumbs-up was cut off at
+     * the top in the thread: the sticker branch crop-scaled into
+     * its square box under a rounded clip. A sticker now always
+     * fits its whole canvas and a lone sticker preview carries
+     * no rounded clip; photos and the uniform stack tile keep
+     * theirs.
+     */
+    @Test
+    fun `sticker scale never crops and lone sticker preview is unclipped`() {
+        assertThat(stickerContentScale(ContentScale.Crop)).isEqualTo(ContentScale.Fit)
+        assertThat(stickerContentScale(ContentScale.Fit)).isEqualTo(ContentScale.Fit)
+        val rounded = RoundedCornerShape(24.dp)
+        assertThat(imagePreviewClipShape(true, false, rounded))
+            .isEqualTo(RectangleShape)
+        assertThat(imagePreviewClipShape(false, false, rounded)).isEqualTo(rounded)
+        assertThat(imagePreviewClipShape(true, true, rounded)).isEqualTo(rounded)
     }
 
     @Test

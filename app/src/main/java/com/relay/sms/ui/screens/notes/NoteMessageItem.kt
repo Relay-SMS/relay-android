@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
@@ -152,7 +153,13 @@ fun NoteMessageItem(
      */
     isJumpHighlighted: Boolean = false,
 ) {
-    val display = remember(noteMessage) { noteMessage.toDisplayMessage() }
+    val display = remember(noteMessage) {
+        // An exact Signal pack offer pasted into a note shows
+        // its label, never a tappable install URL; copy/forward
+        // still act on the stored entry, so the payload survives.
+        val mapped = noteMessage.toDisplayMessage()
+        mapped.copy(body = hideSignalPackLink(mapped.body))
+    }
     val displayPrev = remember(prev) { prev?.toDisplayMessage() }
     val displayNext = remember(next) { next?.toDisplayMessage() }
     val showTimestamp = isLastOfSenderRun(display, displayNext)

@@ -2369,10 +2369,14 @@ class ClientSyncEngine @Inject constructor(
                     updatedAtMs = peer.updatedAtMs,
                     avatarHashHex = peer.avatarHashHex,
                 )
-                if (!applied) continue
                 val avatarBytes = peer.avatarBase64?.let { b64 ->
                     runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull()
                 }
+                // Bytes arriving after the record (the normal
+                // sequence) must still save: applyIfNewer
+                // returns false for the identical record, and
+                // skipping here discarded the avatar forever.
+                if (!applied && avatarBytes == null) continue
                 if (avatarBytes != null) {
                     store.saveAvatar(peer.address, avatarBytes)
                 } else if (peer.avatarHashHex == null) {

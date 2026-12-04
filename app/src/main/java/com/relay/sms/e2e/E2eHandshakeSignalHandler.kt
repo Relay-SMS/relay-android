@@ -494,6 +494,17 @@ internal class E2eHandshakeSignalHandler(
         runCatching {
             store.applyIfNewer(sender, packet.displayName, packet.updatedAtMs, packet.avatarHashHex)
         }
+        // Chunks can complete before this packet lands (data
+        // SMS order is not guaranteed): a buffered thumbnail
+        // matching this profile is stored now instead of
+        // having been dropped as an orphan.
+        val pending = pendingAvatars.remove(sender)
+        if (pending != null &&
+            pending.updatedAtMs == packet.updatedAtMs &&
+            pending.hash == packet.avatarHashHex
+        ) {
+            runCatching { store.saveAvatar(sender, pending.bytes) }
+        }
         return true
     }
 
@@ -545,9 +556,31 @@ internal class E2eHandshakeSignalHandler(
         if (record == null || record.updatedAtMs != chunk.updatedAtMs ||
             record.avatarHashHex != hash
         ) {
+            // The profile packet may simply not have landed
+            // yet — buffer the completed thumbnail briefly
+            // (see [handleProfile]) instead of dropping it.
+            // A genuinely stale thumbnail never matches a
+            // later profile and expires with the buffer.
+            pendingAvatars.entries.removeIf { now - it.value.receivedAtMs > PENDING_AVATAR_TTL_MS }
+            pendingAvatars[sender] = PendingAvatar(chunk.updatedAtMs, hash, reassembled, now)
             return
         }
         runCatching { store.saveAvatar(sender, reassembled) }
+    }
+
+    /** A completed thumbnail awaiting its profile packet. */
+    private class PendingAvatar(
+        val updatedAtMs: Long,
+        val hash: String,
+        val bytes: ByteArray,
+        val receivedAtMs: Long,
+    )
+
+    private val pendingAvatars = mutableMapOf<String, PendingAvatar>()
+
+    private companion object {
+        /** How long a completed thumbnail waits for its profile packet. */
+        const val PENDING_AVATAR_TTL_MS: Long = 10 * 60 * 1000L
     }
 
     /** The chunk reassembler for in-flight avatar thumbnails (one instance per handler). */

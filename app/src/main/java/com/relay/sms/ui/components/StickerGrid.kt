@@ -468,7 +468,7 @@ private fun CustomStickerCell(
  * so this is the 80% surface, stickers scrolling under it show
  * through dimmed). The install plus is FIXED at the left; the
  * pack icons beside it scroll horizontally when more packs
- * than fit. Each pack icon is 27dp with a 6dp radius; the
+ * than fit. Each pack icon is 27dp, unclipped; the
  * active pack (tapped, or the one currently visible in the
  * grid) carries the highlight behind it — #4A4A4A in dark
  * mode, the same colour as the active picker tab
@@ -521,7 +521,7 @@ private fun StickerPackBar(
     }
 }
 
-/** One pack icon in the bottom bar: 27dp, 6dp radius. */
+/** One pack icon in the bottom bar: 27dp, unclipped. */
 @Composable
 private fun PackBarIcon(
     pack: StickerPack?,
@@ -539,9 +539,10 @@ private fun PackBarIcon(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        val iconModifier = Modifier
-            .size(PACK_ICON_DP.dp)
-            .clip(RoundedCornerShape(6.dp))
+        // No rounded clip over the artwork: a sticker canvas
+        // corner stays visible (the selected highlight behind
+        // it keeps its own rounded shape).
+        val iconModifier = Modifier.size(PACK_ICON_DP.dp)
         if (pack == null) {
             AsyncImage(
                 model = ImageRequest.Builder(context)

@@ -89,6 +89,7 @@ internal class E2eHandshakeSessionHandler(
     private val groupSessions: E2eGroupSessionManager,
     private val activatedNotifier: com.relay.sms.system.notifications.E2eActivatedNotifier? = null,
     private val autoFallback: E2eAutoFallback? = null,
+    private val profileSender: ProfileSender? = null,
 ) {
 
     suspend fun handleProbe(
@@ -326,6 +327,11 @@ internal class E2eHandshakeSessionHandler(
         // Best-effort (never throws); a failed send retries on the
         // next thread-open via the announced flag.
         mediaCapability.announceNow(address, subId, now)
+        // Profile self-heal: establishment/rescue is when a
+        // profile saved before this peer was ENCRYPTED (or
+        // before their build understood profile packets)
+        // finally gets delivered. Best-effort.
+        runCatching { profileSender?.sendCurrentProfile(address, subId) }
         return true
     }
 

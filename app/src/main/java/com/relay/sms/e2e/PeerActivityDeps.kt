@@ -41,4 +41,7 @@ class PeerActivityDeps @Inject constructor(
     // Chunked transfers notify once on completion; grouped here
     // so E2eReceiveManager stays under the parameter threshold.
     val chunkGate: com.relay.sms.system.notifications.ChunkNotificationGate? = null,
+    // Profile self-heal on inbound establishment, grouped
+    // here for the same parameter-threshold reason.
+    val profileSender: ProfileSender? = null,
 )

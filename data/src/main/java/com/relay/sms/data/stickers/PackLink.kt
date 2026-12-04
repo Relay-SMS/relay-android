@@ -103,18 +103,124 @@ fun signalPackLink(packId: String, packKeyHex: String): String =
     "https://signal.art/addstickers/#pack_id=$packId&pack_key=$packKeyHex"
 
 /**
+ * A Relay-sent Signal-origin pack message: the pack's own name on
+ * the first line and its install link on the second. The link is
+ * the internal install payload only — thread, preview and
+ * notification renderers recognise this exact shape and show the
+ * pack card/label instead of ever rendering or linkifying the URL.
+ * [title] is null for a legacy message that contains only the link;
+ * its real name is not fetched until the user taps Add Stickers.
+ */
+data class SignalPackMessage(
+    val title: String?,
+    val link: PackLink.Signal,
+)
+
+/** Builds the Relay-to-Relay body for a Signal-origin pack. */
+fun signalPackMessage(title: String, packId: String, packKeyHex: String): String {
+    val cleanTitle = title
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(MAX_SIGNAL_PACK_TITLE_CHARS)
+        .trim()
+    val link = signalPackLink(packId, packKeyHex)
+    return if (cleanTitle.isEmpty()) link else "$cleanTitle\n$link"
+}
+
+/**
+ * Parses a whole message body as a Signal pack offer, or null.
+ * Only the exact Relay-sent shape (one title line + the link) and
+ * the legacy link-only shape qualify: a link embedded in ordinary
+ * prose stays ordinary text, so manual messages and other links
+ * are not swallowed by the pack card.
+ */
+fun parseSignalPackMessage(body: String): SignalPackMessage? {
+    val lines = body.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
+    return when (lines.size) {
+        1 -> parseSignalLink(lines[0])?.let { SignalPackMessage(null, it) }
+        2 -> {
+            val title = lines[0]
+            val link = parseSignalLink(lines[1])
+            if (
+                link == null ||
+                title.length > MAX_SIGNAL_PACK_TITLE_CHARS ||
+                findSignalPackLink(title) != null
+            ) {
+                null
+            } else {
+                SignalPackMessage(title, link)
+            }
+        }
+        else -> null
+    }
+}
+
+/**
+ * The conversation-preview / notification label for a Signal pack
+ * message, or null when [body] is not one. The pack name rides in
+ * the label when Relay sent it; a legacy link-only message gets
+ * the generic label without any network fetch to learn its name.
+ */
+fun signalPackPreviewLabel(body: String): String? {
+    val pack = parseSignalPackMessage(body) ?: return null
+    return if (pack.title.isNullOrBlank()) {
+        "🏷️ Sticker pack"
+    } else {
+        "🏷️ Sticker pack: ${pack.title}"
+    }
+}
+
+/** [text] with a Signal pack message replaced by its safe label. */
+fun hideSignalPackLink(text: String): String =
+    signalPackPreviewLabel(text) ?: text
+
+/**
+ * [text] with every Signal pack link inside it replaced by the
+ * generic pack label, surrounding words kept. For excerpt/preview
+ * surfaces (message search) where the exact whole-body shape no
+ * longer holds because the excerpt is truncated or highlighted:
+ * the URL itself still never renders. Ordinary prose elsewhere
+ * is untouched — only a valid pack link is replaced.
+ */
+fun hideSignalPackLinksInText(text: String): String {
+    var result = text
+    var searching = true
+    while (searching) {
+        val lower = result.lowercase()
+        val start = SIGNAL_LINK_MARKERS
+            .mapNotNull { marker -> lower.indexOf(marker).takeIf { it >= 0 } }
+            .minOrNull()
+        val candidate = start?.let {
+            result.substring(it).takeWhile { char -> !char.isWhitespace() }
+                .trimEnd('…', '.', ',', ')', ']', '}', '"', '\'')
+        }
+        if (start == null || candidate == null || parseSignalLink(candidate) == null) {
+            searching = false
+        } else {
+            result = result.replaceRange(start, start + candidate.length, "🏷️ Sticker pack")
+        }
+    }
+    return result
+}
+
+private val SIGNAL_LINK_MARKERS = listOf(
+    "https://signal.art/addstickers/",
+    "http://signal.art/addstickers/",
+    "signal.art/addstickers/",
+    "sgnl://addstickers/",
+)
+
+private const val MAX_SIGNAL_PACK_TITLE_CHARS = 160
+
+/**
  * Finds a Signal pack link anywhere inside [text] (a received
  * message body may carry words around the link), or null. The
  * candidate runs from the link start to the next whitespace.
  */
 fun findSignalPackLink(text: String): PackLink.Signal? {
     val lower = text.lowercase()
-    val starts = listOf(
-        "https://signal.art/addstickers/",
-        "http://signal.art/addstickers/",
-        "signal.art/addstickers/",
-        "sgnl://addstickers/",
-    ).mapNotNull { marker -> lower.indexOf(marker).takeIf { it >= 0 } }
+    val starts = SIGNAL_LINK_MARKERS
+        .mapNotNull { marker -> lower.indexOf(marker).takeIf { it >= 0 } }
     val start = starts.minOrNull() ?: return null
     val candidate = text.substring(start).takeWhile { !it.isWhitespace() }
     return parseSignalLink(candidate)

@@ -113,8 +113,10 @@ private fun AttachmentChip(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(shape)
-                .background(cs.surfaceContainerHighest)
+                // Rounded background, but no clip over the
+                // content: a sticker's canvas corners stay
+                // visible (the photo thumbnail clips itself).
+                .background(cs.surfaceContainerHighest, shape)
                 .border(width = 1.dp, color = cs.outlineVariant, shape = shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -123,8 +125,11 @@ private fun AttachmentChip(
                     chip.file.extension.equals("tgs", ignoreCase = true) -> StickerImage(
                     model = chip.file,
                     contentDescription = chip.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(shape),
+                    // Fit + no rounded clip: the whole sticker
+                    // canvas shows in the chip (photos below keep
+                    // their square crop).
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
                 )
                 isImage -> AsyncImage(
                     model = ImageRequest.Builder(context).data(chip.file).crossfade(true).build(),

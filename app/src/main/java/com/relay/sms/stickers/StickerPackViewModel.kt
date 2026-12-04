@@ -19,7 +19,7 @@ import com.relay.sms.data.stickers.PackLink
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.data.stickers.classifyPackLink
-import com.relay.sms.data.stickers.signalPackLink
+import com.relay.sms.data.stickers.signalPackMessage
 import com.relay.sms.data.stickers.splitStickerPackZip
 import com.relay.sms.data.stickers.stickerPackChunkFileName
 import com.relay.sms.di.IoDispatcher
@@ -355,9 +355,9 @@ class StickerPackViewModel @Inject constructor(
 
     /**
      * Sends [pack] to a Relay contact: a Signal-origin pack as its
-     * link, a custom pack as its zip file in numbered chunk
-     * messages (see StickerPackOffer). The recipient gets the
-     * install prompt in their thread.
+     * name plus internal install link (rendered as a pack card,
+     * never as a visible URL), a custom pack as its zip file in
+     * numbered chunk messages (see StickerPackOffer).
      */
     suspend fun sendPackTo(pack: StickerPack, choice: RelayContactChoice): PackSendResult {
         if (!choice.isRelay) return PackSendResult.Failed
@@ -374,7 +374,7 @@ class StickerPackViewModel @Inject constructor(
         if (signalKey != null) {
             val outcome = envoyer.invoke(
                 recipients,
-                signalPackLink(pack.id, signalKey),
+                signalPackMessage(pack.title, pack.id, signalKey),
                 conversationId = conversation.id,
             )
             return if (outcome is Outcome.Success) PackSendResult.Sent else PackSendResult.Failed

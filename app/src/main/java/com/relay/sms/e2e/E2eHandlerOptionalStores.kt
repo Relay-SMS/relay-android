@@ -41,4 +41,5 @@ class E2eHandlerOptionalStores @Inject constructor(
     val bootStatusResponder: BootStatusResponder?,
     val groupNameStore: GroupNameStore?,
     val peerProfileStore: PeerProfileStore? = null,
+    val profileSender: ProfileSender? = null,
 )

@@ -71,12 +71,59 @@ class OwnProfileRepository @Inject constructor(
     /** The profile as a sendable snapshot: name, write time, hash, and thumbnail bytes. */
     suspend fun snapshot(): Snapshot {
         val current = store.flow.first()
+        val thumbnail = runCatching { thumbnailFile()?.readBytes() }.getOrNull()
+        // Legacy self-heal: a thumbnail saved before the chunk
+        // cap was raised can exceed what the chunk transport
+        // carries — sending it silently sent zero chunks.
+        // Regenerate from the stored avatar instead of
+        // requiring a re-pick. An invalid stored hash likewise
+        // recomputes from the actual bytes (a bad hash used to
+        // kill the whole profile packet, name included).
+        if (thumbnail != null && thumbnail.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) {
+            regenerateThumbnail()?.let { return it }
+        }
+        val hash = current.avatarHashHex
+        val hashValid = hash != null && hash.length == 16 &&
+            hash.all { it in '0'..'9' || it in 'a'..'f' }
+        if (thumbnail != null && hash != null && !hashValid) {
+            val fixed = ProfileAvatarCodec.avatarHashHex(thumbnail)
+            val now = System.currentTimeMillis()
+            runCatching { store.setAvatarHash(fixed, now) }
+            return Snapshot(current.displayName, now, fixed, thumbnail)
+        }
         return Snapshot(
             displayName = current.displayName,
             updatedAtMs = current.updatedAtMs,
             avatarHashHex = current.avatarHashHex,
-            thumbnailBytes = thumbnailFile()?.readBytes(),
+            thumbnailBytes = thumbnail,
         )
+    }
+
+    /** Rebuilds an oversize legacy thumbnail from the stored avatar; null on failure. */
+    private suspend fun regenerateThumbnail(): Snapshot? = withContext(Dispatchers.IO) {
+        runCatching {
+            val avatarBytes = avatarFile()?.readBytes() ?: return@runCatching null
+            val decoded = decodeSampled(avatarBytes) ?: return@runCatching null
+            val square = centerCropSquare(decoded)
+            if (square !== decoded) decoded.recycle()
+            val thumb = resize(square, ProfileAvatarCodec.THUMBNAIL_PX)
+            if (square !== thumb) square.recycle()
+            val thumbBytes = jpegBytesFitting(
+                thumb,
+                ProfileAvatarCodec.THUMBNAIL_QUALITY_LADDER,
+                ProfileAvatarCodec.MAX_THUMBNAIL_BYTES,
+            )
+            thumb.recycle()
+            if (thumbBytes == null) return@runCatching null
+            File(context.filesDir, THUMBNAIL_FILE_NAME).writeBytes(thumbBytes)
+            val hash = ProfileAvatarCodec.avatarHashHex(thumbBytes)
+            val now = System.currentTimeMillis()
+            store.setAvatarHash(hash, now)
+            val current = store.flow.first()
+            Snapshot(current.displayName, now, hash, thumbBytes)
+        }.onFailure { t ->
+            Timber.w(t, "OwnProfile: legacy thumbnail regeneration failed")
+        }.getOrNull()
     }
 
     /** A sendable own profile: the name, its write time, the avatar hash, and the thumbnail. */

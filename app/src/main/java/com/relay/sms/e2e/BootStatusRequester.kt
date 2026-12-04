@@ -243,6 +243,26 @@ class BootStatusRequester @Inject constructor(
         return sent
     }
 
+    /**
+     * Profile self-heal: one status request to [address] outside
+     * the boot pass — the responder's answer always carries its
+     * profile, so this is how a phone that never received a
+     * peer's name/avatar (saved before encryption, or before
+     * this build understood profile packets) asks for it on
+     * thread open instead of waiting for a reboot or an edit.
+     * Caller gates on ENCRYPTED + missing profile + throttle.
+     */
+    suspend fun requestProfile(address: String, conversationId: Long): Boolean {
+        val current = settings.hydratedOrNull() ?: AppSettings()
+        val packet = BootStatusRequestPacket.encode(
+            presenceRequested = true,
+            readRequested = false,
+        )
+        val sent = sendRequest(address, packet, current.sending.defaultSubId)
+        if (sent) presenceManager.noteBootRequested(conversationId)
+        return sent
+    }
+
     /** One status-request data SMS on the handshake port; `true` when the radio accepted it. */
     private fun sendRequest(address: String, packet: ByteArray, subId: Int?): Boolean =
         runCatching {
