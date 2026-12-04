@@ -8,8 +8,11 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -43,13 +46,25 @@ class E2eReceiveManagerMediaCaptionTest {
         wasUnread = wasUnread,
     )
 
+    /**
+     * A strict restorer mock with the incidental key-arrival
+     * calls stubbed: storing the chunk thumbnail (a no-op here)
+     * and the notice fallback (nothing to notify unless a test
+     * stubs otherwise). Each test stubs only the restore outcome
+     * it is about.
+     */
+    private fun restorerMock(): E2eMediaCaptionRestorer = mockk {
+        every { storeChunkThumbnail(any()) } just Runs
+        coEvery { noticeForFileId(any()) } returns null
+    }
+
     private suspend fun feedKey(harness: E2eReceiveManagerHarness) {
         harness.feed(harness.bobFragments(RECV_MEDIA_KEY_JSON, payloadType = RECV_MEDIA_KEY))
     }
 
     @Test
     fun `a media key arrival restores the caption and re-notifies when unread`() = runTest {
-        val restorer = mockk<E2eMediaCaptionRestorer>()
+        val restorer = restorerMock()
         coEvery { restorer.restoreForFileId(RECV_MEDIA_FILE_ID) } returns restored(wasUnread = true)
         val harness = E2eReceiveManagerHarness(captionRestorer = restorer)
 
@@ -64,7 +79,7 @@ class E2eReceiveManagerMediaCaptionTest {
 
     @Test
     fun `no re-notification when the restore finds nothing`() = runTest {
-        val restorer = mockk<E2eMediaCaptionRestorer>()
+        val restorer = restorerMock()
         coEvery { restorer.restoreForFileId(RECV_MEDIA_FILE_ID) } returns null
         val harness = E2eReceiveManagerHarness(captionRestorer = restorer)
 
@@ -76,7 +91,7 @@ class E2eReceiveManagerMediaCaptionTest {
 
     @Test
     fun `no re-notification when the message is already read`() = runTest {
-        val restorer = mockk<E2eMediaCaptionRestorer>()
+        val restorer = restorerMock()
         coEvery { restorer.restoreForFileId(RECV_MEDIA_FILE_ID) } returns restored(wasUnread = false)
         val harness = E2eReceiveManagerHarness(captionRestorer = restorer)
 
@@ -88,7 +103,7 @@ class E2eReceiveManagerMediaCaptionTest {
 
     @Test
     fun `a malformed media key never reaches the restorer`() = runTest {
-        val restorer = mockk<E2eMediaCaptionRestorer>()
+        val restorer = restorerMock()
         val harness = E2eReceiveManagerHarness(captionRestorer = restorer)
 
         harness.feed(harness.bobFragments("not json at all", payloadType = RECV_MEDIA_KEY))
