@@ -176,13 +176,30 @@ object VideoTranscoder {
             while (true) {
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
-                info.set(0, size, extractor.sampleTime, extractor.sampleFlags)
+                info.set(0, size, extractor.sampleTime, muxerFlags(extractor.sampleFlags))
                 muxer.writeSampleData(muxerTrack, buffer, info)
                 extractor.advance()
             }
         } finally {
             extractor.release()
         }
+    }
+
+    /**
+     * Extractor sample flags and codec buffer flags are different
+     * constant sets: map the ones the muxer understands. An
+     * encrypted sample has no muxer flag (the copied AAC track is
+     * plain, so it does not occur here).
+     */
+    private fun muxerFlags(sampleFlags: Int): Int {
+        var flags = 0
+        if (sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return flags
     }
 
     /** Decoder → ImageReader → scaled encoder input → muxer. */

@@ -1670,6 +1670,7 @@
     <string name="settings_chunked_hd_title">HD sending to Relay contacts</string>
     <string name="settings_chunked_hd_desc">When you send a large sticker, photo or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone, so it arrives in full quality. This only works Relay-to-Relay. It uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before.</string>
     <string name="chunked_hd_off">HD sending is off (Settings → Sending).</string>
+    <string name="chunked_encrypt_failed">Couldn\'t encrypt this for sending, so it wasn\'t sent. Try again.</string>
     <string name="sticker_too_large">This sticker is too large to send (over 280 KB). If they had Relay, it could send in parts.</string>
     <string name="sticker_over_parts_cap">This sticker is too large to send, even in parts.</string>
     <string name="media_lower_quality_note">This is large, so it will be sent in lower quality — still better than a normal MMS.</string>

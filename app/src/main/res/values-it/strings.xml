@@ -1246,6 +1246,7 @@
     <string name="settings_chunked_hd_title">Invio HD ai contatti Relay</string>
     <string name="settings_chunked_hd_desc">Quando invii un adesivo, una foto o un video di grandi dimensioni a qualcuno su Relay, Relay lo divide in più messaggi MMS e lo ricompone sul suo telefono, così arriva in piena qualità. Funziona solo da Relay a Relay. Usa più messaggi MMS, quindi se il tuo piano ha SMS/MMS limitati potresti volerlo disattivare: i file grandi verranno compressi o rifiutati come prima.</string>
     <string name="chunked_hd_off">L\'invio HD è disattivato (Impostazioni → Invio).</string>
+    <string name="chunked_encrypt_failed">Non è stato possibile cifrare questo per l\'invio, quindi non è stato inviato. Riprova.</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
     <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato (oltre 280 KB). Se avessero Relay, potrebbe essere inviato in più parti.</string>
     <string name="sticker_over_parts_cap">Questo adesivo è troppo grande da inviare, anche in parti.</string>

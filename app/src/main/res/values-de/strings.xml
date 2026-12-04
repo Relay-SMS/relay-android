@@ -1240,6 +1240,7 @@
     <string name="settings_chunked_hd_title">HD-Versand an Relay-Kontakte</string>
     <string name="settings_chunked_hd_desc">Wenn Sie einen großen Sticker, ein großes Foto oder Video an jemanden mit Relay senden, teilt Relay die Datei auf mehrere MMS-Nachrichten auf und setzt sie auf dem anderen Telefon wieder zusammen, sodass sie in voller Qualität ankommt. Das funktioniert nur von Relay zu Relay. Es werden mehrere MMS-Nachrichten verwendet; bei einem begrenzten SMS/MMS-Tarif sollten Sie dies eventuell ausschalten — große Dateien werden dann wie bisher komprimiert oder abgelehnt.</string>
     <string name="chunked_hd_off">HD-Versand ist aus (Einstellungen → Senden).</string>
+    <string name="chunked_encrypt_failed">Dies konnte nicht verschlüsselt gesendet werden und wurde nicht gesendet. Bitte erneut versuchen.</string>
     <string name="sticker_send_failed">Dieser Sticker konnte nicht gesendet werden.</string>
     <string name="sticker_too_large">Dieser Sticker ist zu groß zum Senden (über 280 KB). Hätte die Person Relay, könnte er in Teilen gesendet werden.</string>
     <string name="sticker_over_parts_cap">Dieser Sticker ist zu groß zum Senden, selbst in Teilen.</string>

@@ -13,10 +13,12 @@ import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.MediaFileInput
+import com.relay.sms.domain.mms.CHUNK_ENCRYPTION_REFUSED
 import com.relay.sms.domain.mms.MediaAttachmentSpec
 import com.relay.sms.domain.mms.MmsAttachment
 import com.relay.sms.domain.mms.MmsDispatcher
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
+import com.relay.sms.domain.mms.isChunkedTransferName
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
 import com.relay.sms.domain.reply.PlainSmsReplyCodec
@@ -62,6 +64,15 @@ import javax.inject.Inject
  * never plain. The per-recipient loop NEVER consults the 1:1 gate
  * for a multi-recipient send (the echo path): a group send must
  * go through the group gate only, never the pairwise gate.
+ *
+ * Chunked transfers (HD media / sticker / pack chunks, see
+ * [isChunkedTransferName]) are the exception to plain/fallback:
+ * they are only offered in encrypted threads, so any outcome that
+ * would dispatch a chunk plain — Plain (peer not media-capable),
+ * FallbackToPlain (encryption failed), group Plain, or the
+ * gateless multi-recipient echo path — REFUSES the send visibly
+ * ([CHUNK_ENCRYPTION_REFUSED]) before anything is mirrored, so the
+ * user sees the failure and can retry. Normal media is unchanged.
  *
  * Round 69 — encrypted media captions: the text caption rides
  * the FIRST file's key message, encrypted with that file's key
@@ -117,7 +128,7 @@ class SendMediaMmsUseCase @Inject constructor(
         replyToMessageId: Long? = null,
         replyQuote: ReplyQuote? = null,
     ): Outcome<SendReport> {
-        refusPrealable(recipients, attachments, textBody)?.let { return Outcome.Failure(it) }
+        refusPrealable(recipients, attachments, textBody, groupMms)?.let { return Outcome.Failure(it) }
 
         // Promote the UI-staged cache files into durable storage BEFORE mirroring/dispatch so the
         // `AttachmentEntity.localUri` we persist survives the outbound-cache pruners (otherwise the
@@ -174,6 +185,13 @@ class SendMediaMmsUseCase @Inject constructor(
             )
         }
 
+        // A chunked-transfer chunk must never dispatch plain (see
+        // the class KDoc): recognized by its wire name, carried as
+        // the display name (the file name as fallback).
+        val chunked = attachments.any {
+            isChunkedTransferName(it.displayName ?: it.file.name)
+        }
+
         if (groupMms && recipients.size > 1) {
             return envoiDeGroupe(
                 recipients,
@@ -185,6 +203,7 @@ class SendMediaMmsUseCase @Inject constructor(
                 deliveryReports,
                 clientMessageId,
                 replyToMessageId,
+                chunked,
             )
         }
 
@@ -222,19 +241,29 @@ class SendMediaMmsUseCase @Inject constructor(
             if (recipients.size == 1) {
                 for (r in recipients) {
                     if (blockedRepo.isBlocked(r.raw)) continue
-                    when (
-                        val result = mediaGate.prepareMediaSend(
-                            address = r.raw,
-                            files = mediaInputs,
-                            maxTotalBytes = MAX_PAYLOAD_BYTES,
-                            date = now,
-                            subId = effectiveSubId,
-                            // Round 69 — the caption rides the
-                            // first file's key message when this
-                            // send encrypts.
-                            caption = textBody.takeIf { it.isNotBlank() },
-                        )
+                    val gateResult = mediaGate.prepareMediaSend(
+                        address = r.raw,
+                        files = mediaInputs,
+                        maxTotalBytes = MAX_PAYLOAD_BYTES,
+                        date = now,
+                        subId = effectiveSubId,
+                        // Round 69 — the caption rides the
+                        // first file's key message when this
+                        // send encrypts.
+                        caption = textBody.takeIf { it.isNotBlank() },
+                    )
+                    // A chunk never falls back to plain: a Plain /
+                    // FallbackToPlain preparation becomes a refusal,
+                    // mirrored and dispatched nowhere.
+                    val result = if (
+                        chunked && gateResult !is E2eMediaGate.PrepareResult.Encrypted &&
+                        gateResult !is E2eMediaGate.PrepareResult.Refuse
                     ) {
+                        E2eMediaGate.PrepareResult.Refuse(CHUNK_ENCRYPTION_REFUSED)
+                    } else {
+                        gateResult
+                    }
+                    when (result) {
                         is E2eMediaGate.PrepareResult.Encrypted -> prepared[r.raw] = result
                         is E2eMediaGate.PrepareResult.Plain,
                         E2eMediaGate.PrepareResult.FallbackToPlain,
@@ -361,6 +390,7 @@ class SendMediaMmsUseCase @Inject constructor(
         deliveryReports: Boolean,
         clientMessageId: String? = null,
         replyToMessageId: Long? = null,
+        chunked: Boolean = false,
     ): Outcome<SendReport> {
         val prepared = groupGate.prepareGroupMediaSend(
             memberAddresses = recipients.map { it.raw },
@@ -374,6 +404,11 @@ class SendMediaMmsUseCase @Inject constructor(
         )
         if (prepared is E2eGroupSendGate.GroupMediaPrepareResult.Refuse) {
             return Outcome.Failure(AppError.Validation(prepared.message))
+        }
+        // A chunk never dispatches plain to a group that cannot
+        // encrypt its media: refuse visibly, mirror nothing.
+        if (chunked && prepared is E2eGroupSendGate.GroupMediaPrepareResult.Plain) {
+            return Outcome.Failure(AppError.Validation(CHUNK_ENCRYPTION_REFUSED))
         }
         val encrypted = prepared as? E2eGroupSendGate.GroupMediaPrepareResult.Encrypted
         val dispatchAttachments = encrypted?.attachments ?: pduAttachments
@@ -420,6 +455,7 @@ class SendMediaMmsUseCase @Inject constructor(
         recipients: List<PhoneAddress>,
         attachments: List<AttachmentPayload>,
         textBody: String,
+        groupMms: Boolean,
     ): AppError? {
         val totalBytes = attachments.sumOf { it.file.length() }
         return when {
@@ -430,6 +466,12 @@ class SendMediaMmsUseCase @Inject constructor(
                 AppError.Validation("attachment file missing or empty")
             totalBytes > MAX_PAYLOAD_BYTES ->
                 AppError.Validation("payload exceeds 300 KB cap ($totalBytes B)")
+            // The multi-recipient echo path consults no gate, so
+            // it can only dispatch plain — a chunk refuses instead
+            // (the group-MMS path is gated, so it is exempt here).
+            attachments.any { isChunkedTransferName(it.displayName ?: it.file.name) } &&
+                recipients.size > 1 && !groupMms ->
+                AppError.Validation(CHUNK_ENCRYPTION_REFUSED)
             else -> null
         }
     }

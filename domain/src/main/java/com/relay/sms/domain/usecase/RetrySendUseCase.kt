@@ -16,6 +16,7 @@ import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.e2e.MediaFileInput
 import com.relay.sms.domain.mms.MmsAttachment
 import com.relay.sms.domain.mms.MmsDispatcher
+import com.relay.sms.domain.mms.isChunkedTransferName
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageStatus
@@ -249,7 +250,12 @@ class RetrySendUseCase @Inject constructor(
         attempt: Int,
         rebuild: MmsRebuild,
     ): Outcome<Unit> {
-        val result = if (msg.encrypted) {
+        // A chunked-transfer chunk re-encrypts on retry even if
+        // its row is not flagged encrypted (a row minted before
+        // chunks refused plain): dispatchMmsChiffre refuses rather
+        // than ever dispatching the chunk plain.
+        val chunked = rebuild.attachments.any { isChunkedTransferName(it.file.name) }
+        val result = if (msg.encrypted || chunked) {
             dispatchMmsChiffre(msg, rebuild)
         } else if (rebuild.isVoice) {
             val audio = rebuild.attachments.single()

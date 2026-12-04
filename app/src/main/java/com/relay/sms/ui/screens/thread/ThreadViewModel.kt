@@ -5118,6 +5118,7 @@ class ThreadViewModel @Inject constructor(
         }
         _state.update { it.copy(isSending = true) }
         var lowerQualityFailed = false
+        var encryptRefused = false
         val ok = try {
             withContext(NonCancellable + io) {
                 var ext = pending.displayName.substringAfterLast('.', "").lowercase()
@@ -5183,6 +5184,7 @@ class ThreadViewModel @Inject constructor(
                             conversationId = conversationId,
                         )
                         if (outcome is com.relay.sms.core.result.Outcome.Failure) {
+                            encryptRefused = isChunkEncryptRefusal(outcome)
                             return@withContext false
                         }
                     }
@@ -5200,6 +5202,13 @@ class ThreadViewModel @Inject constructor(
             }
             effacerBrouillonSiIntact(revisionEnvoyee)
             stopTyping()
+        } else if (encryptRefused) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.chunked_encrypt_failed),
+                    isError = true,
+                ),
+            )
         } else if (lowerQualityFailed) {
             _events.tryEmit(
                 Event.ShowSnackbar(
@@ -5251,6 +5260,7 @@ class ThreadViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            var encryptRefused = false
             val ok = withContext(io) {
                 val source = com.relay.sms.data.stickers.StickerPackFiles
                     .stickerFile(context, packId, itemFile)
@@ -5292,6 +5302,7 @@ class ThreadViewModel @Inject constructor(
                             conversationId = conversationId,
                         )
                         if (outcome is com.relay.sms.core.result.Outcome.Failure) {
+                            encryptRefused = isChunkEncryptRefusal(outcome)
                             return@withContext false
                         }
                     }
@@ -5301,7 +5312,12 @@ class ThreadViewModel @Inject constructor(
                 }
             }
             if (!ok) {
-                _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge(), isError = true))
+                val message = if (encryptRefused) {
+                    context.getString(com.relay.sms.R.string.chunked_encrypt_failed)
+                } else {
+                    snackStickerTooLarge()
+                }
+                _events.tryEmit(Event.ShowSnackbar(message, isError = true))
             }
         }
     }
@@ -5345,6 +5361,7 @@ class ThreadViewModel @Inject constructor(
                 )
                 return@launch
             }
+            var encryptRefused = false
             val ok = withContext(io) {
                 val bytes = runCatching { preview.readBytes() }.getOrNull()
                     ?: return@withContext false
@@ -5380,6 +5397,7 @@ class ThreadViewModel @Inject constructor(
                             conversationId = conversationId,
                         )
                         if (outcome is com.relay.sms.core.result.Outcome.Failure) {
+                            encryptRefused = isChunkEncryptRefusal(outcome)
                             return@withContext false
                         }
                     }
@@ -5389,7 +5407,12 @@ class ThreadViewModel @Inject constructor(
                 }
             }
             if (!ok) {
-                _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge(), isError = true))
+                val message = if (encryptRefused) {
+                    context.getString(com.relay.sms.R.string.chunked_encrypt_failed)
+                } else {
+                    snackStickerTooLarge()
+                }
+                _events.tryEmit(Event.ShowSnackbar(message, isError = true))
             }
         }
     }
@@ -5409,6 +5432,18 @@ class ThreadViewModel @Inject constructor(
     }
 
     private fun snackStickerTooLarge(): String = context.getString(com.relay.sms.R.string.sticker_too_large)
+
+    /**
+     * True when a chunk send refused because it could not go out
+     * encrypted (never plain) — the user sees the encrypt-failed
+     * message and can retry, instead of a misleading size error.
+     */
+    private fun isChunkEncryptRefusal(
+        outcome: com.relay.sms.core.result.Outcome.Failure,
+    ): Boolean {
+        val error = outcome.error as? AppError.Validation
+        return error?.message == com.relay.sms.domain.mms.CHUNK_ENCRYPTION_REFUSED
+    }
     private fun snackVoiceTooLarge(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_too_large)
     private fun snackVoiceSent(): String = context.getString(com.relay.sms.R.string.snack_thread_voice_sent)
     private fun snackNumbersBlocked(): String = context.getString(com.relay.sms.R.string.snack_thread_numbers_blocked)

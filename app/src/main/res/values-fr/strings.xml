@@ -1231,6 +1231,7 @@
     <string name="settings_chunked_hd_title">Envoi HD aux contacts Relay</string>
     <string name="settings_chunked_hd_desc">Lorsque vous envoyez un autocollant, une photo ou une vidéo volumineux à une personne sur Relay, Relay le divise en plusieurs MMS et le reconstitue sur son téléphone, pour une qualité intacte. Cela ne fonctionne que de Relay à Relay. Plusieurs MMS sont utilisés : si votre forfait SMS/MMS est limité, vous voudrez peut-être désactiver cette option — les fichiers volumineux seront alors compressés ou refusés comme avant.</string>
     <string name="chunked_hd_off">L\'envoi HD est désactivé (Réglages → Envoi).</string>
+    <string name="chunked_encrypt_failed">Impossible de chiffrer ceci pour l\'envoi, il n\'a donc pas été envoyé. Réessayez.</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
     <string name="sticker_too_large">Cet autocollant est trop volumineux pour être envoyé (plus de 280 KB). Si la personne avait Relay, il pourrait être envoyé en plusieurs parties.</string>
     <string name="sticker_over_parts_cap">Cet autocollant est trop volumineux pour être envoyé, même en plusieurs parties.</string>
