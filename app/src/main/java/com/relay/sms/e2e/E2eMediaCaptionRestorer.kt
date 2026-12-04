@@ -12,6 +12,7 @@ import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.repository.ConversationMirror
+import com.relay.sms.data.stickers.parseChunkTransfer
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -110,7 +111,28 @@ class E2eMediaCaptionRestorer @Inject constructor(
     suspend fun restoreForMessage(messageId: Long): RestoredCaption? {
         val message = bestEffort { messageDao.findById(messageId) }
             ?.takeIf { it.body.isBlank() } ?: return null
-        val caption = captionForMessage(messageId) ?: return null
+        val caption = captionForMessage(messageId)
+        if (caption == null) {
+            // No caption: still fix the list preview from the
+            // key's original chunk name, so a received sticker
+            // previews as a sticker — not the ciphertext
+            // part's paperclip (the sender side already does).
+            val label = previewLabelForMessage(messageId) ?: return null
+            val restoredLabel = bestEffort {
+                mirror.restoreEncryptedPreviewLabel(messageId, label)
+            } ?: false
+            return if (restoredLabel) {
+                RestoredCaption(
+                    messageId = messageId,
+                    conversationId = message.conversationId,
+                    address = message.address,
+                    caption = label,
+                    wasUnread = !message.read,
+                )
+            } else {
+                null
+            }
+        }
         val restored = bestEffort { mirror.restoreEncryptedCaption(messageId, caption) } ?: false
         return if (restored) {
             RestoredCaption(
@@ -136,6 +158,20 @@ class E2eMediaCaptionRestorer @Inject constructor(
             val fileId = RelayMediaFilename.parse(attachment.fileName) ?: continue
             val caption = captionForFileId(fileId)
             if (caption != null) return caption
+        }
+        return null
+    }
+
+    /** Chunk-kind label from the key's original name, or null. */
+    private suspend fun previewLabelForMessage(messageId: Long): String? {
+        val attachments = bestEffort { attachmentDao.findForMessage(messageId) }.orEmpty()
+        val fileIds = attachments.mapNotNull {
+            RelayMediaFilename.parse(it.fileName)
+        }
+        val names = bestEffort { mediaKeys.namesFor(fileIds) }.orEmpty()
+        for (name in names.values) {
+            val ref = parseChunkTransfer(name) ?: continue
+            return ref.label
         }
         return null
     }

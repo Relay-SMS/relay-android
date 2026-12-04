@@ -799,6 +799,9 @@
     </plurals>
     <string name="image_group_saved_count">%1$d images enregistrées</string>
     <string name="image_save_failed">Impossible d\'enregistrer l\'image</string>
+    <string name="video_save_button">Enregistrer la vidéo</string>
+    <string name="video_saved">Vidéo enregistrée</string>
+    <string name="video_save_failed">Impossible d\'enregistrer la vidéo</string>
     <string name="attachment_video_label">Vidéo</string>
     <string name="media_gallery_title">Photos et vidéos</string>
     <string name="media_gallery_empty">Aucune photo ni vidéo dans cette conversation.</string>

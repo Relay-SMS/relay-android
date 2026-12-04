@@ -64,6 +64,10 @@ interface E2eMediaKeyDao {
     @Query("SELECT * FROM e2e_media_keys WHERE file_id IN (:fileIds)")
     fun observeByFileIds(fileIds: List<String>): Flow<List<E2eMediaKeyEntity>>
 
+    /** One-shot [observeByFileIds], for the chunk notification gate. */
+    @Query("SELECT * FROM e2e_media_keys WHERE file_id IN (:fileIds)")
+    suspend fun findByFileIds(fileIds: List<String>): List<E2eMediaKeyEntity>
+
     /** Deletes a key row (its file was decrypted — the key has served). */
     @Query("DELETE FROM e2e_media_keys WHERE file_id = :fileId")
     suspend fun deleteByFileId(fileId: String)

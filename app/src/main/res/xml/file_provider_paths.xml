@@ -43,4 +43,12 @@
          never touches FileProvider — renders fine. Plain images were
          unaffected (filesDir/mms_attachments is declared above). -->
     <cache-path name="e2e_media_playback" path="e2e_media_playback/" />
+    <!-- Chunked HD media — the reassembled photo/video file
+         (and the sender's preview copy) in cacheDir/chunked_media,
+         handed to the gallery/viewer on tap. Same missing-entry
+         trap as e2e_media_playback above: without it FileProvider
+         refuses the file and tap-to-open dies silently on both
+         the sender's and receiver's phone while the preview
+         renders fine. -->
+    <cache-path name="chunked_media" path="chunked_media/" />
 </paths>

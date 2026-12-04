@@ -372,3 +372,52 @@ fun latestStickerPackOffer(messages: List<StickerPackOfferMessage>): StickerPack
     }
     return latest
 }
+
+/**
+ * Any chunked transfer (HD media, single sticker, sticker pack)
+ * reduced to what notification gating needs: which transfer, which
+ * part, how many parts, and the label the ONE completion
+ * notification carries — a video/photo/sticker icon, never the
+ * generic paperclip a chunk's octet-stream part would otherwise
+ * read as. [kindKey] separates kinds sharing a transfer id, like
+ * [stickerPackTransfers] does.
+ */
+data class ChunkTransferRef(
+    val transferId: String,
+    val index: Int,
+    val total: Int,
+    val kindKey: String,
+    val label: String,
+)
+
+/** Parses any chunk wire name, or null when [fileName] is not a chunk. */
+fun parseChunkTransfer(fileName: String?): ChunkTransferRef? {
+    parseMediaChunk(fileName)?.let { chunk ->
+        return ChunkTransferRef(
+            transferId = chunk.transferId,
+            index = chunk.index,
+            total = chunk.total,
+            kindKey = "m:${chunk.extension}",
+            label = if (chunk.isVideo) "🎞️ Video" else "🖼️ Photo",
+        )
+    }
+    parseSingleStickerChunk(fileName)?.let { chunk ->
+        return ChunkTransferRef(
+            transferId = chunk.transferId,
+            index = chunk.index,
+            total = chunk.total,
+            kindKey = "s:${chunk.extension}",
+            label = "🏷️ Sticker",
+        )
+    }
+    parseStickerPackChunk(fileName)?.let { chunk ->
+        return ChunkTransferRef(
+            transferId = chunk.transferId,
+            index = chunk.index,
+            total = chunk.total,
+            kindKey = "pack",
+            label = "🏷️ Sticker pack",
+        )
+    }
+    return null
+}

@@ -379,10 +379,19 @@ fun EncryptedMediaBubble(
             Unit
         }
     }
-    val overrides = remember(onOpen) {
+    val overrides = remember(onOpen, resolver, storedById) {
         MediaPreviewOverrides(
             imageModel = { attachment -> models[attachment.id] },
             onOpen = onOpen,
+            // Save-to-gallery for encrypted video (its model is
+            // a frame, not bytes): decrypt on the save tap only.
+            saveBytes = { attachment ->
+                val stored = storedById[attachment.id] ?: attachment
+                when (val res = resolver.decryptToMemory(stored)) {
+                    is Outcome.Success -> res.value
+                    is Outcome.Failure -> null
+                }
+            },
         )
     }
 

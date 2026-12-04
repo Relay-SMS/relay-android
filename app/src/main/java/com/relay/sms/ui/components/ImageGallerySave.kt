@@ -67,6 +67,8 @@ import java.io.File
 internal data class SaveableImage(
     val attachment: Attachment,
     val overrideBytes: ByteArray? = null,
+    /** Decrypted bytes fetched on the save tap (encrypted video). */
+    val bytesProvider: (suspend () -> ByteArray?)? = null,
 ) {
     // ByteArray has no content equals; identity is the attachment.
     override fun equals(other: Any?): Boolean =
@@ -128,7 +130,10 @@ internal fun SaveImageButton(
     // Toast wording resolved in composition (the lint rule
     // against context.getString in lambdas), like the thread's
     // other hoisted labels.
-    val savedOneLabel = stringResource(R.string.image_saved)
+    val isSingleVideo = images.size == 1 && images.first().attachment.isVideo
+    val savedOneLabel = stringResource(
+        if (isSingleVideo) R.string.video_saved else R.string.image_saved,
+    )
     val savedAllLabel = pluralStringResource(
         R.plurals.image_group_saved_all,
         images.size,
@@ -139,9 +144,13 @@ internal fun SaveImageButton(
     // pattern). Only counts of 2+ reach it — a single landed
     // photo says "Image saved" — so one wording serves.
     val savedCountTemplate = stringResource(R.string.image_group_saved_count)
-    val failedLabel = stringResource(R.string.image_save_failed)
+    val failedLabel = stringResource(
+        if (isSingleVideo) R.string.video_save_failed else R.string.image_save_failed,
+    )
     val contentDescription = if (images.size == 1) {
-        stringResource(R.string.image_save_button)
+        stringResource(
+            if (isSingleVideo) R.string.video_save_button else R.string.image_save_button,
+        )
     } else {
         stringResource(R.string.image_group_save_button, images.size)
     }
@@ -215,42 +224,55 @@ internal suspend fun saveImagesToGallery(
     context: Context,
     images: List<SaveableImage>,
 ): Int = withContext(Dispatchers.IO) {
-    images.count { image -> saveImageToGallery(context, image) }
+    var saved = 0
+    for (image in images) {
+        if (saveImageToGallery(context, image)) saved++
+    }
+    saved
 }
 
-private fun saveImageToGallery(context: Context, image: SaveableImage): Boolean {
+private suspend fun saveImageToGallery(context: Context, image: SaveableImage): Boolean {
     val attachment = image.attachment
-    val bytes = image.overrideBytes ?: readAttachmentBytes(context, attachment)
+    val bytes = image.overrideBytes ?: image.bytesProvider?.invoke()
+        ?: readAttachmentBytes(context, attachment)
     if (bytes == null || bytes.isEmpty()) {
         Timber.w("Save image: no bytes for attachment %d", attachment.id)
         return false
     }
-    val mimeType = attachment.mimeType.takeIf { it.startsWith("image/", ignoreCase = true) }
-        ?: "image/jpeg"
+    val isVideo = attachment.isVideo
+    val mimeType = attachment.mimeType.takeIf {
+        it.startsWith(if (isVideo) "video/" else "image/", ignoreCase = true)
+    } ?: if (isVideo) "video/mp4" else "image/jpeg"
     val displayName = galleryDisplayName(attachment, mimeType)
     val resolver = context.contentResolver
-    val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    } else {
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    val collection = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isVideo ->
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+        isVideo -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
+    val directory = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
     val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-        put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+        put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             put(
-                MediaStore.Images.Media.RELATIVE_PATH,
-                Environment.DIRECTORY_PICTURES + File.separator + GALLERY_FOLDER,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                directory + File.separator + GALLERY_FOLDER,
             )
-            put(MediaStore.Images.Media.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         } else {
             @Suppress("DEPRECATION")
             val dir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                Environment.getExternalStoragePublicDirectory(directory),
                 GALLERY_FOLDER,
             )
             dir.mkdirs()
-            put(MediaStore.Images.Media.DATA, File(dir, displayName).absolutePath)
+            put(MediaStore.MediaColumns.DATA, File(dir, displayName).absolutePath)
         }
     }
     val uri = runCatching { resolver.insert(collection, values) }.getOrNull()
@@ -267,7 +289,7 @@ private fun saveImageToGallery(context: Context, image: SaveableImage): Boolean 
         return false
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+        val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
         runCatching { resolver.update(uri, done, null, null) }
     }
     return true
@@ -330,8 +352,12 @@ private fun extensionFor(mimeType: String): String = when (mimeType.lowercase())
     "image/heif" -> ".heif"
     "image/avif" -> ".avif"
     "image/bmp" -> ".bmp"
-    else -> ".jpg"
+    "video/quicktime" -> ".mov"
+    "video/webm" -> ".webm"
+    "video/3gpp" -> ".3gp"
+    "video/x-matroska" -> ".mkv"
+    else -> if (mimeType.startsWith("video/")) ".mp4" else ".jpg"
 }
 
-/** The gallery album Relay saves into: `Pictures/Relay`. */
+/** The gallery album Relay saves into: `Pictures/Relay` (video: `Movies/Relay`). */
 private const val GALLERY_FOLDER = "Relay"

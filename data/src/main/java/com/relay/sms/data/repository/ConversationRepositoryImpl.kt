@@ -22,6 +22,8 @@ import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.local.db.mapper.toDomain
+import com.relay.sms.data.mms.RelayMediaFilename
+import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.clientmode.ClientAction
 import com.relay.sms.domain.clientmode.ClientActionGateway
@@ -92,6 +94,8 @@ class ConversationRepositoryImpl @Inject constructor(
      * hub tests compiling untouched; Hilt always provides the real one.
      */
     private val clientActions: ClientActionGateway = NoOpClientActionGateway,
+    @dagger.hilt.android.qualifiers.ApplicationContext
+    private val appContext: android.content.Context? = null,
 ) : ConversationRepository {
 
     /**
@@ -1141,7 +1145,57 @@ class ConversationRepositoryImpl @Inject constructor(
         messageDao.setStarred(messageId, starred)
     }
 
+    /** Transfer ids carried by one message's attachments. */
+    private suspend fun chunkTransferIdsFor(messageId: Long): Set<String> =
+        attachmentDao.findForMessage(messageId)
+            .mapNotNull { chunkTransferIdOf(it.fileName) }
+            .toSet()
+
+    /** One attachment's chunk transfer id, encrypted or plain. */
+    private suspend fun chunkTransferIdOf(fileName: String?): String? {
+        parseChunkTransfer(fileName)?.let { return it.transferId }
+        val fileId = RelayMediaFilename.parse(fileName) ?: return null
+        val original = database.e2eMediaKeyDao()
+            .findByFileIds(listOf(fileId))
+            .firstOrNull()?.name
+        return parseChunkTransfer(original)?.transferId
+    }
+
     override suspend fun deleteMessage(messageId: Long) = withContext(io) {
+        // Chunked HD/sticker: deleting the leader must take the
+        // whole transfer — leftover chunk rows resurfaced as a
+        // "Receiving HD image 6/7" placeholder (Kristin
+        // 2026-12-03). Resolve the transfer from the plain
+        // chunk name, or the key's original name when encrypted.
+        val transferIds = chunkTransferIdsFor(messageId)
+        if (transferIds.isNotEmpty()) {
+            val conversationId = messageDao.findById(messageId)?.conversationId
+            val siblings = if (conversationId != null) {
+                attachmentDao.findForConversation(conversationId)
+            } else {
+                emptyList()
+            }
+            val doomed = mutableSetOf(messageId)
+            for (attachment in siblings) {
+                if (chunkTransferIdOf(attachment.fileName) in transferIds) {
+                    doomed += attachment.messageId
+                }
+            }
+            for (id in doomed) {
+                eraser.eraseMessage(id)
+                conversationDao.clearPinnedMessageIfMessage(id)
+            }
+            // Reassembled/preview cache copies go too.
+            appContext?.let { context ->
+                val dir = java.io.File(context.cacheDir, "chunked_media")
+                dir.listFiles()?.forEach { file ->
+                    if (transferIds.any { file.name.startsWith(it) }) {
+                        file.delete()
+                    }
+                }
+            }
+            return@withContext
+        }
         // v1.28.5 (audit de coherence C1) — meme chemin que [delete] : l'effaceur emporte la
         // copie systeme ET les fichiers de pieces jointes, que la cascade Room laissait en clair.
         eraser.eraseMessage(messageId)

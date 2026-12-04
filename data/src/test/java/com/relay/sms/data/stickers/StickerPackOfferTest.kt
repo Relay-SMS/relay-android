@@ -231,6 +231,24 @@ class StickerPackOfferTest {
         assertThat(transfers.none { it.complete }).isTrue()
     }
 
+    @Test
+    fun `chunk transfer ref labels video photo sticker and pack`() {
+        val video = parseChunkTransfer(mediaChunkFileName(transfer, 2, 5, "mp4"))
+        assertThat(video?.label).isEqualTo("🎞️ Video")
+        assertThat(video?.index).isEqualTo(2)
+        assertThat(video?.total).isEqualTo(5)
+        assertThat(parseChunkTransfer(mediaChunkFileName(transfer, 1, 2, "jpg"))?.label)
+            .isEqualTo("🖼️ Photo")
+        assertThat(
+            parseChunkTransfer(singleStickerChunkFileName(transfer, 1, 2, "webp"))?.label,
+        ).isEqualTo("🏷️ Sticker")
+        assertThat(parseChunkTransfer(stickerPackChunkFileName(transfer, 1, 2))?.label)
+            .isEqualTo("🏷️ Sticker pack")
+        assertThat(parseChunkTransfer("relay-media-0123456789abcdef.bin")).isNull()
+        assertThat(parseChunkTransfer("photo.jpg")).isNull()
+        assertThat(parseChunkTransfer(null)).isNull()
+    }
+
     private fun message(
         id: Long,
         incoming: Boolean = true,

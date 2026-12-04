@@ -27,4 +27,13 @@ data class MediaPreviewOverrides(
     val imageModel: (Attachment) -> Any?,
     /** Opens an attachment (decrypts first, then the shared viewer picker). */
     val onOpen: (Attachment) -> Unit,
+    /**
+     * Decrypted plaintext bytes for the save-to-gallery button,
+     * fetched only when the user taps save (a video's model is a
+     * frame bitmap, not bytes, so [imageModel] cannot serve it).
+     * Null = no save bytes beyond an image model's [ByteArray];
+     * the save disc then stays hidden for videos rather than
+     * copying ciphertext into the gallery.
+     */
+    val saveBytes: (suspend (Attachment) -> ByteArray?)? = null,
 )

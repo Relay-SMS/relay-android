@@ -194,10 +194,10 @@ internal fun imageGroupMemberExpandFraction(
 }
 
 /** Unfold stagger between successive photos, in spring-progress units. */
-private const val EXPAND_STAGGER_PER_MEMBER = 0.16f
+private const val EXPAND_STAGGER_PER_MEMBER = 0.22f
 
 /** Cap on the total unfold stagger, however many photos the stack holds. */
-private const val EXPAND_STAGGER_MAX = 0.48f
+private const val EXPAND_STAGGER_MAX = 0.55f
 
 /** Whether a stack's image count growth is a live arrival to animate. */
 internal fun isStackArrival(

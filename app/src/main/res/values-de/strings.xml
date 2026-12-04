@@ -803,6 +803,9 @@
     </plurals>
     <string name="image_group_saved_count">%1$d Bilder gespeichert</string>
     <string name="image_save_failed">Bild konnte nicht gespeichert werden</string>
+    <string name="video_save_button">Video speichern</string>
+    <string name="video_saved">Video gespeichert</string>
+    <string name="video_save_failed">Video konnte nicht gespeichert werden</string>
     <string name="attachment_video_label">Video</string>
     <string name="media_gallery_title">Fotos und Videos</string>
     <string name="media_gallery_empty">Keine Fotos oder Videos in dieser Unterhaltung.</string>

@@ -835,6 +835,7 @@ fun ImageGroupStackBubble(
                                     bgColor = bubbleColors.background,
                                     onLongClick = { menuExpanded = true },
                                     onClick = onExpand,
+                                    uniformTile = true,
                                 )
                             }
                         }
@@ -860,6 +861,7 @@ fun ImageGroupStackBubble(
                                 bgColor = bubbleColors.background,
                                 onLongClick = { menuExpanded = true },
                                 onClick = onExpand,
+                                uniformTile = true,
                             )
                             // Count pill, top-start inside the
                             // front photo (the mockup).
@@ -1066,18 +1068,21 @@ internal fun Attachment.isStickerAttachment(): Boolean =
 
 /**
  * Whether the save disc belongs beside this attachment: a real
- * photo, not a sticker (stickers render bare and are not gallery
- * material). GIFs count — they save as GIFs.
+ * photo or video, not a sticker (stickers render bare and are
+ * not gallery material). GIFs count — they save as GIFs.
  */
-internal fun Attachment.isSaveableImage(): Boolean = isImage && !isStickerAttachment()
+internal fun Attachment.isSaveableImage(): Boolean =
+    (isImage || isVideo) && !isStickerAttachment()
 
 /**
  * The saveable form of [attachment], or null when no save disc
- * belongs beside it: an outgoing photo (already the user's), a
- * sticker, a photo whose bytes have not landed in client mode,
- * or — with an override (encrypted media / notes) — a photo
- * whose decrypted bytes are not available yet, where saving the
- * stored file would copy ciphertext into the gallery.
+ * belongs beside it: an outgoing photo/video (already the
+ * user's), a sticker, media whose bytes have not landed in
+ * client mode, or — with an override (encrypted media / notes)
+ * — media whose decrypted bytes are not available yet, where
+ * saving the stored file would copy ciphertext into the
+ * gallery. An encrypted video's model is a frame bitmap, so its
+ * bytes come from the override's save provider instead.
  */
 internal fun saveableImageFor(
     attachment: Attachment,
@@ -1086,9 +1091,14 @@ internal fun saveableImageFor(
 ): SaveableImage? {
     if (isOutgoing || !attachment.isSaveableImage()) return null
     val overrideBytes = previewOverrides?.imageModel?.invoke(attachment) as? ByteArray
-    if (previewOverrides != null && overrideBytes == null) return null
+    val saveBytes = previewOverrides?.saveBytes
+    if (previewOverrides != null && overrideBytes == null && saveBytes == null) return null
     if (previewOverrides == null && attachment.localUri.isBlank()) return null
-    return SaveableImage(attachment, overrideBytes)
+    return SaveableImage(
+        attachment,
+        overrideBytes,
+        saveBytes?.let { provider -> { provider(attachment) } },
+    )
 }
 
 /**
@@ -1648,6 +1658,12 @@ private fun ImagePreview(
      * cards of different heights never poke out unevenly).
      */
     naturalAspect: Boolean = false,
+    /**
+     * Collapsed stack member: even an animated image takes the
+     * uniform 240×325 cover tile (a lone animated sticker keeps
+     * its square box).
+     */
+    uniformTile: Boolean = false,
 ) {
     val context = LocalContext.current
     // The shared sticker loader: GIF + animated WebP (API 28+).
@@ -1686,7 +1702,10 @@ private fun ImagePreview(
                 contentDescription = attachment.fileName
                     ?: stringResource(R.string.attachment_image_label),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(width = MEDIA_IMAGE_WIDTH, height = MEDIA_IMAGE_WIDTH),
+                modifier = Modifier.size(
+                    width = MEDIA_IMAGE_WIDTH,
+                    height = if (uniformTile) tileHeight else MEDIA_IMAGE_WIDTH,
+                ),
                 error = ColorPainter(bgColor),
                 fallback = ColorPainter(bgColor),
             )
@@ -1745,10 +1764,7 @@ private fun ImagePreview(
  * shows a blank hole. While the frame is loading, the outlined play icon
  * shows underneath on the bubble colour instead of an empty tile.
  *
- * Play disc: a plain white disc can wash out on a bright frame, so it sits
- * on a 56dp dark scrim halo — the triangle hole in [R.drawable.ic_play_circle]
- * shows the scrim through (dark triangle on a white disc), readable on any
- * frame, in both themes.
+ * Play icon: by itself, no halo/scrim ring (Kristin 2026-12-03).
  */
 @Composable
 private fun VideoPreview(
@@ -1854,24 +1870,16 @@ private fun VideoPreview(
                 },
             )
             if (thumbLoaded) {
-                // Kristin's voice-message play disc, 48dp, centred on the
-                // frame, on a 56dp dark scrim halo (see the KDoc above).
-                // No own clickable: the tap falls through to the Box and
-                // opens the video, exactly as before.
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.4f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_play_circle),
-                        contentDescription = stringResource(R.string.attachment_video_label),
-                        tint = Color.White,
-                        modifier = Modifier.size(48.dp),
-                    )
-                }
+                // Play icon by itself, 48dp, centred on the frame
+                // — no border/halo/scrim ring around it (Kristin
+                // 2026-12-03). No own clickable: the tap falls
+                // through to the Box and opens the video.
+                Icon(
+                    painter = painterResource(R.drawable.ic_play_circle),
+                    contentDescription = stringResource(R.string.attachment_video_label),
+                    tint = Color.White,
+                    modifier = Modifier.size(48.dp),
+                )
             }
         }
     }

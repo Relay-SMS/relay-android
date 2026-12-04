@@ -3517,11 +3517,22 @@ class ThreadViewModel @Inject constructor(
         // failure stays visible per image instead of hiding in a
         // stack. Finished ones group like normal photos.
         if (pending.all { it.chunkedMedia }) {
+            // The staged bar clears the moment send is hit
+            // (Kristin 2026-12-03: the thumbnail + X lingered
+            // for the whole chunked send). The sending card in
+            // the thread is the progress surface now; a failed
+            // transfer re-stages its attachment for retry.
+            _state.update {
+                it.copy(
+                    pendingAttachments = it.pendingAttachments - pending.toSet(),
+                )
+            }
             for ((index, chunked) in pending.withIndex()) {
                 dispatchChunkedMedia(
                     chunked,
                     if (index == 0) textBody else "",
                     revisionEnvoyee,
+                    restageOnFailure = true,
                 )
             }
             return
@@ -3559,7 +3570,14 @@ class ThreadViewModel @Inject constructor(
         // double appui, et envoi non annulable pour qu'un retour arrière ne laisse pas un MMS
         // à moitié parti. On [io] like [doSend]: media encryption
         // and the fragment writes must not block Main either.
-        _state.update { it.copy(isSending = true) }
+        // Staged bar clears at send, like the chunked path; a
+        // failure re-stages for retry below.
+        _state.update {
+            it.copy(
+                isSending = true,
+                pendingAttachments = it.pendingAttachments - pending.toSet(),
+            )
+        }
         val res = try {
             withContext(NonCancellable + io) {
                 // Client mode C3/C5 — the local conversation id lets
@@ -3615,7 +3633,13 @@ class ThreadViewModel @Inject constructor(
                 }
             }
             is Outcome.Failure -> {
-                // Garde les PJ stagées pour retry, ne supprime pas les fichiers cache.
+                // Re-stage les PJ pour retry, ne supprime pas les fichiers cache.
+                _state.update {
+                    it.copy(
+                        pendingAttachments = it.pendingAttachments +
+                            pending.filterNot { p -> p in it.pendingAttachments },
+                    )
+                }
                 _events.tryEmit(Event.SendError(res.error))
             }
         }
@@ -5110,9 +5134,26 @@ class ThreadViewModel @Inject constructor(
         pending: PendingAttachment,
         caption: String,
         revisionEnvoyee: Long,
+        restageOnFailure: Boolean = false,
     ) {
-        val conv = _state.value.conversation ?: return
+        // The staged bar already cleared at send; a failure puts
+        // the attachment back so the user can retry from it.
+        fun restage() {
+            if (!restageOnFailure) return
+            _state.update {
+                if (pending in it.pendingAttachments) {
+                    it
+                } else {
+                    it.copy(pendingAttachments = it.pendingAttachments + pending)
+                }
+            }
+        }
+        val conv = _state.value.conversation ?: run {
+            restage()
+            return
+        }
         if (!isThreadEncryptedNow() || !cachedSettings.value.sending.chunkedHdSending) {
+            restage()
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
             return
         }
@@ -5203,6 +5244,7 @@ class ThreadViewModel @Inject constructor(
             effacerBrouillonSiIntact(revisionEnvoyee)
             stopTyping()
         } else if (encryptRefused) {
+            restage()
             _events.tryEmit(
                 Event.ShowSnackbar(
                     context.getString(com.relay.sms.R.string.chunked_encrypt_failed),
@@ -5210,6 +5252,7 @@ class ThreadViewModel @Inject constructor(
                 ),
             )
         } else if (lowerQualityFailed) {
+            restage()
             _events.tryEmit(
                 Event.ShowSnackbar(
                     context.getString(com.relay.sms.R.string.media_lower_quality_failed),
@@ -5217,6 +5260,7 @@ class ThreadViewModel @Inject constructor(
                 ),
             )
         } else {
+            restage()
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
         }
     }

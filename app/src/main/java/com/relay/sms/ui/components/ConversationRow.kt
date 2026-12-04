@@ -318,6 +318,25 @@ fun ConversationRow(
                                 )
                             }
                             val draftText = conversation.draft
+                            // Sticker preview: our sticker SVG,
+                            // never a paperclip/tag emoji
+                            // (Kristin 2026-12-03).
+                            val stickerPreview = draftText.isNullOrBlank() &&
+                                conversation.lastMessagePreview.orEmpty()
+                                    .let {
+                                        it.startsWith("🏷️") ||
+                                            it.contains("relay-sticker")
+                                    }
+                            if (stickerPreview) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_sticker),
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .padding(end = 4.dp),
+                                )
+                            }
                             Text(
                                 text = if (!draftText.isNullOrBlank()) {
                                     androidx.compose.ui.res.stringResource(
@@ -359,6 +378,15 @@ fun ConversationRow(
                                         androidx.compose.ui.res.stringResource(
                                             id = com.relay.sms.R.string.conversations_preview_attachment,
                                         )
+                                    } else if (stickerPreview) {
+                                        preview.removePrefix("🏷️ ")
+                                            .let {
+                                                if (it.contains("relay-sticker")) {
+                                                    "Sticker"
+                                                } else {
+                                                    it
+                                                }
+                                            }
                                     } else {
                                         preview
                                     }

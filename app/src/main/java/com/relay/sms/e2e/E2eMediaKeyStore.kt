@@ -156,6 +156,12 @@ class E2eMediaKeyStore @Inject constructor(
             }
         }
 
+    /** One-shot [observeNames], for the chunk notification gate. */
+    suspend fun namesFor(fileIds: List<String>): Map<String, String?> =
+        fileIds.chunked(OBSERVE_NAMES_BATCH).flatMap { batch ->
+            dao.findByFileIds(batch)
+        }.associate { it.fileId to it.name }
+
     /**
      * File ids of keys older than [cutoff] (epoch ms) — the prune
      * checks each for an orphaned part before deleting it.

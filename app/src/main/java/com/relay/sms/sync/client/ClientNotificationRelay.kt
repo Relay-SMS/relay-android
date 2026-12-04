@@ -17,6 +17,7 @@ import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.sync.SyncedAttachment
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.system.notifications.ActiveConversationTracker
+import com.relay.sms.system.notifications.ChunkNotificationGate
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
@@ -62,6 +63,10 @@ class ClientNotificationRelay @Inject constructor(
     private val activeConversationTracker: ActiveConversationTracker,
     private val notifier: IncomingMessageNotifier,
     @ApplicationContext private val context: Context,
+    // Chunked transfers notify once on completion on the tablet
+    // too, not once per synced chunk. Nullable default for the
+    // hand-constructed tests; Hilt provides the real gate.
+    private val chunkGate: ChunkNotificationGate? = null,
 ) {
 
     /** One live message's notification target: the local ids + the body to show. */
@@ -81,9 +86,15 @@ class ClientNotificationRelay @Inject constructor(
     private suspend fun relay(wire: SyncedMessage, result: SyncedMessageResult) {
         if (!isNotifiable(wire, result)) return
         val target = resolveTarget(wire, result) ?: return
+        val decision = chunkGate?.decisionForMessage(
+            target.localConversationId,
+            target.localMessageId,
+        )
+        if (decision is ChunkNotificationGate.Decision.Suppress) return
+        val label = (decision as? ChunkNotificationGate.Decision.Complete)?.label
         notifier.notifyIncoming(
             target.address,
-            target.body,
+            if (wire.body.isBlank() && label != null) label else target.body,
             target.localMessageId,
             target.localConversationId,
         )

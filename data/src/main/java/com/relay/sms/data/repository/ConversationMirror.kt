@@ -1568,6 +1568,27 @@ class ConversationMirror @Inject constructor(
     }
 
     /**
+     * Preview-only restore for an encrypted chunk whose key name
+     * identifies it (sticker/photo/video): the recipient's list
+     * preview matches the sender's label instead of the
+     * ciphertext part's paperclip. Body untouched — the label
+     * is not a caption.
+     */
+    suspend fun restoreEncryptedPreviewLabel(
+        messageId: Long,
+        label: String,
+    ): Boolean = withContext(io) {
+        database.withTransaction {
+            val message = messageDao.findById(messageId) ?: return@withTransaction false
+            if (message.body.isNotBlank() || label.isBlank()) {
+                return@withTransaction false
+            }
+            touchConversation(message.conversationId, message.date, label, deltaUnread = 0)
+            true
+        }
+    }
+
+    /**
      * v1.28.9 (F17) — **remplace les pièces jointes d'un MMS reçu** par [pieces], dans une transaction,
      * et rend les `local_uri` des lignes remplacées.
      *

@@ -809,6 +809,9 @@
     </plurals>
     <string name="image_group_saved_count">%1$d images saved</string>
     <string name="image_save_failed">Couldn\'t save the image</string>
+    <string name="video_save_button">Save video</string>
+    <string name="video_saved">Video saved</string>
+    <string name="video_save_failed">Couldn\'t save the video</string>
     <string name="attachment_video_label">Video</string>
     <string name="media_gallery_title">Photos and videos</string>
     <string name="media_gallery_empty">No photos or videos in this conversation.</string>

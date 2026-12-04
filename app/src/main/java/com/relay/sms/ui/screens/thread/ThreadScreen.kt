@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -24,6 +25,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -905,7 +907,10 @@ fun ThreadScreen(
             expandedImageGroups = expandedImageGroups + key
             val scrollJob = launch {
                 runCatching {
-                    listState.animateScrollToItem(lazyIndex, scrollOffset)
+                    listState.animateScrollToItem(
+                        lazyIndex,
+                        scrollOffset,
+                    )
                 }
             }
             // Phased (Kristin 2026-12-03): phase 1 is the
@@ -923,11 +928,15 @@ fun ThreadScreen(
             // 2026-12-03 saw no phasing at all.
             scrollJob.join()
             delay(EXPAND_PHASE_ONE_MS)
+            // Fluid, slower spill (Kristin 2026-12-03: the
+            // spring read as a snap): a long eased tween that
+            // lands exactly at 1, so clearing the progress
+            // never snaps the last fraction.
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.9f,
-                    stiffness = 45f,
+                animationSpec = tween(
+                    durationMillis = EXPAND_SPILL_MS,
+                    easing = FastOutSlowInEasing,
                 ),
             )
             if (expandingImageGroupKey == key) {
@@ -1185,7 +1194,22 @@ fun ThreadScreen(
     // reversed list's bottom anchor handles the keyboard-close resize
     // on its own (the IME scroll code round 43 deleted stays deleted).
     var previousNewestId by remember { androidx.compose.runtime.mutableLongStateOf(-1L) }
-    LaunchedEffect(newestMessageId) {
+    // A non-leader chunk arrival updates the leader card's
+    // progress in place — scrolling to the zero-height chunk
+    // row per part is the thread jumping up/down with each
+    // chunk (Kristin 2026-12-03). The leader's own arrival
+    // still scrolls, revealing the card once. Classification
+    // is an effect key so a chunk classified a frame after
+    // arrival still suppresses; the handled id keeps the
+    // re-run from scrolling twice.
+    val newestIsNonLeaderChunk = newestMessageId?.let { id ->
+        stickerPackTransfers[id]?.let { !it.isLeader }
+    } ?: false
+    var handledAutoScrollId by remember {
+        androidx.compose.runtime.mutableLongStateOf(-1L)
+    }
+    val latestTransfers = rememberUpdatedState(stickerPackTransfers)
+    LaunchedEffect(newestMessageId, newestIsNonLeaderChunk) {
         val newest = state.messages.lastOrNull()
         // Arrived (vs the newest being deleted): the previous newest
         // is still in the list, or there was none yet (first load).
@@ -1194,6 +1218,22 @@ fun ThreadScreen(
         previousNewestId = newest?.id ?: -1L
         if (!arrived) return@LaunchedEffect
         if (newest == null) return@LaunchedEffect
+        if (handledAutoScrollId == newest.id) return@LaunchedEffect
+        handledAutoScrollId = newest.id
+        if (newestIsNonLeaderChunk) return@LaunchedEffect
+        // An incoming encrypted part may be a chunk whose key
+        // name has not resolved yet: give classification a
+        // beat, then re-check before scrolling. A normal
+        // encrypted photo scrolls after the same short beat.
+        val soleAttachment = newest.attachments.singleOrNull()
+        if (
+            newest.isIncoming && newest.encrypted && soleAttachment != null &&
+            com.relay.sms.data.mms.RelayMediaFilename.parse(soleAttachment.fileName) != null
+        ) {
+            delay(300)
+            val transfer = latestTransfers.value[newest.id]
+            if (transfer != null && !transfer.isLeader) return@LaunchedEffect
+        }
         if (ThreadListIndexing.shouldAutoScrollToBottom(wasAtBottom, newest.isOutgoing)) {
             listState.scrollToItem(0)
         }
@@ -5162,7 +5202,10 @@ private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
  * top photo under the header, before the members spill out
  * below it (Kristin 2026-12-03 — both at once flashed).
  */
-private const val EXPAND_PHASE_ONE_MS: Long = 300L
+private const val EXPAND_PHASE_ONE_MS: Long = 450L
+
+/** Phase 2 spill duration: slow and fluid, no snap. */
+private const val EXPAND_SPILL_MS: Int = 1150
 
 /** True when [a] and [b] fall on the same calendar day. */
 private fun sameDay(a: Long, b: Long): Boolean {

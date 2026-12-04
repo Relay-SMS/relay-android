@@ -25,6 +25,7 @@ import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eMediaCaptionRestorer
 import com.relay.sms.e2e.E2eMediaKeyRequester
 import com.relay.sms.pdu.RetrieveConf
+import com.relay.sms.system.notifications.ChunkNotificationGate
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import com.relay.sms.system.notifications.MmsFailureNotifier
 import timber.log.Timber
@@ -82,6 +83,12 @@ class TraitementMmsRecu @Inject constructor(
     // unconditional — it never reads the outgoing reaction
     // format setting.
     private val mirror: ConversationMirror? = null,
+    // Chunked HD/sticker transfers notify once, on completion,
+    // not once per chunk MMS. Nullable with a null default for
+    // the hand-constructed tests, like [captionRestorer]; Hilt
+    // provides the real gate. Null = notify every arrival, as
+    // before.
+    private val chunkGate: ChunkNotificationGate? = null,
 ) {
 
     data class Issue(val garderLePdu: Boolean, val consigner: Boolean)
@@ -289,12 +296,20 @@ class TraitementMmsRecu @Inject constructor(
                 // has not arrived yet the restore is a no-op and
                 // the key-arrival hook restores it later.
                 val caption = captionRestorer?.restoreForMessage(messageId)?.caption
-                notifier.notifyIncoming(
-                    address = contenu.expediteur,
-                    body = caption ?: contenu.libelleApercu,
-                    messageId = messageId,
-                    conversationId = conversationId,
-                )
+                // A chunk of an incomplete HD/sticker transfer
+                // posts nothing; the completing chunk posts the
+                // one notification, captioned or with the kind
+                // label (🎞️ Video, never the chunk part's 📎).
+                val decision = chunkGate?.decisionForMessage(conversationId, messageId)
+                if (decision !is ChunkNotificationGate.Decision.Suppress) {
+                    val label = (decision as? ChunkNotificationGate.Decision.Complete)?.label
+                    notifier.notifyIncoming(
+                        address = contenu.expediteur,
+                        body = caption ?: label ?: contenu.libelleApercu,
+                        messageId = messageId,
+                        conversationId = conversationId,
+                    )
+                }
             }
         }.onFailure { Timber.w(it, "MMS: notification d'arrivee non postee") }
     }
