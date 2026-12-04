@@ -486,6 +486,9 @@ internal class FakeE2eMediaKeyDao : E2eMediaKeyDao {
             combine(fileIds.map { observeByFileId(it) }) { rows -> rows.filterNotNull() }
         }
 
+    override suspend fun findByFileIds(fileIds: List<String>): List<E2eMediaKeyEntity> =
+        fileIds.distinct().mapNotNull { keys[it] }
+
     override suspend fun deleteByFileId(fileId: String) {
         keys.remove(fileId)
         flows[fileId]?.value = null
