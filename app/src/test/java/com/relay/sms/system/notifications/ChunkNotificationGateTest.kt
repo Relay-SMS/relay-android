@@ -40,7 +40,10 @@ class ChunkNotificationGateTest {
             coEvery { findForConversation(any()) } returns conversation
         }
         val keys = mockk<E2eMediaKeyStore> {
-            coEvery { namesFor(any()) } returns keyNames
+            // Like the real store: only the requested ids come back.
+            coEvery { namesFor(any()) } answers {
+                keyNames.filterKeys { it in firstArg<List<String>>() }
+            }
         }
         return ChunkNotificationGate(dao, keys)
     }
