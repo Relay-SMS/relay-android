@@ -305,7 +305,11 @@ class E2eProbeManager @Inject constructor(
     // a boot-status request (the answer carries the profile).
     // Nullable, same precedent as [autoFallback].
     private val peerProfileStore: com.relay.sms.data.local.datastore.PeerProfileStore? = null,
-    private val bootStatusRequester: BootStatusRequester? = null,
+    // Lazy, not direct: BootStatusRequester depends (via the
+    // group session manager) on E2eSendManager, which depends on
+    // this manager — a direct edge here closes a Dagger cycle.
+    // Resolved only when a missing profile actually needs asking.
+    private val bootStatusRequester: dagger.Lazy<BootStatusRequester>,
 ) {
     private val probeMutex = Mutex()
 
@@ -343,10 +347,9 @@ class E2eProbeManager @Inject constructor(
      */
     private suspend fun requestMissingProfile(conversationId: Long, address: String) {
         val store = peerProfileStore
-        val requester = bootStatusRequester
         val encrypted =
             runCatching { peers.state(address) }.getOrNull() == StoredPeerState.ENCRYPTED
-        if (store != null && requester != null && encrypted) {
+        if (store != null && encrypted) {
             val canonical = address.canonicalPhone()
             val record = runCatching { store.flow.first()[canonical] }.getOrNull()
             val missing = record == null ||
@@ -358,7 +361,9 @@ class E2eProbeManager @Inject constructor(
                     if (ok) profileRequestedAtMs[canonical] = now
                 }
             }
-            if (due) runCatching { requester.requestProfile(address, conversationId) }
+            if (due) {
+                runCatching { bootStatusRequester.get().requestProfile(address, conversationId) }
+            }
         }
     }
 

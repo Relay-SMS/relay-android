@@ -130,6 +130,7 @@ class E2eGroupProbeTest {
             mediaCapability = mediaCapability,
             autoFallback = autoFallback,
             simSelfNumber = simSelfNumber,
+            bootStatusRequester = lazyOf(mockk<BootStatusRequester>()),
         )
 
         fun seedPeer(

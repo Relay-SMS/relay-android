@@ -116,6 +116,7 @@ class E2eProbeManagerTest {
             recorder = recorder,
             mediaCapability = mediaCapability,
             autoFallback = autoFallback,
+            bootStatusRequester = lazyOf(mockk<BootStatusRequester>()),
         )
 
         fun seedPeer(
