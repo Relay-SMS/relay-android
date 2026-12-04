@@ -306,8 +306,14 @@ internal class FakeE2eSessionDao : E2eSessionDao {
         if (index >= 0) sessions[index] = session
     }
 
-    override suspend fun clearCurrent(address: String) {
-        sessions.replaceAll { if (it.address == address) it.copy(isCurrent = false) else it }
+    override suspend fun clearCurrentExcept(address: String, sessionId: String) {
+        sessions.replaceAll {
+            if (it.address == address && it.sessionId != sessionId) {
+                it.copy(isCurrent = false)
+            } else {
+                it
+            }
+        }
     }
 
     override suspend fun markCurrent(address: String, sessionId: String) {

@@ -11,6 +11,8 @@ import com.relay.sms.core.crypto.wipe
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.E2eSessionDao
 import com.relay.sms.data.local.db.entity.E2eSessionEntity
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -48,6 +50,11 @@ class E2eSessionStore @Inject constructor(
     private val crypto: E2eCrypto,
     private val keyManager: E2eKeyManager,
 ) {
+    // Serializes load/save/refresh: without it, a load racing a decrypt
+    // could unpickle the stale stored pickle over the live session whose
+    // ratchet just advanced, and the next refresh would persist the
+    // regressed state — desyncing the peer.
+    private val mutex = Mutex()
 
     /**
      * Canonical key for the session table: [canonicalPhone]
@@ -66,13 +73,15 @@ class E2eSessionStore @Inject constructor(
         address: String,
         sessionId: String,
         now: Long = System.currentTimeMillis(),
-    ) {
+    ) = mutex.withLock {
         val key = keyManager.getOrCreatePickleKey()
         try {
             val pickle = crypto.pickleSession(sessionId, key)
             val canonical = canonicalAddress(address)
-            sessionDao.clearCurrent(canonical)
             val existing = sessionDao.findByAddressAndSessionId(canonical, sessionId)
+            // Mark the new session current BEFORE clearing the old one:
+            // a crash between the writes then leaves two currents (the
+            // newest wins) instead of none, which would strand sends.
             if (existing != null) {
                 sessionDao.update(
                     existing.copy(pickle = pickle, isCurrent = true, lastUsedAt = now),
@@ -89,6 +98,7 @@ class E2eSessionStore @Inject constructor(
                     ),
                 )
             }
+            sessionDao.clearCurrentExcept(canonical, sessionId)
             prune(canonical)
         } finally {
             key.wipe()
@@ -105,7 +115,7 @@ class E2eSessionStore @Inject constructor(
         address: String,
         sessionId: String,
         now: Long = System.currentTimeMillis(),
-    ) {
+    ) = mutex.withLock {
         val key = keyManager.getOrCreatePickleKey()
         try {
             val pickle = crypto.pickleSession(sessionId, key)
@@ -136,17 +146,17 @@ class E2eSessionStore @Inject constructor(
      * afterwards (already loaded, or unpickled); false when there is no stored
      * pickle or the pickle fails to unpickle.
      */
-    suspend fun loadSession(address: String, sessionId: String): Boolean {
-        if (crypto.hasSession(sessionId)) return true
+    suspend fun loadSession(address: String, sessionId: String): Boolean = mutex.withLock {
+        if (crypto.hasSession(sessionId)) return@withLock true
         val stored = sessionDao.findByAddressAndSessionId(canonicalAddress(address), sessionId)
-            ?: return false
+            ?: return@withLock false
         val key = keyManager.getOrCreatePickleKey()
         try {
             crypto.unpickleSession(stored.pickle, key)
-            return true
+            true
         } catch (e: E2eCryptoException) {
             Timber.w(e, "E2E: session pickle failed to unpickle (session %s)", sessionId)
-            return false
+            false
         } finally {
             key.wipe()
         }
@@ -164,10 +174,11 @@ class E2eSessionStore @Inject constructor(
         sessionDao.sessionsForPeer(canonicalAddress(address)).map { it.sessionId }
 
     /** Makes an existing session the current one (previous current becomes a fallback). */
-    suspend fun markCurrent(address: String, sessionId: String) {
+    suspend fun markCurrent(address: String, sessionId: String) = mutex.withLock {
         val canonical = canonicalAddress(address)
-        sessionDao.clearCurrent(canonical)
+        // Same crash-safe order as saveNewSession: never zero currents.
         sessionDao.markCurrent(canonical, sessionId)
+        sessionDao.clearCurrentExcept(canonical, sessionId)
     }
 
     /** How many sessions are stored for a peer (diagnostics / tests). */
@@ -175,8 +186,9 @@ class E2eSessionStore @Inject constructor(
         sessionDao.countForPeer(canonicalAddress(address))
 
     /** Deletes all of a peer's sessions (panic wipe / reset). */
-    suspend fun deleteAllForPeer(address: String): Int =
+    suspend fun deleteAllForPeer(address: String): Int = mutex.withLock {
         sessionDao.deleteByAddress(canonicalAddress(address))
+    }
 
     /**
      * Drops the peer's oldest fallbacks beyond the cap; the current session is never pruned.

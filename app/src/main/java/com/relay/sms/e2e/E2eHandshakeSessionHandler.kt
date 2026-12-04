@@ -237,11 +237,9 @@ internal class E2eHandshakeSessionHandler(
         // bundle was ignored as a duplicate and healing dead-ended.
         val rescueWindow = peer?.lastProbeAt?.let { now - it in 0..RESCUE_BUNDLE_WINDOW_MS }
             ?: false
-        if (wasEncrypted &&
-            !rescueWindow &&
-            !keysChanged(peer, curveB64, edB64) &&
-            sessions.get().currentSessionId(address) != null
-        ) {
+        val duplicateBundle = wasEncrypted && !rescueWindow &&
+            !keysChanged(peer, curveB64, edB64)
+        if (duplicateBundle && sessions.get().currentSessionId(address) != null) {
             Timber.i("E2E: duplicate bundle ignored (first reply wins)")
             recorder.recordEvent(
                 "e2e-bundle-received",

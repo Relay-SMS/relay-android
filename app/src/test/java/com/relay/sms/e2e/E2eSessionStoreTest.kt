@@ -72,14 +72,14 @@ class E2eSessionStoreTest {
         val dao = mockk<E2eSessionDao>()
         val crypto = FakeE2eCrypto()
         val sessionId = crypto.createOutboundSession(ByteArray(32), ByteArray(32))
-        coEvery { dao.clearCurrent(any()) } just Runs
+        coEvery { dao.clearCurrentExcept(any(), any()) } just Runs
         coEvery { dao.findByAddressAndSessionId(any(), any()) } returns null
         coEvery { dao.insert(any()) } returns 1L
         coEvery { dao.pruneFallbacks(any(), any()) } returns 0
 
         store(dao, crypto).saveNewSession(address, sessionId)
 
-        coVerify(exactly = 1) { dao.clearCurrent(address) }
+        coVerify(exactly = 1) { dao.clearCurrentExcept(address, sessionId) }
         coVerify(exactly = 1) {
             dao.insert(match { it.sessionId == sessionId && it.isCurrent })
         }
@@ -92,7 +92,7 @@ class E2eSessionStoreTest {
         val dao = mockk<E2eSessionDao>()
         val crypto = FakeE2eCrypto()
         val sessionId = crypto.createOutboundSession(ByteArray(32), ByteArray(32))
-        coEvery { dao.clearCurrent(any()) } just Runs
+        coEvery { dao.clearCurrentExcept(any(), any()) } just Runs
         coEvery { dao.findByAddressAndSessionId(any(), any()) } returns session(sessionId = sessionId)
         coEvery { dao.update(any()) } just Runs
         coEvery { dao.pruneFallbacks(any(), any()) } returns 0
@@ -194,15 +194,15 @@ class E2eSessionStoreTest {
     }
 
     @Test
-    fun `markCurrent clears the old current first`() = runTest {
+    fun `markCurrent marks the new current before clearing the old`() = runTest {
         val dao = mockk<E2eSessionDao>()
-        coEvery { dao.clearCurrent(any()) } just Runs
+        coEvery { dao.clearCurrentExcept(any(), any()) } just Runs
         coEvery { dao.markCurrent(any(), any()) } just Runs
 
         store(dao).markCurrent(address, "s-new")
 
-        coVerify(exactly = 1) { dao.clearCurrent(address) }
         coVerify(exactly = 1) { dao.markCurrent(address, "s-new") }
+        coVerify(exactly = 1) { dao.clearCurrentExcept(address, "s-new") }
     }
 
     // ─────────── Round 46: E.164 and national NANP forms are one peer ───────────

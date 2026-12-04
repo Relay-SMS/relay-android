@@ -131,7 +131,21 @@ class E2eKeyManager @Inject constructor(
             }
         }
         try {
-            keyFile.outputStream().use { it.write(wrapped) }
+            // Atomic publish: a crash mid-write must not leave a torn
+            // wrapped key — that would make every pickle unreadable
+            // forever. Write+fsync a sibling, then rename over.
+            val tmp = File(keyDir, "$PICKLE_KEY_FILE.tmp")
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(wrapped)
+                out.fd.sync()
+            }
+            if (!tmp.renameTo(keyFile)) {
+                tmp.delete()
+                fail(Failure.Io(null))
+            }
+        } catch (e: Failure) {
+            raw.wipe()
+            throw e
         } catch (e: Throwable) {
             raw.wipe()
             fail(Failure.Io(e))

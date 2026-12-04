@@ -44,6 +44,10 @@ class E2eAccountManager @Inject constructor(
 ) {
     private val loadMutex = Mutex()
 
+    // Serializes pickle+upsert so two concurrent saves cannot land out
+    // of order and regress the one-time-key pool to an older pickle.
+    private val saveMutex = Mutex()
+
     @Volatile
     private var loaded = false
 
@@ -89,8 +93,8 @@ class E2eAccountManager @Inject constructor(
      * (one-time-key generation, an inbound session consuming a key). A no-op when
      * no Account is loaded — there is nothing in memory to save.
      */
-    suspend fun saveAccount() {
-        if (!loaded) return
+    suspend fun saveAccount() = saveMutex.withLock {
+        if (!loaded) return@withLock
         val key = keyManager.getOrCreatePickleKey()
         try {
             accountDao.upsert(E2eAccountEntity(pickle = crypto.pickleAccount(key)))

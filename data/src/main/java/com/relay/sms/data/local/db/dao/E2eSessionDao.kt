@@ -30,7 +30,10 @@ interface E2eSessionDao {
     suspend fun findByAddressAndSessionId(address: String, sessionId: String): E2eSessionEntity?
 
     /** The peer's current session, if any — the one new messages encrypt with. */
-    @Query("SELECT * FROM e2e_sessions WHERE address = :address AND is_current = 1 LIMIT 1")
+    @Query(
+        "SELECT * FROM e2e_sessions WHERE address = :address AND is_current = 1 " +
+            "ORDER BY last_used_at DESC LIMIT 1",
+    )
     suspend fun currentSession(address: String): E2eSessionEntity?
 
     /**
@@ -54,9 +57,16 @@ interface E2eSessionDao {
     @Update
     suspend fun update(session: E2eSessionEntity)
 
-    /** Clears the current flag on all of a peer's sessions (before marking a new one). */
-    @Query("UPDATE e2e_sessions SET is_current = 0 WHERE address = :address")
-    suspend fun clearCurrent(address: String)
+    /**
+     * Clears the current flag on every session except [sessionId]. The store
+     * marks the new current FIRST and clears the rest with this, so a crash
+     * mid-switch can leave two currents (newest wins) but never zero.
+     */
+    @Query(
+        "UPDATE e2e_sessions SET is_current = 0 " +
+            "WHERE address = :address AND session_id != :sessionId",
+    )
+    suspend fun clearCurrentExcept(address: String, sessionId: String)
 
     @Query(
         "UPDATE e2e_sessions SET is_current = 1 WHERE address = :address AND session_id = :sessionId",
