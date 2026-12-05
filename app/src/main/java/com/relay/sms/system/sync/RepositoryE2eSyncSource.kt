@@ -218,12 +218,10 @@ class RepositoryE2eSyncSource @Inject constructor(
         // In-memory stamps merge over the persisted store (the
         // group half's rule): a stamp whose fail-soft write
         // failed still reaches linked devices.
-        val oneToOne = (presenceManager?.lastSeenSnapshot()
-            ?: lastSeenStore.snapshot())
-            .entries
-            .map { (conversationId, seenAtMs) ->
-                SyncedPresenceEntry(conversationId.toString(), seenAtMs)
-            }
+        val oneToOneSnapshot = presenceManager?.lastSeenSnapshot() ?: lastSeenStore.snapshot()
+        val oneToOne = oneToOneSnapshot.entries.map { (conversationId, seenAtMs) ->
+            SyncedPresenceEntry(conversationId.toString(), seenAtMs)
+        }
         val groups = presenceManager?.groupLastSeenSnapshot()
             ?.entries
             ?.map { (key, seenAtMs) ->
