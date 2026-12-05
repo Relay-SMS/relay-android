@@ -42,8 +42,13 @@ import javax.inject.Singleton
  * .ScheduledSendAttempt] returns `DEFERRED` before touching the
  * row), and the hub phone owns the scheduler. An MMS schedule is
  * mirrored without its files (the frames carry no attachments) —
- * its body is the caption and may be empty for an image-only MMS,
- * exactly as the desktop shows it.
+ * its body is the caption and may be empty for an image-only MMS.
+ * The snapshot's `has_attachments` flag IS kept, as the marker in
+ * `attachments_json` ([ScheduledMessage.HUB_ATTACHMENTS_MARKER]),
+ * so the Scheduled screen and the thread's inline item show the
+ * attachment placeholder instead of an empty bubble; the live
+ * frame carries no flag, so a live upsert preserves whatever the
+ * snapshot last said.
  *
  * Best-effort throughout, like the presence snapshot: a
  * non-numeric id, an unknown conversation, or a throwing DAO drops
@@ -71,7 +76,13 @@ class ClientScheduledMirror @Inject constructor(
      */
     suspend fun applySnapshot(entries: List<SyncProtocol.ScheduledMessageEntry>) {
         val resolved = entries.mapNotNull { entry ->
-            resolve(entry.messageId, entry.conversationId, entry.body, entry.sendAt)
+            resolve(
+                entry.messageId,
+                entry.conversationId,
+                entry.body,
+                entry.sendAt,
+                entry.hasAttachments,
+            )
         }
         val existing = runCatching {
             scheduledDao.findByClientMessageIdPrefix(ScheduledMessage.HUB_KEY_PREFIX)
@@ -95,7 +106,9 @@ class ClientScheduledMirror @Inject constructor(
      * refreshes the row instead of duplicating it).
      */
     suspend fun applyNew(value: SyncProtocol.ScheduledMessageNew) {
-        val entry = resolve(value.messageId, value.conversationId, value.body, value.sendAt)
+        // No `has_attachments` on the live frame: null keeps
+        // whatever the snapshot last stored (see [toEntity]).
+        val entry = resolve(value.messageId, value.conversationId, value.body, value.sendAt, null)
             ?: return
         val previous = runCatching {
             scheduledDao.findByClientMessageId(entry.key)
@@ -129,13 +142,20 @@ class ClientScheduledMirror @Inject constructor(
         conversationId: String,
         body: String,
         sendAt: Long,
+        hasAttachments: Boolean?,
     ): ResolvedEntry? {
         if (messageId.toLongOrNull() == null) return null
         val hubConversationId = conversationId.toLongOrNull() ?: return null
         val row = runCatching {
             conversationDao.findByHubConversationId(hubConversationId)
         }.getOrNull() ?: return null
-        return ResolvedEntry(ScheduledMessage.hubKey(messageId), row, body, sendAt)
+        return ResolvedEntry(
+            ScheduledMessage.hubKey(messageId),
+            row,
+            body,
+            sendAt,
+            hasAttachments,
+        )
     }
 
     /**
@@ -166,14 +186,29 @@ class ClientScheduledMirror @Inject constructor(
             body = entry.body,
             scheduledAt = entry.sendAt,
             state = ScheduledState.PENDING,
+            // The snapshot flag, kept as the marker (the files
+            // stay on the phone). A live frame says nothing
+            // (null): keep the previous row's marker, so a
+            // re-delivered NEW cannot blank an image-only
+            // schedule the snapshot already flagged.
+            attachmentsJson = when (entry.hasAttachments) {
+                true -> ScheduledMessage.HUB_ATTACHMENTS_MARKER
+                false -> null
+                null -> previous?.attachmentsJson
+            },
         )
     }
 
-    /** One resolved schedule: its mirror key, its local conversation, its body + time. */
+    /**
+     * One resolved schedule: its mirror key, its local
+     * conversation, its body + time, and the snapshot's
+     * attachment flag (null from a live frame, which has none).
+     */
     private data class ResolvedEntry(
         val key: String,
         val conversation: ConversationEntity,
         val body: String,
         val sendAt: Long,
+        val hasAttachments: Boolean?,
     )
 }

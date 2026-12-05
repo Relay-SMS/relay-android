@@ -44,4 +44,15 @@ class PeerActivityDeps @Inject constructor(
     // Profile self-heal on inbound establishment, grouped
     // here for the same parameter-threshold reason.
     val profileSender: ProfileSender? = null,
+    // Chunk recovery — the missing-chunk responder, grouped
+    // here for the same parameter-threshold reason (it was the
+    // receive manager's 20th parameter). Lazy, so the
+    // responder's send-path graph is never resolved on the
+    // fragment path unless a chunk request actually arrives.
+    val chunkRequestHandler: dagger.Lazy<E2eChunkRequestHandler>? = null,
+    // Edit/delete — the mutation applier, grouped here for the
+    // same parameter-threshold reason. Lazy, so the receive
+    // manager's graph stays cheap until an identified text or a
+    // mutation actually arrives.
+    val mutationApplier: dagger.Lazy<E2eMessageMutationApplier>? = null,
 )

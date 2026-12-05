@@ -208,6 +208,19 @@ interface SyncMessageSource {
 
     /** Applies one write-back action; returns whether the phone applied it. */
     suspend fun markRead(conversationId: Long): ActionResult
+
+    /**
+     * Applies a `mark_unread` write-back — the mirror of
+     * [markRead]: the phone's own mark-unread (latest incoming
+     * message back to unread, counter recomputed). The changed
+     * count propagates to every session on the usual
+     * `conversation_updated` push. The default answers a
+     * generic failure so test fakes keep compiling; the real
+     * glue overrides it.
+     */
+    suspend fun markUnread(conversationId: Long): ActionResult =
+        ActionResult(ok = false, code = "internal", message = "Mark unread is unavailable.")
+
     suspend fun markAllRead(): ActionResult
     suspend fun setPinned(conversationId: Long, pinned: Boolean): ActionResult
     suspend fun setArchived(conversationId: Long, archived: Boolean): ActionResult
@@ -375,6 +388,44 @@ interface SyncMessageSource {
 
     /** Pins a message in its thread ([messageId] null = unpin). */
     suspend fun setPinnedMessage(conversationId: Long, messageId: Long?): ActionResult
+
+    // -- E2E edit/delete ---------------------------------------------
+    // Default bodies answer a generic failure so test fakes and
+    // other slices keep compiling; the real glue overrides all
+    // three. The hub validates eligibility itself (own
+    // SENT/DELIVERED encrypted text carrying an E2E message id);
+    // an unknown / vault / ineligible id fails without revealing
+    // which.
+
+    /**
+     * Edits one message's body (E2E edit). On success the result
+     * carries the `message_updated` payload to broadcast to every
+     * session, the originator included.
+     */
+    suspend fun editMessage(messageId: Long, body: String): MessageMutationResult =
+        MessageMutationResult(ActionResult(ok = false, code = "internal", message = "Edit is unavailable."))
+
+    /**
+     * Deletes one message. [scope] is
+     * [SyncProtocol.DeleteMessage.SCOPE_ME] (hub copy only) or
+     * [SyncProtocol.DeleteMessage.SCOPE_EVERYONE] (E2E
+     * delete-for-everyone). On success the result carries the
+     * `message_deleted` payload to broadcast to every session,
+     * the originator included, and the hub records a tombstone
+     * for offline reconciliation.
+     */
+    suspend fun deleteMessage(messageId: Long, scope: String): MessageMutationResult =
+        MessageMutationResult(ActionResult(ok = false, code = "internal", message = "Delete is unavailable."))
+
+    /**
+     * The hub's recorded message deletions (tombstones), newest
+     * bounded — replayed as `message_deleted` frames after a
+     * reconnect sync so a device that was offline while a
+     * message was deleted drops its copy instead of keeping it
+     * forever. Empty when nothing was deleted (or the glue
+     * records none).
+     */
+    suspend fun deletedMessageTombstones(): List<SyncProtocol.MessageDeleted> = emptyList()
 
     // -- Slice 5: contact sync ----------------------------------------
 
@@ -574,6 +625,23 @@ data class ActionResult(
     val code: String? = null,
     val message: String? = null,
     val budgetExhausted: Boolean = false,
+)
+
+/**
+ * E2E edit/delete — what a message mutation did: the
+ * `action_result` payload ([result]) plus, on success, the frame
+ * to broadcast to every session (the originator included, so it
+ * reconciles its optimistic state): [updated] after an edit,
+ * [deleted] after a delete. [conversationId] is the hub
+ * conversation the message belonged to when the hub could
+ * resolve it — the client frames carry only the message id, so
+ * the engine echoes this on the `action_result`.
+ */
+data class MessageMutationResult(
+    val result: ActionResult,
+    val conversationId: Long? = null,
+    val updated: SyncProtocol.MessageUpdated? = null,
+    val deleted: SyncProtocol.MessageDeleted? = null,
 )
 
 /**
@@ -875,6 +943,21 @@ data class SyncedMessage(
      * rewrites it, so a linked device can store it as-is.
      */
     @SerialName("read_at") val readAt: Long? = null,
+    /**
+     * E2E edit/delete — the stable E2E identity of an encrypted
+     * message (null for plain / legacy rows), when it was last
+     * edited (epoch millis, null = never), and its edit revision
+     * (0 = never edited, growing per edit). All defaulted so a
+     * frame from an older hub still parses, and omitted on the
+     * wire while at their defaults. A linked device uses
+     * [e2eMessageId] + [editedAt] to offer Edit / Delete for
+     * everyone on the user's own encrypted text and to render
+     * the "Edited" marker; the hub still validates every
+     * mutation itself.
+     */
+    @SerialName("e2e_message_id") val e2eMessageId: String? = null,
+    @SerialName("edited_at") val editedAt: Long? = null,
+    @SerialName("edit_revision") val editRevision: Int = 0,
 )
 
 /** One attachment's metadata on the wire (§3.3 ATTACHMENT) — no bytes in Slice 2. */
@@ -887,6 +970,8 @@ data class SyncedAttachment(
     @SerialName("width") val width: Int?,
     @SerialName("height") val height: Int?,
     @SerialName("duration_ms") val durationMs: Long?,
+    /** Tiny JPEG preview for HD leaders / ordinary videos; omitted when absent. */
+    @SerialName("thumb_base64") val thumbBase64: String? = null,
 )
 
 /**
@@ -970,9 +1055,18 @@ data class SyncedNoteMessage(
 /**
  * The live-mutable slice of one synced message: what the states
  * watch compares to decide whether a `message_updated` push is due.
- * No body, no attachments — just the fields that can change after a
+ * No attachments — just the fields that can change after a
  * message was first synced. [status] is the wire string (see
  * [SyncedMessage]).
+ *
+ * E2E edit/delete — [body] / [editedAt] / [editRevision] /
+ * [e2eMessageId] join the watch so an edit landing on the hub
+ * (from the phone's own UI or a peer) pushes a `message_updated`
+ * carrying the new body to connected sessions, and a watched id
+ * vanishing from the watch reads as a deletion. The body itself
+ * is only pushed when the revision moved — a media caption
+ * decrypting differently from the stored body must never
+ * overwrite the client's copy.
  */
 data class MessageState(
     val id: Long,
@@ -992,6 +1086,14 @@ data class MessageState(
      * carrying it — the first read only, never rewritten.
      */
     val readAt: Long? = null,
+    /** E2E edit/delete — the stored body (pushed only on a revision change). */
+    val body: String = "",
+    /** E2E edit/delete — last edit time, epoch millis; null = never edited. */
+    val editedAt: Long? = null,
+    /** E2E edit/delete — edit revision; 0 = never edited. */
+    val editRevision: Int = 0,
+    /** E2E edit/delete — the stable E2E identity, null for plain / legacy rows. */
+    val e2eMessageId: String? = null,
 )
 
 /** What [SyncMessageSource.readiness] reports: syncable, or why not. */

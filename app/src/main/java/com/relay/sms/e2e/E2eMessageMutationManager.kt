@@ -1,0 +1,274 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import com.relay.sms.core.result.AppError
+import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.local.db.entity.MessageEntity
+import com.relay.sms.domain.e2e.E2eGroupSendGate
+import com.relay.sms.domain.e2e.E2eMessageMutationCodec
+import com.relay.sms.domain.e2e.E2ePayloadType
+import com.relay.sms.domain.e2e.E2eSendGate
+import com.relay.sms.domain.model.MessageDirection
+import com.relay.sms.domain.model.MessageStatus
+import com.relay.sms.domain.model.MessageType
+import com.relay.sms.domain.repository.BlockedNumberRepository
+import timber.log.Timber
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Edit/delete-for-everyone — the public entry point the UI and
+ * the sync layer call to edit or delete one of our own encrypted
+ * texts everywhere it went.
+ *
+ * A message qualifies only when it is ours, encrypted, identified
+ * (it carries the stable UUID only an edit/delete-capable peer —
+ * or a group whose every member is capable — ever received), a
+ * text with no attachments, and SENT or DELIVERED. Media, HD and
+ * sticker messages are deliberately held: they carry no
+ * identified UUID (their keys travel separately), so there is
+ * nothing a mutation could safely name — [deleteForEveryone] on
+ * one refuses instead of guessing. There is no edit window.
+ *
+ * The mutation is dispatched FIRST — 1:1 over the pairwise
+ * session, group as one sender-key fragment set fanned out to
+ * every member — and applied locally only when every dispatch
+ * was accepted. A partial group failure is reported as a failure
+ * and the local row is left untouched: some members may already
+ * have applied it, but the local state never claims a completeness
+ * that did not happen, and retrying re-sends the same revision
+ * (receivers treat a same-revision replay as idempotent).
+ *
+ * Capability is re-checked at mutation time, not just send time:
+ * the peer (or every group member) must still be ENCRYPTED and
+ * edit/delete-capable, or the mutation refuses — an unknown
+ * payload type must never reach a build that would turn it into
+ * a placeholder.
+ */
+@Singleton
+class E2eMessageMutationManager @Inject constructor(
+    private val messageDao: MessageDao,
+    private val sendManager: E2eSendManager,
+    private val groupSessions: E2eGroupSessionManager,
+    private val applier: E2eMessageMutationApplier,
+    private val blockedRepo: BlockedNumberRepository,
+) {
+
+    /**
+     * Edits our own identified encrypted text [messageId] to
+     * [newBody] everywhere. Editing to the current body is a
+     * no-op success (no dispatch, no revision bump).
+     */
+    suspend fun editMessage(messageId: Long, newBody: String): Outcome<Unit> {
+        if (newBody.isBlank()) {
+            return Outcome.Failure(AppError.Validation("edited message must not be blank"))
+        }
+        val row = messageDao.findById(messageId)
+            ?: return Outcome.Failure(AppError.NotFound("message"))
+        if (newBody == row.body) return Outcome.Success(Unit)
+        return mutate(row, isDelete = false, newBody = newBody)
+    }
+
+    /** Deletes our own identified encrypted text [messageId] for everyone. */
+    suspend fun deleteForEveryone(messageId: Long): Outcome<Unit> {
+        val row = messageDao.findById(messageId)
+            ?: return Outcome.Failure(AppError.NotFound("message"))
+        return mutate(row, isDelete = true, newBody = null)
+    }
+
+    private suspend fun mutate(
+        row: MessageEntity,
+        isDelete: Boolean,
+        newBody: String?,
+    ): Outcome<Unit> {
+        val e2eId = validate(row) ?: return Outcome.Failure(
+            AppError.Validation("this message cannot be edited or deleted for everyone"),
+        )
+        val now = System.currentTimeMillis()
+        val revision = row.editRevision + 1
+        val mutationJson = if (isDelete) {
+            E2eMessageMutationCodec.encodeDelete(e2eId, revision, now)
+        } else {
+            E2eMessageMutationCodec.encodeEdit(e2eId, revision, now, newBody.orEmpty())
+        }
+        if (mutationJson.length > E2eMessageMutationCodec.MAX_WIRE_CHARS) {
+            return Outcome.Failure(
+                AppError.Validation("edited message is too long to send encrypted"),
+            )
+        }
+        val members = row.address.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        val dispatched = if (members.size > 1) {
+            dispatchGroup(row, members, mutationJson, isDelete, now)
+        } else {
+            dispatchOneToOne(row, mutationJson, isDelete, now)
+        }
+        if (dispatched is Outcome.Failure) return dispatched
+        val scopeKey = scopeKeyFor(members)
+        val applied = if (isDelete) {
+            applier.applyOwnDelete(row.id, scopeKey, e2eId, revision, now, now)
+        } else {
+            applier.applyOwnEdit(
+                row.id,
+                scopeKey,
+                e2eId,
+                revision,
+                now,
+                newBody.orEmpty(),
+                now,
+            )
+        }
+        return if (applied) {
+            Outcome.Success(Unit)
+        } else {
+            // Dispatched everywhere but the local row would not
+            // take it (it changed under us, or its erase failed):
+            // say so instead of claiming a completeness that did
+            // not happen.
+            Outcome.Failure(
+                AppError.Telephony("the change was sent but could not be applied here"),
+            )
+        }
+    }
+
+    /**
+     * The stable UUID when [row] may be mutated, else null: ours,
+     * encrypted, identified, a text with no attachments (media /
+     * HD / sticker rows are held — see the class KDoc), visible,
+     * and SENT or DELIVERED.
+     */
+    private fun validate(row: MessageEntity): String? {
+        val e2eId = row.e2eMessageId
+            ?.takeIf { E2eMessageMutationCodec.isValidMessageId(it) }
+            ?: return null
+        val qualifies = row.direction == MessageDirection.OUTGOING &&
+            row.encrypted &&
+            !row.decryptFailed &&
+            !row.hidden &&
+            row.type == MessageType.SMS &&
+            row.attachmentsCount == 0 &&
+            (row.status == MessageStatus.SENT || row.status == MessageStatus.DELIVERED)
+        return if (qualifies) e2eId else null
+    }
+
+    private suspend fun dispatchOneToOne(
+        row: MessageEntity,
+        mutationJson: String,
+        isDelete: Boolean,
+        now: Long,
+    ): Outcome<Unit> {
+        if (runCatching { blockedRepo.isBlocked(row.address) }.getOrDefault(false)) {
+            return Outcome.Failure(AppError.RecipientBlocked)
+        }
+        // Re-check the session + capability at mutation time: the
+        // decision carries both (ENCRYPTED and bit 4 declared).
+        val decision = sendManager.decideSend(row.address, mutationJson)
+        val capable = decision is E2eSendGate.Decision.Encrypted &&
+            decision.editDeleteCapable
+        if (!capable) {
+            return Outcome.Failure(
+                AppError.Validation("this contact cannot receive edits or deletions"),
+            )
+        }
+        return sendManager.sendMessageMutation(
+            address = row.address,
+            mutationJson = mutationJson,
+            date = now,
+            subId = row.subId,
+            payloadType = if (isDelete) {
+                E2ePayloadType.MESSAGE_DELETE
+            } else {
+                E2ePayloadType.MESSAGE_EDIT
+            },
+        )
+    }
+
+    private suspend fun dispatchGroup(
+        row: MessageEntity,
+        members: List<String>,
+        mutationJson: String,
+        isDelete: Boolean,
+        now: Long,
+    ): Outcome<Unit> {
+        if (members.any { runCatching { blockedRepo.isBlocked(it) }.getOrDefault(false) }) {
+            return Outcome.Failure(AppError.RecipientBlocked)
+        }
+        // Every member must still be ENCRYPTED + edit/delete
+        // capable: one member without bit 4 refuses the whole
+        // mutation rather than receiving an unknown payload.
+        val decision = groupSessions.decideGroupSend(members, mutationJson)
+        val capable = decision is E2eGroupSendGate.Decision.Encrypted &&
+            decision.editDeleteCapable
+        if (!capable) {
+            return Outcome.Failure(
+                AppError.Validation("this group cannot receive edits or deletions"),
+            )
+        }
+        val encrypted = groupSessions.encryptGroupMessage(
+            memberAddresses = members,
+            body = mutationJson,
+            subId = row.subId,
+            date = now,
+            payloadType = if (isDelete) {
+                E2ePayloadType.GROUP_MESSAGE_DELETE
+            } else {
+                E2ePayloadType.GROUP_MESSAGE_EDIT
+            },
+        )
+        val fragments = when (encrypted) {
+            is Outcome.Success -> encrypted.value.fragments
+            is Outcome.Failure -> return Outcome.Failure(encrypted.error)
+        }
+        // One fragment set, fanned out to every member. Every
+        // member is attempted even after a failure, so as many
+        // as possible converge; any failure is reported and the
+        // local row stays untouched (see the class KDoc).
+        var failures = 0
+        for (member in members) {
+            val sent = sendManager.sendGroupMessageMutation(
+                address = member,
+                fragments = fragments,
+                date = now,
+                subId = row.subId,
+            )
+            if (sent is Outcome.Failure) failures++
+        }
+        return if (failures == 0) {
+            Outcome.Success(Unit)
+        } else {
+            Timber.w("E2E: group mutation dispatch failed for %d member(s)", failures)
+            Outcome.Failure(
+                AppError.Telephony(
+                    "the change could not be sent to $failures group member(s)",
+                ),
+            )
+        }
+    }
+
+    /**
+     * The pending-table scope for our own mutation: the 1:1 peer,
+     * or the group id derived from the full member list. When our
+     * own number is unknown the group id cannot be formed — the
+     * dispatch above would already have failed in that case, so
+     * the member list itself is a safe fallback key for the
+     * tombstone record.
+     */
+    private suspend fun scopeKeyFor(members: List<String>): String {
+        if (members.size <= 1) {
+            return E2eMessageMutationApplier.scopeOneToOne(members.firstOrNull().orEmpty())
+        }
+        val own = groupSessions.ownNumber()
+        return if (own != null) {
+            val full = E2eGroupWireFormat.canonicalMembers(members + own)
+            E2eMessageMutationApplier.scopeGroup(E2eGroupWireFormat.deriveGroupIdHex(full))
+        } else {
+            "group-members:${members.sorted().joinToString(";")}"
+        }
+    }
+}

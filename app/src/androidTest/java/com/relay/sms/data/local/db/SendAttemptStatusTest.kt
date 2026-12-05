@@ -66,14 +66,14 @@ class SendAttemptStatusTest {
     @After
     fun tearDown() = db.close()
 
-    private fun seedOutgoing(): Long = runBlocking {
+    private fun seedOutgoing(type: MessageType = MessageType.SMS): Long = runBlocking {
         db.messageDao().insert(
             MessageEntity(
                 conversationId = 1,
                 telephonyUri = "content://sms/1",
                 address = "+33612345678",
                 body = "Bonjour",
-                type = MessageType.SMS,
+                type = type,
                 direction = MessageDirection.OUTGOING,
                 date = 1_700_000_000_000L,
                 dateSent = null,
@@ -156,6 +156,68 @@ class SendAttemptStatusTest {
         dao.promoteStatusMonotonic(id, MessageStatus.SENT, 1, null, 0)
 
         assertThat(statusOf(id)).isEqualTo(MessageStatus.FAILED)
+    }
+
+    /**
+     * A confirmed MMS send is never downgraded: a late/duplicate failure
+     * report after SENT (or DELIVERED) writes nothing. This was the group
+     * "Not sent" on a message the group had received.
+     */
+    @Test
+    fun unEchecTardifNeRetrogradePasUnMmsConfirme(): Unit = runBlocking {
+        val dao = db.messageDao()
+        val id = seedOutgoing(MessageType.MMS)
+
+        dao.promoteStatusMonotonic(id, MessageStatus.SENT, 1, null, null)
+        val written = dao.promoteStatusMonotonic(id, MessageStatus.FAILED, 3, errorCode = 1, attempt = null)
+
+        assertThat(written).isEqualTo(0)
+        assertThat(statusOf(id)).isEqualTo(MessageStatus.SENT)
+    }
+
+    /** DELIVERED never goes back to FAILED, SMS included. */
+    @Test
+    fun unEchecTardifNeRetrogradePasUnDelivered(): Unit = runBlocking {
+        val dao = db.messageDao()
+        val id = seedOutgoing()
+
+        dao.promoteStatusMonotonic(id, MessageStatus.DELIVERED, 2, null, 0)
+        val written = dao.promoteStatusMonotonic(id, MessageStatus.FAILED, 3, errorCode = 1, attempt = 0)
+
+        assertThat(written).isEqualTo(0)
+        assertThat(statusOf(id)).isEqualTo(MessageStatus.DELIVERED)
+    }
+
+    /**
+     * The M8 case survives for SMS: SENT there means one part reported OK,
+     * so another part's failure still fails the message.
+     */
+    @Test
+    fun unEchecDePartieSmsMarqueToujoursLeMessage(): Unit = runBlocking {
+        val dao = db.messageDao()
+        val id = seedOutgoing()
+
+        dao.promoteStatusMonotonic(id, MessageStatus.SENT, 1, null, 0)
+        dao.promoteStatusMonotonic(id, MessageStatus.FAILED, 3, errorCode = 2, attempt = 0)
+
+        assertThat(statusOf(id)).isEqualTo(MessageStatus.FAILED)
+    }
+
+    /**
+     * Carrier acceptance reconciles an MMS failure: the SENT report of the
+     * same dispatch arriving after a watchdog/ambiguous FAILED promotes the
+     * row back. For SMS it stays blocked (M8, tested above).
+     */
+    @Test
+    fun unAccuseMmsTardifReconcilieUnEchec(): Unit = runBlocking {
+        val dao = db.messageDao()
+        val id = seedOutgoing(MessageType.MMS)
+
+        dao.promoteStatusMonotonic(id, MessageStatus.FAILED, 3, SendErrorCode.WATCHDOG_TIMEOUT, null)
+        dao.promoteStatusMonotonic(id, MessageStatus.SENT, 1, null, null)
+
+        assertThat(statusOf(id)).isEqualTo(MessageStatus.SENT)
+        assertThat(dao.findById(id)?.errorCode).isNull()
     }
 
     /** Une tentative POSTÉRIEURE ne s'applique pas davantage — le filtre est une égalité. */

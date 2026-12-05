@@ -21,6 +21,8 @@ import android.os.Build
 import android.widget.ImageView
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +42,7 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
+import coil.decode.VideoFrameDecoder
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.airbnb.lottie.LottieCompositionFactory
@@ -56,6 +59,7 @@ import com.relay.sms.data.stickers.isAnimatedWebP
 import com.relay.sms.data.stickers.isApng
 import com.relay.sms.data.stickers.parseApng
 import com.relay.sms.data.stickers.parseTelegramSticker
+import com.relay.sms.domain.model.Attachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -64,6 +68,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 
 /**
  * The one sticker rendering path, shared by the drawer, the pack
@@ -80,23 +85,95 @@ import java.nio.ByteBuffer
  * - Everything else is a plain Coil image through the same loader.
  */
 
-/** Shared Coil loader for stickers: GIF + (API 28+) animated WebP decoding. */
+/**
+ * Shared Coil loader for stickers: GIF + (API 28+) animated
+ * WebP decoding. ONE process-wide loader, so its memory cache
+ * is shared by every preview: a per-preview loader (the old
+ * `remember(context)` shape) gave each bubble its own empty
+ * cache, and expanding a photo stack — the front photo's
+ * composition identity changes from stack card to member
+ * bubble — re-decoded the front photo from scratch, painting
+ * the dark fallback tile for ~100ms and crossfading back
+ * (Kristin's group-SMS video 2026-12-05: the front photo
+ * flashes dark on open). With the shared cache the expanded
+ * front/peeks are memory hits and paint on the first frame.
+ */
 @Composable
 fun rememberStickerImageLoader(): ImageLoader {
     val context = LocalContext.current
     return remember(context) { stickerImageLoader(context) }
 }
 
-/** Builds the shared sticker [ImageLoader] (see [rememberStickerImageLoader]). */
+/** The one shared loader (see [rememberStickerImageLoader]). */
+@Volatile
+private var sharedStickerImageLoader: ImageLoader? = null
+
+/**
+ * The shared sticker [ImageLoader], built once on the
+ * application context so the singleton never holds an
+ * activity. Coil loaders are thread-safe and designed to be
+ * shared; per-request cache policies (the notes/encrypted
+ * disk-cache opt-out) still apply on top.
+ */
 fun stickerImageLoader(context: android.content.Context): ImageLoader =
-    ImageLoader.Builder(context)
-        .components {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                add(ImageDecoderDecoder.Factory())
+    sharedStickerImageLoader ?: synchronized(StickerImageLoaderLock) {
+        sharedStickerImageLoader ?: ImageLoader.Builder(context.applicationContext)
+            .components {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    add(ImageDecoderDecoder.Factory())
+                }
+                add(GifDecoder.Factory())
             }
-            add(GifDecoder.Factory())
-        }
-        .build()
+            .build()
+            .also { sharedStickerImageLoader = it }
+    }
+
+/** Lock for building [sharedStickerImageLoader] exactly once. */
+private object StickerImageLoaderLock
+
+/**
+ * The one shared Coil loader for video first frames. Each
+ * video bubble used to build its own loader
+ * (`remember(context)`), so its memory cache died with the
+ * bubble: scrolling a video out and back re-extracted the
+ * frame from scratch and the preview sat grey, then snapped
+ * in (Kristin 2026-12-05). One process-wide loader — the
+ * same shape as the shared sticker loader — makes the
+ * scroll-back a memory hit that paints on the first frame.
+ * Built on the application context so the singleton never
+ * holds an activity; per-request cache policies (the
+ * notes/encrypted disk-cache opt-out) still apply on top.
+ */
+@Composable
+internal fun rememberVideoImageLoader(): ImageLoader {
+    val context = LocalContext.current
+    return remember(context) { videoImageLoader(context) }
+}
+
+/** The one shared video-frame loader (see [rememberVideoImageLoader]). */
+@Volatile
+private var sharedVideoImageLoader: ImageLoader? = null
+
+internal fun videoImageLoader(context: android.content.Context): ImageLoader =
+    sharedVideoImageLoader ?: synchronized(VideoImageLoaderLock) {
+        sharedVideoImageLoader ?: ImageLoader.Builder(context.applicationContext)
+            .components { add(VideoFrameDecoder.Factory()) }
+            .build()
+            .also { sharedVideoImageLoader = it }
+    }
+
+/** Lock for building [sharedVideoImageLoader] exactly once. */
+private object VideoImageLoaderLock
+
+/**
+ * Stable cache identity for a video first frame across scroll
+ * remounts: the attachment's source + size, so the shared
+ * loader's memory cache hits even though the bubble (and its
+ * request) is rebuilt. A file that lands/grows at the same
+ * path changes size and reloads. Pure, unit-tested.
+ */
+internal fun videoFrameCacheKey(attachment: Attachment): String =
+    "video-frame:${attachment.localUri}:${attachment.sizeBytes}"
 
 /**
  * Renders one sticker from a [File], [ByteArray], [Uri] or path
@@ -124,41 +201,136 @@ fun StickerImage(
     val effectiveContentScale = stickerContentScale(contentScale)
     val context = LocalContext.current
     val imageLoader = rememberStickerImageLoader()
-    val bytes by produceState<ByteArray?>(initialValue = null, model) {
-        value = withContext(Dispatchers.IO) { readStickerBytes(context, model) }
+    // Stable identity for this sticker across scroll remounts:
+    // a decrypted/chunked ByteArray is a fresh instance every
+    // time its bubble re-enters composition, so keying the
+    // sniff (or Coil's memory cache) on the instance restarted
+    // the whole decode on every fast scroll past it — the
+    // sticker vanished, then snapped back and jumped the
+    // thread (Kristin 2026-12-05). Content/path identity makes
+    // the remount a cache hit instead.
+    val cacheKey = remember(model) { stickerModelCacheKey(model) }
+    val bytes by produceState<ByteArray?>(
+        initialValue = cacheKey?.let { StickerBytesCache.get(it) },
+        cacheKey,
+    ) {
+        val cached = cacheKey?.let { StickerBytesCache.get(it) }
+        if (cached != null) {
+            value = cached
+        } else {
+            // Clear first: a composition reused for a different
+            // sticker must not keep showing the previous bytes
+            // while the new model is sniffed.
+            value = null
+            value = withContext(Dispatchers.IO) { readStickerBytes(context, model) }
+            // Only file/Uri models are retained: their bytes are
+            // already on disk unencrypted. A ByteArray model is
+            // decrypted plaintext (notes / encrypted / chunked)
+            // and is not kept past its bubble.
+            val read = value
+            if (read != null && cacheKey != null && model !is ByteArray) {
+                StickerBytesCache.put(cacheKey, read)
+            }
+        }
     }
     val loaded = bytes
     // The plain Coil render: static stickers, the API 26–27
-    // animated-WebP still, and the fallback when an animated
-    // decode fails (a still first frame beats a blank tile).
+    // animated-WebP still, and the fallback while an animated
+    // decode runs or if it fails (a still first frame beats a
+    // blank tile — and beats the layout collapse a
+    // render-nothing decode state caused).
     val coilFallback: @Composable () -> Unit = {
         CoilStickerImage(
             model,
             imageLoader,
             contentDescription,
-            modifier,
+            Modifier.fillMaxSize(),
             effectiveContentScale,
             error,
             fallback,
+            cacheKey,
         )
     }
-    when {
-        loaded != null && isApng(loaded) ->
-            ApngImage(loaded, contentDescription, modifier, effectiveContentScale, coilFallback)
-        loaded != null && detectStickerFormat(loaded)?.extension == "tgs" ->
-            TgsImage(loaded, modifier, effectiveContentScale)
-        loaded != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            isAnimatedWebP(loaded) ->
-            AnimatedWebPImage(
-                model,
-                loaded,
-                contentDescription,
-                modifier,
-                effectiveContentScale,
-                coilFallback,
-            )
-        else -> coilFallback()
+    // The caller's modifier owns the tile size in EVERY state
+    // (sniffing, decoding, animating, failed): the animated
+    // branches used to render nothing while decoding, so the
+    // bubble collapsed to its minimum and the thread jumped
+    // when the sticker reappeared.
+    Box(modifier = modifier) {
+        when {
+            loaded != null && isApng(loaded) ->
+                ApngImage(
+                    loaded,
+                    contentDescription,
+                    Modifier.fillMaxSize(),
+                    effectiveContentScale,
+                    coilFallback,
+                )
+            loaded != null && detectStickerFormat(loaded)?.extension == "tgs" ->
+                TgsImage(loaded, Modifier.fillMaxSize(), effectiveContentScale, coilFallback)
+            loaded != null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                isAnimatedWebP(loaded) ->
+                AnimatedWebPImage(
+                    model,
+                    loaded,
+                    contentDescription,
+                    Modifier.fillMaxSize(),
+                    effectiveContentScale,
+                    coilFallback,
+                )
+            else -> coilFallback()
+        }
+    }
+}
+
+/**
+ * Stable cache identity for a sticker [model] across scroll
+ * remounts (see [StickerImage]): file path + length + mtime,
+ * Uri string, or a content hash for decrypted bytes. Null for
+ * a model shape with no stable identity. Pure, unit-tested.
+ */
+internal fun stickerModelCacheKey(model: Any?): String? = when (model) {
+    is ByteArray ->
+        "bytes:${model.size}:" +
+            MessageDigest.getInstance("SHA-256").digest(model)
+                .joinToString("") { "%02x".format(it) }
+    is File -> "file:${model.absolutePath}:${model.length()}:${model.lastModified()}"
+    is Uri -> "uri:$model"
+    is String -> File(model).let {
+        "file:${it.absolutePath}:${it.length()}:${it.lastModified()}"
+    }
+    else -> null
+}
+
+/**
+ * Bounded process-wide cache of sniffed sticker bytes for
+ * file/Uri models, so a scroll remount knows the format on
+ * its first frame instead of re-reading the file off disk
+ * (and flashing the Coil still, then blank, then animated).
+ * LRU by access, capped by total bytes and entry count;
+ * decrypted ByteArray models are never stored here.
+ */
+private object StickerBytesCache {
+    private val entries = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
+    private var totalBytes = 0L
+
+    @Synchronized
+    fun get(key: String): ByteArray? = entries[key]
+
+    @Synchronized
+    fun put(key: String, bytes: ByteArray) {
+        entries.remove(key)?.let { totalBytes -= it.size }
+        entries[key] = bytes
+        totalBytes += bytes.size
+        val iterator = entries.entries.iterator()
+        while (
+            (totalBytes > MAX_CACHED_STICKER_BYTES || entries.size > MAX_CACHED_STICKERS) &&
+            iterator.hasNext()
+        ) {
+            totalBytes -= iterator.next().value.size
+            iterator.remove()
+        }
     }
 }
 
@@ -173,8 +345,10 @@ internal fun stickerContentScale(requested: ContentScale): ContentScale =
  * The plain Coil sticker render. The disk cache is disabled: the
  * source is already a local file (drawer / pack view) or decrypted
  * plaintext handed over as bytes (thread / notes override), and
- * neither belongs in Coil's disk cache — the memory cache of the
- * per-composition loader still applies.
+ * neither belongs in Coil's disk cache — the shared loader's
+ * memory cache still applies, keyed on [cacheKey] so a fresh
+ * decrypted ByteArray instance hits the still frame decoded on
+ * the previous scroll pass instead of re-decoding from blank.
  */
 @Composable
 private fun CoilStickerImage(
@@ -185,11 +359,13 @@ private fun CoilStickerImage(
     contentScale: ContentScale,
     error: Painter?,
     fallback: Painter?,
+    cacheKey: String?,
 ) {
     val context = LocalContext.current
     AsyncImage(
         model = ImageRequest.Builder(context)
             .data(model)
+            .memoryCacheKey(cacheKey)
             .diskCachePolicy(CachePolicy.DISABLED)
             .build(),
         imageLoader = imageLoader,
@@ -275,7 +451,11 @@ private fun AnimatedWebPImage(
     val animated = drawable
     when {
         failed -> fallback()
-        animated == null -> Unit // Decoding: the caller's modifier already reserves the tile.
+        // Decoding: keep the Coil still frame up. Rendering
+        // nothing here blanked the sticker (and collapsed its
+        // bubble) on every scroll remount until the fresh
+        // drawable landed.
+        animated == null -> fallback()
         else -> {
             DisposableEffect(animated) {
                 onDispose { animated.stop() }
@@ -379,7 +559,12 @@ private fun ApngImage(
     ) {
         value = withContext(Dispatchers.Default) { decodeApng(bytes) }
     }
-    val result = decoded ?: return // Decoding: the caller's modifier already reserves the tile.
+    // Decoding: keep the Coil still frame up instead of
+    // blanking the tile until every frame is composited.
+    val result = decoded ?: run {
+        fallback()
+        return
+    }
     // Diagnostic (Kristin 2026-12-03, still not animated after
     // the loop fix): one line per APNG decode so a device log
     // shows whether ApngImage is reached and how many frames
@@ -485,10 +670,16 @@ private fun TgsImage(
     bytes: ByteArray,
     modifier: Modifier,
     contentScale: ContentScale,
+    fallback: @Composable () -> Unit,
 ) {
     val json = remember(bytes) { parseTelegramSticker(bytes)?.json }
     val composition by rememberLottieComposition(LottieCompositionSpec.JsonString(json ?: "{}"))
-    if (json == null) return
+    // No composition yet (or unparseable): the Coil still,
+    // never a blank tile.
+    if (json == null || composition == null) {
+        fallback()
+        return
+    }
     LottieAnimation(
         composition = composition,
         iterations = LottieConstants.IterateForever,
@@ -545,3 +736,7 @@ fun tgsFirstFramePng(bytes: ByteArray): ByteArray? = runCatching {
 private const val MAX_SNIFF_BYTES = 8L * 1024L * 1024L
 private const val SNIFF_READ_CHUNK_BYTES = 8 * 1024
 private const val MAX_APNG_FRAMES = 240
+
+/** [StickerBytesCache] bounds: a thread's worth of stickers, no more. */
+private const val MAX_CACHED_STICKER_BYTES = 16L * 1024L * 1024L
+private const val MAX_CACHED_STICKERS = 16

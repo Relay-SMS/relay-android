@@ -1206,7 +1206,12 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.MessagesBatch -> onMessagesBatch(frame.value)
             is ServerFrame.SyncComplete -> onSyncComplete()
             is ServerFrame.MessageNew -> onMessageNew(frame.value)
-            is ServerFrame.MessageUpdated -> mirror.applyMessageUpdated(frame.value)
+            // E2E edit/delete — one branch for the partial update
+            // (edits ride it) and the deletion; the split lives in
+            // [onMessageUpdatedOrDeleted].
+            is ServerFrame.MessageUpdated,
+            is ServerFrame.MessageDeleted,
+            -> onMessageUpdatedOrDeleted(frame)
             is ServerFrame.ConversationUpdated ->
                 upsertConversationFrame(frame.value.conversation)
 
@@ -1834,6 +1839,30 @@ class ClientSyncEngine @Inject constructor(
         // never do); the relay applies its own gates, the notifier
         // the rest (mute / category / preview).
         notificationRelay.onLiveMessage(wire, result)
+    }
+
+    /**
+     * E2E edit/delete — a partial update (an edit rides it as
+     * body + edited markers) applies through the mirror; a
+     * deletion drops the local copy (the mirror records the
+     * tombstone) and forgets any pending pin/quote waiting on
+     * it so a later arrival under a reused key cannot pin or
+     * quote a ghost.
+     */
+    private suspend fun onMessageUpdatedOrDeleted(frame: ServerFrame) {
+        when (frame) {
+            is ServerFrame.MessageUpdated -> mirror.applyMessageUpdated(frame.value)
+            is ServerFrame.MessageDeleted -> {
+                val hubMessageId = parseHubId(frame.value.messageId)
+                if (hubMessageId != null) {
+                    pendingPinned.remove(hubMessageId)
+                    pendingQuotes.remove(hubMessageId)
+                }
+                mirror.applyMessageDeleted(frame.value)
+            }
+
+            else -> Unit
+        }
     }
 
     private suspend fun onConversationDeleted(value: SyncProtocol.ConversationDeleted) {

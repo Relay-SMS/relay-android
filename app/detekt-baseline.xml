@@ -139,6 +139,7 @@
     <ID>LargeClass:ClientSendManagerTest.kt$ClientSendManagerTest</ID>
     <ID>LargeClass:ClientSyncEngine.kt$ClientSyncEngine</ID>
     <ID>LargeClass:ClientSyncEngineTest.kt$ClientSyncEngineTest</ID>
+    <ID>LargeClass:E2eReceiveManager.kt$E2eReceiveManager</ID>
     <ID>LargeClass:RepositorySyncMessageSource.kt$RepositorySyncMessageSource : SyncMessageSource</ID>
     <ID>LargeClass:SyncEngine.kt$SyncEngine</ID>
     <ID>LargeClass:SyncEngineTest.kt$SyncEngineTest</ID>

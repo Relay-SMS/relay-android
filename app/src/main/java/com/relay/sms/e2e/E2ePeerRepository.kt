@@ -329,51 +329,83 @@ class E2ePeerRepository @Inject constructor(
     }
 
     /**
-     * Round 54 — this peer's group-media capability as one read:
-     * whether they declared they handle encrypted media in groups
-     * (the 0x03 capability packet's group-media flag, bit 2) and
-     * whether WE already sent our declaration to them. False/false
-     * when no row exists or no declaration ever arrived: a
-     * round-49 build never declares it, so group media with it
-     * stays plain even though group text encrypts. The group-media
-     * send gate reads [capable] before a group MMS may encrypt;
-     * the capability manager reads [announced] before re-declaring.
-     * One read (not two flag reads) because the two flags always
-     * travel together — one packet carries both, and the announce
-     * rule checks all three announced flags at once.
+     * The later capability flags as one read: group media
+     * (round 54, flags bit 2 — whether they declared they handle
+     * encrypted media in groups, and whether WE already sent our
+     * declaration), chunk recovery (flags bit 3 — whether
+     * they declared they handle CHUNK_REQUEST payloads, and
+     * whether WE already sent our declaration) and edit/delete
+     * (flags bit 4 — whether they declared they handle
+     * identified texts and edit/delete mutations, and whether
+     * WE already sent our declaration). All false when
+     * no row exists or no declaration ever arrived: an older
+     * build never declares the later bits, so group media with
+     * it stays plain, no chunk request is ever sent to it, and
+     * texts to it stay legacy payloads with no message id.
+     * The group-media send gate reads [groupMediaCapable]
+     * before a group MMS may encrypt; the stall detector
+     * ([ChunkRecoveryManager]) reads [chunkRecoveryCapable]
+     * before asking for missing chunks; the send gates read
+     * [editDeleteCapable] before an identified envelope or a
+     * mutation may go out; the capability manager
+     * reads the announced flags before re-declaring. One read
+     * because the flags always travel together — one packet
+     * carries them all, and the announce rule checks every
+     * announced flag at once. (Media and group kept their own
+     * accessors from rounds 48/49; the later bits share this
+     * pair so the repository stays under Detekt's
+     * function-count threshold.)
      */
-    data class GroupMediaCapability(val capable: Boolean, val announced: Boolean)
+    data class LaterCapabilityFlags(
+        val groupMediaCapable: Boolean,
+        val groupMediaAnnounced: Boolean,
+        val chunkRecoveryCapable: Boolean,
+        val chunkRecoveryAnnounced: Boolean,
+        val editDeleteCapable: Boolean,
+        val editDeleteAnnounced: Boolean,
+    )
 
-    suspend fun groupMediaCapability(address: String): GroupMediaCapability {
+    suspend fun laterCapabilityFlags(address: String): LaterCapabilityFlags {
         val row = peerDao.findByAddress(address.canonicalPhone())
-        return GroupMediaCapability(
-            capable = row?.groupMediaCapable == true,
-            announced = row?.groupMediaAnnounced == true,
+        return LaterCapabilityFlags(
+            groupMediaCapable = row?.groupMediaCapable == true,
+            groupMediaAnnounced = row?.groupMediaAnnounced == true,
+            chunkRecoveryCapable = row?.chunkRecoveryCapable == true,
+            chunkRecoveryAnnounced = row?.chunkRecoveryAnnounced == true,
+            editDeleteCapable = row?.editDeleteCapable == true,
+            editDeleteAnnounced = row?.editDeleteAnnounced == true,
         )
     }
 
     /**
-     * Round 54 — records one side of this peer's group-media
-     * capability: [capable] is the peer's own declaration about
-     * itself (called only by the declaration receive path —
-     * [E2eMediaCapabilityManager.onDeclarationReceived] — never a
-     * sender-side guess); [announced] records that OUR declaration
-     * went out to this peer (call AFTER the radio accepted the
-     * send — a failed send must not consume the one-shot). A null
-     * side is left untouched, so each caller sets only its own
-     * flag. One setter (not a pair) keeps this repository under
-     * Detekt's function-count threshold.
+     * Records the given later capability flags: a *Capable side
+     * is the peer's own declaration about itself (called only
+     * by the declaration receive path —
+     * [E2eMediaCapabilityManager.onDeclarationReceived] — never
+     * a sender-side guess); an *Announced side records that OUR
+     * declaration went out to this peer (call AFTER the radio
+     * accepted the send — a failed send must not consume the
+     * one-shot). A null side is left untouched, so each caller
+     * sets only its own flags.
      */
-    suspend fun setGroupMediaCapability(
+    suspend fun setLaterCapabilityFlags(
         address: String,
-        capable: Boolean? = null,
-        announced: Boolean? = null,
+        groupMediaCapable: Boolean? = null,
+        groupMediaAnnounced: Boolean? = null,
+        chunkRecoveryCapable: Boolean? = null,
+        chunkRecoveryAnnounced: Boolean? = null,
+        editDeleteCapable: Boolean? = null,
+        editDeleteAnnounced: Boolean? = null,
         now: Long = System.currentTimeMillis(),
     ) {
         val key = address.canonicalPhone()
         getOrCreateUnknown(key, now)
-        capable?.let { peerDao.setGroupMediaCapable(key, it, now) }
-        announced?.let { peerDao.setGroupMediaAnnounced(key, it, now) }
+        groupMediaCapable?.let { peerDao.setGroupMediaCapable(key, it, now) }
+        groupMediaAnnounced?.let { peerDao.setGroupMediaAnnounced(key, it, now) }
+        chunkRecoveryCapable?.let { peerDao.setChunkRecoveryCapable(key, it, now) }
+        chunkRecoveryAnnounced?.let { peerDao.setChunkRecoveryAnnounced(key, it, now) }
+        editDeleteCapable?.let { peerDao.setEditDeleteCapable(key, it, now) }
+        editDeleteAnnounced?.let { peerDao.setEditDeleteAnnounced(key, it, now) }
     }
 
     /**

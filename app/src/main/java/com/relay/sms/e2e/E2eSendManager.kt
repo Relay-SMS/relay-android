@@ -93,7 +93,14 @@ class E2eSendManager @Inject constructor(
         return if (E2eWireFormat.plaintextExceedsCap(body)) {
             E2eSendGate.Decision.RefuseOverCap
         } else {
-            E2eSendGate.Decision.Encrypted
+            // Edit/delete — the capability rides the decision so
+            // the caller only builds an identified envelope for a
+            // peer that declared bit 4. A read failure reads as
+            // not capable: the legacy payload is always safe.
+            val editDeleteCapable = runCatching {
+                peers.laterCapabilityFlags(address).editDeleteCapable
+            }.getOrDefault(false)
+            E2eSendGate.Decision.Encrypted(editDeleteCapable = editDeleteCapable)
         }
     }
 
@@ -219,6 +226,66 @@ class E2eSendManager @Inject constructor(
     )
 
     /**
+     * Chunk recovery — sends one 1:1 missing-chunk request
+     * ([E2eChunkRequestMessage]: the transfer id + missing
+     * indices, as JSON) to the sender of a stalled chunked
+     * transfer, as encrypted fragments with payload type
+     * CHUNK_REQUEST. [requestJson] is the already-encoded JSON
+     * plaintext; [date] is the request time, written on the
+     * fragment rows in the system sent box. Same shape as
+     * [sendMediaKeyRequest]: no message row, random
+     * fragment-set id, diagnostic-only sent intent.
+     * Fire-and-forget — the caller ignores the result (a failed
+     * request just means the transfer stays stalled until the
+     * next backoff step re-triggers it). The caller gates on
+     * the peer's declared chunk-recovery capability: an old
+     * build would turn the unknown payload type into an
+     * undecryptable placeholder.
+     */
+    suspend fun sendChunkRequest(
+        address: String,
+        requestJson: String,
+        date: Long,
+        subId: Int?,
+    ): Outcome<Unit> = sendControlMessage(
+        address = address,
+        body = requestJson,
+        date = date,
+        subId = subId,
+        payloadType = E2ePayloadType.CHUNK_REQUEST,
+        kind = DataSmsKind.CHUNK_REQUEST,
+        logLabel = "chunk request",
+    )
+
+    /**
+     * Edit/delete — sends one 1:1 edit/delete mutation
+     * ([E2ePayloadType.MESSAGE_EDIT] / [E2ePayloadType
+     * .MESSAGE_DELETE]: the strict mutation envelope JSON) to a
+     * peer that declared edit/delete capability, as encrypted
+     * fragments. Same shape as [sendChunkRequest]: no message
+     * row of its own (the mutation names the original row by
+     * UUID), random fragment-set id, diagnostic-only sent
+     * intent. The caller ([E2eMessageMutationManager]) applies
+     * the mutation locally only when this returns success — a
+     * radio refusal leaves the local row untouched.
+     */
+    suspend fun sendMessageMutation(
+        address: String,
+        mutationJson: String,
+        date: Long,
+        subId: Int?,
+        payloadType: E2ePayloadType,
+    ): Outcome<Unit> = sendControlMessage(
+        address = address,
+        body = mutationJson,
+        date = date,
+        subId = subId,
+        payloadType = payloadType,
+        kind = DataSmsKind.MESSAGE_MUTATION,
+        logLabel = "message mutation",
+    )
+
+    /**
      * Round 49 — sends one sender-key distribution
      * ([E2eGroupSenderKeyMessage]: our per-group AES key + the
      * member list, as JSON) to one group member as encrypted
@@ -294,6 +361,47 @@ class E2eSendManager @Inject constructor(
         fragments: List<String>,
         date: Long,
         subId: Int?,
+    ): Outcome<Unit> = sendFragmentSet(
+        address = address,
+        fragments = fragments,
+        date = date,
+        subId = subId,
+        kind = DataSmsKind.GROUP_MEDIA_KEY,
+        logLabel = "group media key",
+    )
+
+    /**
+     * Edit/delete — sends one PRE-BUILT group mutation fragment
+     * set (GROUP_MESSAGE_EDIT / GROUP_MESSAGE_DELETE, built by
+     * the group session manager under our sender key) to one
+     * group member. The SAME fragment set goes to every member
+     * — the caller fans it out, one call per member, and
+     * applies the mutation locally only when every member's
+     * dispatch was accepted. Same dispatch shape as
+     * [sendGroupMediaKey].
+     */
+    suspend fun sendGroupMessageMutation(
+        address: String,
+        fragments: List<String>,
+        date: Long,
+        subId: Int?,
+    ): Outcome<Unit> = sendFragmentSet(
+        address = address,
+        fragments = fragments,
+        date = date,
+        subId = subId,
+        kind = DataSmsKind.MESSAGE_MUTATION,
+        logLabel = "group message mutation",
+    )
+
+    /** Dispatches one pre-built fragment set to one member (see [sendGroupMediaKey]). */
+    private fun sendFragmentSet(
+        address: String,
+        fragments: List<String>,
+        date: Long,
+        subId: Int?,
+        kind: DataSmsKind,
+        logLabel: String,
     ): Outcome<Unit> {
         val dispatched = ArrayList<String>(fragments.size)
         for (fragment in fragments) {
@@ -301,19 +409,19 @@ class E2eSendManager @Inject constructor(
                 address = address,
                 subId = subId,
                 text = fragment,
-                kind = DataSmsKind.GROUP_MEDIA_KEY,
+                kind = kind,
             )
             if (!sent) {
                 recorder.insertSentSmsBatch(address, dispatched, date, subId)
-                Timber.w("E2E: group media key fragment refused by the radio")
+                Timber.w("E2E: %s fragment refused by the radio", logLabel)
                 return Outcome.Failure(
-                    AppError.Telephony("group media key message could not be sent"),
+                    AppError.Telephony("$logLabel message could not be sent"),
                 )
             }
             dispatched += fragment
         }
         recorder.insertSentSmsBatch(address, dispatched, date, subId)
-        Timber.i("E2E: group media key sent (%d fragment(s))", fragments.size)
+        Timber.i("E2E: %s sent (%d fragment(s))", logLabel, fragments.size)
         return Outcome.Success(Unit)
     }
 
@@ -505,6 +613,16 @@ class E2eSendManager @Inject constructor(
         E2ePayloadType.GROUP_KEY_REQUEST -> E2eWireFormat.PayloadType.GROUP_KEY_REQUEST
         E2ePayloadType.MEDIA_KEY_REQUEST -> E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST
         E2ePayloadType.TEXT_REPLY -> E2eWireFormat.PayloadType.TEXT_REPLY
+        E2ePayloadType.CHUNK_REQUEST -> E2eWireFormat.PayloadType.CHUNK_REQUEST
+        E2ePayloadType.IDENTIFIED_TEXT -> E2eWireFormat.PayloadType.IDENTIFIED_TEXT
+        // The group forms map to their wire types too, but the
+        // wire pairing rule refuses them on a 1:1 (Olm) message —
+        // a group payload can only travel under a sender key.
+        E2ePayloadType.GROUP_IDENTIFIED_TEXT -> E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT
+        E2ePayloadType.MESSAGE_EDIT -> E2eWireFormat.PayloadType.MESSAGE_EDIT
+        E2ePayloadType.MESSAGE_DELETE -> E2eWireFormat.PayloadType.MESSAGE_DELETE
+        E2ePayloadType.GROUP_MESSAGE_EDIT -> E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT
+        E2ePayloadType.GROUP_MESSAGE_DELETE -> E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE
     }
 
     /**

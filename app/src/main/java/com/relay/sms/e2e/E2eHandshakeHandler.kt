@@ -360,7 +360,9 @@ class E2eHandshakeHandler @Inject constructor(
                     "Capability declaration received from $address; " +
                         "media=${packet.mediaCapable}; " +
                         "groups=${packet.groupCapable}; " +
-                        "group media=${packet.groupMediaCapable}.",
+                        "group media=${packet.groupMediaCapable}; " +
+                        "chunk recovery=${packet.chunkRecoveryCapable}; " +
+                        "edit/delete=${packet.editDeleteCapable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
@@ -369,6 +371,8 @@ class E2eHandshakeHandler @Inject constructor(
                     mediaCapable = packet.mediaCapable,
                     groupCapable = packet.groupCapable,
                     groupMediaCapable = packet.groupMediaCapable,
+                    chunkRecoveryCapable = packet.chunkRecoveryCapable,
+                    editDeleteCapable = packet.editDeleteCapable,
                 )
                 true
             }

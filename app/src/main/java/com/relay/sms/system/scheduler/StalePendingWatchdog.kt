@@ -8,6 +8,8 @@
 package com.relay.sms.system.scheduler
 
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.mms.MmsSystemWriteback
+import com.relay.sms.domain.model.MessageStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import timber.log.Timber
@@ -56,6 +58,12 @@ import javax.inject.Singleton
 @Singleton
 class StalePendingWatchdog @Inject constructor(
     private val messageDao: MessageDao,
+    /**
+     * System-store reconciliation before the timeout (see
+     * [reconcileSystemSent]). Default `null` keeps tests compiling; Hilt
+     * provides the real writeback.
+     */
+    private val systemWriteback: MmsSystemWriteback? = null,
 ) {
 
     /**
@@ -64,6 +72,7 @@ class StalePendingWatchdog @Inject constructor(
      */
     suspend fun runOnce(): Int {
         val cutoff = System.currentTimeMillis() - PENDING_TIMEOUT_MS
+        systemWriteback?.let { reconcileSystemSent(messageDao, it, cutoff) }
         return messageDao.timeoutStalePending(cutoff)
     }
 
@@ -94,6 +103,38 @@ class StalePendingWatchdog @Inject constructor(
     }
 
     companion object {
+
+        /**
+         * Reconciles stale PENDING MMS rows against the system store before
+         * the timeout flips them: a row whose system copy already sits in
+         * the SENT box was accepted by the carrier — only our result
+         * broadcast was lost — so it promotes to SENT instead of showing
+         * "Not sent" for a delivered message. Shared with the
+         * [TelephonySyncWorker] backstop, which runs the same timeout.
+         * Returns how many rows reconciled.
+         */
+        suspend fun reconcileSystemSent(
+            messageDao: MessageDao,
+            systemWriteback: MmsSystemWriteback,
+            cutoffMs: Long,
+        ): Int {
+            var reconciled = 0
+            for (row in messageDao.stalePendingMmsSystemRows(cutoffMs)) {
+                if (systemWriteback.isInSentBox(row.mmsSystemId)) {
+                    val written = messageDao.promoteStatusMonotonic(
+                        row.id,
+                        MessageStatus.SENT,
+                        MessageStatus.SENT.rawValue,
+                    )
+                    if (written > 0) reconciled++
+                }
+            }
+            if (reconciled > 0) {
+                Timber.i("Watchdog: %d stale PENDING reconciled to SENT from system store", reconciled)
+            }
+            return reconciled
+        }
+
         /**
          * A PENDING row older than this is stale — the same 15
          * minutes as the [TelephonySyncWorker] backstop. Keep the

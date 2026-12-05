@@ -559,6 +559,32 @@ object SyncProtocol {
         @SerialName("read") val read: Boolean? = null,
         @SerialName("starred") val starred: Boolean? = null,
         @SerialName("read_at") val readAt: Long? = null,
+        // E2E edit (edit/delete slice): an edited own encrypted
+        // message carries its new [body] with [editedAt] (epoch
+        // millis of the latest edit), [editRevision] (1 for the
+        // first edit, growing per edit — receivers ignore a
+        // revision older than the one they hold) and
+        // [e2eMessageId] (the stable E2E identity of the message,
+        // also present on SyncedMessage). All absent on a
+        // non-edit update; absent means "unchanged".
+        @SerialName("body") val body: String? = null,
+        @SerialName("edited_at") val editedAt: Long? = null,
+        @SerialName("edit_revision") val editRevision: Int? = null,
+        @SerialName("e2e_message_id") val e2eMessageId: String? = null,
+    )
+
+    /**
+     * Server → client: a message was deleted on the phone — for
+     * the user only ("delete for me", from the phone or a linked
+     * device) or for everyone (E2E delete-for-everyone, including
+     * a peer's). Receivers drop the row and remember a tombstone
+     * so a stale batch cannot resurrect it. [messageId] is the
+     * hub Room id as a decimal string; [conversationId] likewise.
+     */
+    @Serializable
+    data class MessageDeleted(
+        @SerialName("message_id") val messageId: String,
+        @SerialName("conversation_id") val conversationId: String,
     )
 
     /** Server → client: a conversation row changed — the full row is sent. */
@@ -740,6 +766,24 @@ object SyncProtocol {
         @SerialName("conversation_id") val conversationId: String,
     )
 
+    /**
+     * Client → server: mark one conversation unread on the
+     * phone — the mirror of [MarkRead]. The hub applies its
+     * own mark-unread (latest incoming message back to
+     * unread, counter recomputed) and answers
+     * `action_result`; the changed unread count rides back to
+     * every session on the usual `conversation_updated` push,
+     * so the badge converges on the other linked devices too.
+     * An older hub does not know the type and answers
+     * `Unknown` (connection kept, no ack) — the sender's
+     * optimistic mark then stands until the next sync
+     * re-aligns the count, exactly the pre-frame behavior.
+     */
+    @Serializable
+    data class MarkUnread(
+        @SerialName("conversation_id") val conversationId: String,
+    )
+
     /** Client → server: mark every conversation read on the phone. No payload. */
     @Serializable
     data object MarkAllRead
@@ -797,6 +841,47 @@ object SyncProtocol {
         @SerialName("conversation_id") val conversationId: String,
         @SerialName("message_id") val messageId: String? = null,
     )
+
+    /**
+     * Client → server: edit one of the user's own sent/delivered
+     * encrypted text messages (E2E edit). [messageId] is the hub
+     * Room id as a decimal string; the hub resolves the
+     * conversation itself and validates eligibility (own,
+     * encrypted, SENT/DELIVERED, carrying an E2E message id) —
+     * an ineligible or unknown id is answered with a failed
+     * `action_result`, never a protocol violation. On success
+     * the hub broadcasts `message_updated` with the new body to
+     * every session, the originator included.
+     */
+    @Serializable
+    data class EditMessage(
+        @SerialName("message_id") val messageId: String,
+        @SerialName("body") val body: String,
+    )
+
+    /**
+     * Client → server: delete one message. [scope] is
+     * [SCOPE_ME] (the hub deletes its copy; the deletion syncs
+     * to the user's linked devices) or [SCOPE_EVERYONE] (E2E
+     * delete-for-everyone — only for the user's own
+     * sent/delivered encrypted text, validated hub-side like
+     * [EditMessage]). Answered with `action_result`; on success
+     * the hub broadcasts `message_deleted` to every session,
+     * the originator included.
+     */
+    @Serializable
+    data class DeleteMessage(
+        @SerialName("message_id") val messageId: String,
+        @SerialName("scope") val scope: String,
+    ) {
+        companion object {
+            /** Delete the hub copy only; syncs to linked devices. */
+            const val SCOPE_ME = "me"
+
+            /** E2E delete-for-everyone (eligible messages only). */
+            const val SCOPE_EVERYONE = "everyone"
+        }
+    }
 
     /**
      * Server → client: the phone accepted and dispatched the send — the
@@ -2703,8 +2788,8 @@ object SyncProtocol {
     @Serializable
     data class PeerProfile(
         @SerialName("address") val address: String,
-        @SerialName("display_name") val displayName: String?,
-        @SerialName("avatar_base64") val avatarBase64: String?,
+        @SerialName("display_name") val displayName: String? = null,
+        @SerialName("avatar_base64") val avatarBase64: String? = null,
         @SerialName("avatar_hash") val avatarHashHex: String?,
         @SerialName("updated_at") val updatedAtMs: Long,
     )
@@ -2756,28 +2841,37 @@ object SyncProtocol {
      * the full `own_profile` frame is the confirmation the
      * other linked devices apply. Same shape as
      * `set_display_setting`: one write, one in-flight write at
-     * most, answered with `action_result`. [avatarBase64] is
-     * the new thumbnail (a 512 px JPEG from the desktop /
-     * tablet picker, at most ~11 KB base64) or null to leave
-     * the avatar unchanged — there is no "clear avatar" in
-     * this frame (clearing rides the desktop's own remove
-     * action in a later round; the phone's Settings clears it
-     * today).
+     * most, answered with `action_result`. The avatar is
+     * tri-state: [avatarBase64] is the new thumbnail (a 512 px
+     * JPEG from the desktop / tablet picker, at most ~11 KB
+     * base64); [clearAvatar] `true` removes the avatar (the
+     * linked device's Remove); neither present leaves the
+     * avatar unchanged. [clearAvatar] defaults to `false`, so
+     * an older client's frame (no `clear_avatar` key) parses
+     * as "unchanged", and `encodeDefaults = false` keeps the
+     * key off the wire unless it is `true` — an older hub
+     * ignores the unknown key and its re-sent `own_profile`
+     * restores the avatar on the sender, the pre-flag
+     * behavior. Carrying both a thumbnail and the clear flag
+     * is contradictory and malformed.
      */
     @Serializable
     data class SetProfile(
-        @SerialName("display_name") val displayName: String?,
-        @SerialName("avatar_base64") val avatarBase64: String?,
+        @SerialName("display_name") val displayName: String? = null,
+        @SerialName("avatar_base64") val avatarBase64: String? = null,
+        @SerialName("clear_avatar") val clearAvatar: Boolean = false,
     ) {
         /**
          * Whether this frame is well-formed: a name of at most
-         * 50 chars, and an avatar of at most 8 KB decoded
-         * (~11 KB base64). Anything else is malformed, like a
+         * 50 chars, an avatar of at most 8 KB decoded
+         * (~11 KB base64), and never a thumbnail together with
+         * the clear flag. Anything else is malformed, like a
          * missing flag.
          */
         fun isValid(): Boolean {
             if (displayName != null && displayName.length > 50) return false
             if (avatarBase64 != null && avatarBase64.length > 12_000) return false
+            if (clearAvatar && avatarBase64 != null) return false
             return true
         }
     }
@@ -2918,6 +3012,7 @@ object SyncProtocol {
         data class MessagesRequest(val value: SyncProtocol.MessagesRequest) : Parsed
         data class SendMessage(val value: SyncProtocol.SendMessage) : Parsed
         data class MarkRead(val value: SyncProtocol.MarkRead) : Parsed
+        data class MarkUnread(val value: SyncProtocol.MarkUnread) : Parsed
         data class MarkAllRead(val value: SyncProtocol.MarkAllRead) : Parsed
         data class SetPin(val value: SyncProtocol.SetPin) : Parsed
         data class SetArchived(val value: SyncProtocol.SetArchived) : Parsed
@@ -2999,6 +3094,16 @@ object SyncProtocol {
         data class SetEncryptionSetting(val value: SyncProtocol.SetEncryptionSetting) : E2eCommand
         data class SetDisplaySetting(val value: SyncProtocol.SetDisplaySetting) : E2eCommand
         data class SetProfile(val value: SyncProtocol.SetProfile) : E2eCommand
+
+        /**
+         * Message-mutation commands (E2E edit/delete slice):
+         * grouped under one sealed sub-interface so the session
+         * handler dispatches them through a single arm, like the
+         * settings/call/notes/E2E groups above.
+         */
+        sealed interface MessageCommand : Parsed
+        data class EditMessage(val value: SyncProtocol.EditMessage) : MessageCommand
+        data class DeleteMessage(val value: SyncProtocol.DeleteMessage) : MessageCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -3024,6 +3129,7 @@ object SyncProtocol {
             "messages_request" -> decode<MessagesRequest>(obj)?.let(Parsed::MessagesRequest) ?: Parsed.Malformed
             "send_message" -> decode<SendMessage>(obj)?.let(Parsed::SendMessage) ?: Parsed.Malformed
             "mark_read" -> decode<MarkRead>(obj)?.let(Parsed::MarkRead) ?: Parsed.Malformed
+            "mark_unread" -> decode<MarkUnread>(obj)?.let(Parsed::MarkUnread) ?: Parsed.Malformed
             "mark_all_read" -> decode<MarkAllRead>(obj)?.let(Parsed::MarkAllRead) ?: Parsed.Malformed
             null -> Parsed.Malformed
             // The remaining post-auth frames live in [parseRemaining]:
@@ -3130,6 +3236,13 @@ object SyncProtocol {
             ?.let(Parsed::SetDisplaySetting) ?: Parsed.Malformed
         "set_profile" -> decode<SetProfile>(obj)?.takeIf { it.isValid() }
             ?.let(Parsed::SetProfile) ?: Parsed.Malformed
+        else -> parseMessageFrames(type, obj)
+    }
+
+    /** The fifth part of [parse]: the message-mutation frames (E2E edit/delete). */
+    private fun parseMessageFrames(type: String, obj: JsonObject): Parsed = when (type) {
+        "edit_message" -> decode<EditMessage>(obj)?.let(Parsed::EditMessage) ?: Parsed.Malformed
+        "delete_message" -> decode<DeleteMessage>(obj)?.let(Parsed::DeleteMessage) ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 
@@ -3165,6 +3278,15 @@ object SyncProtocol {
     fun encodeMessageNew(value: MessageNew): String = withType(value, "message_new").toString()
 
     fun encodeMessageUpdated(value: MessageUpdated): String = withType(value, "message_updated").toString()
+
+    /** E2E edit/delete slice — encodes a `message_deleted` frame (hub → client). */
+    fun encodeMessageDeleted(value: MessageDeleted): String = withType(value, "message_deleted").toString()
+
+    /** E2E edit/delete slice — encodes an `edit_message` frame (client → hub). */
+    fun encodeEditMessage(value: EditMessage): String = withType(value, "edit_message").toString()
+
+    /** E2E edit/delete slice — encodes a `delete_message` frame (client → hub). */
+    fun encodeDeleteMessage(value: DeleteMessage): String = withType(value, "delete_message").toString()
 
     fun encodeConversationUpdated(value: ConversationUpdated): String =
         withType(value, "conversation_updated").toString()

@@ -40,7 +40,7 @@ import java.nio.charset.StandardCharsets
  * [ProfileAvatarCodec.MAX_DISPLAY_NAME_CHARS]).
  *
  * The AVATAR IMAGE does not ride this packet: even a 96 px
- * thumbnail is kilobytes, and a data-SMS segment is 140 bytes
+ * thumbnail is kilobytes, and a data-SMS segment carries 133 bytes
  * — the image rides the chunked companion packet, type `0x10`
  * (see [ProfileAvatarChunkPacket]), one segment per chunk, and
  * only to peers that are ENCRYPTED. This packet carries the
@@ -80,11 +80,15 @@ object ProfilePacket {
     /** The profile packet type byte. */
     const val TYPE_PROFILE: Byte = 0x0F
 
-    /** Largest profile packet: one data-SMS segment. */
-    const val MAX_PACKET_BYTES: Int = 140
+    /**
+     * Largest profile packet [decode] accepts (legacy 140;
+     * [encode] stays within one port-addressed data-SMS
+     * segment — 133 usable bytes after the port UDH).
+     */
+    const val MAX_PACKET_BYTES: Int = 133
 
-    /** Largest name payload, in UTF-8 bytes (140 - 24 header). */
-    const val MAX_NAME_BYTES: Int = 116
+    /** Largest name payload, in UTF-8 bytes (133 - 24 header). */
+    const val MAX_NAME_BYTES: Int = 109
 
     /** Smallest profile packet: header + timestamp + hash + empty name. */
     const val MIN_PACKET_BYTES: Int = 24

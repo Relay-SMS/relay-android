@@ -125,10 +125,11 @@ class ClientWritebackSender @Inject constructor(
 
     /**
      * Round 74 — profile sync: sends a `set_profile` (the
-     * tablet Settings screen's display-name edit or avatar
-     * pick): the display name (≤ 50 chars) + the 96 px
-     * thumbnail as base64, or null to leave the avatar
-     * unchanged. Awaited like [setDisplaySetting] (one at a
+     * tablet Settings screen's display-name edit, avatar
+     * pick, or avatar Remove): the display name (≤ 50 chars)
+     * + the avatar tri-state (thumbnail base64 to set,
+     * `clear_avatar` to remove, neither to leave unchanged).
+     * Awaited like [setDisplaySetting] (one at a
      * time, up to [ClientActionSender.DISPLAY_SETTING_TIMEOUT_MS] — the same
      * budget, the frame is the same size class — answered by
      * `action_result` — see [onActionResult]): success means
@@ -137,10 +138,7 @@ class ClientWritebackSender @Inject constructor(
      * other linked devices apply. A refusal fails with the
      * hub's message (or code) — the caller reverts its
      * optimistic change; offline fails fast with
-     * [AppError.ClientOffline]. There is no "clear avatar" in
-     * this frame (see [SyncProtocol.SetProfile]) — the
-     * tablet's remove-avatar writes through the phone's
-     * Settings today.
+     * [AppError.ClientOffline].
      */
     suspend fun setProfile(value: SyncProtocol.SetProfile): Outcome<Unit> {
         return profileMutex.withLock {

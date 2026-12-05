@@ -15,6 +15,7 @@ import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.domain.clientmode.ClientAction
 import com.relay.sms.domain.clientmode.ClientActionGateway
+import com.relay.sms.domain.clientmode.MessageDeleteScope
 import com.relay.sms.domain.model.GroupName
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
@@ -223,6 +224,60 @@ class ClientActionSender @Inject constructor(
         ) {
             ClientFrames.encodeDeleteNoteMessage(
                 SyncProtocol.DeleteNoteMessage(hubNoteId.toString(), hubMessageId.toString()),
+            )
+        }
+    }
+
+    /**
+     * E2E edit/delete — sends `edit_message` and awaits the hub's
+     * `action_result` (up to 20 s), the [deleteNote] shape: the
+     * composer keeps its edit mode open on failure, so nothing is
+     * applied locally first — on success the hub's broadcast
+     * `message_updated` carries the new body back. The frame
+     * carries only the hub message id; the key still names the
+     * hub conversation so the hub's echoed `action_result`
+     * matches exactly (a refusal that could not resolve the
+     * conversation matches by action + message id instead — see
+     * [onActionResultForKey]). Offline → [AppError.ClientOffline].
+     */
+    override suspend fun editMessage(localMessageId: Long, body: String): Outcome<Unit> {
+        val row = messageDao.findById(localMessageId)
+        val hubMessageId = row?.hubMessageId
+            ?: return Outcome.Failure(AppError.Validation("message is not synced with the phone"))
+        val hubConversationId = row.let { hubConversationId(it.conversationId) }
+        return awaitDelete(
+            ActionKey(ACTION_EDIT_MESSAGE, hubConversationId?.toString(), hubMessageId.toString()),
+        ) {
+            ClientFrames.encodeEditMessage(
+                SyncProtocol.EditMessage(hubMessageId.toString(), body),
+            )
+        }
+    }
+
+    /**
+     * E2E edit/delete — sends `delete_message` and awaits the
+     * hub's `action_result` (up to 20 s), the [editMessage]
+     * shape: the local row goes only when the hub confirms (its
+     * broadcast `message_deleted` removes it here and on every
+     * other linked device). Offline → [AppError.ClientOffline].
+     */
+    override suspend fun deleteMessage(
+        localMessageId: Long,
+        scope: MessageDeleteScope,
+    ): Outcome<Unit> {
+        val row = messageDao.findById(localMessageId)
+        val hubMessageId = row?.hubMessageId
+            ?: return Outcome.Failure(AppError.Validation("message is not synced with the phone"))
+        val hubConversationId = row.let { hubConversationId(it.conversationId) }
+        val wireScope = when (scope) {
+            MessageDeleteScope.ME -> SyncProtocol.DeleteMessage.SCOPE_ME
+            MessageDeleteScope.EVERYONE -> SyncProtocol.DeleteMessage.SCOPE_EVERYONE
+        }
+        return awaitDelete(
+            ActionKey(ACTION_DELETE_MESSAGE, hubConversationId?.toString(), hubMessageId.toString()),
+        ) {
+            ClientFrames.encodeDeleteMessage(
+                SyncProtocol.DeleteMessage(hubMessageId.toString(), wireScope),
             )
         }
     }
@@ -502,7 +557,19 @@ class ClientActionSender @Inject constructor(
      */
     private suspend fun onActionResultForKey(result: SyncProtocol.ActionResult) {
         val key = ActionKey(result.action, result.conversationId, result.messageId)
-        val deleteDeferred = mutex.withLock { pendingDeletes.remove(key) }
+        val deleteDeferred = mutex.withLock {
+            pendingDeletes.remove(key) ?: run {
+                // E2E edit/delete — the request frames carry only
+                // the message id, so a hub refusal that could not
+                // resolve the conversation echoes none; match the
+                // awaited mutation by action + message id rather
+                // than leaving the composer hanging to timeout.
+                val fallbackKey = pendingDeletes.keys.firstOrNull {
+                    it.action == result.action && it.hubMessageId == result.messageId
+                }
+                fallbackKey?.let { pendingDeletes.remove(it) }
+            }
+        }
         if (deleteDeferred != null) {
             deleteDeferred.complete(
                 if (result.ok) {
@@ -618,6 +685,13 @@ class ClientActionSender @Inject constructor(
             EncodedAction(
                 ClientFrames.encodeMarkRead(SyncProtocol.MarkRead(hubId.toString())),
                 ActionKey(ACTION_MARK_READ, hubId.toString(), null),
+            )
+        }
+        is ClientAction.MarkUnread -> {
+            val hubId = hubConversationId(action.localConversationId) ?: return null
+            EncodedAction(
+                ClientFrames.encodeMarkUnread(SyncProtocol.MarkUnread(hubId.toString())),
+                ActionKey(ACTION_MARK_UNREAD, hubId.toString(), null),
             )
         }
         ClientAction.MarkAllRead -> EncodedAction(
@@ -807,6 +881,7 @@ class ClientActionSender @Inject constructor(
         const val DISPLAY_SETTING_TIMEOUT_MS: Long = 20_000L
 
         private const val ACTION_MARK_READ = "mark_read"
+        private const val ACTION_MARK_UNREAD = "mark_unread"
         private const val ACTION_MARK_ALL_READ = "mark_all_read"
         private const val ACTION_SET_PIN = "set_pin"
         private const val ACTION_SET_ARCHIVED = "set_archived"
@@ -827,6 +902,8 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_SET_NOTE_CATEGORY = "set_note_category"
         private const val ACTION_RENAME_NOTE = "rename_note"
         private const val ACTION_EDIT_NOTE_MESSAGE = "edit_note_message"
+        private const val ACTION_EDIT_MESSAGE = "edit_message"
+        private const val ACTION_DELETE_MESSAGE = "delete_message"
     }
 }
 

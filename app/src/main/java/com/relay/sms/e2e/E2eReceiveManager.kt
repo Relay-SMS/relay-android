@@ -14,6 +14,7 @@ import com.relay.sms.core.result.runCatchingCancellable
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.repository.ConversationMirror
+import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.reply.E2eReplyEnvelope
 import com.relay.sms.domain.reply.ReplyQuote
@@ -132,6 +133,25 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  *   [E2eMediaKeyRequester], which re-sends the sender's retained
  *   key for the requested file — silently, like a media key.
  *
+ * Chunk recovery — a CHUNK_REQUEST payload
+ * ([E2eChunkRequestMessage]) is the missing-chunk recovery
+ * half: it decrypts here like any 1:1 payload, then hands off
+ * to [E2eChunkRequestHandler], which re-sends the named chunks
+ * of the retained transfer — silently, like a media key. A
+ * malformed request is dropped here; it is not a message.
+ *
+ * Edit/delete — an IDENTIFIED_TEXT / GROUP_IDENTIFIED_TEXT
+ * payload is an ordinary text whose plaintext is the strict
+ * UUID envelope ([E2eMessageMutationCodec]); it inserts like a
+ * text, stores the UUID on the row, and applies any mutation
+ * that arrived before it before notifying. A MESSAGE_EDIT /
+ * MESSAGE_DELETE (or group form) payload is one authenticated
+ * mutation: it hands off to [E2eMessageMutationApplier] —
+ * silently, like a media key — which edits or erases the named
+ * row, or stores the mutation pending when the original has
+ * not arrived yet. A malformed envelope is dropped here; it is
+ * never displayed as message text.
+ *
  * Error-log rules (§8.3): message ids (6 hex chars, meaningless alone)
  * and error classes only — never plaintext, ciphertext, or addresses.
  */
@@ -196,6 +216,9 @@ class E2eReceiveManager @Inject constructor(
     // always provides the real restorer. A null restorer skips
     // the restore; the thread still shows the caption live.
     private val captionRestorer: E2eMediaCaptionRestorer? = null,
+    // Chunk recovery — the missing-chunk responder rides in
+    // [activityDeps] (it was this constructor's 20th parameter;
+    // see PeerActivityDeps.chunkRequestHandler).
 ) {
     private val processedLock = Any()
     private val processedSets = LinkedHashSet<Pair<String, String>>()
@@ -375,6 +398,7 @@ class E2eReceiveManager @Inject constructor(
                                 result.newSession,
                                 now,
                                 replyQuote = envelope.quote,
+                                e2eMessageId = envelope.e2eMessageId,
                             )
                         } else {
                             insertDecryptedText(
@@ -388,6 +412,36 @@ class E2eReceiveManager @Inject constructor(
                             )
                         }
                     }
+                    // Edit/delete — an identified text: the
+                    // plaintext is the strict UUID envelope, not
+                    // the body. A malformed envelope is dropped
+                    // (never displayed as raw JSON); a valid one
+                    // inserts like a text and stores its UUID.
+                    E2eWireFormat.PayloadType.IDENTIFIED_TEXT -> {
+                        val identified = E2eMessageMutationCodec.decodeIdentified(plaintext)
+                        if (identified != null) {
+                            insertDecryptedText(
+                                address,
+                                identified.body,
+                                telephonyUri,
+                                dateMs,
+                                subId,
+                                result.newSession,
+                                now,
+                                e2eMessageId = identified.id,
+                            )
+                        } else {
+                            Timber.i("E2E: malformed identified text dropped")
+                        }
+                    }
+                    // Edit/delete — one authenticated mutation:
+                    // hand off to the applier, silently. The
+                    // session decrypt above is the authentication;
+                    // the applier checks the target row itself.
+                    E2eWireFormat.PayloadType.MESSAGE_EDIT ->
+                        handleReceivedMutation(address, plaintext, isDelete = false, now)
+                    E2eWireFormat.PayloadType.MESSAGE_DELETE ->
+                        handleReceivedMutation(address, plaintext, isDelete = true, now)
                     E2eWireFormat.PayloadType.REACTION ->
                         handleDecryptedReaction(address, plaintext, telephonyUri, dateMs, subId, result.newSession, now)
                     // Round 48 — a media key message: store the
@@ -412,6 +466,13 @@ class E2eReceiveManager @Inject constructor(
                     // dropped there — it is not a message.
                     E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST ->
                         mediaKeyRequester?.onMediaKeyRequestReceived(address, plaintext, subId, now)
+                    // Chunk recovery — a missing-chunk request:
+                    // decode + hand off to the responder,
+                    // silently, like a media key. A malformed
+                    // request is dropped here — it is not a
+                    // message.
+                    E2eWireFormat.PayloadType.CHUNK_REQUEST ->
+                        handleChunkRequest(address, plaintext, subId, now)
                     // Round 49 — GROUP payloads never reach the
                     // 1:1 decryptor: GROUP messages branch off
                     // above (handleGroupMessage). Listed so the
@@ -420,6 +481,9 @@ class E2eReceiveManager @Inject constructor(
                     E2eWireFormat.PayloadType.GROUP_REACTION,
                     E2eWireFormat.PayloadType.GROUP_MEDIA_KEY,
                     E2eWireFormat.PayloadType.GROUP_TEXT_REPLY,
+                    E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT,
+                    E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT,
+                    E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE,
                     -> Unit
                 }
                 if (result.newSession) {
@@ -629,6 +693,11 @@ class E2eReceiveManager @Inject constructor(
          * Null for an ordinary text.
          */
         replyQuote: ReplyQuote? = null,
+        /**
+         * Edit/delete — the stable UUID an identified text (or
+         * identified reply) carried. Null for a legacy text.
+         */
+        e2eMessageId: String? = null,
     ) {
         val msgId = mirror.upsertIncomingSms(
             address = address,
@@ -638,6 +707,7 @@ class E2eReceiveManager @Inject constructor(
             subId = subId,
             encrypted = true,
             replyQuote = replyQuote,
+            e2eMessageId = e2eMessageId,
         )
         val conversationId = activityDeps.conversationRepo?.findMessageForResend(msgId)?.conversationId
             ?: return
@@ -655,11 +725,55 @@ class E2eReceiveManager @Inject constructor(
                 activatedNotifier?.notifyActivated(address, conversationId)
             }
         }
+        // Edit/delete — a mutation may have arrived before this
+        // original: apply it now, before notifying, so a message
+        // deleted before it landed never notifies and an edited
+        // one notifies with its edited body.
+        val outcome = if (e2eMessageId != null) {
+            activityDeps.mutationApplier?.get()?.onOriginalInserted(
+                msgId,
+                E2eMessageMutationApplier.scopeOneToOne(address),
+                address,
+            )
+        } else {
+            null
+        }
+        if (outcome?.deleted == true) return
         notifier.notifyIncoming(
             address = address,
-            body = plaintext,
+            body = outcome?.body ?: plaintext,
             messageId = msgId,
             conversationId = conversationId,
+        )
+    }
+
+    /**
+     * Edit/delete — one authenticated 1:1 mutation: strict-decode
+     * the envelope and hand it to the applier. A malformed
+     * envelope is dropped; it is not a message. The conversation
+     * may not exist yet (the mutation beat the original AND the
+     * thread) — the applier then stores it pending by scope.
+     */
+    private suspend fun handleReceivedMutation(
+        address: String,
+        plaintext: String,
+        isDelete: Boolean,
+        now: Long,
+    ) {
+        val mutation = E2eMessageMutationCodec.decodeMutation(plaintext, isDelete)
+        if (mutation == null) {
+            Timber.i("E2E: malformed edit/delete mutation dropped")
+            return
+        }
+        val conversationId = activityDeps.conversationRepo
+            ?.findOneToOneConversationId(address)
+        activityDeps.mutationApplier?.get()?.applyReceived(
+            scopeKey = E2eMessageMutationApplier.scopeOneToOne(address),
+            senderAddress = address,
+            mutation = mutation,
+            isDelete = isDelete,
+            conversationId = conversationId,
+            now = now,
         )
     }
 
@@ -702,7 +816,11 @@ class E2eReceiveManager @Inject constructor(
                 // Round 70 — a repair-fed group failure mints no
                 // placeholder either; the key request below still
                 // goes out. A GROUP_MEDIA_KEY never had one.
+                // Edit/delete — a group mutation, like a media
+                // key, has no bubble of its own: no placeholder.
                 withPlaceholder = payload.payloadType != E2eWireFormat.PayloadType.GROUP_MEDIA_KEY &&
+                    payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT &&
+                    payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE &&
                     !fromRepair,
             )
             return
@@ -738,6 +856,7 @@ class E2eReceiveManager @Inject constructor(
                         subId,
                         now,
                         replyQuote = envelope.quote,
+                        e2eMessageId = envelope.e2eMessageId,
                     )
                 } else {
                     insertDecryptedGroupText(
@@ -752,6 +871,34 @@ class E2eReceiveManager @Inject constructor(
                     )
                 }
             }
+            // Edit/delete — a group identified text: the strict
+            // UUID envelope under the sender key. Malformed is
+            // dropped, never displayed as raw JSON.
+            E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT -> {
+                val identified = E2eMessageMutationCodec.decodeIdentified(decrypted.plaintext)
+                if (identified != null) {
+                    insertDecryptedGroupText(
+                        address,
+                        identified.body,
+                        decrypted.groupId,
+                        decrypted.members,
+                        telephonyUri,
+                        dateMs,
+                        subId,
+                        now,
+                        e2eMessageId = identified.id,
+                    )
+                } else {
+                    Timber.i("E2E: malformed group identified text dropped")
+                }
+            }
+            // Edit/delete — one authenticated group mutation:
+            // the sender-key decrypt above is the authentication;
+            // the applier checks the target row itself.
+            E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT ->
+                handleReceivedGroupMutation(address, decrypted, isDelete = false, now)
+            E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE ->
+                handleReceivedGroupMutation(address, decrypted, isDelete = true, now)
             E2eWireFormat.PayloadType.GROUP_REACTION ->
                 handleDecryptedReaction(
                     address,
@@ -784,6 +931,10 @@ class E2eReceiveManager @Inject constructor(
             E2eWireFormat.PayloadType.SENDER_KEY,
             E2eWireFormat.PayloadType.GROUP_KEY_REQUEST,
             E2eWireFormat.PayloadType.MEDIA_KEY_REQUEST,
+            E2eWireFormat.PayloadType.CHUNK_REQUEST,
+            E2eWireFormat.PayloadType.IDENTIFIED_TEXT,
+            E2eWireFormat.PayloadType.MESSAGE_EDIT,
+            E2eWireFormat.PayloadType.MESSAGE_DELETE,
             -> Unit
         }
     }
@@ -828,6 +979,8 @@ class E2eReceiveManager @Inject constructor(
          * `GROUP_TEXT_REPLY` envelope), like [insertDecryptedText].
          */
         replyQuote: ReplyQuote? = null,
+        /** Edit/delete — the stable UUID, like [insertDecryptedText]. */
+        e2eMessageId: String? = null,
     ) {
         val conversationId = groupSessions.conversationIdForGroup(groupId, members) ?: return
         val msgId = mirror.upsertIncomingGroupSms(
@@ -839,6 +992,7 @@ class E2eReceiveManager @Inject constructor(
             subId = subId,
             encrypted = true,
             replyQuote = replyQuote,
+            e2eMessageId = e2eMessageId,
         )
         // Last-seen on receipt, group half: the sender is a group
         // member — stamp that member's last-seen with the message
@@ -851,11 +1005,54 @@ class E2eReceiveManager @Inject constructor(
             nowMs = now,
         )
         groupSessions.recordGroupActivated(conversationId, now)
+        // Edit/delete — apply a mutation that arrived before
+        // this original before notifying (see [insertDecryptedText]).
+        val outcome = if (e2eMessageId != null) {
+            activityDeps.mutationApplier?.get()?.onOriginalInserted(
+                msgId,
+                E2eMessageMutationApplier.scopeGroup(groupId),
+                address,
+            )
+        } else {
+            null
+        }
+        if (outcome?.deleted == true) return
         notifier.notifyIncoming(
             address = address,
-            body = plaintext,
+            body = outcome?.body ?: plaintext,
             messageId = msgId,
             conversationId = conversationId,
+        )
+    }
+
+    /**
+     * Edit/delete — one authenticated group mutation: strict-decode
+     * the envelope and hand it to the applier, scoped by group id
+     * and the sender-key-authenticated sender. A malformed
+     * envelope is dropped; it is not a message.
+     */
+    private suspend fun handleReceivedGroupMutation(
+        address: String,
+        decrypted: GroupDecrypted,
+        isDelete: Boolean,
+        now: Long,
+    ) {
+        val mutation = E2eMessageMutationCodec.decodeMutation(decrypted.plaintext, isDelete)
+        if (mutation == null) {
+            Timber.i("E2E: malformed group edit/delete mutation dropped")
+            return
+        }
+        val conversationId = groupSessions.conversationIdForGroup(
+            decrypted.groupId,
+            decrypted.members,
+        )
+        activityDeps.mutationApplier?.get()?.applyReceived(
+            scopeKey = E2eMessageMutationApplier.scopeGroup(decrypted.groupId),
+            senderAddress = address,
+            mutation = mutation,
+            isDelete = isDelete,
+            conversationId = conversationId,
+            now = now,
         )
     }
 
@@ -1063,6 +1260,34 @@ class E2eReceiveManager @Inject constructor(
         // that arrived before its key gets its caption restored
         // into the body + preview now (see [restoreCaption]).
         restoreCaption(key.id)
+    }
+
+    /**
+     * Chunk recovery — a decrypted missing-chunk request:
+     * decode strictly ([E2eChunkRequestMessage.decode] — caps
+     * and allowlists included) and hand off to the responder.
+     * A malformed request is dropped silently, like a malformed
+     * media key: no placeholder, no notification, no re-probe.
+     */
+    private suspend fun handleChunkRequest(
+        address: String,
+        plaintext: String,
+        subId: Int?,
+        now: Long,
+    ) {
+        val request = E2eChunkRequestMessage.decode(plaintext)
+        if (request == null) {
+            Timber.i("E2E: malformed chunk request dropped")
+            return
+        }
+        with(E2eChunkRequestMessage) {
+            activityDeps.chunkRequestHandler?.get()?.onChunkRequest(
+                address,
+                request.toChunkRequest(),
+                subId,
+                now,
+            )
+        }
     }
 
     /**

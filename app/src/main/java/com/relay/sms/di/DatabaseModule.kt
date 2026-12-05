@@ -23,6 +23,7 @@ import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
 import com.relay.sms.data.local.db.dao.E2eGroupKeyDao
 import com.relay.sms.data.local.db.dao.E2eMediaKeyDao
+import com.relay.sms.data.local.db.dao.E2eMessageMutationDao
 import com.relay.sms.data.local.db.dao.E2eNoticeDao
 import com.relay.sms.data.local.db.dao.E2ePeerDao
 import com.relay.sms.data.local.db.dao.E2eSessionDao
@@ -117,4 +118,8 @@ object DatabaseModule {
 
     @Provides fun e2eGroupDistributionDao(db: AppDatabase): E2eGroupDistributionDao =
         db.e2eGroupDistributionDao()
+
+    // Edit/delete (schema v41) — the pending/tombstone mutation table.
+    @Provides fun e2eMessageMutationDao(db: AppDatabase): E2eMessageMutationDao =
+        db.e2eMessageMutationDao()
 }

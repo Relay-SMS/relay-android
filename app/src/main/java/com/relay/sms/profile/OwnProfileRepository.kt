@@ -297,12 +297,24 @@ class OwnProfileRepository @Inject constructor(
      * most [ProfileAvatarCodec.MAX_THUMBNAIL_BYTES] bytes)
      * through the same file path — the desktop's pick is
      * already a 512 px JPEG, so it is stored as both the
-     * avatar and the thumbnail. Returns false when the bytes
-     * fail validation (the name still applies — a bad image
-     * must not veto a good name).
+     * avatar and the thumbnail. [clearAvatar] is the linked
+     * device's Remove: both files deleted, the hash cleared
+     * ([removeAvatar]) — the frame never carries bytes and
+     * the clear flag together (the parse refuses that shape),
+     * and the clear wins here if it ever did. Returns false
+     * when the bytes fail validation (the name still applies
+     * — a bad image must not veto a good name).
      */
-    suspend fun applyFromLinkedDevice(displayName: String?, avatarBytes: ByteArray?): Boolean {
+    suspend fun applyFromLinkedDevice(
+        displayName: String?,
+        avatarBytes: ByteArray?,
+        clearAvatar: Boolean = false,
+    ): Boolean {
         setDisplayName(displayName)
+        if (clearAvatar) {
+            removeAvatar()
+            return true
+        }
         if (avatarBytes == null) return true
         if (avatarBytes.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES ||
             !ProfileAvatarCodec.isValidImageBytes(avatarBytes)

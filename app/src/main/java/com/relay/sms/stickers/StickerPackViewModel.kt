@@ -31,6 +31,8 @@ import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackInstallSource
 import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
+import com.relay.sms.e2e.E2eChunkRequest
+import com.relay.sms.e2e.E2eChunkRetainedStore
 import com.relay.sms.e2e.E2ePeerRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -96,6 +98,15 @@ class StickerPackViewModel @Inject constructor(
             }
         },
     )
+
+    /**
+     * Sender retention for chunked pack sends (missing-chunk
+     * re-send), built from the context like the thread
+     * ViewModel's store — the store serializes on a shared
+     * lock, so this instance and the responder's injected
+     * singleton cannot race each other.
+     */
+    private val chunkRetainedStore = E2eChunkRetainedStore(context)
 
     /**
      * A nameless pack assembled and waiting on the name field
@@ -391,6 +402,19 @@ class StickerPackViewModel @Inject constructor(
         val zipBytes = repository.exportPackZip(pack.id) ?: return@withContext PackSendResult.Failed
         val chunks = splitStickerPackZip(zipBytes) ?: return@withContext PackSendResult.TooLarge
         val transferId = UUID.randomUUID().toString().replace("-", "")
+        // Sender retention, like chunked HD media / stickers in
+        // the thread: keep the pack source durably before
+        // dispatch so a peer's missing-chunk request re-sends
+        // only the lost indices under this transfer id.
+        chunkRetainedStore.retain(
+            transferId = transferId,
+            kind = E2eChunkRequest.KIND_PACK,
+            extension = "zip",
+            bytes = zipBytes,
+            addresses = recipients.map { it.raw },
+            total = chunks.size,
+            conversationId = conversationId,
+        )
         val dir = File(context.cacheDir, "sticker_pack_send/$transferId").apply { mkdirs() }
         try {
             for ((index, chunk) in chunks.withIndex()) {

@@ -395,6 +395,34 @@ class SyncServer @Inject constructor(
     }
 
     /**
+     * E2E edit/delete — broadcasts one applied message edit to
+     * every authenticated session (see
+     * [MessageMutationSyncForwarder] for a hub-local edit; a
+     * linked device's edit is broadcast by its session engine).
+     * The mirror of [broadcastChatBackground]: a no-op when the
+     * server is not running; best-effort, because a device that
+     * misses the frame reconciles from the edited-state backfill
+     * on its next sync.
+     */
+    suspend fun broadcastMessageUpdated(value: SyncProtocol.MessageUpdated) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodeMessageUpdated(value))
+    }
+
+    /**
+     * E2E edit/delete — broadcasts one applied message deletion
+     * to every authenticated session (see
+     * [MessageMutationSyncForwarder]). Best-effort like
+     * [broadcastMessageUpdated]: a device that misses the frame
+     * reconciles from the hub's tombstone replay on its next
+     * sync.
+     */
+    suspend fun broadcastMessageDeleted(value: SyncProtocol.MessageDeleted) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodeMessageDeleted(value))
+    }
+
+    /**
      * Live calls — starts the call-state observer and the
      * collector that broadcasts its events to every authenticated
      * session. The collector launches BEFORE the observer starts:

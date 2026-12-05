@@ -134,9 +134,10 @@ interface ProfileSyncSource {
 
     /**
      * Round 74 — profile sync: applies `set_profile` — a
-     * linked device's edit of the phone's OWN profile —
-     * through the same repository the mobile Settings screen
-     * writes ([com.relay.sms.profile.OwnProfileRepository
+     * linked device's edit of the phone's OWN profile,
+     * including `clear_avatar` (its Remove) — through the
+     * same repository the mobile Settings screen writes
+     * ([com.relay.sms.profile.OwnProfileRepository
      * .applyFromLinkedDevice]). Answers `ok: true` when the
      * name applied — a bad avatar never vetoes a good name, so
      * invalid avatar bytes are skipped (the old avatar stays)

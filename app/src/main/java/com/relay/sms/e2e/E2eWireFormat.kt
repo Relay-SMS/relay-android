@@ -66,6 +66,31 @@ import java.util.Base64
  * is not launched yet and all test phones run the latest build,
  * so no old builds exist in the wild to worry about.)
  *
+ * Chunk recovery — payload type `0x0C` CHUNK_REQUEST carries
+ * one stalled transfer's missing chunk indices
+ * ([E2eChunkRequestMessage]), asking the sender to re-send the
+ * parts that never landed. A 1:1 payload (PRE_KEY / NORMAL
+ * only), and only ever sent to a peer that declared
+ * chunk-recovery capability (handshake flags bit 3): an old
+ * build throws on the unknown type and turns it into a
+ * placeholder + re-probe, so the capability gate is what keeps
+ * that from happening.
+ *
+ * Edit/delete — payload types `0x0D` IDENTIFIED_TEXT and
+ * `0x0E` GROUP_IDENTIFIED_TEXT carry an ordinary text as a
+ * strict JSON envelope with a stable UUID
+ * ([com.relay.sms.domain.e2e.E2eMessageMutationCodec]), and
+ * `0x0F` MESSAGE_EDIT / `0x10` MESSAGE_DELETE (1:1) plus
+ * `0x11` GROUP_MESSAGE_EDIT / `0x12` GROUP_MESSAGE_DELETE
+ * (group) carry one mutation naming that UUID and revision.
+ * All six are only ever sent when the peer (1:1) or EVERY
+ * member (group) declared edit/delete capability (handshake
+ * flags bit 4): an old build throws on the unknown type and
+ * turns it into a placeholder + re-probe, so the capability
+ * gate is what keeps that from happening — an old build gets
+ * the legacy TEXT / GROUP_TEXT payload instead, never an
+ * unknown type.
+ *
  * Pure Kotlin, no Android APIs — fully unit-testable on the JVM.
  */
 object E2eWireFormat {
@@ -206,6 +231,79 @@ object E2eWireFormat {
          * like GROUP_TEXT. A group payload (GROUP only).
          */
         GROUP_TEXT_REPLY(0x0B),
+
+        /**
+         * Chunk recovery — a 1:1 missing-chunk request: "re-send
+         * these chunks of this transfer"
+         * ([E2eChunkRequestMessage]), sent 1:1 over the pairwise
+         * vodozemac session when a chunked HD/sticker transfer
+         * stalls incomplete. The responder re-sends the named
+         * parts (and the retained keys, when the request's key
+         * flag is set). Only ever sent to a peer that declared
+         * chunk-recovery capability (handshake flags bit 3): an
+         * old build throws on the unknown type and turns it into
+         * a placeholder + re-probe, so the capability gate
+         * ([ChunkRecoveryManager]) is what keeps that from
+         * happening. A 1:1 payload (PRE_KEY / NORMAL only) —
+         * never a group payload, even for a transfer received
+         * in a group thread.
+         */
+        CHUNK_REQUEST(0x0C),
+
+        /**
+         * Edit/delete — a 1:1 identified text: the plaintext is
+         * the strict `{v,id,rev,at,body}` envelope
+         * ([com.relay.sms.domain.e2e.E2eMessageMutationCodec]),
+         * so a later MESSAGE_EDIT / MESSAGE_DELETE can name the
+         * message by its stable UUID. A 1:1 payload (PRE_KEY /
+         * NORMAL only), and only ever sent to a peer that
+         * declared edit/delete capability (handshake flags
+         * bit 4) — anyone else gets the legacy TEXT payload.
+         */
+        IDENTIFIED_TEXT(0x0D),
+
+        /**
+         * Edit/delete — a group identified text: the same
+         * envelope, sender-key encrypted like GROUP_TEXT. A
+         * group payload (GROUP only), and only ever sent to a
+         * group whose EVERY member declared edit/delete
+         * capability — one member without the bit keeps the
+         * whole group on the legacy GROUP_TEXT payload.
+         */
+        GROUP_IDENTIFIED_TEXT(0x0E),
+
+        /**
+         * Edit/delete — a 1:1 edit mutation: the strict
+         * `{v,id,rev,at,body}` envelope naming an identified
+         * message and its replacement text. A 1:1 payload,
+         * capability-gated like [IDENTIFIED_TEXT]. Never a
+         * message row of its own.
+         */
+        MESSAGE_EDIT(0x0F),
+
+        /**
+         * Edit/delete — a 1:1 delete mutation: the strict
+         * `{v,id,rev,at}` envelope (no body) naming an
+         * identified message to remove. A 1:1 payload,
+         * capability-gated like [IDENTIFIED_TEXT].
+         */
+        MESSAGE_DELETE(0x10),
+
+        /**
+         * Edit/delete — a group edit mutation: the edit
+         * envelope, sender-key encrypted like GROUP_TEXT. A
+         * group payload (GROUP only), sent only when every
+         * member declared edit/delete capability.
+         */
+        GROUP_MESSAGE_EDIT(0x11),
+
+        /**
+         * Edit/delete — a group delete mutation: the delete
+         * envelope, sender-key encrypted like GROUP_TEXT. A
+         * group payload (GROUP only), sent only when every
+         * member declared edit/delete capability.
+         */
+        GROUP_MESSAGE_DELETE(0x12),
     }
 
     /** One parsed ciphertext fragment. */
@@ -353,7 +451,10 @@ object E2eWireFormat {
         val groupPayload = payloadType == PayloadType.GROUP_TEXT ||
             payloadType == PayloadType.GROUP_REACTION ||
             payloadType == PayloadType.GROUP_MEDIA_KEY ||
-            payloadType == PayloadType.GROUP_TEXT_REPLY
+            payloadType == PayloadType.GROUP_TEXT_REPLY ||
+            payloadType == PayloadType.GROUP_IDENTIFIED_TEXT ||
+            payloadType == PayloadType.GROUP_MESSAGE_EDIT ||
+            payloadType == PayloadType.GROUP_MESSAGE_DELETE
         return if (type == OlmMessageType.GROUP) groupPayload else !groupPayload
     }
 

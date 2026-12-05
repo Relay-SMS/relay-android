@@ -7,17 +7,23 @@
 
 package com.relay.sms.sync.client
 
+import android.content.Context
+import android.util.Base64
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.repository.SyncedConversationResult
 import com.relay.sms.data.repository.SyncedMessageResult
+import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.sync.DeletedMessageTombstones
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,6 +62,15 @@ interface ClientMirror {
      * (not synced yet) or the id does not parse.
      */
     suspend fun applyMessageUpdated(update: SyncProtocol.MessageUpdated)
+
+    /**
+     * Applies a `message_deleted`: drops the local copy and
+     * remembers a tombstone so a stale batch cannot resurrect
+     * it. No-op when the message is unknown (the tombstone is
+     * still recorded). The default keeps existing fakes
+     * compiling; the real adapter overrides it.
+     */
+    suspend fun applyMessageDeleted(deleted: SyncProtocol.MessageDeleted) = Unit
 
     /**
      * Points one reply at its target after the target landed late
@@ -107,6 +122,7 @@ class ConversationMirrorAdapter @Inject constructor(
     // derived peer row — the conversation flag is then stored
     // nowhere, as before).
     private val e2ePeerRepository: E2ePeerRepository? = null,
+    @ApplicationContext private val context: Context? = null,
 ) : ClientMirror {
 
     override suspend fun upsertSyncedConversation(
@@ -167,9 +183,56 @@ class ConversationMirrorAdapter @Inject constructor(
         return result
     }
 
+    /**
+     * E2E edit/delete — deletions this device has applied,
+     * remembered so a stale batch / `message_new` arriving after
+     * the `message_deleted` cannot resurrect the row. Persisted
+     * in the files dir when a context is available (tests keep
+     * it in memory).
+     */
+    private val tombstones by lazy { DeletedMessageTombstones(context?.filesDir) }
+
     override suspend fun upsertSyncedMessage(wire: SyncedMessage): SyncedMessageResult? {
         val data = wire.toData() ?: return null
+        // E2E edit/delete — a tombstoned hub id was deleted on
+        // the hub; a stale copy of it must never land again.
+        if (runCatching { tombstones.contains(data.hubMessageId) }.getOrDefault(false)) {
+            return null
+        }
+        writeSyncThumbs(data.attachments)
         return mirror.upsertSyncedMessage(data)
+    }
+
+    private fun writeSyncThumbs(
+        attachments: List<com.relay.sms.data.repository.SyncedAttachmentData>,
+    ) {
+        val ctx = context ?: return
+        for (attachment in attachments) {
+            val encoded = attachment.thumbBase64 ?: continue
+            runCatching {
+                val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+                val isJpegThumb = bytes.size in 4..2048 &&
+                    bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+                if (!isJpegThumb) {
+                    return@runCatching
+                }
+                val chunk = attachment.fileName?.let(::parseMediaChunk)
+                val out = if (chunk != null && chunk.index == 1) {
+                    File(ctx.cacheDir, "chunked_media/${chunk.transferId}.thumb.jpg")
+                } else if (attachment.mimeType.startsWith("video/")) {
+                    File(ctx.cacheDir, "sync_thumbs/${attachment.hubAttachmentId}.jpg")
+                } else {
+                    return@runCatching
+                }
+                out.parentFile?.mkdirs()
+                val tmp = File(out.parentFile, "${out.name}.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(out)) {
+                    tmp.copyTo(out, overwrite = true)
+                    tmp.delete()
+                }
+            }
+        }
     }
 
     override suspend fun applyMessageUpdated(update: SyncProtocol.MessageUpdated) {
@@ -210,8 +273,43 @@ class ConversationMirrorAdapter @Inject constructor(
                 // never rewrites it, so a present value is always
                 // the first read).
                 readAt = update.readAt ?: existing.readAt,
+                // E2E edit/delete — an edit rides the partial
+                // update as body + edited markers, applied only
+                // when its revision is at least the stored one:
+                // a stale frame must never revert a newer edit.
+                body = if (update.body != null &&
+                    (update.editRevision ?: existing.editRevision) >= existing.editRevision
+                ) {
+                    update.body
+                } else {
+                    existing.body
+                },
+                editedAt = if ((update.editRevision ?: existing.editRevision) >=
+                    existing.editRevision
+                ) {
+                    update.editedAt ?: existing.editedAt
+                } else {
+                    existing.editedAt
+                },
+                editRevision = maxOf(
+                    update.editRevision ?: existing.editRevision,
+                    existing.editRevision,
+                ),
+                e2eMessageId = update.e2eMessageId ?: existing.e2eMessageId,
             ),
         )
+    }
+
+    override suspend fun applyMessageDeleted(deleted: SyncProtocol.MessageDeleted) {
+        val hubId = parseHubId(deleted.messageId) ?: return
+        val hubConversationId = parseHubId(deleted.conversationId) ?: 0L
+        // The tombstone lands first: even when the row is unknown
+        // here, a stale copy arriving later must be dropped.
+        runCatching { tombstones.record(hubId, hubConversationId) }
+        val existing = messageDao.findByHubMessageId(hubId) ?: return
+        messageDao.delete(existing.id)
+        // A deleted pinned message unpins with it, like the hub.
+        conversationDao.clearPinnedMessageIfMessage(existing.id)
     }
 
     override suspend fun resolveReplyTarget(localMessageId: Long, localTargetId: Long) {

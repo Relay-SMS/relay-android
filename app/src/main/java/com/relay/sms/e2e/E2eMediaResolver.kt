@@ -96,6 +96,9 @@ class E2eMediaResolver @Inject constructor(
      */
     fun decryptCaption(key: MediaKey): String? = E2eMediaKeyMessage.decryptCaption(cipher, key)
 
+    /** Decrypted tiny HD leader preview for linked devices; null when absent. */
+    fun thumbJpeg(key: MediaKey): ByteArray? = E2eMediaKeyMessage.decryptThumb(cipher, key)
+
     /**
      * Stores an HD leader key's tiny preview as
      * `chunked_media/<transferId>.thumb.jpg` for the receiving

@@ -13,21 +13,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.Person
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.IconCompat
+import androidx.core.content.LocusIdCompat
 import com.relay.sms.MainActivity
 import com.relay.sms.R
+import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.settings.NotificationStyle
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -86,6 +87,7 @@ class E2eActivatedNotifier @Inject constructor(
     @ApplicationContext private val context: Context,
     private val settings: SettingsRepository,
     private val contacts: ContactRepository,
+    private val peerProfileStore: PeerProfileStore,
     private val visibilite: CorrespondentVisibilityPolicy,
     private val intentToken: NotificationIntentToken,
     @IoDispatcher private val io: CoroutineDispatcher,
@@ -120,8 +122,20 @@ class E2eActivatedNotifier @Inject constructor(
             }
         }
 
-        val displayName = runCatching { contacts.lookupByPhone(address) }
-            .getOrNull()?.displayName?.takeIf { it.isNotBlank() } ?: address
+        val useAddressBookPhotos =
+            appSettings?.conversations?.useAddressBookPhotos ?: true
+        val contactName = runCatching { contacts.lookupByPhone(address) }
+            .getOrNull()?.displayName?.takeIf { it.isNotBlank() }
+        val canonical = address.canonicalPhone()
+        val peerRecord = runCatching {
+            peerProfileStore.flow.first()[canonical]
+        }.getOrNull()
+        val pushedName = peerRecord?.displayName?.takeIf { it.isNotBlank() }
+        val displayName = if (useAddressBookPhotos) {
+            contactName ?: pushedName ?: address
+        } else {
+            pushedName ?: contactName ?: address
+        }
         val (title, body, named) = when (visibilite.verdictPour(address, conversationId)) {
             CorrespondentVisibilityPolicy.Verdict.TAIRE -> return@withContext
             CorrespondentVisibilityPolicy.Verdict.ANONYMISER ->
@@ -139,6 +153,7 @@ class E2eActivatedNotifier @Inject constructor(
         }
 
         val channelId = canalDesMessages(notifSettings?.style ?: NotificationStyle.HEADS_UP)
+        val navToken = intentToken.current()
         val openIntent = PendingIntent.getActivity(
             context,
             E2E_ACTIVATED_NOTIFICATION_ID,
@@ -146,7 +161,7 @@ class E2eActivatedNotifier @Inject constructor(
                 .setAction(IncomingMessageNotifier.ACTION_OPEN_CONVERSATION)
                 .putExtra(IncomingMessageNotifier.EXTRA_ADDRESS, address)
                 .putExtra(IncomingMessageNotifier.EXTRA_CONVERSATION_ID, conversationId)
-                .putExtra(NotificationIntentToken.EXTRA_NAV_TOKEN, intentToken.current())
+                .putExtra(NotificationIntentToken.EXTRA_NAV_TOKEN, navToken)
                 // The identity the PendingIntent carries for
                 // `filterEquals`: without it this open intent could
                 // collide with a message notification's open intent
@@ -159,26 +174,67 @@ class E2eActivatedNotifier @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        // Round 62 — the avatar is the Person's icon inside a
-        // MessagingStyle, so it renders INSIDE the circle on the
-        // left, replacing the initials. `setLargeIcon` is gone: it
-        // put the photo on the right of the popup. No avatar loads
-        // for the anonymised verdict (see the class doc).
-        val avatar = if (named) loadAvatarBitmap(address) else null
-        val person = Person.Builder()
-            .setName(title)
-            .setKey(address)
-            .also { builder ->
-                avatar?.let { builder.setIcon(IconCompat.createWithBitmap(it)) }
-            }
-            .build()
+        // The avatar rides on the Person inside a MessagingStyle
+        // and on the long-lived conversation shortcut the
+        // notification is associated with, so Android renders it
+        // large with the Relay small icon badged at its
+        // bottom-right. `setLargeIcon` would put the photo on the
+        // right of the popup. No avatar or shortcut for the
+        // anonymised verdict (see the class doc).
+        val avatar = if (named) {
+            renderNotificationAvatar(
+                loadAvatarBitmap(
+                    address,
+                    canonical,
+                    peerRecord,
+                    useAddressBookPhotos,
+                ),
+                displayName,
+            )
+        } else {
+            null
+        }
+        val person = notificationPerson(title, address, avatar)
+        val selfPerson = notificationPerson(
+            context.getString(R.string.notif_self_name),
+            "self",
+            null,
+        )
+        val shortcutId = if (named) {
+            publishConversationShortcut(
+                context = context,
+                conversationId = conversationId,
+                label = displayName,
+                avatar = avatar,
+                person = person,
+                openIntent = Intent(context, MainActivity::class.java)
+                    .setAction(IncomingMessageNotifier.ACTION_OPEN_CONVERSATION)
+                    .setData(
+                        android.net.Uri.parse(
+                            "relay://conversation-shortcut/$conversationId",
+                        ),
+                    )
+                    .putExtra(IncomingMessageNotifier.EXTRA_ADDRESS, address)
+                    .putExtra(
+                        IncomingMessageNotifier.EXTRA_CONVERSATION_ID,
+                        conversationId,
+                    )
+                    .putExtra(NotificationIntentToken.EXTRA_NAV_TOKEN, navToken)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                    ),
+            )
+        } else {
+            null
+        }
 
         val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_message)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(
-                NotificationCompat.MessagingStyle(person).addMessage(
+                NotificationCompat.MessagingStyle(selfPerson).addMessage(
                     NotificationCompat.MessagingStyle.Message(
                         body,
                         System.currentTimeMillis(),
@@ -190,7 +246,12 @@ class E2eActivatedNotifier @Inject constructor(
             .setAutoCancel(true)
             .setContentIntent(openIntent)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .addPerson(person)
             .also { builder ->
+                if (shortcutId != null) {
+                    builder.setShortcutId(shortcutId)
+                    builder.setLocusId(LocusIdCompat(shortcutId))
+                }
                 // BANNER style: cut the sound so Android does not
                 // infer a heads-up, like the message notifier.
                 if (notifSettings?.style == NotificationStyle.BANNER) {
@@ -207,30 +268,31 @@ class E2eActivatedNotifier @Inject constructor(
     }
 
     /**
-     * The contact's photo for the [androidx.core.app.Person] icon
-     * (round 62 — it renders inside the notification's circle),
-     * sampled down to [AVATAR_MAX_PX] on the long side (the circle
-     * shows it at ~64dp; the full-size photo would waste memory).
-     * Null when there is no contact, no photo, or the bytes cannot
-     * be read — the notification posts with initials then.
-     *
-     * Guarded end to end: `BitmapFactory.Options()` itself throws
-     * `Stub!` on plain JVM (cf. AGENTS.md), so a test classpath
-     * must never reach an unguarded decode here.
+     * The peer's photo under the address-book precedence: the
+     * winning source loads first and the other only as fallback.
+     * Null renders the initials / unknown disc instead.
      */
-    private suspend fun loadAvatarBitmap(address: String): Bitmap? {
-        val bytes = runCatching {
-            contacts.openPhotoStream(address)?.use { it.readBytes() }
-        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-            var sampleSize = 1
-            while (maxSide / sampleSize > AVATAR_MAX_PX) sampleSize *= 2
-            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        }.getOrNull()
+    private suspend fun loadAvatarBitmap(
+        address: String,
+        canonical: String,
+        peerRecord: PeerProfileStore.Record?,
+        useAddressBookPhotos: Boolean,
+    ): Bitmap? {
+        suspend fun contactPhoto(): Bitmap? =
+            loadNotificationAvatarBitmap(contacts, address)
+
+        suspend fun pushedPhoto(): Bitmap? {
+            val hash = peerRecord?.avatarHashHex ?: return null
+            val bytes = runCatching {
+                peerProfileStore.avatarFile(canonical, hash)?.readBytes()
+            }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+            return decodeNotificationAvatarBytes(bytes, NOTIFICATION_AVATAR_PX)
+        }
+        return if (useAddressBookPhotos) {
+            contactPhoto() ?: pushedPhoto()
+        } else {
+            pushedPhoto() ?: contactPhoto()
+        }
     }
 
     companion object {
@@ -244,8 +306,5 @@ class E2eActivatedNotifier @Inject constructor(
          * call 5xx, emergency 7xx, MMS failure 80_000–89_999).
          */
         const val E2E_ACTIVATED_NOTIFICATION_ID = 60_000
-
-        /** Long side of the sampled avatar, in pixels. */
-        private const val AVATAR_MAX_PX = 192
     }
 }

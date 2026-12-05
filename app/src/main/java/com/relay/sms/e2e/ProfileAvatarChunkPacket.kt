@@ -28,7 +28,7 @@ import java.nio.ByteBuffer
  * (`0x0F`). A thumbnail is at most
  * [ProfileAvatarCodec.MAX_THUMBNAIL_BYTES] bytes, so a
  * transfer is at most [MAX_CHUNKS] chunks of
- * [MAX_CHUNK_BYTES] bytes each — at most 67 data-SMS
+ * [MAX_CHUNK_BYTES] bytes each — at most 71 data-SMS
  * segments, one per chunk, sent once per profile change (and
  * once per boot answer) to each ENCRYPTED peer. Chunks arrive
  * in any order (and a duplicate chunk is harmless — the
@@ -51,17 +51,33 @@ object ProfileAvatarChunkPacket {
     /** The profile-avatar-chunk packet type byte. */
     const val TYPE_PROFILE_AVATAR_CHUNK: Byte = 0x10
 
-    /** Largest chunk packet: one data-SMS segment. */
+    /**
+     * Largest chunk packet [decode] accepts. Kept at the old
+     * 140 so a packet from an older build still decodes if a
+     * carrier ever delivers one.
+     */
     const val MAX_PACKET_BYTES: Int = 140
 
-    /** Largest thumbnail payload per chunk (140 - 16 header). */
-    const val MAX_CHUNK_BYTES: Int = 124
+    /**
+     * Largest chunk packet [encode] may produce: one
+     * port-addressed data-SMS segment carries at most 133
+     * bytes of user data — the 140-byte SMS payload minus
+     * the 7-byte application-port UDH. The old 140-byte
+     * packets exceeded that, so full chunks never arrived
+     * and no avatar transfer could complete (the name
+     * packet, being small, worked — which is why names
+     * synced and photos did not).
+     */
+    const val MAX_WIRE_PACKET_BYTES: Int = 133
+
+    /** Largest thumbnail payload per chunk (133 - 16 header). */
+    const val MAX_CHUNK_BYTES: Int = 117
 
     /** Smallest chunk packet: header + one payload byte. */
     const val MIN_PACKET_BYTES: Int = 17
 
     /** Most chunks one thumbnail may take (see [ProfileAvatarCodec.MAX_THUMBNAIL_BYTES]). */
-    const val MAX_CHUNKS: Int = 67
+    const val MAX_CHUNKS: Int = 71
 
     private const val HEADER_SIZE: Int = 6
     private const val UPDATED_AT_OFFSET: Int = HEADER_SIZE

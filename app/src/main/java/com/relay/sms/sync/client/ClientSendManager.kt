@@ -26,6 +26,7 @@ import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoteSaveAttachment
+import com.relay.sms.domain.mms.isChunkedTransferName
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.model.MessageStatus
@@ -320,7 +321,10 @@ class ClientSendManager @Inject constructor(
             if (!dir.exists()) dir.mkdirs()
             val ext = staged.extension.ifBlank { "bin" }
             val target = resolveDurableTarget(dir, durableAttachmentFileName(staged.name, ext, displayName))
-            staged.copyTo(target, overwrite = false)
+            // A chunk wire name resolves to itself even when the
+            // earlier copy is already durable (a re-sent chunk):
+            // replace it in place, never a " (2)" rename.
+            staged.copyTo(target, overwrite = isChunkedTransferName(target.name))
             target
         }.getOrElse { staged }
     }
@@ -484,7 +488,11 @@ class ClientSendManager @Inject constructor(
             pendingSends.remove(key)
             uploadExpiredRetries.remove(key)
         }
-        messageDao.update(row.copy(status = MessageStatus.FAILED, errorCode = failureErrorCode(value.code)))
+        // A confirmed SENT/DELIVERED row is never downgraded by a late
+        // failure frame for the same key.
+        if (row.status == MessageStatus.PENDING || row.status == MessageStatus.SCHEDULED) {
+            messageDao.update(row.copy(status = MessageStatus.FAILED, errorCode = failureErrorCode(value.code)))
+        }
         Timber.w("ClientSendManager: send %s failed (%s): %s", key, value.code, value.message)
     }
 
@@ -1246,6 +1254,8 @@ class ClientSendManager @Inject constructor(
 
     private suspend fun failRow(localId: Long, errorCode: Int) {
         val row = messageDao.findById(localId) ?: return
+        // Never downgrade a confirmed SENT/DELIVERED row.
+        if (row.status != MessageStatus.PENDING && row.status != MessageStatus.SCHEDULED) return
         messageDao.update(row.copy(status = MessageStatus.FAILED, errorCode = errorCode))
     }
 

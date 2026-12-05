@@ -33,6 +33,7 @@ import com.relay.sms.domain.mms.MmsDispatcher
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.notification.AllNotificationsCanceller
 import com.relay.sms.domain.notification.ConversationNotificationCanceller
+import com.relay.sms.domain.notification.ConversationShortcutRemover
 import com.relay.sms.domain.ownnumber.OwnNumberEnsurer
 import com.relay.sms.domain.pdf.PdfExporter
 import com.relay.sms.domain.repository.BlockedNumberRepository
@@ -60,6 +61,7 @@ import com.relay.sms.sync.SyncMessageSource
 import com.relay.sms.system.clipboard.ClipboardCleanerImpl
 import com.relay.sms.system.emergency.IAmOkMessageProviderImpl
 import com.relay.sms.system.notifications.AllNotificationsCancellerImpl
+import com.relay.sms.system.notifications.ConversationShortcutRemoverImpl
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import com.relay.sms.system.pdf.ConversationPdfExporter
 import com.relay.sms.system.safety.AndroidSafetyMessageTexts
@@ -185,6 +187,11 @@ abstract class RepositoryModule {
     abstract fun bindAllNotificationsCanceller(
         impl: AllNotificationsCancellerImpl,
     ): AllNotificationsCanceller
+
+    @Binds @Singleton
+    abstract fun bindConversationShortcutRemover(
+        impl: ConversationShortcutRemoverImpl,
+    ): ConversationShortcutRemover
 
     @Binds @Singleton
     abstract fun bindClipboardCleaner(impl: ClipboardCleanerImpl): ClipboardCleaner

@@ -119,6 +119,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.MessagesRequest -> onMessagesRequest(parsed.value)
             is SyncProtocol.Parsed.SendMessage -> onSendMessage(parsed.value)
             is SyncProtocol.Parsed.MarkRead -> onMarkRead(parsed.value)
+            is SyncProtocol.Parsed.MarkUnread -> onMarkUnread(parsed.value)
             is SyncProtocol.Parsed.MarkAllRead -> onMarkAllRead()
             is SyncProtocol.Parsed.SetPin -> onSetPin(parsed.value)
             is SyncProtocol.Parsed.SetArchived -> onSetArchived(parsed.value)
@@ -149,6 +150,10 @@ class SyncSessionHandler(
             // E2E commands (round 42) share one arm — the sub-interface
             // keeps this dispatch under the Detekt complexity cap (40).
             is SyncProtocol.Parsed.E2eCommand -> dispatchE2e(parsed)
+            // Message-mutation commands (E2E edit/delete) share
+            // one arm — the sub-interface keeps this dispatch
+            // under the Detekt complexity cap (40).
+            is SyncProtocol.Parsed.MessageCommand -> dispatchMessage(parsed)
             is SyncProtocol.Parsed.Unknown -> onUnknown(parsed.type)
             SyncProtocol.Parsed.Malformed -> onProtocolViolation()
         }
@@ -168,6 +173,11 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetDisplaySetting -> onSetDisplaySetting(parsed.value)
             is SyncProtocol.Parsed.SetProfile -> onSetProfile(parsed.value)
         }
+    }
+
+    /** Message-mutation dispatch (E2E edit/delete): one arm in [onText], split out here. */
+    private suspend fun dispatchMessage(parsed: SyncProtocol.Parsed.MessageCommand) {
+        withEngine { it.onMessageCommand(parsed) }
     }
 
     /** Notes command dispatch (round 63): one arm in [onText], split out here. */
@@ -315,6 +325,10 @@ class SyncSessionHandler(
 
     private suspend fun onMarkRead(request: SyncProtocol.MarkRead) {
         withEngine { it.onMarkRead(request) }
+    }
+
+    private suspend fun onMarkUnread(request: SyncProtocol.MarkUnread) {
+        withEngine { it.onMarkUnread(request) }
     }
 
     private suspend fun onMarkAllRead() {

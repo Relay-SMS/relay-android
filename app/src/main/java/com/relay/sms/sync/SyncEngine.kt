@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -396,6 +397,13 @@ class SyncEngine(
         }
     }
 
+    /** Handles a `mark_unread`, answered with `action_result`. */
+    fun onMarkUnread(request: SyncProtocol.MarkUnread) {
+        scope.launch {
+            runAction("mark_unread", request.conversationId, null) { source.markUnread(it) }
+        }
+    }
+
     /** Handles a `mark_all_read`, answered with `action_result`. */
     fun onMarkAllRead() {
         scope.launch {
@@ -529,6 +537,34 @@ class SyncEngine(
                     )
                 }
                 source.setPinnedMessage(conversationId, messageId)
+            }
+        }
+    }
+
+    /**
+     * Handles an `edit_message` / `delete_message` (E2E
+     * edit/delete): the hub validates and applies it, answers
+     * `action_result`, and broadcasts the resulting
+     * `message_updated` / `message_deleted` to every session —
+     * the originator included, so it reconciles from the same
+     * frame as every other linked device.
+     */
+    fun onMessageCommand(command: SyncProtocol.Parsed.MessageCommand) {
+        scope.launch {
+            when (command) {
+                is SyncProtocol.Parsed.EditMessage -> runMessageMutation(
+                    send,
+                    broadcastFrame,
+                    "edit_message",
+                    command.value.messageId,
+                ) { messageId -> source.editMessage(messageId, command.value.body) }
+
+                is SyncProtocol.Parsed.DeleteMessage -> runMessageMutation(
+                    send,
+                    broadcastFrame,
+                    "delete_message",
+                    command.value.messageId,
+                ) { messageId -> source.deleteMessage(messageId, command.value.scope) }
             }
         }
     }
@@ -1107,6 +1143,16 @@ class SyncEngine(
         if (request.mode == SyncProtocol.SyncRequest.FULL && sinceId > 0L) {
             OfflineReadBackfill(source, send).backfillAfterDelta(conversations, sinceId)
         }
+        // Offline edit/delete backfill (E2E edit/delete slice):
+        // same gap as the read backfill — an edit or deletion
+        // landing while this device was offline is invisible to
+        // the delta. Replay the hub's deletion tombstones (every
+        // FULL sync) and, after a delta, the edited state of
+        // recent messages at or below the cursor
+        // ([MessageMutationBackfill]).
+        if (request.mode == SyncProtocol.SyncRequest.FULL) {
+            MessageMutationBackfill(source, send).backfillAfterSync(conversations, sinceId)
+        }
         val endCursor = source.maxMessageId()
         val endNoteCursor = noteEngine?.maxNoteMessageId() ?: 0L
         // Val-extracted (was a 5-line nested `send(encode(...))`): keeps the
@@ -1660,6 +1706,10 @@ class SyncEngine(
                 read = message.read,
                 starred = message.starred,
                 readAt = message.readAt,
+                body = message.body,
+                editedAt = message.editedAt,
+                editRevision = message.editRevision,
+                e2eMessageId = message.e2eMessageId,
             )
         }
         watchedIds.update { current -> (current + ids).distinct().takeLast(WATCHED_STATES_LIMIT) }
@@ -1781,15 +1831,67 @@ class SyncEngine(
      * this session) is likewise recorded, not pushed.
      */
     private suspend fun collectMessageStates() {
+        // Each emission is tagged with the id set it was queried
+        // for: the deletion check below must only judge ids the
+        // emission actually covered, or a stale emission (queried
+        // before a just-pushed id joined the watch) would read
+        // that id as deleted.
         watchedIds.flatMapLatest { ids ->
-            if (ids.isEmpty()) flowOf(emptyList()) else source.observeMessageStates(ids)
-        }.collect { states ->
+            if (ids.isEmpty()) {
+                flowOf(ids to emptyList())
+            } else {
+                source.observeMessageStates(ids).map { states -> ids to states }
+            }
+        }.collect { (queriedIds, states) ->
             for (state in states) {
                 val pushed = pushedStates.remove(state.id)
                 val old = lastStates[state.id] ?: pushed
-                if (old != null && old != state) {
-                    send(buildMessageUpdated(old, state))
+                // E2E edit/delete — body / edited markers only
+                // count as a change when the edit revision moved
+                // (see buildMessageUpdated): the stored body of a
+                // media message differs from its push frame's
+                // caption, and that difference alone must not
+                // emit an empty update.
+                val comparable = if (old != null && old.editRevision == state.editRevision) {
+                    old.copy(
+                        body = state.body,
+                        editedAt = state.editedAt,
+                        e2eMessageId = state.e2eMessageId,
+                    )
+                } else {
+                    old
                 }
+                if (comparable != null && comparable != state) {
+                    send(buildMessageUpdated(comparable, state))
+                }
+            }
+            // E2E edit/delete — a watched id that was present in
+            // the last emission and is now absent was deleted on
+            // the hub (or its conversation moved to the vault,
+            // which must also drop the copy here): push
+            // `message_deleted` so this session drops it live.
+            // Only ids a previous emission actually returned are
+            // judged — a just-pushed id the states query has not
+            // covered yet is not a deletion. Ids that merely slid
+            // out of the watch are not deletions either — the
+            // watch-membership check keeps a stale emission from
+            // reading them as gone. This is what carries a
+            // phone-UI or peer-originated deletion to connected
+            // sessions; the explicit broadcast covers
+            // client-originated ones for every session at once.
+            val present = states.mapTo(HashSet()) { it.id }
+            val queried = queriedIds.toSet()
+            val vanished = lastStates.values.filter { it.id in queried && it.id !in present }
+            for (gone in vanished) {
+                pushedStates.remove(gone.id)
+                send(
+                    SyncProtocol.encodeMessageDeleted(
+                        SyncProtocol.MessageDeleted(
+                            messageId = gone.id.toString(),
+                            conversationId = gone.conversationId.toString(),
+                        ),
+                    ),
+                )
             }
             lastStates = states.associateBy { it.id }
         }
@@ -2080,6 +2182,17 @@ private fun buildMessageUpdated(old: MessageState, new: MessageState): String {
         // watch can ever see (the hub stamps it once, never
         // rewrites it); absent while unchanged.
         readAt = new.readAt.takeIf { it != old.readAt },
+        // E2E edit/delete — the body rides ONLY when the edit
+        // revision moved: the stored body of a media message can
+        // differ from the caption its push frame carried, and
+        // forwarding that difference would wipe the client's
+        // caption. edited_at / edit_revision / e2e_message_id
+        // ride with it so the receiver can order edits and
+        // render the marker.
+        body = new.body.takeIf { new.editRevision != old.editRevision },
+        editedAt = new.editedAt.takeIf { new.editRevision != old.editRevision },
+        editRevision = new.editRevision.takeIf { it != old.editRevision },
+        e2eMessageId = new.e2eMessageId.takeIf { new.editRevision != old.editRevision },
     )
     return SyncProtocol.encodeMessageUpdated(updated)
 }

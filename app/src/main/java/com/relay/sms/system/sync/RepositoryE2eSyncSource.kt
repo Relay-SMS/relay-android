@@ -728,13 +728,17 @@ class RepositoryE2eSyncSource @Inject constructor(
      * device's edit of the phone's OWN profile, through the
      * same repository the mobile Settings screen writes. An
      * undecodable avatar is skipped (the name still applies);
-     * the answer is `ok: true` whenever the name applied (see
-     * [E2eSyncSource.setProfile]). After applying, the hub
-     * pushes the new profile to every ENCRYPTED peer — the
-     * same push a phone-side edit makes — so the peers learn
-     * the desktop-made name / avatar without waiting for the
-     * next phone-side change. A null repository (tests)
-     * answers `internal`.
+     * `clear_avatar` removes the avatar instead (the linked
+     * device's Remove); the answer is `ok: true` whenever the
+     * name applied (see [E2eSyncSource.setProfile]). After
+     * applying, the hub pushes the new profile to every
+     * ENCRYPTED peer — the same push a phone-side edit makes,
+     * a cleared avatar riding it as no thumbnail / no hash —
+     * so the peers learn the desktop-made name / avatar (or
+     * its removal) without waiting for the next phone-side
+     * change. The `own_profile` collector likewise re-sends
+     * the cleared profile to every linked device. A null
+     * repository (tests) answers `internal`.
      */
     override suspend fun setProfile(value: SyncProtocol.SetProfile): ActionResult {
         val repository = profileDeps.ownProfileRepository ?: return ActionResult(
@@ -750,7 +754,7 @@ class RepositoryE2eSyncSource @Inject constructor(
         // repository), so the answer is `ok: true` whenever the
         // name applied — the next `own_profile` frame carries
         // the authoritative avatar back to the sender.
-        repository.applyFromLinkedDevice(value.displayName, avatarBytes)
+        repository.applyFromLinkedDevice(value.displayName, avatarBytes, value.clearAvatar)
         val sender = profileDeps.profileSender
         if (sender != null) {
             val snapshot = runCatching { repository.snapshot() }.getOrNull()

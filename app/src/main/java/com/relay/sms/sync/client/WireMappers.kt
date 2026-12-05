@@ -83,6 +83,7 @@ fun SyncedAttachment.toData(): SyncedAttachmentData? {
         width = width,
         height = height,
         durationMs = durationMs,
+        thumbBase64 = thumbBase64,
     )
 }
 
@@ -117,6 +118,12 @@ fun SyncedMessage.toData(): SyncedMessageData? {
         encrypted = encrypted,
         decryptFailed = decryptFailed,
         readAt = readAt,
+        // E2E edit/delete — the stable E2E identity + edited
+        // markers ride the frame verbatim (an older hub omits
+        // them; the defaults read as never-edited plain).
+        e2eMessageId = e2eMessageId,
+        editedAt = editedAt,
+        editRevision = editRevision,
     )
 }
 

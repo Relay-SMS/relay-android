@@ -169,6 +169,13 @@ enum class DataSmsKind(val failureTag: String) {
     MEDIA_KEY_REQUEST("e2e-media-key-request-send"),
 
     /**
+     * Chunk recovery — one fragment of a 1:1 missing-chunk
+     * request (an `RLY1:` fragment of a CHUNK_REQUEST payload,
+     * regular SMS only).
+     */
+    CHUNK_REQUEST("e2e-chunk-request-send"),
+
+    /**
      * Round 62 — a typing-indicator packet (a 7-byte data SMS on
      * the handshake port). Its own kind so a failed typing send
      * is separable from a failed probe in the error log.
@@ -243,6 +250,14 @@ enum class DataSmsKind(val failureTag: String) {
      * the error log.
      */
     PROFILE_AVATAR("e2e-profile-avatar-send"),
+
+    /**
+     * Edit/delete — one fragment of an edit/delete mutation
+     * payload (MESSAGE_EDIT / MESSAGE_DELETE, or the group
+     * forms fanned out as one identical fragment set), regular
+     * SMS only.
+     */
+    MESSAGE_MUTATION("e2e-message-mutation-send"),
 }
 
 /** The real sender over `SmsManager.sendDataMessage` / `sendTextMessage`. */

@@ -25,6 +25,8 @@ import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.e2e.GroupNameSyncGateway
+import com.relay.sms.e2e.E2eChunkRequestHandler
+import com.relay.sms.e2e.E2eChunkResender
 import com.relay.sms.e2e.E2eCrypto
 import com.relay.sms.e2e.E2eDataSmsSender
 import com.relay.sms.e2e.E2eDataSmsSenderImpl
@@ -88,6 +90,17 @@ abstract class E2eModule {
     @Binds
     @Singleton
     abstract fun bindE2eGroupSendGate(impl: E2eGroupSessionManager): E2eGroupSendGate
+
+    /**
+     * Chunk recovery — the missing-chunk responder: the receive
+     * path depends on the [E2eChunkRequestHandler] seam only
+     * (as a `dagger.Lazy`, so the resender's send-path graph is
+     * never resolved on the fragment path), and this binds it
+     * to the retained-transfer resender.
+     */
+    @Binds
+    @Singleton
+    abstract fun bindE2eChunkRequestHandler(impl: E2eChunkResender): E2eChunkRequestHandler
 
     /**
      * Round 69 — the persisted last-seen timestamps: the presence

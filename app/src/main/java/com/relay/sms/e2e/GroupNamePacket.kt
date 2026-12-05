@@ -61,11 +61,16 @@ object GroupNamePacket {
     /** The group-name packet type byte. */
     const val TYPE_GROUP_NAME: Byte = 0x0B
 
-    /** Largest group-name packet: one data-SMS segment. */
+    /**
+     * Largest group-name packet [decode] accepts (legacy
+     * 140; [encode] stays within one port-addressed
+     * data-SMS segment — 133 usable bytes after the port
+     * UDH, so a longer name truncates to fit the wire).
+     */
     const val MAX_PACKET_BYTES: Int = 140
 
-    /** Largest name payload, in UTF-8 bytes (140 - 31 header). */
-    const val MAX_NAME_BYTES: Int = GroupName.MAX_UTF8_BYTES
+    /** Largest name payload [encode] sends, in UTF-8 bytes (133 - 31 header). */
+    const val MAX_NAME_BYTES: Int = 102
 
     /** Smallest group-name packet: header + group id + timestamp + empty name. */
     const val MIN_PACKET_BYTES: Int = 31

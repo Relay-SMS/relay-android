@@ -102,6 +102,7 @@ Slice 2 — no bytes cross the channel yet.
 | Client → server | `retry_e2e_probe` | `{"type":"retry_e2e_probe","address":"+33612345678","method":"standard"}` |
 | Server → client | `message_new` | `{"type":"message_new","message":MESSAGE}` |
 | Server → client | `message_updated` | `{"type":"message_updated","message_id":"789","conversation_id":"123","status":"delivered","reaction":"❤️"}` |
+| Server → client | `message_deleted` | `{"type":"message_deleted","message_id":"789","conversation_id":"123"}` |
 | Server → client | `conversation_updated` | `{"type":"conversation_updated","conversation":CONVERSATION}` |
 | Server → client | `conversation_deleted` | `{"type":"conversation_deleted","conversation_id":"123"}` |
 | Server → client | `sync_error` | `{"type":"sync_error","code":"hub_no_sms_access","message":"…"}` |
@@ -649,7 +650,9 @@ group), `body`, `type` (`sms` | `mms`), `direction` (`incoming` |
 `scheduled`), `error_code`, `reply_to_message_id` (a phone Room id),
 `reaction`, `read_at`, `attachments` (ATTACHMENT metadata: `id`,
 `mime_type`, `file_name`, `size_bytes`, `width`, `height`,
-`duration_ms`). Item 7 adds the optional reply snapshot
+`duration_ms`, optional `thumb_base64` — a ≤2 KB JPEG tiny preview
+on HD chunk leaders and ordinary videos only, omitted otherwise;
+older clients ignore it). Item 7 adds the optional reply snapshot
 `reply_quote_sender` (the quoted sender's address, or null) and
 `reply_quote_text` (the quoted excerpt, ≤140 chars) — the render
 falls back to them when `reply_to_message_id` is absent or the
@@ -658,10 +661,10 @@ client renders from the id alone.
 Slice 3 adds the optional `client_message_id` (see below) — present
 only on messages the desktop itself sent, omitted otherwise.
 
-Message deletions are not synced in Slice 2 (the phone has no
-deletion feed); the repair path is wipe + re-walk via
-`messages_request`. Reactions on old messages (outside the ~200 most
-recent pushed ids) are not live-pushed either — same repair path.
+Message deletions sync via `message_deleted` (see the E2E
+edit/delete section below). Reactions on old messages (outside the
+~200 most recent pushed ids) are not live-pushed either — the
+repair path is wipe + re-walk via `messages_request`.
 
 ## Slice 3 — send from the desktop + write-back (protocol version 1)
 
@@ -677,6 +680,7 @@ optimistic row to the real message.
 |---|---|---|
 | Client → server | `send_message` | `{"type":"send_message","client_message_id":"3f2a…c41d","conversation_id":"123","body":"See you at 6","reply_to_message_id":"555"}` |
 | Client → server | `mark_read` | `{"type":"mark_read","conversation_id":"123"}` |
+| Client → server | `mark_unread` | `{"type":"mark_unread","conversation_id":"123"}` |
 | Client → server | `mark_all_read` | `{"type":"mark_all_read"}` |
 | Client → server | `set_pin` / `set_archived` / `set_muted` / `set_blocked` | `{"type":"set_pin","conversation_id":"123","value":true}` |
 | Client → server | `set_category_muted` | `{"type":"set_category_muted","category":"otp","muted":true}` |
@@ -763,6 +767,57 @@ conversations or messages, block / unblock, mark-unread, starred
 messages, scheduling (done in Phase 2, below), and sending to a new
 conversation (no thread yet). Offline sends are refused, not queued — while disconnected the
 desktop composer is disabled.
+
+## E2E message edit/delete (protocol version 1)
+
+Edit and delete-for-everyone for the user's own sent/delivered
+encrypted text, plus delete-for-me syncing to the user's linked
+devices. MESSAGE gains three optional fields: `e2e_message_id`
+(the stable E2E identity of an encrypted message, absent for
+plain/legacy rows), `edited_at` (epoch millis of the latest edit,
+absent while never edited) and `edit_revision` (0 = never edited,
++1 per edit). A frame from an older hub omits all three and still
+parses; a client offers Edit / Delete for everyone only when
+`e2e_message_id` is present on an outgoing, encrypted,
+sent/delivered text message, and renders the "Edited" marker from
+`edited_at`. The hub re-validates eligibility on every mutation —
+the client's offer is never trusted.
+
+| Direction | Message | Shape |
+|---|---|---|
+| Client → server | `edit_message` | `{"type":"edit_message","message_id":"789","body":"See you at 7"}` |
+| Client → server | `delete_message` | `{"type":"delete_message","message_id":"789","scope":"me"\|"everyone"}` |
+| Server → client | `message_deleted` | `{"type":"message_deleted","message_id":"789","conversation_id":"123"}` |
+
+`edit_message` / `delete_message` carry only the hub message id;
+the hub resolves the conversation itself. Both are answered with
+`action_result` (`action` echoes the frame type, `message_id`
+echoes the id, `conversation_id` is present when the hub resolved
+it). `scope: "me"` deletes the hub copy; `scope: "everyone"` is
+the E2E delete-for-everyone, refused (`ok: false`,
+`invalid_request`) when the message is not eligible. An unknown
+or vault message id answers `unknown_conversation`; a blank edit
+body answers `invalid_request`, an over-cap body
+`message_too_long`. A refusal is never a protocol violation.
+
+On success the hub broadcasts to **every** session, the
+originator included: an edit as `message_updated` carrying
+`body`, `edited_at`, `edit_revision` and `e2e_message_id` (the
+partial-update shape gains those four optional fields; receivers
+ignore a revision older than the one they hold), a deletion as
+`message_deleted`. The same broadcasts carry a mutation applied
+on the phone itself or arriving from a peer. Receivers drop the
+deleted row and remember a tombstone so a stale batch cannot
+resurrect it.
+
+Offline reconciliation: the hub records a tombstone for every
+deletion applied through the sync surface or the phone UI and
+replays them as `message_deleted` frames after a FULL-mode sync
+stream; after a reconnect delta it also pushes the edited state
+of recent messages at or below the client's cursor as
+`message_updated` frames. A fresh sync needs no edit backfill —
+every message streams with its current body and edited markers,
+and deleted messages are simply absent.
 
 ## Slice 4 — attachment bytes (protocol version 1)
 

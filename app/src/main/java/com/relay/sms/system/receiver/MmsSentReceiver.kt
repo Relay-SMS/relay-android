@@ -184,7 +184,23 @@ class MmsSentReceiver : BroadcastReceiver() {
             rc,
             responseStatus?.let { "0x%02X".format(it) } ?: "none",
         )
-        mirrorLazy.get().updateOutgoingStatus(localId, MessageStatus.FAILED, errorCode = rc)
+        // Reconcile against the system store before failing the row: if the
+        // system row already sits in the SENT box, the carrier accepted this
+        // dispatch and this failure report is the contradictory one — the
+        // message went out, so it must not show "Not sent".
+        if (mmsSystemId > 0L && systemWriteback.isInSentBox(mmsSystemId)) {
+            Timber.i("handleFailure(local=%d, sys=%d) reconciled — system row already SENT", localId, mmsSystemId)
+            mirrorLazy.get().updateOutgoingStatus(localId, MessageStatus.SENT)
+            return
+        }
+        val written = mirrorLazy.get().updateOutgoingStatus(localId, MessageStatus.FAILED, errorCode = rc)
+        if (!written) {
+            // The row already carries a confirmed SENT/DELIVERED (see
+            // MessageDao.promoteStatusMonotonic): a late failure report does
+            // not downgrade it, and its system row stays.
+            Timber.i("handleFailure(local=%d, sys=%d) skipped — row already confirmed sent", localId, mmsSystemId)
+            return
+        }
         if (mmsSystemId > 0L) {
             // Important : on garde `mmsSystemId` côté Room pour que le prochain retry puisse
             // purger cette row stale avant d'en insérer une nouvelle (audit F2 idempotence).
@@ -217,7 +233,22 @@ internal fun issueDeLEnvoiMms(resultCode: Int, reponse: ByteArray?): IssueEnvoiM
     // Group-send own-number fix (MMS failure logging) — even on an
     // Android failure the carrier may have answered, so the status
     // is extracted for the log line either way.
-    if (resultCode != Activity.RESULT_OK) return IssueEnvoiMms.Echec(resultCode, statutDeReponseMms(reponse))
+    if (resultCode != Activity.RESULT_OK) {
+        // The carrier's verdict outranks Android's result code: an m-send-conf
+        // acceptance (0x80) means the message went out even when Android
+        // reports the dispatch as failed, and an explicit refusal is a
+        // genuine failure that keeps its status. With no readable verdict
+        // the failure is AMBIGUOUS — the MMSC may have accepted it before
+        // the round trip broke — so it is tagged as such and a retry warns
+        // about a possible duplicate instead of reading as a plain failure.
+        return when (val verdict = lireVerdictOperateur(reponse)) {
+            VerdictOperateur.Accepte -> IssueEnvoiMms.Envoye
+            is VerdictOperateur.Refuse ->
+                IssueEnvoiMms.Echec(SendErrorCode.mmscRefused(verdict.statut), verdict.statut)
+            VerdictOperateur.Inconnu ->
+                IssueEnvoiMms.Echec(SendErrorCode.AMBIGUOUS_MMS_FAILURE, statutDeReponseMms(reponse))
+        }
+    }
     return when (val verdict = lireVerdictOperateur(reponse)) {
         is VerdictOperateur.Refuse -> {
             Timber.w("MMS refused by the carrier: X-Mms-Response-Status=0x%02X", verdict.statut)

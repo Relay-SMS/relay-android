@@ -153,6 +153,10 @@ class TelephonySyncWorker @AssistedInject constructor(
             // anything past 15 min is almost certainly the result of a missed sent-broadcast.
             runCatching {
                 val cutoff = System.currentTimeMillis() - PENDING_TIMEOUT_MS
+                // Reconcile against the system store first: a stale MMS row
+                // whose system copy is already in the SENT box was accepted
+                // by the carrier — promote it instead of failing it.
+                StalePendingWatchdog.reconcileSystemSent(messageDao, mmsSystemWriteback, cutoff)
                 val promoted = messageDao.timeoutStalePending(cutoff)
                 if (promoted > 0) Timber.i("Watchdog: %d stale PENDING -> FAILED", promoted)
             }.onFailure { Timber.w(it, "PENDING watchdog failed") }

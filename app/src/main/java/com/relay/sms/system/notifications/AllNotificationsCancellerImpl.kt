@@ -28,5 +28,8 @@ class AllNotificationsCancellerImpl @Inject constructor(
             ?: return
         runCatching { manager.cancelAll() }
             .onFailure { Timber.w(it, "wipe: annulation des notifications") }
+        // The conversation shortcuts carry labels/avatars in the
+        // launcher and sharesheet; a wipe removes those too.
+        removeAllConversationShortcuts(context)
     }
 }

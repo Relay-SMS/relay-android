@@ -32,11 +32,30 @@ import javax.inject.Singleton
  * gets the round-49 declaration: the unset group flag re-fires
  * the thread-open trigger.
  *
- * Round 54 — a third announced flag ([E2ePeerRepository.groupMediaCapability])
+ * Round 54 — a third announced flag ([E2ePeerRepository.laterCapabilityFlags])
  * for the group-media bit (bit 2): a peer announced in round 49
  * (media + groups) still gets the round-54 declaration, since the
  * unset group-media flag re-fires the thread-open trigger. The
  * same three-flag rule gates the announce-back.
+ *
+ * Chunk recovery — a fourth announced flag
+ * ([E2ePeerRepository.laterCapabilityFlags]) for the
+ * missing-chunk-request bit (bit 3): a peer announced before
+ * chunk recovery still gets the new declaration, since the
+ * unset chunk-recovery flag re-fires the thread-open trigger.
+ * The same four-flag rule gates the announce-back. An older
+ * build ignores bit 3 (reserved bits are ignored on decode),
+ * so declaring to it is harmless — it just never declares back,
+ * and no CHUNK_REQUEST payload is ever sent to it.
+ *
+ * Edit/delete — a fifth announced flag for the edit/delete bit
+ * (bit 4): a peer announced before edit/delete still gets the
+ * new declaration, since the unset edit/delete flag re-fires
+ * the thread-open trigger. The same five-flag rule gates the
+ * announce-back. An older build ignores bit 4, so declaring to
+ * it is harmless — it just never declares back, and it only
+ * ever receives legacy text payloads, never an identified
+ * envelope or a mutation.
  *
  * Three send triggers, all best-effort and idempotent (a duplicate
  * declaration is a no-op on receipt — the flag just sets again):
@@ -120,7 +139,11 @@ class E2eMediaCapabilityManager @Inject constructor(
      * round-49 declaration, which carries the group bit. Round
      * 54: the same rule with THREE flags — a peer announced in
      * round 49 (media + groups) still needs the round-54
-     * declaration, which carries the group-media bit.
+     * declaration, which carries the group-media bit. Chunk
+     * recovery: the same rule with FOUR flags — a peer
+     * announced before chunk recovery still needs the new
+     * declaration, which carries the chunk-recovery bit.
+     * Edit/delete: the same rule with FIVE flags.
      */
     suspend fun announceIfNeeded(
         address: String,
@@ -129,11 +152,7 @@ class E2eMediaCapabilityManager @Inject constructor(
     ): Boolean {
         return runCatching {
             if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
-            if (peers.isMediaAnnounced(address) && peers.isGroupAnnounced(address) &&
-                peers.groupMediaCapability(address).announced
-            ) {
-                return@runCatching false
-            }
+            if (isFullyAnnounced(address)) return@runCatching false
             announce(address, subId, now)
         }.getOrDefault(false)
     }
@@ -177,6 +196,8 @@ class E2eMediaCapabilityManager @Inject constructor(
      * that is PROBING now still declares once it is ENCRYPTED.
      * Round 49: the announce-back fires when EITHER announced
      * flag is unset. Round 54: the same rule with THREE flags.
+     * Chunk recovery: the same rule with FOUR flags.
+     * Edit/delete: the same rule with FIVE flags.
      * Never throws.
      */
     suspend fun onDeclarationReceived(
@@ -186,32 +207,54 @@ class E2eMediaCapabilityManager @Inject constructor(
         mediaCapable: Boolean = true,
         groupCapable: Boolean = false,
         groupMediaCapable: Boolean = false,
+        chunkRecoveryCapable: Boolean = false,
+        editDeleteCapable: Boolean = false,
     ) {
         runCatching {
             peers.setMediaCapable(address, mediaCapable, now)
             peers.setGroupCapable(address, groupCapable, now)
-            peers.setGroupMediaCapability(address, capable = groupMediaCapable, now = now)
+            peers.setLaterCapabilityFlags(
+                address,
+                groupMediaCapable = groupMediaCapable,
+                chunkRecoveryCapable = chunkRecoveryCapable,
+                editDeleteCapable = editDeleteCapable,
+                now = now,
+            )
             Timber.i(
                 "E2E: peer declared capabilities (media=$mediaCapable, groups=$groupCapable, " +
-                    "groupMedia=$groupMediaCapable)",
+                    "groupMedia=$groupMediaCapable, chunkRecovery=$chunkRecoveryCapable, " +
+                    "editDelete=$editDeleteCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
             // (with the address and the flags) before calling us —
             // one incoming packet, one entry.
-            val announced = peers.isMediaAnnounced(address) && peers.isGroupAnnounced(address) &&
-                peers.groupMediaCapability(address).announced
-            if (peers.state(address) == E2ePeerState.ENCRYPTED && !announced) {
+            if (peers.state(address) == E2ePeerState.ENCRYPTED && !isFullyAnnounced(address)) {
                 announce(address, subId, now)
             }
         }.onFailure { Timber.w(it, "E2E: capability declaration handling failed") }
     }
 
     /**
+     * Whether every capability flag was already announced to
+     * this peer — media, groups, group media, chunk recovery
+     * and edit/delete. Any unset flag re-fires the declaration:
+     * a peer
+     * announced before a later bit existed still needs the
+     * packet that carries it.
+     */
+    private suspend fun isFullyAnnounced(address: String): Boolean {
+        if (!peers.isMediaAnnounced(address) || !peers.isGroupAnnounced(address)) return false
+        val later = peers.laterCapabilityFlags(address)
+        return later.groupMediaAnnounced && later.chunkRecoveryAnnounced &&
+            later.editDeleteAnnounced
+    }
+
+    /**
      * Sends one declaration on the peer's proven channel (or both
      * channels when none is recorded — see the class KDoc) and
-     * marks the peer announced (ALL THREE capability flags — one
-     * packet announces all three) when at least one send was accepted.
+     * marks the peer announced (ALL FIVE capability flags — one
+     * packet announces all five) when at least one send was accepted.
      * Returns `true` when at least one send went out. Blocked
      * peers get nothing.
      */
@@ -251,7 +294,13 @@ class E2eMediaCapabilityManager @Inject constructor(
         if (sent) {
             peers.setMediaAnnounced(address, true, now)
             peers.setGroupAnnounced(address, true, now)
-            peers.setGroupMediaCapability(address, announced = true, now = now)
+            peers.setLaterCapabilityFlags(
+                address,
+                groupMediaAnnounced = true,
+                chunkRecoveryAnnounced = true,
+                editDeleteAnnounced = true,
+                now = now,
+            )
             Timber.i("E2E: capability declaration sent")
             recorder.recordEvent(
                 CAPABILITY_SENT_TAG,

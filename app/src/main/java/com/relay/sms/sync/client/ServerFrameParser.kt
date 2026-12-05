@@ -43,6 +43,9 @@ sealed interface ServerFrame {
     data class SyncComplete(val value: SyncProtocol.SyncComplete) : ServerFrame
     data class MessageNew(val value: SyncProtocol.MessageNew) : ServerFrame
     data class MessageUpdated(val value: SyncProtocol.MessageUpdated) : ServerFrame
+
+    /** E2E edit/delete — a message was deleted on the hub; drop the local copy. */
+    data class MessageDeleted(val value: SyncProtocol.MessageDeleted) : ServerFrame
     data class ConversationUpdated(val value: SyncProtocol.ConversationUpdated) : ServerFrame
     data class ConversationDeleted(val value: SyncProtocol.ConversationDeleted) : ServerFrame
     data class SyncError(val value: SyncProtocol.SyncError) : ServerFrame
@@ -220,6 +223,8 @@ object ServerFrameParser {
         "message_new" -> decode<SyncProtocol.MessageNew>(obj)?.let(ServerFrame::MessageNew)
             ?: ServerFrame.Malformed
         "message_updated" -> decode<SyncProtocol.MessageUpdated>(obj)?.let(ServerFrame::MessageUpdated)
+            ?: ServerFrame.Malformed
+        "message_deleted" -> decode<SyncProtocol.MessageDeleted>(obj)?.let(ServerFrame::MessageDeleted)
             ?: ServerFrame.Malformed
         "conversation_updated" -> decode<SyncProtocol.ConversationUpdated>(obj)
             ?.let(ServerFrame::ConversationUpdated) ?: ServerFrame.Malformed
@@ -470,6 +475,10 @@ object ClientFrames {
     fun encodeMarkRead(value: SyncProtocol.MarkRead): String =
         withType(value, "mark_read").toString()
 
+    /** Encodes a `mark_unread` (one conversation unread — the mirror of [encodeMarkRead]). */
+    fun encodeMarkUnread(value: SyncProtocol.MarkUnread): String =
+        withType(value, "mark_unread").toString()
+
     /** Client mode C3 — encodes a `mark_all_read` (every conversation read, no payload). */
     fun encodeMarkAllRead(): String =
         withType(SyncProtocol.MarkAllRead, "mark_all_read").toString()
@@ -505,6 +514,14 @@ object ClientFrames {
     /** Client mode C3 — encodes a `set_pinned_message` (a null message id unpins). */
     fun encodeSetPinnedMessage(value: SyncProtocol.SetPinnedMessage): String =
         withType(value, "set_pinned_message").toString()
+
+    /** E2E edit/delete — encodes an `edit_message` (hub message id + new body). */
+    fun encodeEditMessage(value: SyncProtocol.EditMessage): String =
+        withType(value, "edit_message").toString()
+
+    /** E2E edit/delete — encodes a `delete_message` (hub message id + scope). */
+    fun encodeDeleteMessage(value: SyncProtocol.DeleteMessage): String =
+        withType(value, "delete_message").toString()
 
     /** Client mode C3 — encodes a `create_conversation` (1:1 or group, with an optional name). */
     fun encodeCreateConversation(value: SyncProtocol.CreateConversation): String =
@@ -634,8 +651,10 @@ object ClientFrames {
      * Round 74 — profile sync: encodes a `set_profile` (a
      * linked device edits the hub's OWN profile). The shape is
      * the phone's own: the display name (≤ 50 chars) + the
-     * 96 px thumbnail as base64, or null to leave the avatar
-     * unchanged. The hub answers `action_result`: `ok: true`
+     * avatar tri-state — the 96 px thumbnail as base64 to set
+     * it, `clear_avatar: true` to remove it, or neither to
+     * leave it unchanged (the flag is omitted when false).
+     * The hub answers `action_result`: `ok: true`
      * when applied; the re-sent `own_profile` frame is the
      * confirmation.
      */

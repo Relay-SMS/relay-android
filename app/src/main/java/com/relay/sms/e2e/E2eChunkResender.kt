@@ -1,0 +1,308 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.e2e
+
+import android.content.Context
+import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.stickers.mediaChunkFileName
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.data.stickers.parseSingleStickerChunk
+import com.relay.sms.data.stickers.parseStickerPackChunk
+import com.relay.sms.data.stickers.singleStickerChunkFileName
+import com.relay.sms.data.stickers.splitMediaChunks
+import com.relay.sms.data.stickers.splitSingleSticker
+import com.relay.sms.data.stickers.splitStickerPackZip
+import com.relay.sms.data.stickers.stickerPackChunkFileName
+import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
+import com.relay.sms.domain.usecase.SendMediaMmsUseCase
+import dagger.hilt.android.qualifiers.ApplicationContext
+import timber.log.Timber
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Re-sends [indices] (1-based) of a retained chunked transfer
+ * under the SAME transfer id and wire names, through the same
+ * router the original dispatch used ([EnvoyerMessageUseCase] —
+ * group-MMS vs echo and client-mode routing stay consistent,
+ * and the chunk encryption guard inside the media send refuses
+ * any chunk that would go out plain). Shared by the peer
+ * request responder ([E2eChunkResender]) and the thread's
+ * manual retry. Returns false when the retained bytes no longer
+ * split into [RetainedChunkTransfer.total] chunks or a chunk
+ * send is refused/fails (later indices are not attempted, like
+ * the original dispatch loop).
+ */
+internal suspend fun resendRetainedChunks(
+    envoyer: EnvoyerMessageUseCase,
+    cacheDir: File,
+    retained: RetainedChunkTransfer,
+    indices: List<Int>,
+    conversationId: Long?,
+    subId: Int? = null,
+): Boolean {
+    val bytes = runCatching { retained.file.readBytes() }.getOrNull()
+    val chunks = bytes?.let { splitRetained(retained, it) }
+        ?.takeIf { it.size == retained.total }
+        ?: return false
+    val dir = File(cacheDir, "chunked_resend/${retained.transferId}")
+        .apply { mkdirs() }
+    var ok = true
+    try {
+        for (index in indices) {
+            val name = retainedChunkFileName(retained, index)
+            val file = File(dir, name)
+            file.outputStream().use { it.write(chunks[index - 1]) }
+            val outcome = envoyer.invoke(
+                recipients = retained.addresses.map { PhoneAddress.of(it) },
+                body = "",
+                attachments = listOf(
+                    SendMediaMmsUseCase.AttachmentPayload(
+                        file = file,
+                        mimeType = "application/octet-stream",
+                        displayName = name,
+                    ),
+                ),
+                subId = subId,
+                conversationId = conversationId,
+            )
+            if (outcome is Outcome.Failure) {
+                ok = false
+                break
+            }
+        }
+    } finally {
+        runCatching { dir.deleteRecursively() }
+    }
+    return ok
+}
+
+private fun splitRetained(
+    retained: RetainedChunkTransfer,
+    bytes: ByteArray,
+): List<ByteArray>? = when (retained.kind) {
+    E2eChunkRequest.KIND_MEDIA -> splitMediaChunks(bytes, retained.extension)
+    E2eChunkRequest.KIND_STICKER -> splitSingleSticker(bytes)
+    E2eChunkRequest.KIND_PACK -> splitStickerPackZip(bytes)
+    else -> null
+}
+
+private fun retainedChunkFileName(retained: RetainedChunkTransfer, index: Int): String =
+    when (retained.kind) {
+        E2eChunkRequest.KIND_STICKER -> singleStickerChunkFileName(
+            retained.transferId,
+            index,
+            retained.total,
+            retained.extension,
+        )
+        E2eChunkRequest.KIND_PACK -> stickerPackChunkFileName(
+            retained.transferId,
+            index,
+            retained.total,
+        )
+        else -> mediaChunkFileName(
+            retained.transferId,
+            index,
+            retained.total,
+            retained.extension,
+        )
+    }
+
+/**
+ * The sender half of missing-chunk recovery: a peer that
+ * received only part of a chunked transfer asks for the rest
+ * ([E2eChunkRequestHandler]), and this re-sends ONLY the
+ * missing indices from the retained source
+ * ([E2eChunkRetainedStore]) under the same transfer id — the
+ * receiver's reassembly takes the latest copy per index, so a
+ * duplicate is harmless and the transfer completes in place
+ * instead of restarting as a fresh one. Requested media keys
+ * for chunks the peer holds but cannot decrypt are re-sent via
+ * [E2eSendManager.sendMediaKey] from the retained key store
+ * (note the sent-key rows prune after ~24 h, so key re-send is
+ * a shorter window than the 7-day chunk retention; a re-sent
+ * chunk always carries a fresh key from the media gate anyway).
+ *
+ * The request is untrusted peer input, so everything is
+ * validated against the retained metadata before anything is
+ * sent: the requester must be one of the retained peer
+ * addresses (canonical comparison), kind / extension / total
+ * must match the retained transfer, missing indices must be
+ * distinct and in range, and key file ids must belong to
+ * chunks of this transfer (checked against the retained key's
+ * original file name). Anything else is ignored silently.
+ *
+ * Rate-limited per (peer, transfer): at most one re-send batch
+ * per [RESEND_INTERVAL_MS] and [MAX_RESENDS] batches total, in
+ * memory like the media-key responder — a restart re-arms the
+ * clock, and one extra idempotent re-send is harmless. Only
+ * validated requests claim a slot, so junk requests cannot burn
+ * a real peer's budget. Never throws.
+ */
+@Singleton
+class E2eChunkResender internal constructor(
+    private val cacheDir: File,
+    private val retainedStore: E2eChunkRetainedStore,
+    private val envoyer: EnvoyerMessageUseCase,
+    private val repo: ConversationRepository,
+    private val mediaKeys: E2eMediaKeyStore,
+    private val sendManager: E2eSendManager,
+) : E2eChunkRequestHandler {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        retainedStore: E2eChunkRetainedStore,
+        envoyer: EnvoyerMessageUseCase,
+        repo: ConversationRepository,
+        mediaKeys: E2eMediaKeyStore,
+        sendManager: E2eSendManager,
+    ) : this(context.cacheDir, retainedStore, envoyer, repo, mediaKeys, sendManager)
+
+    private data class ResendClock(val lastAt: Long, val count: Int)
+
+    private data class Validated(
+        val retained: RetainedChunkTransfer,
+        val missing: List<Int>,
+        val keyIds: List<String>,
+    )
+
+    // (canonical requester, transfer id) -> re-send clock.
+    // Bounded by the retained set: only validated requests
+    // (a retained transfer, from its peer) ever claim a slot.
+    private val clocks = mutableMapOf<Pair<String, String>, ResendClock>()
+
+    override suspend fun onChunkRequest(
+        address: String,
+        request: E2eChunkRequest,
+        subId: Int?,
+        now: Long,
+    ) {
+        runCatching {
+            val requester = address.canonicalPhone()
+            val validated = validate(requester, request, now)
+                ?: return@runCatching
+            if (!claimResendSlot(requester, validated.retained.transferId, now)) {
+                return@runCatching
+            }
+            if (validated.missing.isNotEmpty()) {
+                // The retained conversation id is authoritative;
+                // fall back to the 1:1 lookup for entries retained
+                // without one (a group keeps its retained
+                // addresses either way — the router decides
+                // group-MMS vs echo from them).
+                val conversationId = validated.retained.conversationId
+                    ?: repo.findOneToOneConversationId(requester)
+                resendRetainedChunks(
+                    envoyer = envoyer,
+                    cacheDir = cacheDir,
+                    retained = validated.retained,
+                    indices = validated.missing,
+                    conversationId = conversationId,
+                    subId = subId,
+                )
+            }
+            for (fileId in validated.keyIds) {
+                resendKey(requester, validated.retained, fileId, subId, now)
+            }
+        }.onFailure { Timber.w(it, "E2E: chunk re-send failed") }
+    }
+
+    private fun validate(
+        requester: String,
+        request: E2eChunkRequest,
+        now: Long,
+    ): Validated? {
+        val retained = retainedStore.get(request.tid, now) ?: return null
+        val missing = request.missing.distinct().sorted()
+        val keyIds = request.key.distinct()
+        val packWithoutExt = request.ext.isNullOrBlank() &&
+            retained.kind == E2eChunkRequest.KIND_PACK
+        val extMatches = packWithoutExt ||
+            request.ext?.equals(retained.extension, ignoreCase = true) == true
+        val valid = listOf(
+            request.kind == retained.kind,
+            extMatches,
+            request.total == retained.total,
+            retained.addresses.any { it.canonicalPhone() == requester },
+            missing.size <= retained.total,
+            missing.all { it in 1..retained.total },
+            keyIds.size <= retained.total,
+            keyIds.all { FILE_ID_PATTERN.matches(it) },
+            missing.isNotEmpty() || keyIds.isNotEmpty(),
+        ).all { it }
+        return if (valid) Validated(retained, missing, keyIds) else null
+    }
+
+    private suspend fun resendKey(
+        requester: String,
+        retained: RetainedChunkTransfer,
+        fileId: String,
+        subId: Int?,
+        now: Long,
+    ) {
+        val key = mediaKeys.get(fileId) ?: return
+        // The retained key's original name is the chunk wire
+        // name; only re-send keys that belong to THIS transfer,
+        // so a chunk request cannot be used to pull keys for
+        // unrelated files (the media-key request path has its
+        // own limits for that).
+        val name = key.fileName ?: return
+        val belongs = when (retained.kind) {
+            E2eChunkRequest.KIND_MEDIA -> parseMediaChunk(name)?.let {
+                it.transferId == retained.transferId &&
+                    it.extension == retained.extension
+            } == true
+            E2eChunkRequest.KIND_STICKER -> parseSingleStickerChunk(name)?.let {
+                it.transferId == retained.transferId &&
+                    it.extension == retained.extension
+            } == true
+            else -> parseStickerPackChunk(name)?.transferId == retained.transferId
+        }
+        if (belongs) {
+            sendManager.sendMediaKey(
+                requester,
+                E2eMediaKeyMessage.encode(key),
+                now,
+                subId,
+            )
+        }
+    }
+
+    private fun claimResendSlot(requester: String, tid: String, now: Long): Boolean =
+        synchronized(clocks) {
+            val clock = clocks[requester to tid]
+            when {
+                clock == null -> {
+                    clocks[requester to tid] = ResendClock(now, 1)
+                    true
+                }
+                clock.count >= MAX_RESENDS -> false
+                now - clock.lastAt < RESEND_INTERVAL_MS -> false
+                else -> {
+                    clocks[requester to tid] =
+                        ResendClock(now, clock.count + 1)
+                    true
+                }
+            }
+        }
+
+    companion object {
+        /** Minimum spacing between re-send batches per (peer, transfer). */
+        const val RESEND_INTERVAL_MS: Long = 10L * 60 * 1000
+
+        /** Re-send batches per (peer, transfer) before refusing. */
+        const val MAX_RESENDS: Int = 5
+
+        private val FILE_ID_PATTERN = Regex("[0-9a-f]{16}")
+    }
+}

@@ -277,7 +277,18 @@ class E2eGroupSessionManager @Inject constructor(
             state == null -> E2eGroupSendGate.Decision.Plain
             state != GroupEncryptionState.Encrypted -> E2eGroupSendGate.Decision.Plain
             E2eWireFormat.plaintextExceedsCap(body) -> E2eGroupSendGate.Decision.RefuseOverCap
-            else -> E2eGroupSendGate.Decision.Encrypted
+            else -> E2eGroupSendGate.Decision.Encrypted(
+                // Edit/delete — only when EVERY member declared
+                // bit 4 may the group use an identified envelope;
+                // one member without it keeps the legacy payload
+                // for the whole group. A read failure reads as
+                // not capable: the legacy payload is always safe.
+                editDeleteCapable = memberAddresses.all { address ->
+                    runCatching {
+                        peers.laterCapabilityFlags(address).editDeleteCapable
+                    }.getOrDefault(false)
+                },
+            )
         }
     }
 
@@ -314,12 +325,29 @@ class E2eGroupSessionManager @Inject constructor(
             // type (GROUP_TEXT_REPLY): the plaintext is the reply
             // envelope, not the raw body.
             E2ePayloadType.TEXT_REPLY -> E2eWireFormat.PayloadType.GROUP_TEXT_REPLY
+            // Edit/delete — the group identified text and the
+            // group mutations encrypt under the sender key like
+            // a group text. The caller gates them on every
+            // member's bit 4; the 1:1 forms below are refused.
+            E2ePayloadType.GROUP_IDENTIFIED_TEXT ->
+                E2eWireFormat.PayloadType.GROUP_IDENTIFIED_TEXT
+            E2ePayloadType.GROUP_MESSAGE_EDIT -> E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT
+            E2ePayloadType.GROUP_MESSAGE_DELETE ->
+                E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE
             E2ePayloadType.MEDIA_KEY,
             E2ePayloadType.SENDER_KEY,
             E2ePayloadType.GROUP_KEY_REQUEST,
             // Round 67 — a 1:1 media-key request is never a group
             // message either.
             E2ePayloadType.MEDIA_KEY_REQUEST,
+            // Chunk recovery — a missing-chunk request is 1:1
+            // only, even for a transfer received in a group.
+            E2ePayloadType.CHUNK_REQUEST,
+            // Edit/delete — the 1:1 identified/mutation forms
+            // never travel under a sender key.
+            E2ePayloadType.IDENTIFIED_TEXT,
+            E2ePayloadType.MESSAGE_EDIT,
+            E2ePayloadType.MESSAGE_DELETE,
             -> return Outcome.Failure(
                 AppError.Validation("this payload type cannot be a group message"),
             )
@@ -371,11 +399,15 @@ class E2eGroupSessionManager @Inject constructor(
         val state = runCatching { stateProvider.groupState(memberAddresses) }.getOrNull()
             ?: return E2eGroupSendGate.Decision.Plain
         if (state != GroupEncryptionState.Encrypted) return E2eGroupSendGate.Decision.Plain
-        val allMediaCapable = memberAddresses.all { address ->
-            runCatching { peers.groupMediaCapability(address).capable }.getOrDefault(false)
+        var allMediaCapable = true
+        var allEditDeleteCapable = true
+        for (address in memberAddresses) {
+            val flags = runCatching { peers.laterCapabilityFlags(address) }.getOrNull()
+            if (flags?.groupMediaCapable != true) allMediaCapable = false
+            if (flags?.editDeleteCapable != true) allEditDeleteCapable = false
         }
         return if (allMediaCapable) {
-            E2eGroupSendGate.Decision.Encrypted
+            E2eGroupSendGate.Decision.Encrypted(editDeleteCapable = allEditDeleteCapable)
         } else {
             E2eGroupSendGate.Decision.Plain
         }
@@ -412,7 +444,7 @@ class E2eGroupSessionManager @Inject constructor(
         caption: String?,
     ): E2eGroupSendGate.GroupMediaPrepareResult {
         if (files.isEmpty()) return E2eGroupSendGate.GroupMediaPrepareResult.Plain
-        if (decideGroupMediaSend(memberAddresses) != E2eGroupSendGate.Decision.Encrypted) {
+        if (decideGroupMediaSend(memberAddresses) !is E2eGroupSendGate.Decision.Encrypted) {
             return E2eGroupSendGate.GroupMediaPrepareResult.Plain
         }
         // Round 69 — a caption too long to ride the key message

@@ -16,21 +16,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Patterns
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.IconCompat
+import androidx.core.content.LocusIdCompat
 import com.relay.sms.MainActivity
 import com.relay.sms.R
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.MessageClassifier
@@ -121,6 +120,10 @@ class IncomingMessageNotifier @Inject constructor(
         val inVault = conv?.inVault == true
         val muted = conv?.muted == true
         if (muted) return@withContext
+        // A vaulted conversation must not keep a system-visible
+        // conversation shortcut (label + avatar in the launcher /
+        // sharesheet) from before it was vaulted.
+        if (inVault) removeConversationShortcut(context, conversationId)
         // v1.11.0 audit S3 — pas de log explicite "conv #N suppressed in vault"
         // pour éviter qu'un ReleaseTree mal configuré (Crashlytics bêta, OEM
         // logcat persistant) corrèle le conversationId avec le fait qu'il
@@ -248,12 +251,32 @@ class IncomingMessageNotifier @Inject constructor(
         val redactedPreview = context.getString(R.string.notif_preview_hidden_content)
         val visiblePreview = if (hidePreview) redactedPreview else displayBody
 
-        // Round 73 — the sender's photo rides on the Person (it
-        // renders inside the notification's circle, replacing the
-        // grey silhouette); no photo, no icon — the Person posts
-        // exactly as before.
-        val person = buildSenderPerson(address, senderName, useAddressBookPhotos)
+        // Conversation avatar treatment: the sender's photo (or
+        // initials disc) rides on the Person, and the conversation's
+        // avatar rides on a long-lived shortcut the notification is
+        // associated with — that association is what makes Android
+        // render the avatar large with the Relay small icon badged
+        // at its bottom-right. Without it the shade fell back to
+        // the app logo. A custom conversation avatar wins, then the
+        // address-book / pushed-profile precedence; groups use the
+        // custom photo or the overlapping first-two-members avatar.
+        val presentation = resolveConversationPresentation(
+            conv = conv,
+            address = address,
+            senderName = senderName,
+            useAddressBookPhotos = useAddressBookPhotos,
+        )
+        val isGroup = presentation.isGroup
+        val conversationTitle = presentation.title
+        val conversationAvatar = presentation.conversationAvatar
+        val person = notificationPerson(senderName, address, presentation.senderAvatar)
+        val selfPerson = notificationPerson(
+            context.getString(R.string.notif_self_name),
+            "self",
+            null,
+        )
         val notificationId = stableNotificationId(messageId)
+        val navToken = intentToken.current()
 
         val openIntent = PendingIntent.getActivity(
             context,
@@ -268,9 +291,30 @@ class IncomingMessageNotifier @Inject constructor(
                 // de manière asynchrone (qui aurait nécessité une requête Room
                 // côté MainActivity, source potentielle de race avec l'import).
                 .putExtra(EXTRA_CONVERSATION_ID, conversationId)
-                .putExtra(NotificationIntentToken.EXTRA_NAV_TOKEN, intentToken.current())
+                .putExtra(NotificationIntentToken.EXTRA_NAV_TOKEN, navToken)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        // The shortcut intent opens the conversation (no stale
+        // message id) through the same authenticated action.
+        val shortcutIntent = Intent(context, MainActivity::class.java)
+            .setAction(ACTION_OPEN_CONVERSATION)
+            .setData(
+                android.net.Uri.parse(
+                    "relay://conversation-shortcut/$conversationId",
+                ),
+            )
+            .putExtra(EXTRA_ADDRESS, address)
+            .putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            .putExtra(NotificationIntentToken.EXTRA_NAV_TOKEN, navToken)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val shortcutId = publishConversationShortcut(
+            context = context,
+            conversationId = conversationId,
+            label = conversationTitle,
+            avatar = conversationAvatar,
+            person = person,
+            openIntent = shortcutIntent,
         )
 
         // v1.3.9 — si l'utilisateur est ACTUELLEMENT en train de regarder cette
@@ -286,7 +330,7 @@ class IncomingMessageNotifier @Inject constructor(
 
         val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_message)
-            .setContentTitle(senderName)
+            .setContentTitle(conversationTitle)
             .setContentText(visiblePreview)
             .setStyle(
                 // v1.6.1 (audit SEC-01) — Passe `visiblePreview` (redacté quand
@@ -296,14 +340,24 @@ class IncomingMessageNotifier @Inject constructor(
                 // ignorent `VISIBILITY_SECRET` pour MessagingStyle. Désormais le body
                 // sensible n'est exposé QUE quand l'utilisateur a explicitement choisi
                 // PreviewMode.ALWAYS.
-                NotificationCompat.MessagingStyle(person).addMessage(
-                    NotificationCompat.MessagingStyle.Message(
-                        visiblePreview,
-                        System.currentTimeMillis(),
-                        person,
+                NotificationCompat.MessagingStyle(selfPerson)
+                    .setConversationTitle(if (isGroup) conversationTitle else null)
+                    .setGroupConversation(isGroup)
+                    .addMessage(
+                        NotificationCompat.MessagingStyle.Message(
+                            visiblePreview,
+                            System.currentTimeMillis(),
+                            person,
+                        ),
                     ),
-                ),
             )
+            .addPerson(person)
+            .also { builder ->
+                if (shortcutId != null) {
+                    builder.setShortcutId(shortcutId)
+                    builder.setLocusId(LocusIdCompat(shortcutId))
+                }
+            }
             // v1.28.3 (audit global D-02) — la table vit dans la politique commune, les deux
             // notificateurs d'échec la lisent aussi.
             .setVisibility(notifSettings.previewMode.ecranVerrouille().versNotificationCompat())
@@ -384,50 +438,122 @@ class IncomingMessageNotifier @Inject constructor(
         )
     }
 
+    /** Title + avatars for one conversation notification. */
+    private data class ConversationPresentation(
+        val title: String,
+        val isGroup: Boolean,
+        val senderAvatar: Bitmap?,
+        val conversationAvatar: Bitmap?,
+    )
+
     /**
-     * Round 73 — the sender's [Person] for the notification's
-     * [NotificationCompat.MessagingStyle]: the contact's photo,
-     * when one is assigned, rides as the Person's icon and renders
-     * INSIDE the notification's circle, replacing the grey
-     * silhouette (same placement as the round-62 avatar on
-     * [E2eActivatedNotifier] — `setLargeIcon` would put the photo
-     * on the right of the popup instead). No photo, no icon: the
-     * Person posts exactly as before, silhouette included.
+     * Resolves the notification title and avatars: a custom
+     * conversation name/photo wins, then the address-book /
+     * pushed-profile precedence; groups use the custom photo or
+     * the overlapping first-two-members avatar.
      */
-    private suspend fun buildSenderPerson(
+    private suspend fun resolveConversationPresentation(
+        conv: ConversationEntity?,
         address: String,
         senderName: String,
         useAddressBookPhotos: Boolean,
-    ): Person {
-        val contactAvatar = loadNotificationAvatarBitmap(contacts, address)
-        val peerAvatar = loadPeerAvatarBitmap(address)
-        val avatar = if (useAddressBookPhotos) {
-            contactAvatar ?: peerAvatar
-        } else {
-            peerAvatar ?: contactAvatar
-        }
-        return Person.Builder()
-            .setName(senderName)
-            .setKey(address)
-            .also { builder ->
-                avatar?.let { builder.setIcon(IconCompat.createWithBitmap(it)) }
+    ): ConversationPresentation {
+        val addresses = conv?.addressesCsv
+            ?.split(';')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val isGroup = addresses.size > 1
+        val title = conv?.customName?.takeIf { it.isNotBlank() }
+            ?: if (isGroup) {
+                conv?.displayName?.takeIf { it.isNotBlank() } ?: senderName
+            } else {
+                senderName
             }
-            .build()
+        val customAvatar = conv?.avatarUri
+            ?.takeIf { it.isNotBlank() }
+            ?.let { loadCustomNotificationAvatar(context, it) }
+        val senderPhoto = customAvatar
+            ?: resolveSenderPhoto(address, useAddressBookPhotos)
+        val senderAvatar = renderNotificationAvatar(senderPhoto, senderName)
+        val conversationAvatar = when {
+            customAvatar != null -> renderNotificationAvatar(customAvatar, title)
+            isGroup -> renderGroupNotificationAvatar(
+                addresses.take(2).map { member ->
+                    if (member == address) {
+                        senderPhoto to senderName
+                    } else {
+                        resolveMemberAvatarSource(member, useAddressBookPhotos)
+                    }
+                },
+            )
+            senderPhoto != null -> senderAvatar
+            else -> renderNotificationAvatar(null, title)
+        }
+        return ConversationPresentation(title, isGroup, senderAvatar, conversationAvatar)
+    }
+
+    /**
+     * The sender's photo under the address-book precedence: the
+     * winning source loads first and the other only as fallback, so
+     * a notification never decodes both. Null means the initials /
+     * unknown disc renders instead.
+     */
+    private suspend fun resolveSenderPhoto(
+        address: String,
+        useAddressBookPhotos: Boolean,
+    ): Bitmap? = if (useAddressBookPhotos) {
+        loadNotificationAvatarBitmap(contacts, address)
+            ?: loadPeerAvatarBitmap(address)
+    } else {
+        loadPeerAvatarBitmap(address)
+            ?: loadNotificationAvatarBitmap(contacts, address)
+    }
+
+    /**
+     * One group member's (photo, label) for the overlapping group
+     * avatar, under the same name/photo precedence as the sender.
+     */
+    private suspend fun resolveMemberAvatarSource(
+        address: String,
+        useAddressBookPhotos: Boolean,
+    ): Pair<Bitmap?, String> {
+        val contactName = runCatching { contacts.lookupByPhone(address) }
+            .getOrNull()?.displayName?.takeIf { it.isNotBlank() }
+        val canonical = address.canonicalPhone()
+        val record = runCatching {
+            peerProfileStore.flow.first()[canonical]
+        }.getOrNull()
+        val pushedName = record?.displayName?.takeIf { it.isNotBlank() }
+        val label = if (useAddressBookPhotos) {
+            contactName ?: pushedName ?: address
+        } else {
+            pushedName ?: contactName ?: address
+        }
+        val photo = if (useAddressBookPhotos) {
+            loadNotificationAvatarBitmap(contacts, address)
+                ?: loadPeerAvatarBitmap(address, record)
+        } else {
+            loadPeerAvatarBitmap(address, record)
+                ?: loadNotificationAvatarBitmap(contacts, address)
+        }
+        return photo to label
     }
 
     /** The pushed Relay thumbnail as a bitmap, or null. Guarded decode. */
-    private suspend fun loadPeerAvatarBitmap(address: String): Bitmap? {
+    private suspend fun loadPeerAvatarBitmap(
+        address: String,
+        knownRecord: PeerProfileStore.Record? = null,
+    ): Bitmap? {
         val canonical = address.canonicalPhone()
-        val record = runCatching {
+        val record = knownRecord ?: runCatching {
             peerProfileStore.flow.first()[canonical]
         }.getOrNull() ?: return null
         val hash = record.avatarHashHex ?: return null
         val bytes = runCatching {
             peerProfileStore.avatarFile(canonical, hash)?.readBytes()
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        return runCatching {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull()
+        return decodeNotificationAvatarBytes(bytes, NOTIFICATION_AVATAR_PX)
     }
 
     /**
@@ -853,18 +979,10 @@ internal fun pickNotificationSmartAction(
 internal const val NOTIFICATION_AVATAR_MAX_PX = 192
 
 /**
- * Round 73 — the contact's photo for the [androidx.core.app.Person] icon
- * in the incoming-message notification, sampled down to
- * [NOTIFICATION_AVATAR_MAX_PX] on the long side (the circle shows it
- * at ~64dp; the full-size photo would waste memory). Null when there
- * is no contact, no photo, or the bytes cannot be read — the
- * notification posts with the grey silhouette then.
- *
- * Same guarded decode as the round-62 helper in [E2eActivatedNotifier],
- * kept as its own copy: that file is E2E-owned, and this notifier must
- * not reach into it. Guarded end to end: `BitmapFactory.Options()`
- * itself throws `Stub!` on plain JVM (cf. AGENTS.md), so a test
- * classpath must never reach an unguarded decode here.
+ * The contact's photo for the notification avatar, sampled down to
+ * [NOTIFICATION_AVATAR_MAX_PX] on the long side. Null when there is
+ * no contact, no photo, or the bytes cannot be read — the initials /
+ * unknown disc renders then.
  *
  * Internal, not private, so the fail-soft paths are pinned by a
  * plain-JVM test without posting a notification.
@@ -876,13 +994,5 @@ internal suspend fun loadNotificationAvatarBitmap(
     val bytes = runCatching {
         contacts.openPhotoStream(address)?.use { it.readBytes() }
     }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-    return runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-        var sampleSize = 1
-        while (maxSide / sampleSize > NOTIFICATION_AVATAR_MAX_PX) sampleSize *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-    }.getOrNull()
+    return decodeNotificationAvatarBytes(bytes, NOTIFICATION_AVATAR_MAX_PX)
 }
