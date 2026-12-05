@@ -10,7 +10,9 @@ package com.relay.sms.domain.usecase
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
+import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.e2e.MediaFileInput
@@ -21,6 +23,7 @@ import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.SendErrorCode
+import com.relay.sms.domain.ownnumber.OwnNumberEnsurer
 import com.relay.sms.domain.reply.E2eReplyEnvelope
 import com.relay.sms.domain.reply.PlainSmsReplyCodec
 import com.relay.sms.domain.reply.ReplyQuote
@@ -56,9 +59,9 @@ import javax.inject.Inject
  * updates are identical. The stored files are the durable copies the
  * original send promoted, already compressed under the carrier cap, so
  * nothing is re-encoded. A failed encrypted MMS re-encrypts through
- * [E2eMediaGate] and is NEVER retried plain. Group rows (echo or group
- * MMS — same ';' address shape, no column tells them apart) are still
- * refused.
+ * [E2eMediaGate] and is NEVER retried plain. A real group-MMS row retries
+ * as a group (see [isGroupMmsRow] for how it is told from a group echo,
+ * which is still refused: nothing was ever dispatched for the echo itself).
  */
 class RetrySendUseCase @Inject constructor(
     private val conversationRepo: ConversationRepository,
@@ -86,14 +89,26 @@ class RetrySendUseCase @Inject constructor(
      * `E2eModule`).
      */
     private val mediaGate: E2eMediaGate = E2eMediaGate.NoOp,
+    /**
+     * Group media-encryption gate, for retrying an encrypted group MMS
+     * through the same preparation as its first send. Default
+     * [E2eGroupSendGate.NoOp] keeps tests compiling; Hilt provides the real
+     * gate (bound in `E2eModule`).
+     */
+    private val groupGate: E2eGroupSendGate = E2eGroupSendGate.NoOp,
+    /**
+     * Own-number guard for a group-MMS retry, same role as in
+     * [EnvoyerMessageUseCase]. Default [OwnNumberEnsurer.NoOp].
+     */
+    private val ownNumberEnsurer: OwnNumberEnsurer = OwnNumberEnsurer.NoOp,
 ) {
     suspend operator fun invoke(messageId: Long): Outcome<Unit> {
         val msg = conversationRepo.findMessageForResend(messageId)
             ?: return Outcome.Failure(AppError.NotFound("message"))
         refusPrealable(msg)?.let { return Outcome.Failure(it) }
-        if (msg.errorCode == SendErrorCode.WATCHDOG_TIMEOUT) {
+        if (SendErrorCode.mayHaveReachedRecipient(msg.errorCode)) {
             Timber.w(
-                "Retry of watchdog-timed-out message %d: previous attempt may have reached the recipient",
+                "Retry of message %d: previous attempt may have reached the recipient",
                 messageId,
             )
         }
@@ -146,12 +161,13 @@ class RetrySendUseCase @Inject constructor(
      * `resetOutgoingForRetry` : rétrograder puis refuser laisserait la ligne en `PENDING`, ni
      * envoyée ni en échec.
      *
-     * 1. **v1.28.3 (groupes) — ce chemin ne renvoie pas une ligne de groupe.** L'écho porte la
-     *    liste des membres pour adresse : rien n'a jamais été envoyé à « a;b », et rien ne
-     *    doit l'être. Round 63 — la ligne d'un VRAI MMS de groupe porte la même adresse
-     *    « a;b » et aucune colonne ne distingue les deux : elle reste refusée elle aussi. Un
-     *    renvoi de groupe attend un marqueur dédié ; les lignes 1-à-1 d'un envoi en écho,
-     *    elles, se renvoient une par une par le chemin MMS.
+     * 1. **Group rows: the echo is refused, a real group MMS retries as a
+     *    group.** The echo carries the member list as its address and was
+     *    never dispatched itself — nothing must be sent to "a;b" for it.
+     *    A group-MMS row carries the same address shape but IS the dispatch;
+     *    [isGroupMmsRow] tells them apart, and its retry re-dispatches one
+     *    MMS to the members (blocked members excluded, own number ensured,
+     *    exactly like the first group send).
      * 2. **v1.27.2 (audit de cohérence 2026-08-04) — la liste noire garde aussi le RENVOI.** Les
      *    trois chemins d'envoi la consultent ; ce quatrième ne le faisait pas : bloquer un
      *    correspondant puis toucher une bulle rouge antérieure ré-émettait vers le numéro tout
@@ -165,18 +181,40 @@ class RetrySendUseCase @Inject constructor(
      * mais la branche d'échec partagée remet alors la ligne en FAILED).
      */
     private suspend fun refusPrealable(msg: Message): AppError? {
-        // v1.28.3 (groupes) — l'écho d'un groupe porte la liste des membres pour adresse : rien
-        // n'a jamais été envoyé à « a;b », et rien ne doit l'être.
-        if (';' in msg.address) {
-            Timber.i("Retry refused: message %d is a group row (echo or group MMS)", msg.id)
+        if (';' in msg.address && !isGroupMmsRow(msg)) {
+            Timber.i("Retry refused: message %d is a group echo row", msg.id)
             return AppError.GroupEchoRetryUnsupported
         }
-        if (blockedRepo.isBlocked(msg.address)) {
-            Timber.i("Retry refused: recipient is blocked")
+        // Blocked members are excluded from a group retry (as on the first
+        // group send); the retry is refused only when nobody is left.
+        if (retryRecipients(msg).isEmpty()) {
+            Timber.i("Retry refused: every recipient is blocked")
             return AppError.RecipientBlocked
+        }
+        if (isGroupMmsRow(msg) && !ownNumberEnsurer.ensureForGroupSend()) {
+            return AppError.OwnNumberMissing
         }
         return null
     }
+
+    /**
+     * A real group-MMS dispatch row, as opposed to a group echo copy. Both
+     * carry the `a;b` member list, but the dispatch row is type MMS and
+     * either still holds its system row id (every async failure and the
+     * watchdog keep it) or is text-only — an echo of a group text is type
+     * SMS, and an echo of group media carries attachments with no system
+     * row. The one shape that stays refused is a group-media dispatch that
+     * failed synchronously before its system row existed: indistinguishable
+     * from a media echo, so it keeps the safe refusal.
+     */
+    private fun isGroupMmsRow(msg: Message): Boolean =
+        ';' in msg.address &&
+            msg.type == Message.Type.MMS &&
+            (msg.mmsSystemId != null || msg.attachmentsCount == 0)
+
+    /** The members a retry may dispatch to: the row's recipients minus blocked ones. */
+    private suspend fun retryRecipients(msg: Message): List<String> =
+        msg.address.split(';').filter { it.isNotBlank() && !blockedRepo.isBlocked(it) }
 
     private suspend fun dispatcher(msg: Message, messageId: Long, attempt: Int): Outcome<Unit> {
         // E2E — the mirror holds the PLAINTEXT for an encrypted message;
@@ -195,27 +233,52 @@ class RetrySendUseCase @Inject constructor(
             // carry an empty body, and their fallback keeps today's
             // behaviour (a 1:1 TEXT re-encrypt — group retries are
             // refused for the echo row already).
+            // Edit/delete — a retry preserves the message's stable
+            // UUID: the stored-ciphertext path re-sends the exact
+            // identified envelope, and this re-encrypt fallback
+            // rebuilds the SAME envelope (same id, same revision)
+            // instead of minting a new identity the peer could
+            // never edit/delete against the original. A row with
+            // no id (legacy send) retries legacy, as before.
+            val identifiedId = msg.e2eMessageId
+                ?.takeIf { E2eMessageMutationCodec.isValidMessageId(it) }
             val envelope = if (msg.body.isNotBlank()) {
                 msg.replyToMessageId?.let { targetId ->
                     runCatching { conversationRepo.findMessageById(targetId) }.getOrNull()?.let {
-                        E2eReplyEnvelope.encode(ReplyQuote(it.address, it.body), msg.body)
+                        E2eReplyEnvelope.encode(
+                            ReplyQuote(it.address, it.body),
+                            msg.body,
+                            identifiedId,
+                        )
                     }
                 }
+            } else {
+                null
+            }
+            val identified = if (envelope == null && identifiedId != null &&
+                msg.body.isNotBlank()
+            ) {
+                E2eMessageMutationCodec.encodeIdentified(
+                    identifiedId,
+                    rev = msg.editRevision,
+                    at = msg.editedAt ?: msg.date,
+                    body = msg.body,
+                )
             } else {
                 null
             }
             e2eGate.sendEncrypted(
                 localMessageId = messageId,
                 address = msg.address,
-                body = envelope ?: msg.body,
+                body = envelope ?: identified ?: msg.body,
                 date = msg.date,
                 subId = msg.subId,
                 requestDeliveryReport = false,
                 attempt = attempt,
-                payloadType = if (envelope != null) {
-                    E2ePayloadType.TEXT_REPLY
-                } else {
-                    E2ePayloadType.TEXT
+                payloadType = when {
+                    envelope != null -> E2ePayloadType.TEXT_REPLY
+                    identified != null -> E2ePayloadType.IDENTIFIED_TEXT
+                    else -> E2ePayloadType.TEXT
                 },
             )
         } else {
@@ -255,13 +318,17 @@ class RetrySendUseCase @Inject constructor(
         // chunks refused plain): dispatchMmsChiffre refuses rather
         // than ever dispatching the chunk plain.
         val chunked = rebuild.attachments.any { isChunkedTransferName(it.file.name) }
+        // A group-MMS row re-dispatches to its members (blocked excluded);
+        // a 1:1 row to its one address. refusPrealable already refused the
+        // all-blocked case, so this list is non-empty here.
+        val recipients = retryRecipients(msg)
         val result = if (msg.encrypted || chunked) {
-            dispatchMmsChiffre(msg, rebuild)
-        } else if (rebuild.isVoice) {
+            dispatchMmsChiffre(msg, rebuild, recipients)
+        } else if (rebuild.isVoice && recipients.size == 1) {
             val audio = rebuild.attachments.single()
             mmsDispatcher.sendVoiceMms(
                 localMessageId = messageId,
-                recipients = listOf(msg.address),
+                recipients = recipients,
                 audioFile = audio.file,
                 mimeType = audio.mimeType,
                 subId = msg.subId,
@@ -270,7 +337,7 @@ class RetrySendUseCase @Inject constructor(
         } else {
             mmsDispatcher.sendMediaMms(
                 localMessageId = messageId,
-                recipients = listOf(msg.address),
+                recipients = recipients,
                 attachments = rebuild.attachments,
                 textBody = rebuild.textBody?.let { retryReplyBlock(msg, it) },
                 subId = msg.subId,
@@ -313,7 +380,12 @@ class RetrySendUseCase @Inject constructor(
      * du plafond) échoue avec le motif du gate, comme au premier
      * envoi.
      */
-    private suspend fun dispatchMmsChiffre(msg: Message, rebuild: MmsRebuild): Outcome<Unit> {
+    private suspend fun dispatchMmsChiffre(
+        msg: Message,
+        rebuild: MmsRebuild,
+        recipients: List<String>,
+    ): Outcome<Unit> {
+        if (recipients.size > 1) return dispatchGroupMmsChiffre(msg, rebuild, recipients)
         // Voix : pas de plafond au premier envoi (SendVoiceMmsUseCase),
         // on n'en met pas au renvoi non plus ; média : le plafond 300 Ko
         // du premier envoi (SendMediaMmsUseCase).
@@ -341,7 +413,7 @@ class RetrySendUseCase @Inject constructor(
                     // message, like the first send.
                     mmsDispatcher.sendMediaMms(
                         localMessageId = msg.id,
-                        recipients = listOf(msg.address),
+                        recipients = recipients,
                         attachments = prepared.attachments,
                         textBody = null,
                         subId = msg.subId,
@@ -360,6 +432,53 @@ class RetrySendUseCase @Inject constructor(
             -> {
                 Timber.w(
                     "MMS retry refused: encrypted message %d cannot re-encrypt, never plain",
+                    msg.id,
+                )
+                Outcome.Failure(AppError.MmsRetryUnsupported)
+            }
+        }
+    }
+
+    /**
+     * Encrypted group-MMS retry: same preparation as the first group send
+     * ([E2eGroupSendGate.prepareGroupMediaSend] — fresh per-file keys wrapped
+     * in the sender key, caption riding the first key message, no plain text
+     * part). A group that can no longer encrypt refuses; an encrypted group
+     * message is NEVER retried plain.
+     */
+    private suspend fun dispatchGroupMmsChiffre(
+        msg: Message,
+        rebuild: MmsRebuild,
+        recipients: List<String>,
+    ): Outcome<Unit> {
+        val prepared = groupGate.prepareGroupMediaSend(
+            memberAddresses = recipients,
+            files = rebuild.attachments.map { MediaFileInput(it.file, it.mimeType) },
+            maxTotalBytes = SendMediaMmsUseCase.MAX_PAYLOAD_BYTES,
+            date = msg.date,
+            subId = msg.subId,
+            caption = rebuild.textBody,
+        )
+        return when (prepared) {
+            is E2eGroupSendGate.GroupMediaPrepareResult.Encrypted -> {
+                try {
+                    mmsDispatcher.sendMediaMms(
+                        localMessageId = msg.id,
+                        recipients = recipients,
+                        attachments = prepared.attachments,
+                        textBody = null,
+                        subId = msg.subId,
+                        requestDeliveryReport = false,
+                    )
+                } finally {
+                    prepared.attachments.forEach { runCatching { it.file.delete() } }
+                }
+            }
+            is E2eGroupSendGate.GroupMediaPrepareResult.Refuse ->
+                Outcome.Failure(AppError.Validation(prepared.message))
+            E2eGroupSendGate.GroupMediaPrepareResult.Plain -> {
+                Timber.w(
+                    "Group MMS retry refused: encrypted message %d cannot re-encrypt, never plain",
                     msg.id,
                 )
                 Outcome.Failure(AppError.MmsRetryUnsupported)

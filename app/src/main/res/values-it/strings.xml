@@ -279,6 +279,7 @@
     <string name="thread_status_read">Letto %1$s</string>
     <string name="thread_status_failed">Non riuscito — tocchi per riprovare</string>
     <string name="thread_status_failed_mms">Non inviato</string>
+    <string name="thread_status_maybe_sent">Forse inviato</string>
     <string name="thread_status_refused_by_carrier">Rifiutato dall\'operatore (codice %1$s)</string>
     <string name="date_today">Oggi</string>
     <string name="date_yesterday">Ieri</string>
@@ -286,6 +287,13 @@
     <string name="date_this_month">Questo mese</string>
     <string name="date_older">Meno recenti</string>
     <string name="thread_confirm_delete_message">Eliminare questo messaggio? L\'operazione è irreversibile.</string>
+    <string name="thread_delete_for_me">Elimina per me</string>
+    <string name="thread_delete_for_everyone">Elimina per tutti</string>
+    <string name="thread_delete_choice_body">Elimina per tutti rimuove questo messaggio per tutti nella conversazione. L\'operazione è irreversibile.</string>
+    <string name="thread_editing_message">Modifica del messaggio</string>
+    <string name="thread_edit_message_failed">Impossibile modificare questo messaggio. Riprova.</string>
+    <string name="thread_delete_message_failed">Impossibile eliminare questo messaggio. Riprova.</string>
+    <string name="thread_message_edited">Modificato</string>
     <string name="thread_confirm_unpin_message">Togliere questo messaggio da in alto?</string>
     <string name="thread_export_success">PDF salvato (%1$d pagine)</string>
 
@@ -1056,6 +1064,7 @@
 
     <!-- Notification actions -->
     <string name="notif_reply_label">Rispondi</string>
+    <string name="notif_self_name">Tu</string>
     <string name="notif_mark_read_label">Segna come letto</string>
     <string name="notif_copy_code_label">Copia codice</string>
     <string name="notif_call_label">Chiama</string>

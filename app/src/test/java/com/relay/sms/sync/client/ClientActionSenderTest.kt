@@ -45,6 +45,16 @@ class ClientActionSenderTest {
         assertThat(frame["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
     }
 
+    @Test fun `mark_unread sends the hub conversation id`() = runTest {
+        val h = harness()
+
+        assertThat(h.sender.sendAction(ClientAction.MarkUnread(7L))).isTrue()
+
+        val frame = sentFrame(h)
+        assertThat(frame.actionType()).isEqualTo("mark_unread")
+        assertThat(frame["conversation_id"]?.jsonPrimitive?.content).isEqualTo("7")
+    }
+
     @Test fun `mark_all_read sends an empty frame`() = runTest {
         val h = harness()
 

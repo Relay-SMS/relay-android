@@ -295,4 +295,34 @@ class E2eWireFormatTest {
             E2eWireFormat.parsePayload(byteArrayOf(0x01, 0x03, 0x09, 0x00))
         }
     }
+
+    @Test
+    fun `PRE_KEY and NORMAL pair with CHUNK_REQUEST and round-trip`() {
+        val normal = EncryptedMessage(OlmMessageType.NORMAL, byteArrayOf(1, 2, 3))
+        val decoded = E2eWireFormat.parsePayload(
+            E2eWireFormat.encodePayload(normal, PayloadType.CHUNK_REQUEST),
+        )
+        assertThat(decoded.message).isEqualTo(normal)
+        assertThat(decoded.payloadType).isEqualTo(PayloadType.CHUNK_REQUEST)
+        assertThat(PayloadType.CHUNK_REQUEST.code).isEqualTo(0x0C.toByte())
+        assertThat(E2eWireFormat.isValidPairing(OlmMessageType.PRE_KEY, PayloadType.CHUNK_REQUEST)).isTrue()
+        assertThat(E2eWireFormat.isValidPairing(OlmMessageType.NORMAL, PayloadType.CHUNK_REQUEST)).isTrue()
+    }
+
+    @Test
+    fun `GROUP never pairs with CHUNK_REQUEST`() {
+        assertThat(E2eWireFormat.isValidPairing(OlmMessageType.GROUP, PayloadType.CHUNK_REQUEST)).isFalse()
+        assertThrows(IllegalArgumentException::class.java) {
+            E2eWireFormat.encodePayload(
+                EncryptedMessage(OlmMessageType.GROUP, byteArrayOf(1, 2, 3, 4)),
+                PayloadType.CHUNK_REQUEST,
+            )
+        }
+        // A crossed CHUNK_REQUEST (0x0C) arriving as a GROUP
+        // payload is rejected at parse time: chunk recovery is
+        // 1:1 only.
+        assertThrows(IllegalArgumentException::class.java) {
+            E2eWireFormat.parsePayload(byteArrayOf(0x01, 0x03, 0x0C, 0x00))
+        }
+    }
 }

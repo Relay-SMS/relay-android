@@ -42,13 +42,23 @@ class IssueEnvoiMmsTest {
     }
 
     @Test
-    fun `echec d'Android - son code, quelle que soit la reponse`() {
-        assertThat(issueDeLEnvoiMms(1, sendConf(0x80))).isEqualTo(IssueEnvoiMms.Echec(1, 0x80))
-        assertThat(issueDeLEnvoiMms(8, null)).isEqualTo(IssueEnvoiMms.Echec(8))
+    fun `echec d'Android mais operateur d'accord - envoye, le verdict prime`() {
+        // The carrier accepted (0x80): the message went out even though
+        // Android reported the dispatch as failed.
+        assertThat(issueDeLEnvoiMms(1, sendConf(0x80))).isEqualTo(IssueEnvoiMms.Envoye)
     }
 
     @Test
-    fun `echec d'Android avec un refus operateur - le statut est conserve pour le log`() {
-        assertThat(issueDeLEnvoiMms(1, sendConf(0xE2))).isEqualTo(IssueEnvoiMms.Echec(1, 0xE2))
+    fun `echec d'Android sans verdict lisible - echec ambigu, peut-etre delivre`() {
+        assertThat(issueDeLEnvoiMms(8, null))
+            .isEqualTo(IssueEnvoiMms.Echec(SendErrorCode.AMBIGUOUS_MMS_FAILURE))
+        assertThat(issueDeLEnvoiMms(1, octets(0x13, 0x37)))
+            .isEqualTo(IssueEnvoiMms.Echec(SendErrorCode.AMBIGUOUS_MMS_FAILURE))
+    }
+
+    @Test
+    fun `echec d'Android avec un refus operateur - refus genuin qui garde le statut`() {
+        assertThat(issueDeLEnvoiMms(1, sendConf(0xE2)))
+            .isEqualTo(IssueEnvoiMms.Echec(SendErrorCode.mmscRefused(0xE2), 0xE2))
     }
 }

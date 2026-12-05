@@ -135,7 +135,7 @@ class SendSmsReplyTest {
 
     @Test
     fun `encrypted reply sends the envelope as TEXT_REPLY`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
         val sender = RecordingSender()
         val mirror = NoopMirror()
 
@@ -160,7 +160,7 @@ class SendSmsReplyTest {
 
     @Test
     fun `encrypted reply keeps the signature inside the envelope`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
 
         send(gate, settings = AppSettings(conversations = ConversationSettings(signature = "Sent from Relay")))
 

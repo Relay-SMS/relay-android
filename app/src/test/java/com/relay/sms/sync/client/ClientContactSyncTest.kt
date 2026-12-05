@@ -16,6 +16,7 @@ import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncedContact
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -68,6 +69,9 @@ class ClientContactSyncTest {
 
         override suspend fun listAll(): List<SyncedContactEntity> =
             rows.values.sortedBy { it.displayName }
+
+        override fun observeAll(): Flow<List<SyncedContactEntity>> =
+            MutableStateFlow(rows.values.toList())
 
         override suspend fun numbers(): List<String> = rows.keys.toList()
 

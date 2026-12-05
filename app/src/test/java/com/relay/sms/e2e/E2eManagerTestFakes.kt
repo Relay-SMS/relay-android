@@ -206,6 +206,32 @@ internal class FakeE2ePeerDao : E2ePeerDao {
         }
     }
 
+    // Chunk recovery — capability columns.
+    override suspend fun setChunkRecoveryCapable(address: String, chunkRecoveryCapable: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(chunkRecoveryCapable = chunkRecoveryCapable, updatedAt = updatedAt)
+        }
+    }
+
+    override suspend fun setChunkRecoveryAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(chunkRecoveryAnnounced = announced, updatedAt = updatedAt)
+        }
+    }
+
+    // Edit/delete — capability columns.
+    override suspend fun setEditDeleteCapable(address: String, editDeleteCapable: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(editDeleteCapable = editDeleteCapable, updatedAt = updatedAt)
+        }
+    }
+
+    override suspend fun setEditDeleteAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(editDeleteAnnounced = announced, updatedAt = updatedAt)
+        }
+    }
+
     override suspend fun setHandshakeChannel(address: String, channel: String?, updatedAt: Long) {
         peers[address]?.let {
             peers[address] = it.copy(handshakeChannel = channel, updatedAt = updatedAt)

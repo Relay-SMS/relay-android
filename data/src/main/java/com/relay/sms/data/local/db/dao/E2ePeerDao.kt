@@ -190,6 +190,44 @@ interface E2ePeerDao {
     suspend fun setGroupMediaAnnounced(address: String, announced: Boolean, updatedAt: Long)
 
     /**
+     * Chunk recovery — records that this peer declared it
+     * handles missing-chunk requests (the 0x03 capability
+     * packet, flags bit 3). Targeted UPDATE, like the other
+     * peer writes.
+     */
+    @Query(
+        "UPDATE e2e_peers SET chunk_recovery_capable = :chunkRecoveryCapable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setChunkRecoveryCapable(address: String, chunkRecoveryCapable: Boolean, updatedAt: Long)
+
+    /** Chunk recovery — records that our capability declaration (all four bits) went out. */
+    @Query(
+        "UPDATE e2e_peers SET chunk_recovery_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setChunkRecoveryAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
+    /**
+     * Edit/delete — records that this peer declared it handles
+     * identified texts and edit/delete mutations (the 0x03
+     * capability packet, flags bit 4). Targeted UPDATE, like the
+     * other peer writes.
+     */
+    @Query(
+        "UPDATE e2e_peers SET edit_delete_capable = :editDeleteCapable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setEditDeleteCapable(address: String, editDeleteCapable: Boolean, updatedAt: Long)
+
+    /** Edit/delete — records that our capability declaration (all five bits) went out. */
+    @Query(
+        "UPDATE e2e_peers SET edit_delete_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setEditDeleteAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
+    /**
      * Round 48 — records the channel our outbound handshake
      * packets provably used for this peer (`DATA_SMS` /
      * `TEXT_SMS`, the `HandshakeChannel` enum names stored raw).

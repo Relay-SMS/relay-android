@@ -133,6 +133,16 @@ fun MessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Message
     // rides the same mapping, so the bubble renders "Read 2:34 PM"
     // from the domain model.
     readAt = readAt,
+    // The system MMS row id: retry uses it to tell a real group-MMS
+    // dispatch from a group echo copy (same `a;b` address shape).
+    mmsSystemId = mmsSystemId,
+    // Edit/delete (schema v41) — the stable wire id, the edited
+    // marker and the revision ride the same mapping: the thread
+    // renders "Edited" and gates the edit/delete actions from
+    // the domain model.
+    e2eMessageId = e2eMessageId,
+    editedAt = editedAt,
+    editRevision = editRevision,
 )
 
 /**
@@ -172,6 +182,10 @@ fun MessageStateRow.toDomain(): MessageState = MessageState(
     read = read,
     starred = starred,
     readAt = readAt,
+    body = body,
+    editedAt = editedAt,
+    editRevision = editRevision,
+    e2eMessageId = e2eMessageId,
 )
 
 fun QuickReplyEntity.toDomain(): QuickReply = QuickReply(
@@ -217,4 +231,9 @@ fun ScheduledMessageEntity.toDomain(): ScheduledMessage = ScheduledMessage(
     attachments = com.relay.sms.data.local.db.ScheduledAttachmentCodec.decode(attachmentsJson),
     createdAt = createdAt,
     clientMessageId = clientMessageId,
+    // Tablet display — a non-blank column means attachments
+    // exist: real payloads on this device, or the mirror's
+    // marker for a hub schedule whose files never crossed
+    // (the marker decodes to no payloads above).
+    hasAttachments = !attachmentsJson.isNullOrBlank(),
 )

@@ -33,6 +33,11 @@ interface OutgoingMessageMirror {
      * @param encrypted E2E (schema v22) — `true` quand le SMS est parti chiffré : la ligne
      * miroir porte le clair avec `encrypted = 1` (le fil, la recherche, la sauvegarde et la
      * synchro voient le texte, pas le chiffré). Défaut `false` = envoi en clair, inchangé.
+     * @param e2eMessageId edit/delete (schema v41) — the stable UUID an
+     * identified encrypted text carries on the wire, written on the
+     * visible row so a later edit/delete can name it. Null for plain
+     * sends, reactions, group sentinels, and legacy encrypted sends
+     * to a peer that never declared edit/delete capability.
      */
     suspend fun upsertOutgoingSms(
         address: String,
@@ -45,6 +50,7 @@ interface OutgoingMessageMirror {
         localMirrorBody: String? = null,
         clientMessageId: String? = null,
         encrypted: Boolean = false,
+        e2eMessageId: String? = null,
     ): Long
 
     /**
@@ -182,6 +188,11 @@ interface OutgoingMessageMirror {
      * affiche le cadenas + le bleu). L'écho garde la copie PLAINTEXTE
      * de l'expéditeur, exactement comme une ligne SMS chiffrée garde
      * son corps en clair.
+     * @param e2eMessageId edit/delete (schema v41) — the stable UUID
+     * a group identified text carries, written on the ECHO only
+     * (never on the per-member tracking sentinels). Null when any
+     * member lacks edit/delete capability and the group sent the
+     * legacy payload.
      */
     suspend fun upsertGroupEcho(
         addresses: List<PhoneAddress>,
@@ -193,5 +204,6 @@ interface OutgoingMessageMirror {
         attachments: List<MediaAttachmentSpec> = emptyList(),
         clientMessageId: String? = null,
         encrypted: Boolean = false,
+        e2eMessageId: String? = null,
     ): Long
 }

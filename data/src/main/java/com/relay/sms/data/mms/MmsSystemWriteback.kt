@@ -399,6 +399,25 @@ class MmsSystemWriteback @Inject constructor(
         } ?: false
     }
 
+    /**
+     * True when the system store already holds [mmsSystemId] in the SENT box —
+     * the carrier accepted the dispatch and only our result broadcast was lost
+     * (or a contradictory failure report followed the acceptance). Used to
+     * reconcile an ambiguous failure / stale PENDING row against the system
+     * store instead of showing "Not sent" for a delivered message. `false`
+     * when the row is absent, still in OUTBOX, or unreadable.
+     */
+    suspend fun isInSentBox(mmsSystemId: Long): Boolean = withContext(io) {
+        if (mmsSystemId <= 0L) return@withContext false
+        val uri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsSystemId)
+        safe("isInSentBox($mmsSystemId)") {
+            resolver.query(uri, arrayOf(Telephony.Mms.MESSAGE_BOX), null, null, null)?.use { cursor ->
+                cursor.moveToFirst() &&
+                    cursor.getInt(0) == Telephony.Mms.MESSAGE_BOX_SENT
+            } ?: false
+        } ?: false
+    }
+
     /** Deletes the outbox row on dispatch failure. */
     suspend fun delete(mmsSystemId: Long): Boolean = withContext(io) {
         if (mmsSystemId <= 0L) return@withContext false

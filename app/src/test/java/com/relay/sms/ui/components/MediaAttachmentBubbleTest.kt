@@ -15,7 +15,10 @@ import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.stickers.stickerContentScale
+import com.relay.sms.stickers.stickerModelCacheKey
+import com.relay.sms.stickers.videoFrameCacheKey
 import org.junit.jupiter.api.Test
+import java.io.File
 
 /**
  * Round 36 — the image tile paints the bubble colour behind the
@@ -208,6 +211,92 @@ class MediaAttachmentBubbleTest {
         // Unknown dimensions: fixed uniform tile.
         assertThat(stackTileHeight(listOf(null to null, 0 to 512)))
             .isEqualTo(MEDIA_IMAGE_HEIGHT)
+    }
+
+    /**
+     * Kristin 2026-12-05 — opening a group-SMS stack flashed:
+     * the front photo went dark, then faded back (the Coil
+     * crossfade from the dark fallback tile after the stack
+     * card became a member bubble). Grouped surfaces — the
+     * uniform stack tile and the expanded natural-aspect
+     * member — never crossfade; a lone photo keeps its fade.
+     */
+    @Test
+    fun `grouped photos never crossfade in`() {
+        assertThat(imagePreviewCrossfade(false, false)).isTrue()
+        assertThat(imagePreviewCrossfade(true, false)).isFalse()
+        assertThat(imagePreviewCrossfade(false, true)).isFalse()
+        assertThat(imagePreviewCrossfade(true, true)).isFalse()
+    }
+
+    /**
+     * The stack-tap preload warms the shared cache under the
+     * exact key the expanded members read (URI + size), skips
+     * attachments without bytes on disk, and caps how many
+     * thumbnails one tap decodes.
+     */
+    @Test
+    fun `group preload selection skips missing bytes and caps the count`() {
+        fun attachment(id: Long, uri: String) = Attachment(
+            id = id,
+            messageId = 1L,
+            mimeType = "image/jpeg",
+            fileName = "photo$id.jpg",
+            sizeBytes = 100L + id,
+            localUri = uri,
+            width = 800,
+            height = 600,
+            durationMs = null,
+        )
+        assertThat(imagePreviewCacheKey(attachment(3L, "content://mms/part/3")))
+            .isEqualTo("content://mms/part/3:103")
+        val many = (1L..40L).map { attachment(it, "/files/$it.jpg") } +
+            attachment(99L, "")
+        val selected = imageGroupPreloadAttachments(many)
+        assertThat(selected).hasSize(IMAGE_GROUP_PRELOAD_LIMIT)
+        assertThat(selected.first().id).isEqualTo(1L)
+        assertThat(selected.map { it.id }).doesNotContain(99L)
+        assertThat(
+            imageGroupPreloadAttachments(listOf(attachment(99L, ""))),
+        ).isEmpty()
+    }
+
+    /**
+     * Kristin 2026-12-05 — fast scrolling made an animated
+     * sticker vanish then snap back, and a video preview go
+     * grey then snap in: both re-decoded on every remount
+     * because their cache identity was the fresh model
+     * instance / a per-bubble loader. The keys are content-
+     * and source-stable across remounts instead.
+     */
+    @Test
+    fun `sticker and video cache keys are stable across remounts`() {
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        assertThat(stickerModelCacheKey(bytes.copyOf()))
+            .isEqualTo(stickerModelCacheKey(bytes))
+        assertThat(stickerModelCacheKey(byteArrayOf(1, 2, 3, 5)))
+            .isNotEqualTo(stickerModelCacheKey(bytes))
+        assertThat(stickerModelCacheKey(File("/files/sticker.webp")))
+            .isEqualTo(stickerModelCacheKey("/files/sticker.webp"))
+        assertThat(stickerModelCacheKey(null)).isNull()
+        assertThat(stickerModelCacheKey(42)).isNull()
+
+        fun video(size: Long) = Attachment(
+            id = 7L,
+            messageId = 1L,
+            mimeType = "video/mp4",
+            fileName = "clip.mp4",
+            sizeBytes = size,
+            localUri = "/files/clip.mp4",
+            width = null,
+            height = null,
+            durationMs = null,
+        )
+        assertThat(videoFrameCacheKey(video(100L)))
+            .isEqualTo(videoFrameCacheKey(video(100L)))
+        // A file landing/growing at the same path reloads.
+        assertThat(videoFrameCacheKey(video(200L)))
+            .isNotEqualTo(videoFrameCacheKey(video(100L)))
     }
 
     @Test

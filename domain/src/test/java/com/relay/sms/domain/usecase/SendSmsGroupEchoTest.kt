@@ -59,13 +59,17 @@ class SendSmsGroupEchoTest {
         assertThat(urgence.lignes).hasSize(2)
     }
 
-    /** Un membre bloqué : l'envoi n'a pas atteint tout le monde, l'écho le dit. */
+    /**
+     * Un membre bloqué mais l'autre atteint : l'écho dit SENT (FAILED
+     * lirait « personne ne l'a reçu » et son bouton Réessayer ne peut
+     * rien renvoyer) ; la ligne du membre bloqué porte l'échec.
+     */
     @Test
-    fun `l'echo porte l'echec quand un membre n'a pas ete atteint`() = runBlocking {
+    fun `l'echo dit SENT quand au moins un membre a ete atteint`() = runBlocking {
         val mirror = NoopMirror()
         sendSmsUseCase(Reglages(), RecordingSender(), mirror = mirror, blocked = BlockedList(setOf("0607231541")))
             .invoke(listOf(pat, moi), "x", echoInGroup = true)
 
-        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.FAILED)
+        assertThat(mirror.echos.single().statut).isEqualTo(MessageStatus.SENT)
     }
 }

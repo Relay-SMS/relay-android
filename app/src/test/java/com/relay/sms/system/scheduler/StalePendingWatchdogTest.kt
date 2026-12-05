@@ -9,6 +9,9 @@ package com.relay.sms.system.scheduler
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.local.db.dao.StalePendingMmsRow
+import com.relay.sms.data.mms.MmsSystemWriteback
+import com.relay.sms.domain.model.MessageStatus
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -60,6 +63,31 @@ class StalePendingWatchdogTest {
 
         assertThat(watchdog.runOnce()).isEqualTo(0)
         coVerify(exactly = 1) { dao.timeoutStalePending(any()) }
+    }
+
+    @Test fun `runOnce reconciles a stale MMS already SENT in the system store`() = runTest {
+        val dao = mockk<MessageDao>()
+        val writeback = mockk<MmsSystemWriteback>()
+        coEvery { dao.stalePendingMmsSystemRows(any()) } returns
+            listOf(StalePendingMmsRow(id = 5L, mmsSystemId = 50L), StalePendingMmsRow(id = 6L, mmsSystemId = 60L))
+        coEvery { writeback.isInSentBox(50L) } returns true
+        coEvery { writeback.isInSentBox(60L) } returns false
+        coEvery {
+            dao.promoteStatusMonotonic(5L, MessageStatus.SENT, MessageStatus.SENT.rawValue, null, null)
+        } returns 1
+        coEvery { dao.timeoutStalePending(any()) } returns 1
+        val watchdog = StalePendingWatchdog(dao, writeback)
+
+        val flipped = watchdog.runOnce()
+
+        // Only the unreconciled row flips to FAILED.
+        assertThat(flipped).isEqualTo(1)
+        coVerify(exactly = 1) {
+            dao.promoteStatusMonotonic(5L, MessageStatus.SENT, MessageStatus.SENT.rawValue, null, null)
+        }
+        coVerify(exactly = 0) {
+            dao.promoteStatusMonotonic(6L, any(), any(), any(), any())
+        }
     }
 
     @Test fun `tickForever runs the check every five minutes, starting after the first interval`() =

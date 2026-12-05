@@ -115,6 +115,20 @@ object SendErrorCode {
     const val RECIPIENT_BLOCKED: Int = -3
 
     /**
+     * Android reported an MMS dispatch failure with no readable carrier verdict
+     * (no m-send-conf, or an unreadable one). The MMSC may still have accepted
+     * and delivered the message — the HTTP round trip can fail after acceptance
+     * — so, like [WATCHDOG_TIMEOUT], a retry can duplicate it and the UI warns
+     * first. An explicit carrier refusal keeps its own code ([mmscRefused]) and
+     * a carrier acceptance (0x80) is a send, whatever Android's result code said.
+     */
+    const val AMBIGUOUS_MMS_FAILURE: Int = -4
+
+    /** True when the failed attempt may in fact have reached the recipient. */
+    fun mayHaveReachedRecipient(errorCode: Int?): Boolean =
+        errorCode == WATCHDOG_TIMEOUT || errorCode == AMBIGUOUS_MMS_FAILURE
+
+    /**
      * Client mode C3 — the hub refused a wire send, mapped from the
      * `message_failed` code so the failed row keeps the reason.
      * `blocked_recipient` reuses [RECIPIENT_BLOCKED]; `send_failed`,

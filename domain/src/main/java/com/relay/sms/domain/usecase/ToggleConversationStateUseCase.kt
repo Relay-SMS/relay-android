@@ -15,7 +15,10 @@ import com.relay.sms.domain.clientmode.ClientActionGateway
 import com.relay.sms.domain.clientmode.NoOpClientActionGateway
 import com.relay.sms.domain.e2e.GroupNameSyncGateway
 import com.relay.sms.domain.e2e.NoOpGroupNameSyncGateway
+import com.relay.sms.domain.notification.ConversationShortcutRemover
+import com.relay.sms.domain.notification.NoOpConversationShortcutRemover
 import com.relay.sms.domain.repository.BlockedNumberRepository
+import com.relay.sms.domain.repository.ConversationDeleteResult
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.sync.ChatBackgroundSyncSink
 import com.relay.sms.domain.sync.NoOpChatBackgroundSyncSink
@@ -53,6 +56,14 @@ class ToggleConversationStateUseCase @Inject constructor(
      * the same way.
      */
     private val backgroundSink: ChatBackgroundSyncSink = NoOpChatBackgroundSyncSink,
+    /**
+     * Conversation-notification shortcuts: entering the vault (or
+     * deletion) removes the system-visible shortcut at once.
+     * Default NoOp keeps tests compiling; Hilt provides the real
+     * one. Same precedent as [clientActions].
+     */
+    private val shortcutRemover: ConversationShortcutRemover =
+        NoOpConversationShortcutRemover,
 ) {
     suspend fun setPinned(id: Long, pinned: Boolean) = repo.setPinned(id, pinned)
     suspend fun setArchived(id: Long, archived: Boolean) = repo.setArchived(id, archived)
@@ -62,9 +73,8 @@ class ToggleConversationStateUseCase @Inject constructor(
      * Long-press "Mark unread / Mark read" (desktop parity).
      * `unread = true` re-opens the latest incoming message
      * ([ConversationRepository.markUnread]); `false` is the
-     * plain mark-read. Client mode: the unread mark is
-     * local-only (no mark-unread frame exists); the read mark
-     * still writes back to the hub like every other mark-read.
+     * plain mark-read. Client mode: both marks write back to
+     * the hub (`mark_unread` / `mark_read` frames).
      */
     suspend fun setUnread(id: Long, unread: Boolean) =
         if (unread) repo.markUnread(id) else repo.markRead(id)
@@ -187,15 +197,31 @@ class ToggleConversationStateUseCase @Inject constructor(
      * (refus PanicDecoy + Locked ; v1.27.2 : plus d'auto-unlock de la session coffre, et la
      * SORTIE du coffre exige une session coffre déjà déverrouillée).
      */
-    suspend fun requestMoveToVault(id: Long, intoVault: Boolean): Outcome<Unit> =
-        vault.requestMoveToVault(id, intoVault)
+    suspend fun requestMoveToVault(id: Long, intoVault: Boolean): Outcome<Unit> {
+        val outcome = vault.requestMoveToVault(id, intoVault)
+        if (intoVault && outcome is Outcome.Success) {
+            runCatching { shortcutRemover.removeConversationShortcut(id) }
+        }
+        return outcome
+    }
 
     /**
      * v1.14.8 R8 — Bulk move atomique. Wrap [com.relay.sms.security.VaultManager.requestBulkMoveToVault] qui
      * délègue à [ConversationRepository.bulkMoveToVault] (transaction Room).
      */
-    suspend fun requestBulkMoveToVault(ids: List<Long>, intoVault: Boolean): Outcome<Int> =
-        vault.requestBulkMoveToVault(ids, intoVault)
+    suspend fun requestBulkMoveToVault(ids: List<Long>, intoVault: Boolean): Outcome<Int> {
+        val outcome = vault.requestBulkMoveToVault(ids, intoVault)
+        if (intoVault && outcome is Outcome.Success) {
+            ids.forEach { id ->
+                runCatching { shortcutRemover.removeConversationShortcut(id) }
+            }
+        }
+        return outcome
+    }
 
-    suspend fun delete(id: Long) = repo.delete(id)
+    suspend fun delete(id: Long): ConversationDeleteResult {
+        val result = repo.delete(id)
+        runCatching { shortcutRemover.removeConversationShortcut(id) }
+        return result
+    }
 }

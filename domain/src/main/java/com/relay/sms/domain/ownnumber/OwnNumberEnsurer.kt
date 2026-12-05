@@ -46,4 +46,11 @@ interface OwnNumberEnsurer {
      * send path.
      */
     suspend fun ensureForGroupSend(): Boolean
+
+    companion object {
+        /** Always satisfied — keeps tests compiling; Hilt provides the real ensurer. */
+        val NoOp: OwnNumberEnsurer = object : OwnNumberEnsurer {
+            override suspend fun ensureForGroupSend(): Boolean = true
+        }
+    }
 }

@@ -48,6 +48,7 @@ data class SyncedAttachmentData(
     val height: Int?,
     /** Milliseconds, audio/video only. */
     val durationMs: Long?,
+    val thumbBase64: String? = null,
 )
 
 /** A synced message, parsed — mirrors `SyncedMessage` on the wire. */
@@ -120,6 +121,17 @@ data class SyncedMessageData(
      * .ConversationMirror.upsertSyncedMessage]).
      */
     val readAt: Long? = null,
+    /**
+     * E2E edit/delete — the stable E2E identity of an encrypted
+     * message (null for plain / legacy), when it was last edited
+     * (epoch millis, null = never), and its edit revision (0 =
+     * never). Stored on the client's Room mirror like the hub's
+     * own rows, so the thread offers Edit / Delete for everyone
+     * and renders "Edited" from the same fields.
+     */
+    val e2eMessageId: String? = null,
+    val editedAt: Long? = null,
+    val editRevision: Int = 0,
 )
 
 /** A synced conversation, parsed — mirrors `SyncedConversation` on the wire. */

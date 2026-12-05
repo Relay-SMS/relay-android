@@ -378,7 +378,7 @@ class SendReactionUseCase @Inject constructor(
                     tapbackBody,
                 )
             ) {
-                E2eGroupSendGate.Decision.Encrypted -> {
+                is E2eGroupSendGate.Decision.Encrypted -> {
                     return sendSms(
                         recipients = recipient.groupMembers,
                         body = tapbackBody,

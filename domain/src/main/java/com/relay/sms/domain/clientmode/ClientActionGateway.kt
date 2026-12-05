@@ -20,6 +20,9 @@ sealed interface ClientAction {
     /** Marks one conversation read (`mark_read`). */
     data class MarkRead(val localConversationId: Long) : ClientAction
 
+    /** Marks one conversation unread (`mark_unread`). */
+    data class MarkUnread(val localConversationId: Long) : ClientAction
+
     /** Marks every conversation read (`mark_all_read`). */
     data object MarkAllRead : ClientAction
 
@@ -191,6 +194,43 @@ interface ClientActionGateway {
      * success. Offline → [AppError.ClientOffline].
      */
     suspend fun deleteNoteMessage(localNoteId: Long, localMessageId: Long): Outcome<Unit>
+
+    /**
+     * E2E edit/delete — sends `edit_message` and awaits the hub's
+     * answer. Awaited, not optimistic: the composer keeps its
+     * edit mode open on failure, so the caller needs the verdict
+     * before touching local state — on success the hub's
+     * broadcast `message_updated` applies the new body locally.
+     * Offline → [AppError.ClientOffline]. The default keeps
+     * existing fakes compiling; the real sender overrides it.
+     */
+    suspend fun editMessage(localMessageId: Long, body: String): Outcome<Unit> =
+        Outcome.Failure(AppError.Validation("client action gateway not provided"))
+
+    /**
+     * E2E edit/delete — sends `delete_message` and awaits the
+     * hub's answer. [MessageDeleteScope.ME] deletes the hub copy
+     * (the deletion syncs back to every linked device, this one
+     * included, as `message_deleted`); [MessageDeleteScope.EVERYONE]
+     * is the E2E delete-for-everyone the hub validates. Awaited
+     * like [editMessage]: the local row goes only when the hub
+     * confirms (its broadcast removes it). Offline →
+     * [AppError.ClientOffline].
+     */
+    suspend fun deleteMessage(
+        localMessageId: Long,
+        scope: MessageDeleteScope,
+    ): Outcome<Unit> =
+        Outcome.Failure(AppError.Validation("client action gateway not provided"))
+}
+
+/** E2E edit/delete — how far a message deletion reaches. */
+enum class MessageDeleteScope {
+    /** Delete the hub copy; the deletion syncs to the user's linked devices. */
+    ME,
+
+    /** E2E delete-for-everyone (own sent/delivered encrypted text only). */
+    EVERYONE,
 }
 
 /**
@@ -213,5 +253,14 @@ object NoOpClientActionGateway : ClientActionGateway {
         Outcome.Failure(AppError.Validation("client action gateway not provided"))
 
     override suspend fun deleteNoteMessage(localNoteId: Long, localMessageId: Long): Outcome<Unit> =
+        Outcome.Failure(AppError.Validation("client action gateway not provided"))
+
+    override suspend fun editMessage(localMessageId: Long, body: String): Outcome<Unit> =
+        Outcome.Failure(AppError.Validation("client action gateway not provided"))
+
+    override suspend fun deleteMessage(
+        localMessageId: Long,
+        scope: MessageDeleteScope,
+    ): Outcome<Unit> =
         Outcome.Failure(AppError.Validation("client action gateway not provided"))
 }

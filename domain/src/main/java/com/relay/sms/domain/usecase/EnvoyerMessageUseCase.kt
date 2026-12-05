@@ -179,7 +179,7 @@ class EnvoyerMessageUseCase @Inject constructor(
             recipients.forEach { e2eGate.probeForSend(it.raw, subId) }
         }
         val mmsDeGroupe = groupe &&
-            groupDecision != E2eGroupSendGate.Decision.Encrypted &&
+            groupDecision !is E2eGroupSendGate.Decision.Encrypted &&
             (settings.hydratedOrNull() ?: AppSettings()).sending.groupMms
         // Group-send own-number fix — just-in-time detection, then
         // fail-fast: the check sits BEFORE the dispatch, so a

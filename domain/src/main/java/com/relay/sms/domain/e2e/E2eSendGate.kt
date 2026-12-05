@@ -43,8 +43,15 @@ interface E2eSendGate {
         /** Send plain (peer is not ENCRYPTED); the caller triggers a probe. */
         data object Plain : Decision
 
-        /** Send encrypted (peer is ENCRYPTED and the body fits the cap). */
-        data object Encrypted : Decision
+        /**
+         * Send encrypted (peer is ENCRYPTED and the body fits the
+         * cap). [editDeleteCapable] says the peer declared
+         * edit/delete capability (flags bit 4): only then may the
+         * send use an identified envelope the peer could later be
+         * edited/deleted against — otherwise the legacy payload
+         * goes out, exactly as before.
+         */
+        data class Encrypted(val editDeleteCapable: Boolean = false) : Decision
 
         /**
          * Refuse the send: the peer IS encrypted but the body exceeds the

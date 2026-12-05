@@ -186,4 +186,25 @@ class DurableAttachmentFileNameTest {
 
         assertThat(resolveDurableTarget(dir, "README").name).isEqualTo("README (2)")
     }
+
+    @Test
+    fun `a chunk wire name resolves to itself on collision`(@TempDir dir: File) {
+        // A missing-chunk re-send stages the chunk under its exact
+        // wire name while the original durable copy still sits in
+        // the dir: a " (2)" suffix would make the name unparseable
+        // as a chunk, so the target is the name itself (callers
+        // replace the earlier copy in place).
+        val chunk = "relay-media-0123456789abcdef0123456789abcdef-2-of-3.mp4.part"
+        File(dir, chunk).createNewFile()
+
+        assertThat(resolveDurableTarget(dir, chunk).name).isEqualTo(chunk)
+    }
+
+    @Test
+    fun `a sticker pack chunk wire name resolves to itself on collision`(@TempDir dir: File) {
+        val chunk = "relay-sticker-pack-0123456789abcdef0123456789abcdef-1-of-2.zippart"
+        File(dir, chunk).createNewFile()
+
+        assertThat(resolveDurableTarget(dir, chunk).name).isEqualTo(chunk)
+    }
 }

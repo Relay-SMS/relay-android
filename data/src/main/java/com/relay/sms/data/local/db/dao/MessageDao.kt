@@ -17,6 +17,9 @@ import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.domain.model.MessageSearchHit
 import kotlinx.coroutines.flow.Flow
 
+/** Projection for [MessageDao.stalePendingMmsSystemRows]. */
+data class StalePendingMmsRow(val id: Long, val mmsSystemId: Long)
+
 @Dao
 interface MessageDao {
 
@@ -170,6 +173,57 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE id = :id")
     suspend fun findById(id: Long): MessageEntity?
+
+    /**
+     * Edit/delete (schema v41) — every row carrying one stable
+     * wire UUID. Deliberately NOT `LIMIT 1` and the index is not
+     * unique: the same UUID in another conversation is a
+     * different message, and the mutation applier picks the row
+     * whose conversation, sender, direction and encryption match
+     * the authenticated mutation — a row that matches only the id
+     * is never touched.
+     */
+    @Query("SELECT * FROM messages WHERE e2e_message_id = :e2eMessageId")
+    suspend fun findByE2eMessageId(e2eMessageId: String): List<MessageEntity>
+
+    /**
+     * Edit/delete (schema v41) — applies one edit to one row:
+     * body, edited marker and revision, and nothing else (the
+     * reaction badge, read/starred state and timestamps survive
+     * an edit untouched; the FTS index follows the body through
+     * its content-entity triggers). Conditional on a strictly
+     * higher [revision], so a replayed or out-of-order edit
+     * writes nothing. Returns the rows changed (0 or 1).
+     */
+    @Query(
+        """
+        UPDATE messages
+        SET body = :body, edited_at = :editedAt, edit_revision = :revision
+        WHERE id = :id AND edit_revision < :revision
+        """,
+    )
+    suspend fun applyE2eEdit(id: Long, body: String, editedAt: Long, revision: Int): Int
+
+    /**
+     * Edit/delete (schema v41) — refreshes the quote snapshot of
+     * every resolved reply to [targetId] in its conversation, so
+     * a reply quoting an edited message shows the edited excerpt
+     * (the snapshot is what renders when the target is outside
+     * the loaded window). Unresolved replies (snapshot only, no
+     * target id) cannot be matched to the edited row and keep
+     * the excerpt they arrived with.
+     */
+    @Query(
+        """
+        UPDATE messages SET reply_quote_text = :quoteText
+        WHERE conversation_id = :conversationId AND reply_to_message_id = :targetId
+        """,
+    )
+    suspend fun updateReplyQuoteTextForTarget(
+        conversationId: Long,
+        targetId: Long,
+        quoteText: String,
+    ): Int
 
     @Query("SELECT * FROM messages WHERE telephony_uri = :uri LIMIT 1")
     suspend fun findByTelephonyUri(uri: String): MessageEntity?
@@ -504,13 +558,36 @@ interface MessageDao {
      * [attempt] identifie la tentative dont provient l'accusé. `NULL` signifie « quelle que soit
      * la tentative en cours » et reste le bon choix pour ce qui n'est pas un accusé : l'échec
      * synchrone écrit juste après la remise, la sentinelle du chien de garde, le suivi MMS.
+     *
+     * # Confirmed sends are never downgraded (group "Not sent" report)
+     *
+     * The raw ladder made FAILED(3) the top, so a late or duplicate failure
+     * report overwrote a confirmed SENT — and no later SENT could ever
+     * promote it back: a permanent "Not sent" on a message the group had
+     * received. The transitions are now explicit instead of a raw compare:
+     *  - FAILED applies from PENDING, and from SENT only for SMS (`type = 0`),
+     *    where SENT means "one part reported OK" and another part can still
+     *    genuinely fail (the M8 case above). An MMS is one dispatch: once
+     *    SENT, a failure report for it is contradictory and loses. DELIVERED
+     *    never goes back to FAILED.
+     *  - SENT applies from PENDING, and from FAILED only for MMS
+     *    (`type = 1`): the carrier-acceptance report of the same dispatch
+     *    arriving after a watchdog/ambiguous failure is the stronger
+     *    evidence and reconciles the row. For SMS, SENT after FAILED stays
+     *    blocked (M8: another part's success must not mask a failed part).
+     *  - DELIVERED applies from PENDING or SENT, never from FAILED.
      */
     @Query(
         """
         UPDATE messages
            SET status = :status, error_code = :errorCode
          WHERE id = :id
-           AND status < :statusRaw
+           AND (
+               (:statusRaw = 3 AND (status = 0 OR (status = 1 AND type = 0)))
+               OR (:statusRaw = 1 AND (status = 0 OR (status = 3 AND type = 1)))
+               OR (:statusRaw = 2 AND status IN (0, 1))
+               OR (:statusRaw NOT IN (1, 2, 3) AND status < :statusRaw)
+           )
            AND (:attempt IS NULL OR send_attempt = :attempt)
         """,
     )
@@ -1073,6 +1150,27 @@ interface MessageDao {
         """,
     )
     suspend fun timeoutStalePending(olderThanMs: Long): Int
+
+    /**
+     * Stale outgoing MMS rows that still carry their system row id, for
+     * watchdog reconciliation: before [timeoutStalePending] flips a row to
+     * FAILED, the caller checks whether the system store already holds that
+     * row in the SENT box (the carrier accepted it; only our broadcast was
+     * lost) and promotes those instead. Bounded — a backlog larger than the
+     * limit reconciles over successive watchdog ticks.
+     */
+    @Query(
+        """
+        SELECT id, mms_system_id AS mmsSystemId FROM messages
+         WHERE status = 0
+           AND direction = 1
+           AND type = 1
+           AND mms_system_id IS NOT NULL
+           AND date < :olderThanMs
+         LIMIT 64
+        """,
+    )
+    suspend fun stalePendingMmsSystemRows(olderThanMs: Long): List<StalePendingMmsRow>
 
     /**
      * Snapshot read for backup pipeline.
@@ -1731,7 +1829,8 @@ interface MessageDao {
     @Query(
         """
         SELECT id, conversation_id, status, reaction_emoji,
-          reaction_by_address, reaction_is_own, read, starred, read_at FROM messages
+          reaction_by_address, reaction_is_own, read, starred, read_at,
+          body, edited_at, edit_revision, e2e_message_id FROM messages
         WHERE id IN (:ids)
           AND conversation_id IN (SELECT id FROM conversations WHERE in_vault = 0)
         """,

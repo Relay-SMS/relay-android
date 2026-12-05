@@ -80,7 +80,13 @@ class EnvoiParDestinataire @Inject constructor(
             }
         }
         val echoId = if (echoDeGroupe != null && recipients.size > 1) {
-            echoDeGroupe(if (ids.size == recipients.size) MessageStatus.SENT else MessageStatus.FAILED)
+            // The echo is the group thread's copy: FAILED there reads as
+            // "nobody got it" and its retry pill can never dispatch (the
+            // echo itself was never sent). When at least one member's copy
+            // dispatched, the echo says SENT; the per-member rows carry the
+            // fine-grained failure for whoever did not get it. FAILED is
+            // reserved for "nothing dispatched at all".
+            echoDeGroupe(if (ids.isNotEmpty()) MessageStatus.SENT else MessageStatus.FAILED)
         } else {
             null
         }

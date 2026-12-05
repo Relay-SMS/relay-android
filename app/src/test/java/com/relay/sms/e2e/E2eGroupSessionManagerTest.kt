@@ -224,7 +224,7 @@ class E2eGroupSessionManagerTest {
 
         val decision = harness.alice.manager.decideGroupSend(listOf(BOB, CAROL), "hello group")
 
-        assertThat(decision).isEqualTo(E2eGroupSendGate.Decision.Encrypted)
+        assertThat(decision).isEqualTo(E2eGroupSendGate.Decision.Encrypted())
     }
 
     @Test
@@ -848,7 +848,7 @@ class E2eGroupSessionManagerMediaTest {
 
         val decision = harness.alice.manager.decideGroupMediaSend(listOf(BOB, CAROL))
 
-        assertThat(decision).isEqualTo(E2eGroupSendGate.Decision.Encrypted)
+        assertThat(decision).isEqualTo(E2eGroupSendGate.Decision.Encrypted())
     }
 
     @Test

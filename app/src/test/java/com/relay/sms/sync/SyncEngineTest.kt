@@ -814,6 +814,20 @@ class SyncEngineTest {
         }
     }
 
+    @Test fun `mark_unread dispatches and answers action_result ok`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onMarkUnread(SyncProtocol.MarkUnread(conversationId = "123"))
+            advanceUntilIdle()
+            assertThat(source.actions).containsExactly(ActionCall("mark_unread", 123L))
+            assertThat(sent.map { it.frameType() }).containsExactly("action_result")
+            val result = sent.first().asObject()
+            assertThat(result["action"]?.jsonPrimitive?.content).isEqualTo("mark_unread")
+            assertThat(result["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+        }
+    }
+
     @Test fun `mark_all_read dispatches and answers without a conversation id`() = runTest {
         val source = FakeSyncMessageSource()
         runEngine(source) { engine, sent ->

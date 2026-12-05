@@ -285,7 +285,7 @@ class ConversationRepositoryClientBranchTest {
     }
 
     @Test
-    fun `client markUnread is local-only and sends no frame`() = runTest {
+    fun `client markUnread marks locally and sends mark_unread`() = runTest {
         val h = harness(clientMode = true)
         coEvery { h.messageDao.findLatestIncomingId(7L) } returns 11L
 
@@ -293,8 +293,23 @@ class ConversationRepositoryClientBranchTest {
 
         coVerify { h.messageDao.setRead(11L, false) }
         coVerify { h.conversationDao.recomputeUnreadCount(7L) }
-        assertThat(h.gateway.actions).isEmpty()
+        assertThat(h.gateway.actions).containsExactly(ClientAction.MarkUnread(7L))
         verify(exactly = 0) { h.telephonyReader.markConversationReadInSystem(any()) }
+    }
+
+    @Test
+    fun `client markUnread refused by the hub restores the prior read flag`() = runTest {
+        val h = harness(clientMode = true)
+        coEvery { h.messageDao.findLatestIncomingId(7L) } returns 11L
+        coEvery { h.messageDao.findById(11L) } returns msgRow().copy(read = true)
+
+        h.repo.markUnread(7L)
+        h.gateway.revertLast()
+
+        coVerify { h.messageDao.setRead(11L, false) }
+        coVerify { h.messageDao.setRead(11L, true) }
+        // Once for the mark, once for the revert.
+        coVerify(exactly = 2) { h.conversationDao.recomputeUnreadCount(7L) }
     }
 
     @Test

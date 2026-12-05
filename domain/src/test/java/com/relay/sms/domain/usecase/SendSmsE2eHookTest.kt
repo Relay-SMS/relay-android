@@ -138,7 +138,7 @@ class SendSmsE2eHookTest {
 
     @Test
     fun `encrypted send mirrors encrypted and never touches the plain sender`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
         val sender = RecordingSender()
         val mirror = NoopMirror()
         val recorder = RecordingRecorder()
@@ -165,7 +165,7 @@ class SendSmsE2eHookTest {
     @Test
     fun `encrypted send failure marks the row failed`() {
         val gate = FakeGate(
-            decision = E2eSendGate.Decision.Encrypted,
+            decision = E2eSendGate.Decision.Encrypted(),
             sendOutcome = Outcome.Failure(AppError.Telephony("radio down")),
         )
         val mirror = NoopMirror()
@@ -254,7 +254,7 @@ class SendSmsE2eHookTest {
 
     @Test
     fun `group send never consults the gate`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
         val sender = RecordingSender()
 
         val outcome = send(listOf(ALICE, BOB), gate = gate, sender = sender)
@@ -268,7 +268,7 @@ class SendSmsE2eHookTest {
 
     @Test
     fun `reaction send with TEXT payload never consults the gate but still probes`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
         val sender = RecordingSender()
         val mirror = NoopMirror()
 
@@ -295,7 +295,7 @@ class SendSmsE2eHookTest {
 
     @Test
     fun `reaction with REACTION payload encrypts when the peer is encrypted`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
         val sender = RecordingSender()
         val mirror = NoopMirror()
         val recorder = RecordingRecorder()
@@ -360,7 +360,7 @@ class SendSmsE2eHookTest {
 
     @Test
     fun `multi-recipient reaction never encrypts even with REACTION payload`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
         val sender = RecordingSender()
 
         val outcome = send(
@@ -385,7 +385,7 @@ class SendSmsE2eHookTest {
 
     @Test
     fun `blocked recipient with encrypted decision leaves the plain blocked trace`() {
-        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = FakeGate(decision = E2eSendGate.Decision.Encrypted())
         val sender = RecordingSender()
         val mirror = NoopMirror()
         val recorder = RecordingRecorder()

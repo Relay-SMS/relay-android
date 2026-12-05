@@ -44,7 +44,7 @@ class E2eHandshakeMediaCapabilityTest {
     }
 
     @Test
-    fun `a capability packet decodes back with all three flags set`() {
+    fun `a capability packet decodes back with all five flags set`() {
         val bytes = E2eHandshake.encodeCapabilityDeclaration()
 
         val decoded = E2eHandshake.decode(bytes)
@@ -53,6 +53,8 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat((decoded as HandshakePacket.Capability).mediaCapable).isTrue()
         assertThat((decoded as HandshakePacket.Capability).groupCapable).isTrue()
         assertThat((decoded as HandshakePacket.Capability).groupMediaCapable).isTrue()
+        assertThat((decoded as HandshakePacket.Capability).chunkRecoveryCapable).isTrue()
+        assertThat((decoded as HandshakePacket.Capability).editDeleteCapable).isTrue()
     }
 
     @Test
@@ -65,17 +67,22 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat(decoded.mediaCapable).isFalse()
         assertThat(decoded.groupCapable).isFalse()
         assertThat(decoded.groupMediaCapable).isFalse()
+        assertThat(decoded.chunkRecoveryCapable).isFalse()
+        assertThat(decoded.editDeleteCapable).isFalse()
     }
 
     @Test
-    fun `reserved flag bits are ignored on decode, bit 2 is the group-media flag`() {
-        // Round 54 — bit 2 is meaningful now (group-media
-        // capable); bits 3–7 stay reserved and must not break
-        // decoding when a newer build sets them.
+    fun `reserved flag bits are ignored on decode, bits 3 and 4 are chunk and edit-delete`() {
+        // Chunk recovery — bit 3 is meaningful; edit/delete —
+        // bit 4 is meaningful; bits 5–7 stay reserved and must
+        // not break decoding when a newer build sets them. An
+        // older build reads the bits it knows and ignores the
+        // rest the same way, so it never claims a capability it
+        // does not have.
         val reservedOnly = E2eHandshake.encodeCapabilityDeclaration()
-        reservedOnly[FLAGS_OFFSET] = 0xF8.toByte() // bits 3-7, bits 0-2 clear
-        val groupMediaOnly = E2eHandshake.encodeCapabilityDeclaration()
-        groupMediaOnly[FLAGS_OFFSET] = 0xFC.toByte() // bit 2 + bits 3-7, bits 0-1 clear
+        reservedOnly[FLAGS_OFFSET] = 0xE0.toByte() // bits 5-7, bits 0-4 clear
+        val chunkOnly = E2eHandshake.encodeCapabilityDeclaration()
+        chunkOnly[FLAGS_OFFSET] = 0xF8.toByte() // bits 3+4 + bits 5-7, bits 0-2 clear
         val allSet = E2eHandshake.encodeCapabilityDeclaration()
         allSet[FLAGS_OFFSET] = 0xFF.toByte() // all flags + every reserved bit
 
@@ -83,14 +90,20 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat(reserved.mediaCapable).isFalse()
         assertThat(reserved.groupCapable).isFalse()
         assertThat(reserved.groupMediaCapable).isFalse()
-        val groupMedia = E2eHandshake.decode(groupMediaOnly) as HandshakePacket.Capability
-        assertThat(groupMedia.mediaCapable).isFalse()
-        assertThat(groupMedia.groupCapable).isFalse()
-        assertThat(groupMedia.groupMediaCapable).isTrue()
+        assertThat(reserved.chunkRecoveryCapable).isFalse()
+        assertThat(reserved.editDeleteCapable).isFalse()
+        val chunk = E2eHandshake.decode(chunkOnly) as HandshakePacket.Capability
+        assertThat(chunk.mediaCapable).isFalse()
+        assertThat(chunk.groupCapable).isFalse()
+        assertThat(chunk.groupMediaCapable).isFalse()
+        assertThat(chunk.chunkRecoveryCapable).isTrue()
+        assertThat(chunk.editDeleteCapable).isTrue()
         val all = E2eHandshake.decode(allSet) as HandshakePacket.Capability
         assertThat(all.mediaCapable).isTrue()
         assertThat(all.groupCapable).isTrue()
         assertThat(all.groupMediaCapable).isTrue()
+        assertThat(all.chunkRecoveryCapable).isTrue()
+        assertThat(all.editDeleteCapable).isTrue()
     }
 
     @Test

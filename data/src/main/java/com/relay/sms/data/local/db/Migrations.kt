@@ -1273,6 +1273,72 @@ object Migrations {
         }
     }
 
+    /**
+     * Chunk recovery — two columns on `e2e_peers`
+     * (`chunk_recovery_capable`, `chunk_recovery_announced`),
+     * mirroring the round-54 group-media columns. Strictly
+     * additive: existing peer rows project the defaults (not
+     * chunk-recovery-capable, declaration not sent — the next
+     * announce trigger re-sends the combined 0x03 packet, all
+     * four bits set).
+     */
+    val MIGRATION_39_40: Migration = object : Migration(39, 40) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `chunk_recovery_capable` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `chunk_recovery_announced` INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
+    /**
+     * Edit/delete — three columns on `messages`
+     * (`e2e_message_id` TEXT nullable + its index, `edited_at`
+     * INTEGER nullable, `edit_revision` INTEGER NOT NULL
+     * DEFAULT 0), two columns on `e2e_peers`
+     * (`edit_delete_capable`, `edit_delete_announced`, mirroring
+     * the chunk-recovery columns), and the
+     * `e2e_message_mutations` pending/tombstone table (composite
+     * PK on scope + sender + message id, plus the message-id
+     * index). Strictly additive: existing rows project NULL / 0
+     * (no identified messages, no peer declared edit/delete yet —
+     * the next announce trigger re-sends the combined 0x03
+     * packet, all five bits set) and the table is born empty.
+     */
+    val MIGRATION_40_41: Migration = object : Migration(40, 41) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `messages` ADD COLUMN `e2e_message_id` TEXT")
+            db.execSQL("ALTER TABLE `messages` ADD COLUMN `edited_at` INTEGER")
+            db.execSQL(
+                "ALTER TABLE `messages` ADD COLUMN `edit_revision` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_messages_e2e_message_id` " +
+                    "ON `messages` (`e2e_message_id`)",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `edit_delete_capable` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `edit_delete_announced` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `e2e_message_mutations` (" +
+                    "`scope_key` TEXT NOT NULL, `sender_address` TEXT NOT NULL, " +
+                    "`e2e_message_id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                    "`revision` INTEGER NOT NULL, `mutated_at` INTEGER NOT NULL, " +
+                    "`body` TEXT, `updated_at` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`scope_key`, `sender_address`, `e2e_message_id`))",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_e2e_message_mutations_e2e_message_id` " +
+                    "ON `e2e_message_mutations` (`e2e_message_id`)",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1313,5 +1379,7 @@ object Migrations {
         MIGRATION_36_37,
         MIGRATION_37_38,
         MIGRATION_38_39,
+        MIGRATION_39_40,
+        MIGRATION_40_41,
     )
 }

@@ -61,8 +61,15 @@ interface E2eGroupSendGate {
         /** Send plain (the group is not fully encrypted); the caller probes the members. */
         data object Plain : Decision
 
-        /** Send encrypted (every member is ENCRYPTED + group-capable, body fits the cap). */
-        data object Encrypted : Decision
+        /**
+         * Send encrypted (every member is ENCRYPTED + group-capable,
+         * body fits the cap). [editDeleteCapable] says EVERY member
+         * declared edit/delete capability (flags bit 4): only then
+         * may the send use a group identified envelope — one member
+         * without the bit keeps the whole group on the legacy
+         * payload, so no member ever receives an unknown type.
+         */
+        data class Encrypted(val editDeleteCapable: Boolean = false) : Decision
 
         /**
          * Refuse the send: the group IS encrypted but the body exceeds the

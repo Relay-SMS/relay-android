@@ -114,12 +114,14 @@ class ClientScheduledMirrorTest {
         conversationId: String,
         body: String,
         sendAt: Long,
+        hasAttachments: Boolean = false,
     ) = SyncProtocol.ScheduledMessageEntry(
         messageId = messageId,
         conversationId = conversationId,
         body = body,
         sendAt = sendAt,
         state = "pending",
+        hasAttachments = hasAttachments,
     )
 
     private fun mirror(
@@ -317,6 +319,55 @@ class ClientScheduledMirrorTest {
         )
 
         assertThat(dao.mirrored()).isEmpty()
+    }
+
+    @Test fun `a snapshot keeps the has_attachments flag as the marker`() = runTest {
+        val dao = FakeScheduledDao()
+        val conversationDao = mockk<ConversationDao>(relaxed = true)
+        coEvery { conversationDao.findByHubConversationId(123L) } returns
+            convRow(11L, 123L, "+14845551234")
+        val m = mirror(dao, conversationDao)
+
+        // Image-only hub schedule: empty body, flag set. The
+        // marker is what stops the Scheduled screen rendering
+        // an empty bubble.
+        m.applySnapshot(
+            listOf(entry("4242", "123", "", 1_800_000_000_000L, hasAttachments = true)),
+        )
+        assertThat(dao.mirrored().single().attachmentsJson)
+            .isEqualTo(com.relay.sms.domain.model.ScheduledMessage.HUB_ATTACHMENTS_MARKER)
+
+        // A later snapshot without the flag clears it.
+        m.applySnapshot(
+            listOf(entry("4242", "123", "text now", 1_800_000_000_000L)),
+        )
+        assertThat(dao.mirrored().single().attachmentsJson).isNull()
+    }
+
+    @Test fun `a live new preserves the snapshot attachment marker`() = runTest {
+        val dao = FakeScheduledDao()
+        val conversationDao = mockk<ConversationDao>(relaxed = true)
+        coEvery { conversationDao.findByHubConversationId(123L) } returns
+            convRow(11L, 123L, "+14845551234")
+        val m = mirror(dao, conversationDao)
+        m.applySnapshot(
+            listOf(entry("4242", "123", "", 1_800_000_000_000L, hasAttachments = true)),
+        )
+
+        // The live frame carries no flag: it must not blank
+        // what the snapshot stored.
+        m.applyNew(
+            SyncProtocol.ScheduledMessageNew(
+                messageId = "4242",
+                conversationId = "123",
+                body = "",
+                sendAt = 1_800_000_001_000L,
+                state = "pending",
+            ),
+        )
+
+        assertThat(dao.mirrored().single().attachmentsJson)
+            .isEqualTo(com.relay.sms.domain.model.ScheduledMessage.HUB_ATTACHMENTS_MARKER)
     }
 
     @Test fun `a live cancelled deletes the mirrored row`() = runTest {

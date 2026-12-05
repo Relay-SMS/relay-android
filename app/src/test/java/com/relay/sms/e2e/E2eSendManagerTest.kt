@@ -174,7 +174,7 @@ class E2eSendManagerTest {
 
         val decision = harness.manager.decideSend(BOB, "x".repeat(8_000))
 
-        assertThat(decision).isEqualTo(E2eSendGate.Decision.Encrypted)
+        assertThat(decision).isEqualTo(E2eSendGate.Decision.Encrypted())
     }
 
     @Test

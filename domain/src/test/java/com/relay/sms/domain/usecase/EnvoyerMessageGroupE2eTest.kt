@@ -176,7 +176,7 @@ class EnvoyerMessageGroupE2eTest {
 
     @Test
     fun `encrypted group text routes to the SMS fan-out, group-MMS setting on`() = runBlocking {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
 
         val res = routeur(groupMms = true, gate = gate, probeGate = ProbingGate())
             .invoke(groupe, "salut")
@@ -197,7 +197,7 @@ class EnvoyerMessageGroupE2eTest {
 
     @Test
     fun `encrypted group text routes to the SMS fan-out, group-MMS setting off`() = runBlocking {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
 
         val res = routeur(groupMms = false, gate = gate, probeGate = ProbingGate())
             .invoke(groupe, "salut")

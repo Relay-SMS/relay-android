@@ -222,6 +222,32 @@ class E2eSendManagerMediaKeyTest {
     }
 
     @Test
+    fun `sendChunkRequest encrypts a CHUNK_REQUEST payload bob can decrypt`() = runTest {
+        val harness = Harness()
+        harness.seedPeer()
+        harness.establishSession()
+        val json = E2eChunkRequestMessage.encode(
+            E2eChunkRequestMessage.Request(
+                tid = "0123456789abcdef",
+                kind = E2eChunkRequestMessage.KIND_MEDIA,
+                ext = "mp4",
+                total = 20,
+                missing = listOf(7),
+                key = false,
+            ),
+        )
+
+        val result = harness.manager.sendChunkRequest(BOB, json, NOW, SUB_ID)
+
+        assertThat(result).isInstanceOf(Outcome.Success::class.java)
+        val (type, plaintext) = harness.bobDecrypts(harness.dataSmsSender.sentTexts.map { it.text })
+        assertThat(type).isEqualTo(E2eWireFormat.PayloadType.CHUNK_REQUEST)
+        assertThat(plaintext).isEqualTo(json)
+        assertThat(harness.dataSmsSender.sentTexts.map { it.kind }.toSet())
+            .containsExactly(DataSmsKind.CHUNK_REQUEST)
+    }
+
+    @Test
     fun `two key messages use different fragment-set ids`() = runTest {
         val harness = Harness()
         harness.seedPeer()

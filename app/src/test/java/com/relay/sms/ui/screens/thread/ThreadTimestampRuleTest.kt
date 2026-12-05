@@ -302,4 +302,31 @@ class ThreadTimestampRuleTest {
         // from the bottom-anchored start edge to the header.
         assertThat(folded).isLessThan(0)
     }
+
+    @Test
+    fun `separate member leader keeps one pin offset through the spill`() {
+        // Kristin 2026-12-05: an E2E HD group is separate
+        // member items below a constant-height leader, unlike
+        // a multi-photo MMS whose leader item grows. The pin
+        // offset therefore never changes during the spill —
+        // which is exactly why the anchor must REAPPLY it
+        // every frame instead of skipping an unchanged
+        // offset: member growth below still displaces the
+        // leader up the reversed list.
+        val leaderPx = 850
+        val offsets = listOf(2, 3, 5).map {
+            expansionScrollOffsetPx(180, 270, leaderPx, 2400)
+        }
+        assertThat(offsets.distinct()).hasSize(1)
+    }
+
+    @Test
+    fun `expansion anchor falls back to last known leader size`() {
+        // Leader displaced out of the visible items (or not
+        // yet measured): pin from the last known size rather
+        // than abandoning the anchor up-thread.
+        assertThat(expansionAnchorLeaderSizePx(null, 850)).isEqualTo(850)
+        assertThat(expansionAnchorLeaderSizePx(0, 850)).isEqualTo(850)
+        assertThat(expansionAnchorLeaderSizePx(920, 850)).isEqualTo(920)
+    }
 }

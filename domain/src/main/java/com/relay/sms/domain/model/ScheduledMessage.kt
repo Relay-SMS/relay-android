@@ -36,6 +36,18 @@ data class ScheduledMessage(
      * `messages.client_message_id` en v16.
      */
     val clientMessageId: String? = null,
+    /**
+     * Tablet display — the schedule carries attachments on the
+     * hub phone even when [attachments] is empty here: a mirrored
+     * hub schedule crosses without its files (the frames carry
+     * only the `has_attachments` flag), so an image-only MMS
+     * schedule would otherwise render as an empty bubble. The
+     * mapper sets it from the stored attachments column (real
+     * payloads or the mirror's marker — see
+     * [HUB_ATTACHMENTS_MARKER]); display code reads
+     * `hasAttachments || attachments.isNotEmpty()`.
+     */
+    val hasAttachments: Boolean = false,
 ) {
     /**
      * v1.28.3 (F20) — [INTERRUPTED] rejoint les quatre états d'origine.
@@ -77,5 +89,19 @@ data class ScheduledMessage(
                 ?.removePrefix(HUB_KEY_PREFIX)
             return id?.takeIf { it.isNotEmpty() }
         }
+
+        /**
+         * Tablet display — the value the schedule mirror stores
+         * in `attachments_json` for a hub schedule whose
+         * `has_attachments` flag is true: the files stay on the
+         * phone, only the flag crosses. It is deliberately NOT
+         * a decodable payload line (no `|` fields), so every
+         * attachment-codec reader — send attempt, file purge,
+         * conversation eraser — decodes it to NO attachments,
+         * exactly as before; only the domain mapper reads its
+         * presence as [hasAttachments]. No schema column for a
+         * display-only flag.
+         */
+        const val HUB_ATTACHMENTS_MARKER = "relay:hub-attachments"
     }
 }

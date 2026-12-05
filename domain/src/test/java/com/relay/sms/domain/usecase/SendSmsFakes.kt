@@ -106,6 +106,8 @@ internal class NoopMirror : OutgoingMessageMirror {
         // Item 7 — the body and reply target the mirror row keeps.
         val body: String = "",
         val replyToMessageId: Long? = null,
+        // Edit/delete — the stable wire UUID written on the row, if any.
+        val e2eMessageId: String? = null,
     )
 
     val lignes = mutableListOf<LigneEcrite>()
@@ -123,6 +125,7 @@ internal class NoopMirror : OutgoingMessageMirror {
         localMirrorBody: String?,
         clientMessageId: String?,
         encrypted: Boolean,
+        e2eMessageId: String?,
     ): Long {
         lignes += LigneEcrite(
             adresse = address,
@@ -132,6 +135,7 @@ internal class NoopMirror : OutgoingMessageMirror {
             corpsMiroir = localMirrorBody,
             body = body,
             replyToMessageId = replyToMessageId,
+            e2eMessageId = e2eMessageId,
         )
         cles += clientMessageId
         return prochainId++
@@ -211,6 +215,8 @@ internal class NoopMirror : OutgoingMessageMirror {
         val piecesJointes: Int,
         // Round 49 — whether the echo carries the encrypted flag.
         val encrypted: Boolean = false,
+        // Edit/delete — the stable wire UUID written on the echo, if any.
+        val e2eMessageId: String? = null,
     )
 
     val echos = mutableListOf<Echo>()
@@ -246,8 +252,16 @@ internal class NoopMirror : OutgoingMessageMirror {
         attachments: List<MediaAttachmentSpec>,
         clientMessageId: String?,
         encrypted: Boolean,
+        e2eMessageId: String?,
     ): Long {
-        echos += Echo(addresses.map { it.raw }, body, status, attachments.size, encrypted)
+        echos += Echo(
+            addresses.map { it.raw },
+            body,
+            status,
+            attachments.size,
+            encrypted,
+            e2eMessageId,
+        )
         clesEcho += clientMessageId
         return prochainId++
     }

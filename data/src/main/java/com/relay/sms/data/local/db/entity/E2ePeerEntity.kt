@@ -78,6 +78,31 @@ import androidx.room.PrimaryKey
  * needed: `recordProbe` still resets them and the timing reset
  * still clears them, but nothing reads them anymore.
  *
+ * Chunk recovery (schema v40) — the same packet carries a
+ * fourth flags bit (bit 3) for missing-chunk requests, so
+ * [chunkRecoveryCapable] says the peer declared it handles
+ * CHUNK_REQUEST payloads and [chunkRecoveryAnnounced] says WE
+ * already sent our declaration (all four bits) to this peer. A
+ * peer whose declaration predates chunk recovery announced
+ * group media without the chunk bit, so its chunk-recovery
+ * flag stays false until the next declaration — the announce
+ * triggers re-send the combined packet when any flag is unset,
+ * and no CHUNK_REQUEST is ever sent to a peer that has not
+ * declared bit 3.
+ *
+ * Edit/delete (schema v41) — the same packet carries a fifth
+ * flags bit (bit 4) for edit/delete-for-everyone, so
+ * [editDeleteCapable] says the peer declared it handles
+ * identified texts and edit/delete mutations and
+ * [editDeleteAnnounced] says WE already sent our declaration
+ * (all five bits) to this peer. A peer whose declaration
+ * predates edit/delete announced chunk recovery without the
+ * edit/delete bit, so its flag stays false until the next
+ * declaration — the announce triggers re-send the combined
+ * packet when any flag is unset, and no identified envelope or
+ * mutation payload is ever sent to a peer that has not declared
+ * bit 4 (it gets the legacy text payload instead).
+ *
  * Gap 3 (schema v36) — the mirrored safety number: [safetyNumber]
  * is the peer's FORMATTED safety number (12 groups of 5 digits)
  * as sent by the hub phone over the device link, or null while the
@@ -202,6 +227,50 @@ data class E2ePeerEntity(
      * send.
      */
     @ColumnInfo(name = "group_media_announced", defaultValue = "0") val groupMediaAnnounced: Boolean = false,
+    /**
+     * Chunk recovery — true once this peer's phone declared it
+     * handles missing-chunk requests (the 0x03 capability
+     * packet, flags bit 3). False by default: an older build
+     * never declares it, so no CHUNK_REQUEST payload is ever
+     * sent to it. Set only by the declaration receive path,
+     * never by the sender guessing.
+     */
+    @ColumnInfo(name = "chunk_recovery_capable", defaultValue = "0")
+    val chunkRecoveryCapable: Boolean = false,
+    /**
+     * Chunk recovery — true once WE sent our capability
+     * declaration (all four bits) to this peer (and the radio
+     * accepted it). The declaration is one packet carrying all
+     * bits, so one send sets this and the earlier announced
+     * flags; a peer announced before chunk recovery has
+     * [groupMediaAnnounced] true and this false, and the next
+     * announce trigger re-sends the combined packet. Set only
+     * after a successful send.
+     */
+    @ColumnInfo(name = "chunk_recovery_announced", defaultValue = "0")
+    val chunkRecoveryAnnounced: Boolean = false,
+    /**
+     * Edit/delete — true once this peer's phone declared it
+     * handles identified texts and edit/delete mutations (the
+     * 0x03 capability packet, flags bit 4). False by default: an
+     * older build never declares it, so texts to it stay legacy
+     * payloads with no message id. Set only by the declaration
+     * receive path, never by the sender guessing.
+     */
+    @ColumnInfo(name = "edit_delete_capable", defaultValue = "0")
+    val editDeleteCapable: Boolean = false,
+    /**
+     * Edit/delete — true once WE sent our capability declaration
+     * (all five bits) to this peer (and the radio accepted it).
+     * The declaration is one packet carrying all bits, so one
+     * send sets this and the earlier announced flags; a peer
+     * announced before edit/delete has [chunkRecoveryAnnounced]
+     * true and this false, and the next announce trigger
+     * re-sends the combined packet. Set only after a successful
+     * send.
+     */
+    @ColumnInfo(name = "edit_delete_announced", defaultValue = "0")
+    val editDeleteAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

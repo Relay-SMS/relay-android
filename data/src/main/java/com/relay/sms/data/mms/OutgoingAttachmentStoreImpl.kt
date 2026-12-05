@@ -11,6 +11,7 @@ package com.relay.sms.data.mms
 import android.content.Context
 import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
+import com.relay.sms.domain.mms.isChunkedTransferName
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import java.io.File
@@ -66,6 +67,14 @@ class OutgoingAttachmentStoreImpl @Inject constructor(
      * [resolveDurableTarget]) — exactly as Kristin asked. A file
      * already inside the durable root is returned unchanged, so a
      * retry never becomes `" (2)"`.
+     *
+     * Chunked-transfer wire names are the exception: a missing-
+     * chunk re-send stages the same chunk under its exact wire
+     * name, and the original chunk's durable copy already sits
+     * in the dir under that name. Appending `" (2)"` would make
+     * the name unparseable as a chunk (the media key carries
+     * this file name), so the staged copy replaces the durable
+     * one in place — same transfer, same index, same bytes.
      */
     override fun promoteToDurable(staged: File, displayName: String?): File {
         val dir = File(context.filesDir, ATTACHMENTS_DIR)
@@ -82,11 +91,12 @@ class OutgoingAttachmentStoreImpl @Inject constructor(
             val ext = staged.extension.ifBlank { "bin" }
             val target = resolveDurableTarget(dir, durableAttachmentFileName(staged.name, ext, displayName))
             // Same partition (both under /data/data/<pkg>/), so rename normally succeeds; fall back
-            // to copy + delete for the rare cross-volume / locked-file case.
-            if (staged.renameTo(target)) {
+            // to copy + delete for the rare cross-volume / locked-file case. An existing target
+            // is a chunk wire name being re-sent (see above): replace it in place.
+            if (!target.exists() && staged.renameTo(target)) {
                 target
             } else {
-                staged.copyTo(target, overwrite = false)
+                staged.copyTo(target, overwrite = target.exists())
                 runCatching { staged.delete() }
                 target
             }
@@ -203,13 +213,19 @@ internal fun sanitizeDurableStem(displayName: String?): String? {
  * is best-effort — a concurrent creation still fails the move /
  * copy itself, which fails open to the staged file.
  *
+ * Chunked-transfer wire names never take the suffix: the name
+ * IS the chunk's identity (transfer id + index), a re-sent
+ * chunk must keep it byte-for-byte or the receiver cannot parse
+ * it, and the existing file is the same chunk's earlier copy —
+ * callers replace it in place.
+ *
  * Public (not `internal`): the linked-device send path
  * ([com.relay.sms.sync.client.ClientSendManager]) resolves its
  * durable copy the same way.
  */
 fun resolveDurableTarget(dir: File, candidateName: String): File {
     val candidate = File(dir, candidateName)
-    if (!candidate.exists()) return candidate
+    if (!candidate.exists() || isChunkedTransferName(candidateName)) return candidate
     val stem = candidateName.substringBeforeLast('.', candidateName)
     val ext = candidateName.substringAfterLast('.', "").takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
     var n = 2

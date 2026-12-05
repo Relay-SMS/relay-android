@@ -278,6 +278,7 @@
     <string name="thread_status_read">Read %1$s</string>
     <string name="thread_status_failed">Failed — tap to retry</string>
     <string name="thread_status_failed_mms">Not sent</string>
+    <string name="thread_status_maybe_sent">May have sent</string>
     <string name="thread_status_refused_by_carrier">Refused by the carrier (code %1$s)</string>
     <string name="date_today">Today</string>
     <string name="date_yesterday">Yesterday</string>
@@ -285,6 +286,13 @@
     <string name="date_this_month">This month</string>
     <string name="date_older">Older</string>
     <string name="thread_confirm_delete_message">Delete this message? This cannot be undone.</string>
+    <string name="thread_delete_for_me">Delete for me</string>
+    <string name="thread_delete_for_everyone">Delete for everyone</string>
+    <string name="thread_delete_choice_body">Delete for everyone removes this message for everyone in the conversation. This cannot be undone.</string>
+    <string name="thread_editing_message">Editing message</string>
+    <string name="thread_edit_message_failed">Couldn\'t edit this message. Try again.</string>
+    <string name="thread_delete_message_failed">Couldn\'t delete this message. Try again.</string>
+    <string name="thread_message_edited">Edited</string>
     <string name="thread_confirm_unpin_message">Remove the pin from this message?</string>
     <string name="thread_export_success">PDF saved (%1$d pages)</string>
 
@@ -1057,6 +1065,7 @@
 
     <!-- Notification actions -->
     <string name="notif_reply_label">Reply</string>
+    <string name="notif_self_name">You</string>
     <string name="notif_mark_read_label">Mark as read</string>
     <string name="notif_copy_code_label">Copy code</string>
     <string name="notif_call_label">Call</string>

@@ -12,6 +12,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.relay.sms.data.local.db.entity.SyncedContactEntity
+import kotlinx.coroutines.flow.Flow
 
 /**
  * Client mode — the synced-contacts cache. Schema only in C2: the
@@ -38,6 +39,18 @@ interface SyncedContactDao {
     /** Every row, display-name order (the compose picker's list). */
     @Query("SELECT * FROM synced_contacts ORDER BY display_name COLLATE NOCASE ASC")
     suspend fun listAll(): List<SyncedContactEntity>
+
+    /**
+     * Every row, re-emitted on any cache write (snapshot upsert,
+     * avatar landing via [setAvatarPath], prune). The change
+     * signal behind `ContactRepository.observeContactChanges` in
+     * client mode: a synced photo that lands after the list /
+     * thread already resolved initials must re-trigger the
+     * lookup, exactly like a local provider change does on the
+     * hub.
+     */
+    @Query("SELECT * FROM synced_contacts")
+    fun observeAll(): Flow<List<SyncedContactEntity>>
 
     /** Every stored number (the snapshot prune's input). */
     @Query("SELECT number FROM synced_contacts")

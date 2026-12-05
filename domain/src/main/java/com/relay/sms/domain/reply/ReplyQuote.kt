@@ -7,6 +7,7 @@
 
 package com.relay.sms.domain.reply
 
+import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -149,6 +150,14 @@ object PlainSmsReplyCodec {
  *
  *     {"v":1,"q":"<quoted sender address or null>","t":"<quoted excerpt, ≤140 chars>","b":"<reply body>"}
  *
+ * Edit/delete (capability flags bit 4) adds one optional field,
+ * `"id":"<uuid>"`: the reply's own stable message id, present only
+ * when the peer (or every group member) declared edit/delete
+ * capability, so the reply can later be edited/deleted like any
+ * identified text. The decoder's `ignoreUnknownKeys` means an old
+ * build would skip the field — but the capability gate means an
+ * old build never receives it in the first place.
+ *
  * `t` is the truncated excerpt, exactly what the render preview
  * shows — the receiver resolves it to a local row by body-prefix
  * matching (the same matcher reactions use) and keeps the
@@ -164,18 +173,26 @@ object E2eReplyEnvelope {
         val q: String? = null,
         val t: String,
         val b: String,
+        // Edit/delete: the reply's stable UUID, only for a capable peer.
+        val id: String? = null,
     )
 
-    /** Encodes [quote] + [body] as the encrypted-payload plaintext. */
-    fun encode(quote: ReplyQuote, body: String): String =
+    /**
+     * Encodes [quote] + [body] as the encrypted-payload plaintext.
+     * [e2eMessageId] is the reply's stable UUID for an
+     * edit/delete-capable peer; null (the default) omits the field
+     * and the envelope is byte-identical to the pre-edit/delete form.
+     */
+    fun encode(quote: ReplyQuote, body: String, e2eMessageId: String? = null): String =
         json.encodeToString(
-            Envelope(q = quote.senderAddress, t = quote.excerpt, b = body),
+            Envelope(q = quote.senderAddress, t = quote.excerpt, b = body, id = e2eMessageId),
         )
 
-    /** The decoded envelope: the snapshot and the reply body. */
+    /** The decoded envelope: the snapshot, the reply body, and its stable id when carried. */
     data class DecodedEnvelope(
         val quote: ReplyQuote,
         val body: String,
+        val e2eMessageId: String? = null,
     )
 
     /**
@@ -187,9 +204,16 @@ object E2eReplyEnvelope {
         val envelope = runCatching { json.decodeFromString<Envelope>(plaintext) }.getOrNull()
             ?: return null
         if (envelope.v != 1) return null
+        // A carried id must be a canonical UUID: a malformed one
+        // makes the whole envelope malformed, never a stored id a
+        // later mutation could be matched against by accident.
+        if (envelope.id != null && !E2eMessageMutationCodec.isValidMessageId(envelope.id)) {
+            return null
+        }
         return DecodedEnvelope(
             quote = ReplyQuote(senderAddress = envelope.q, text = envelope.t),
             body = envelope.b,
+            e2eMessageId = envelope.id,
         )
     }
 }

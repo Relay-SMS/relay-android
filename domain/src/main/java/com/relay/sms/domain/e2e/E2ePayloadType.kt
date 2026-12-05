@@ -41,6 +41,25 @@ package com.relay.sms.domain.e2e
  *   gate) — there is no `GROUP_TEXT_REPLY` value here because the
  *   domain type names the CONTENT, and the group/1:1 split is a
  *   wire concern.
+ * - [CHUNK_REQUEST] — chunk recovery: a 1:1 missing-chunk
+ *   request (the transfer id + missing indices, as JSON), sent
+ *   1:1 over the pairwise session when a chunked transfer
+ *   stalls, and only to a peer that declared chunk-recovery
+ *   capability. Never a message row.
+ * - [IDENTIFIED_TEXT] / [GROUP_IDENTIFIED_TEXT] — edit/delete
+ *   (capability flags bit 4): an ordinary text carrying a stable
+ *   UUID envelope ([E2eMessageMutationCodec]) so a later edit or
+ *   delete can name it. Only ever sent when the peer (1:1) or
+ *   EVERY member (group) declared edit/delete capability — an
+ *   old build gets the legacy [TEXT] payload and never an
+ *   unknown type. A reply to a capable peer stays [TEXT_REPLY]
+ *   and carries the UUID in the reply envelope instead.
+ * - [MESSAGE_EDIT] / [MESSAGE_DELETE] /
+ *   [GROUP_MESSAGE_EDIT] / [GROUP_MESSAGE_DELETE] — one
+ *   edit/delete mutation naming an identified message by UUID
+ *   and revision. Same capability gate as the identified text:
+ *   never sent to a peer that did not declare bit 4. Never a
+ *   message row of their own.
  */
 enum class E2ePayloadType {
     TEXT,
@@ -50,4 +69,11 @@ enum class E2ePayloadType {
     GROUP_KEY_REQUEST,
     MEDIA_KEY_REQUEST,
     TEXT_REPLY,
+    CHUNK_REQUEST,
+    IDENTIFIED_TEXT,
+    GROUP_IDENTIFIED_TEXT,
+    MESSAGE_EDIT,
+    MESSAGE_DELETE,
+    GROUP_MESSAGE_EDIT,
+    GROUP_MESSAGE_DELETE,
 }

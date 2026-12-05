@@ -24,6 +24,8 @@ import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
@@ -86,6 +88,24 @@ class ModeAwareContactRepository @Inject constructor(
             lookupCached(rawPhone)
         }
     }
+
+    /**
+     * The change version from BOTH sources: the local provider
+     * (hub mode) and the synced-contacts cache (client mode).
+     * Without the cache half, a synced photo landing on the
+     * tablet (`setAvatarPath` after the lazy fetch) never
+     * re-triggered the list / thread lookups — initials stayed
+     * until a resume or restart, while the hub refreshed live.
+     * Both halves always merge (no mode branch): the consumers
+     * drop the initial emission and debounce, and a re-lookup
+     * is idempotent, so a stray emission from the inactive
+     * source costs one cached lookup. The value itself is
+     * opaque — only that it emits matters.
+     */
+    override fun observeContactChanges(): Flow<Long> =
+        combine(local.observeContactChanges(), syncedContactDao.observeAll()) { localVersion, rows ->
+            localVersion + rows.hashCode()
+        }
 
     override suspend fun hasContactsPermission(): Boolean = withContext(io) {
         // The permission gates the LOCAL provider lookup; client

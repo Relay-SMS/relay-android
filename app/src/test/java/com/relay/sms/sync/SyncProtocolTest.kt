@@ -421,6 +421,45 @@ class SyncProtocolTest {
             )
     }
 
+    @Test fun `mark_unread parses`() {
+        assertThat(SyncProtocol.parse("""{"type":"mark_unread","conversation_id":"123"}"""))
+            .isEqualTo(
+                SyncProtocol.Parsed.MarkUnread(SyncProtocol.MarkUnread(conversationId = "123")),
+            )
+    }
+
+    @Test fun `set_profile clear_avatar parses and defaults to false when absent`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_profile","display_name":"Kristin","clear_avatar":true}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetProfile(
+                SyncProtocol.SetProfile(
+                    displayName = "Kristin",
+                    avatarBase64 = null,
+                    clearAvatar = true,
+                ),
+            ),
+        )
+        // An older client's frame carries no clear_avatar key:
+        // absent means "leave the avatar unchanged".
+        assertThat(SyncProtocol.parse("""{"type":"set_profile","display_name":"Kristin"}"""))
+            .isEqualTo(
+                SyncProtocol.Parsed.SetProfile(
+                    SyncProtocol.SetProfile(displayName = "Kristin", avatarBase64 = null),
+                ),
+            )
+    }
+
+    @Test fun `set_profile with a thumbnail and clear_avatar is malformed`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_profile","avatar_base64":"aGVsbG8=","clear_avatar":true}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
     @Test fun `mark_all_read parses with no payload`() {
         assertThat(SyncProtocol.parse("""{"type":"mark_all_read"}"""))
             .isEqualTo(SyncProtocol.Parsed.MarkAllRead(SyncProtocol.MarkAllRead))

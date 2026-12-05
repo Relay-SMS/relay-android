@@ -187,6 +187,7 @@ internal class NoopMirror(
         localMirrorBody: String?,
         clientMessageId: String?,
         encrypted: Boolean,
+        e2eMessageId: String?,
     ): Long = prochainId++
 
     override suspend fun updateOutgoingStatus(
@@ -242,6 +243,7 @@ internal class NoopMirror(
         attachments: List<MediaAttachmentSpec>,
         clientMessageId: String?,
         encrypted: Boolean,
+        e2eMessageId: String?,
     ): Long = error("non utilise")
 }
 

@@ -57,17 +57,17 @@ class GroupNamePacketTest {
     }
 
     @Test
-    fun `a name over 109 utf-8 bytes truncates on a character boundary`() {
+    fun `a name over 102 utf-8 bytes truncates on a character boundary`() {
         val bytes = GroupNamePacket.encode(groupIdHex, "😀".repeat(40), updatedAtMs)
-        // 27 emoji is the most that fits on a character boundary
-        // (27 × 4 = 108 of the 109 name bytes — 109 is not a
-        // multiple of 4, so the packet is 139 bytes, not the
-        // 140-byte max: the name field is variable-length, never
+        // 25 emoji is the most that fits on a character boundary
+        // (25 × 4 = 100 of the 102 wire name bytes — 102 is not a
+        // multiple of 4, so the packet is 131 bytes, within the
+        // 133-byte data-SMS segment: the name field is variable-length, never
         // padded). The decode assertion is the real lock; the size
         // assertion pins the no-padding rule.
-        assertThat(bytes.size).isEqualTo(GroupNamePacket.MIN_PACKET_BYTES + 27 * 4)
+        assertThat(bytes.size).isEqualTo(GroupNamePacket.MIN_PACKET_BYTES + 25 * 4)
         val decoded = GroupNamePacket.decode(bytes)
-        assertThat(decoded?.name).isEqualTo("😀".repeat(27))
+        assertThat(decoded?.name).isEqualTo("😀".repeat(25))
     }
 
     @Test

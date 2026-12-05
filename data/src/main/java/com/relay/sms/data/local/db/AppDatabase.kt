@@ -23,6 +23,7 @@ import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
 import com.relay.sms.data.local.db.dao.E2eGroupKeyDao
 import com.relay.sms.data.local.db.dao.E2eMediaKeyDao
+import com.relay.sms.data.local.db.dao.E2eMessageMutationDao
 import com.relay.sms.data.local.db.dao.E2eNoticeDao
 import com.relay.sms.data.local.db.dao.E2ePeerDao
 import com.relay.sms.data.local.db.dao.E2eSessionDao
@@ -48,6 +49,7 @@ import com.relay.sms.data.local.db.entity.E2eFragmentEntity
 import com.relay.sms.data.local.db.entity.E2eGroupDistributionEntity
 import com.relay.sms.data.local.db.entity.E2eGroupKeyEntity
 import com.relay.sms.data.local.db.entity.E2eMediaKeyEntity
+import com.relay.sms.data.local.db.entity.E2eMessageMutationEntity
 import com.relay.sms.data.local.db.entity.E2eNoticeEntity
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2eSessionEntity
@@ -85,6 +87,7 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         E2eFragmentEntity::class,
         E2eNoticeEntity::class,
         E2eMediaKeyEntity::class,
+        E2eMessageMutationEntity::class,
         E2eGroupKeyEntity::class,
         E2eGroupDistributionEntity::class,
         CustomCategoryEntity::class,
@@ -117,6 +120,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun e2eFragmentDao(): E2eFragmentDao
     abstract fun e2eNoticeDao(): E2eNoticeDao
     abstract fun e2eMediaKeyDao(): E2eMediaKeyDao
+    abstract fun e2eMessageMutationDao(): E2eMessageMutationDao
     abstract fun e2eGroupKeyDao(): E2eGroupKeyDao
     abstract fun e2eGroupDistributionDao(): E2eGroupDistributionDao
     abstract fun customCategoryDao(): CustomCategoryDao
@@ -125,6 +129,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "relay.db"
+
         // v2 (2026-05-15): adds `messages.reply_to_message_id` + matching index for the
         //   contextual-reply feature (#8). Migration in `Migrations.kt`.
         // v3 (2026-05-16, v1.2.6 audit F2): adds `messages.mms_system_id` (nullable Long) +
@@ -326,6 +331,26 @@ abstract class AppDatabase : RoomDatabase() {
         //   (built-in category name), `custom_category_id` INTEGER —
         //   plus the `in_vault` index. Strictly additive: existing
         //   rows project not-in-vault / no category.
-        const val SCHEMA_VERSION = 39
+        // v40 (chunk recovery): two columns on `e2e_peers` —
+        //   `chunk_recovery_capable` and `chunk_recovery_announced`
+        //   (`INTEGER NOT NULL DEFAULT 0`, the fourth bit of the
+        //   declaration 0x03 packet). Strictly additive: existing
+        //   rows project the defaults (peer not
+        //   chunk-recovery-capable, declaration not sent — the
+        //   next announce carries all four bits).
+        // v41 (edit/delete): three columns on `messages` —
+        //   `e2e_message_id` (TEXT nullable, the stable wire UUID
+        //   of an identified encrypted text, indexed),
+        //   `edited_at` (INTEGER nullable) and `edit_revision`
+        //   (`INTEGER NOT NULL DEFAULT 0`) — two columns on
+        //   `e2e_peers` (`edit_delete_capable` and
+        //   `edit_delete_announced`, `INTEGER NOT NULL DEFAULT 0`,
+        //   the fifth bit of the declaration 0x03 packet), and one
+        //   table neuve, `e2e_message_mutations` (the
+        //   pending/tombstone store for mutations that arrive
+        //   before — or outlive — their original). Strictly
+        //   additive: existing rows project NULL / 0 and the table
+        //   is born empty.
+        const val SCHEMA_VERSION = 41
     }
 }

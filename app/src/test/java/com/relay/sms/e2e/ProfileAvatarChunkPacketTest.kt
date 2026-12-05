@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 
 /**
  * Round 74 — profile sync (wire format): the `0x10` avatar
- * chunk packets split a thumbnail into ≤ 124-byte payloads,
+ * chunk packets split a thumbnail into ≤ 117-byte payloads,
  * each chunk round-trips, and garbage never decodes.
  */
 class ProfileAvatarChunkPacketTest {
@@ -20,13 +20,13 @@ class ProfileAvatarChunkPacketTest {
     private val thumbnail = ByteArray(300) { (it % 251).toByte() }
 
     @Test
-    fun `a thumbnail splits into 124-byte payloads`() {
+    fun `a thumbnail splits into 117-byte payloads`() {
         val chunks = ProfileAvatarChunkPacket.chunk(thumbnail)
 
         assertThat(chunks).hasSize(3)
-        assertThat(chunks[0].size).isEqualTo(124)
-        assertThat(chunks[1].size).isEqualTo(124)
-        assertThat(chunks[2].size).isEqualTo(52)
+        assertThat(chunks[0].size).isEqualTo(117)
+        assertThat(chunks[1].size).isEqualTo(117)
+        assertThat(chunks[2].size).isEqualTo(66)
         assertThat(chunks.flatMap { it.asList() }.toByteArray())
             .isEqualTo(thumbnail)
     }
@@ -70,13 +70,13 @@ class ProfileAvatarChunkPacketTest {
             1,
             ByteArray(ProfileAvatarChunkPacket.MAX_CHUNK_BYTES) { 7 },
         )
-        assertThat(packet.size).isAtMost(ProfileAvatarChunkPacket.MAX_PACKET_BYTES)
+        assertThat(packet.size).isAtMost(ProfileAvatarChunkPacket.MAX_WIRE_PACKET_BYTES)
     }
 
     @Test
     fun `a max-size thumbnail fits the chunk cap`() {
         // Regression: MAX_THUMBNAIL_BYTES (8 KB) exceeded
-        // MAX_CHUNKS * MAX_CHUNK_BYTES (40 * 124 = 4960), so
+        // MAX_CHUNKS * MAX_CHUNK_BYTES (40 * 117 = 4680), so
         // chunk() threw and the sender silently sent nothing.
         val max = ByteArray(ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) { (it % 251).toByte() }
         val chunks = ProfileAvatarChunkPacket.chunk(max)

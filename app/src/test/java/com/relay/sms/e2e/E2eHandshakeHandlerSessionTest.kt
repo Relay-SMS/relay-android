@@ -375,7 +375,18 @@ class E2eHandshakeHandlerSessionTest {
         )
 
         assertThat(handled).isTrue()
-        coVerify { harness.mediaCapability.onDeclarationReceived(HANDLER_BOB, 3, HANDLER_NOW, true, true, true) }
+        coVerify {
+            harness.mediaCapability.onDeclarationReceived(
+                HANDLER_BOB,
+                3,
+                HANDLER_NOW,
+                true,
+                true,
+                true,
+                true,
+                true,
+            )
+        }
         // A declaration earns no bundle reply — it is not a probe.
         assertThat(harness.sender.sent).isEmpty()
         assertThat(harness.sender.sentTexts).isEmpty()
@@ -389,7 +400,18 @@ class E2eHandshakeHandlerSessionTest {
         val handled = harness.handler.handleSms(HANDLER_BOB, text, null, HANDLER_NOW)
 
         assertThat(handled).isTrue()
-        coVerify { harness.mediaCapability.onDeclarationReceived(HANDLER_BOB, null, HANDLER_NOW, true, true, true) }
+        coVerify {
+            harness.mediaCapability.onDeclarationReceived(
+                HANDLER_BOB,
+                null,
+                HANDLER_NOW,
+                true,
+                true,
+                true,
+                true,
+                true,
+            )
+        }
         assertThat(harness.sender.sent).isEmpty()
         assertThat(harness.sender.sentTexts).isEmpty()
     }

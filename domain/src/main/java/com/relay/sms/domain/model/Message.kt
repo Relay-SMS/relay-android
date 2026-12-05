@@ -101,6 +101,30 @@ data class Message(
      * Never synced to linked devices (phone-only in round 68).
      */
     val readAt: Long? = null,
+    /**
+     * The `content://mms` row id of an outgoing MMS dispatch, when one was
+     * written. Its presence is what tells a real group-MMS row (one dispatch
+     * to every member, retryable as a group) from a group echo copy (never
+     * dispatched, no system row): both carry the `a;b` member list as their
+     * address. `null` for SMS, echoes, and MMS rows whose dispatch never
+     * reached the system writeback.
+     */
+    val mmsSystemId: Long? = null,
+    /**
+     * Edit/delete (capability flags bit 4) — the stable UUID this
+     * encrypted text was identified by on the wire, so a later
+     * edit/delete mutation can name it. Null for plain messages,
+     * media, reactions, and encrypted texts sent to a peer that
+     * never declared edit/delete capability (those went out as
+     * legacy payloads with no id, and cannot be edited or deleted
+     * for everyone). Stored only on the visible row (the group
+     * echo, never the per-member tracking sentinels).
+     */
+    val e2eMessageId: String? = null,
+    /** Edit/delete — when the current body was last edited, epoch millis; null if never. */
+    val editedAt: Long? = null,
+    /** Edit/delete — the per-message revision: 0 for the original, +1 per applied edit. */
+    val editRevision: Int = 0,
 ) {
     enum class Type { SMS, MMS }
     enum class Direction { INCOMING, OUTGOING }

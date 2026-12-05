@@ -119,6 +119,12 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return actionResult
     }
 
+    override suspend fun markUnread(conversationId: Long): ActionResult {
+        actionError?.let { throw it }
+        actions += ActionCall("mark_unread", conversationId)
+        return actionResult
+    }
+
     override suspend fun markAllRead(): ActionResult {
         actionError?.let { throw it }
         actions += ActionCall("mark_all_read")
@@ -209,6 +215,32 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         actions += ActionCall("set_pinned_message", conversationId, messageId = messageId)
         return actionResult
     }
+
+    // -- E2E edit/delete ---------------------------------------------
+    // Records its call and answers from a configurable result, like
+    // the write-back actions above.
+
+    val edits = mutableListOf<Pair<Long, String>>()
+    var editResult: MessageMutationResult = MessageMutationResult(ActionResult(ok = true))
+
+    override suspend fun editMessage(messageId: Long, body: String): MessageMutationResult {
+        actionError?.let { throw it }
+        edits += messageId to body
+        return editResult
+    }
+
+    val deletes = mutableListOf<Pair<Long, String>>()
+    var deleteResult: MessageMutationResult = MessageMutationResult(ActionResult(ok = true))
+
+    override suspend fun deleteMessage(messageId: Long, scope: String): MessageMutationResult {
+        actionError?.let { throw it }
+        deletes += messageId to scope
+        return deleteResult
+    }
+
+    var tombstones: List<SyncProtocol.MessageDeleted> = emptyList()
+
+    override suspend fun deletedMessageTombstones(): List<SyncProtocol.MessageDeleted> = tombstones
 
     // -- Slice 4: attachment bytes --------------------------------------
     // Same shape as the send surface: each records its call and

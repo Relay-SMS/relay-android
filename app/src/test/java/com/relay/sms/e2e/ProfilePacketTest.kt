@@ -62,7 +62,7 @@ class ProfilePacketTest {
 
     @Test
     fun `a long name truncates on a character boundary, never mid-emoji`() {
-        // 60 × "é" (2 bytes each) = 120 bytes > 116: the cut must
+        // 60 × "é" (2 bytes each) = 120 bytes > 109: the cut must
         // land after a whole character, and the result must still
         // decode as valid UTF-8.
         val name = "é".repeat(60)
@@ -70,11 +70,11 @@ class ProfilePacketTest {
 
         assertThat(truncated.toByteArray(Charsets.UTF_8).size)
             .isAtMost(ProfilePacket.MAX_NAME_BYTES)
-        assertThat(truncated).isEqualTo("é".repeat(58))
+        assertThat(truncated).isEqualTo("é".repeat(54))
         val decoded = ProfilePacket.decode(
             ProfilePacket.encode(displayName = name, updatedAtMs = 1L, avatarHashHex = null),
         )
-        assertThat(decoded?.displayName).isEqualTo("é".repeat(58))
+        assertThat(decoded?.displayName).isEqualTo("é".repeat(54))
     }
 
     @Test

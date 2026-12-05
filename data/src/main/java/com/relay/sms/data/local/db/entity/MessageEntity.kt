@@ -62,6 +62,12 @@ import kotlinx.serialization.Serializable
         // hub-mode rows are unaffected). The mirror upserts by lookup,
         // so the index is a safety net, not the dedup mechanism.
         Index(value = ["hub_message_id"], unique = true),
+        // Schema v41 (edit/delete) — mutations name their target by
+        // this UUID; indexed for that lookup. NOT unique: the same
+        // UUID in another conversation (a collision, or a sender
+        // reusing one) is a different message, and the mutation
+        // applier matches on conversation + sender as well.
+        Index(value = ["e2e_message_id"]),
     ],
 )
 data class MessageEntity(
@@ -316,4 +322,40 @@ data class MessageEntity(
      */
     @kotlinx.serialization.Transient
     @ColumnInfo(name = "read_at") val readAt: Long? = null,
+    /**
+     * Schema v41 (edit/delete, capability flags bit 4) — **the
+     * stable UUID this encrypted text was identified by on the
+     * wire**, so a later edit/delete mutation can name it. NULL
+     * for plain messages, media, reactions, and encrypted texts
+     * exchanged with a peer that never declared edit/delete
+     * capability (legacy payload, no id — not editable or
+     * deletable for everyone). Written only on the visible row:
+     * the 1:1 row, the group echo, or the incoming row — never on
+     * a per-member tracking sentinel.
+     *
+     * `@Transient` for the backup, like [encrypted]: a restored
+     * message's sessions are gone, so it simply cannot be edited
+     * or deleted for everyone after a restore.
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "e2e_message_id") val e2eMessageId: String? = null,
+    /**
+     * Schema v41 (edit/delete) — **when the current body was last
+     * edited**, epoch millis, as carried by the edit mutation.
+     * NULL = never edited. `@Transient` for the backup, like
+     * [e2eMessageId]: the edited body itself is backed up, the
+     * marker is not.
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "edited_at") val editedAt: Long? = null,
+    /**
+     * Schema v41 (edit/delete) — **the per-message revision**: 0
+     * for the original, incremented by every applied edit (and by
+     * the delete that removes the row). A mutation applies only
+     * when its revision is strictly higher, which is what makes
+     * replayed and out-of-order mutations harmless.
+     * `@Transient` for the backup, like [editedAt].
+     */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "edit_revision", defaultValue = "0") val editRevision: Int = 0,
 )

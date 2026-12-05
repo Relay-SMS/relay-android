@@ -180,7 +180,7 @@ class SendSmsGroupE2eTest {
 
     @Test
     fun `encrypted group fans the same fragments out to every member`() {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val sender = RecordingFragmentSender()
         val mirror = NoopMirror()
         val recorder = RecordingRecorder()
@@ -215,7 +215,7 @@ class SendSmsGroupE2eTest {
 
     @Test
     fun `encrypted group mirrors hidden tracking rows and an encrypted echo`() {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val mirror = NoopMirror()
         var echosAtEncrypt = -1
         gate.onEncrypt = { echosAtEncrypt = mirror.echos.size }
@@ -252,7 +252,7 @@ class SendSmsGroupE2eTest {
 
     @Test
     fun `encrypted group records the activation notice on dispatch`() {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
 
         val outcome = sendGroup(groupGate = gate)
 
@@ -262,7 +262,7 @@ class SendSmsGroupE2eTest {
 
     @Test
     fun `encrypted group radio failure fails the member row and records no activation`() {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val sender = RecordingFragmentSender(outcome = radioFailure())
         val mirror = NoopMirror()
 
@@ -387,7 +387,7 @@ class SendSmsGroupE2eTest {
     @Test
     fun `encrypt failure writes a failed echo and never sends plain`() {
         val gate = FakeGroupGate(
-            decision = E2eGroupSendGate.Decision.Encrypted,
+            decision = E2eGroupSendGate.Decision.Encrypted(),
             encryptError = AppError.Validation("no own number"),
         )
         val sender = RecordingFragmentSender()
@@ -420,7 +420,7 @@ class SendSmsGroupE2eTest {
 
     @Test
     fun `multi-recipient send without an echo never consults the group gate`() {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val sender = RecordingFragmentSender()
         val mirror = NoopMirror()
 
@@ -444,7 +444,7 @@ class SendSmsGroupE2eTest {
 
     @Test
     fun `group reaction fans the same fragments to every member, with no group echo`() {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val sender = RecordingFragmentSender()
         val mirror = NoopMirror()
         val recorder = RecordingRecorder()
@@ -485,7 +485,7 @@ class SendSmsGroupE2eTest {
     @Test
     fun `group reaction encrypt failure writes no failed echo and never sends plain`() {
         val gate = FakeGroupGate(
-            decision = E2eGroupSendGate.Decision.Encrypted,
+            decision = E2eGroupSendGate.Decision.Encrypted(),
             encryptError = AppError.Validation("no own number"),
         )
         val sender = RecordingFragmentSender()
@@ -540,7 +540,7 @@ class SendSmsGroupE2eTest {
 
     @Test
     fun `one-to-one send never consults the group gate`() {
-        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val sender = RecordingFragmentSender()
         val mirror = NoopMirror()
 

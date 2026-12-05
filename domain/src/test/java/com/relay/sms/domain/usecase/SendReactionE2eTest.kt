@@ -219,7 +219,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `1-1 incoming reaction to an encrypted peer encrypts as REACTION`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         val incoming = message(id = 11L, conversationId = 9L, address = ALICE, outgoing = false)
         val conv = conversation(9L, ALICE)
         val res = useCase(
@@ -244,7 +244,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `1-1 own-message reaction to an encrypted peer encrypts as REACTION`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         val own = message(id = 12L, conversationId = 9L, address = ALICE, outgoing = true)
         val conv = conversation(9L, ALICE)
         val res = useCase(
@@ -263,8 +263,8 @@ class SendReactionE2eTest {
     @Test
     fun `group reaction to an encrypted group fans one fragment set to every member`() =
         runBlocking {
-            val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
-            val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+            val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
+            val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
             val fragments = RecordingFragmentSender()
             val own = message(
                 id = 13L,
@@ -317,7 +317,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `group reaction to a plain group stays plain and probes the members`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Plain)
         val fragments = RecordingFragmentSender()
         val own = message(
@@ -355,8 +355,8 @@ class SendReactionE2eTest {
 
     @Test
     fun `reaction to one member of an encrypted group encrypts to every member`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
-        val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
+        val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val fragments = RecordingFragmentSender()
         // F2 — reacting to Alice's message in a group notifies Alice
         // alone when plain, but the encrypted attempt must reach
@@ -396,7 +396,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `reaction to one member of a group stays plain despite a single target`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         // F2 — reacting to Alice's message in a group notifies Alice
         // alone: ONE target, but the conversation is a group, and the
         // group gate (NoOp here) leaves it Plain.
@@ -418,7 +418,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `group reaction refused over cap fails with no send and no echo`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.RefuseOverCap)
         val own = message(
             id = 13L,
@@ -451,8 +451,8 @@ class SendReactionE2eTest {
 
     @Test
     fun `group removal in an encrypted group encrypts the removal form`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
-        val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
+        val groupGate = FakeGroupGate(decision = E2eGroupSendGate.Decision.Encrypted())
         val fragments = RecordingFragmentSender()
         val own = message(
             id = 13L,
@@ -503,7 +503,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `1-1 removal to an encrypted peer encrypts the removal form`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         val incoming = message(id = 16L, conversationId = 9L, address = ALICE, outgoing = false)
         val conv = conversation(9L, ALICE)
         val res = useCase(
@@ -539,7 +539,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `client mode returns early without touching the gate`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         val incoming = message(id = 18L, conversationId = 9L, address = ALICE, outgoing = false)
         val conv = conversation(9L, ALICE)
         val res = useCase(
@@ -559,7 +559,7 @@ class SendReactionE2eTest {
 
     @Test
     fun `incoming reaction with a missing conversation fails open to plain`() = runBlocking {
-        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted)
+        val gate = RecordingGate(decision = E2eSendGate.Decision.Encrypted())
         // No conversation row for the message: the 1:1 check cannot
         // prove 1:1, so the reaction stays plain — but it still sends.
         val incoming = message(id = 19L, conversationId = 9L, address = ALICE, outgoing = false)

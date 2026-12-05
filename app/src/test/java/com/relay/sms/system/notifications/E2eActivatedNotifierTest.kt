@@ -8,6 +8,7 @@
 package com.relay.sms.system.notifications
 
 import android.content.Context
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.model.Contact
 import com.relay.sms.domain.repository.ContactRepository
@@ -15,7 +16,9 @@ import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.NotificationSettings
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -49,12 +52,15 @@ class E2eActivatedNotifierTest {
     private fun harness(): Harness {
         val settings = mockk<SettingsRepository>()
         val contacts = mockk<ContactRepository>()
+        val peerProfiles = mockk<PeerProfileStore>()
+        every { peerProfiles.flow } returns flowOf(emptyMap())
         val policy = mockk<CorrespondentVisibilityPolicy>()
         val token = mockk<NotificationIntentToken>()
         val notifier = E2eActivatedNotifier(
             context = mockk<Context>(relaxed = true),
             settings = settings,
             contacts = contacts,
+            peerProfileStore = peerProfiles,
             visibilite = policy,
             intentToken = token,
             io = dispatcher,

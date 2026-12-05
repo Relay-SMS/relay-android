@@ -10,8 +10,13 @@ package com.relay.sms.domain.model
 /**
  * Slice 2 — the live-mutable slice of one message: what the sync
  * states watch compares to decide whether a `message_updated` push
- * is due. No body, no attachments — just the fields that can change
+ * is due. No attachments — just the fields that can change
  * after a message was first synced.
+ *
+ * E2E edit/delete — [body] / [editedAt] / [editRevision] /
+ * [e2eMessageId] join the watch so an edit landing on the hub
+ * pushes the new body to linked devices; the sync layer only
+ * forwards the body when the revision moved.
  */
 data class MessageState(
     val id: Long,
@@ -31,4 +36,12 @@ data class MessageState(
      * watch sees at most one null → value transition per message.
      */
     val readAt: Long? = null,
+    /** E2E edit/delete — the stored body (forwarded only on a revision change). */
+    val body: String = "",
+    /** E2E edit/delete — last edit time, epoch millis; null = never edited. */
+    val editedAt: Long? = null,
+    /** E2E edit/delete — edit revision; 0 = never edited. */
+    val editRevision: Int = 0,
+    /** E2E edit/delete — the stable E2E identity, null for plain / legacy rows. */
+    val e2eMessageId: String? = null,
 )

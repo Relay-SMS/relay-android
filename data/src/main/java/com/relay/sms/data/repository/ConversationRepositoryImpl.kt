@@ -1067,10 +1067,16 @@ class ConversationRepositoryImpl @Inject constructor(
         // recompute, the honest limit of a count with no message
         // behind it.
         //
-        // Same write in both modes: in client mode this is LOCAL
-        // ONLY — no mark-unread frame exists (protocol gap), so
-        // the hub never learns of it and a `conversation_updated`
-        // or re-sync may reset it. Deliberate, not an oversight.
+        // Same local write in both modes. In client mode the
+        // mark then goes to the hub as a `mark_unread` frame
+        // (the mirror of `mark_read`): the hub applies its own
+        // mark-unread and the changed count propagates back to
+        // every linked device on `conversation_updated`. The
+        // pre-mark state is captured inside the transaction so
+        // a refused / offline frame restores it exactly — the
+        // latest message's prior read flag (it may already
+        // have been unread), or the prior counter when there
+        // is no incoming message to flip.
         //
         // Room-only, never the system store: unlike mark-read
         // (which propagates READ=1 so a badge can't resurrect
@@ -1078,13 +1084,35 @@ class ConversationRepositoryImpl @Inject constructor(
         // like a pin or a reaction — lost on reinstall, invisible
         // to other SMS apps. And no notification is (re-)posted:
         // the mark is silent by design.
+        val clientMode = clientActions.isClientMode()
+        var revertLatestId: Long? = null
+        var revertLatestWasRead = true
+        var revertUnreadCount: Int? = null
         database.withTransaction {
             val latest = messageDao.findLatestIncomingId(id)
+            if (clientMode) {
+                revertLatestId = latest
+                revertLatestWasRead = latest?.let { messageDao.findById(it)?.read } ?: true
+                revertUnreadCount = conversationDao.findById(id)?.unreadCount
+            }
             if (latest != null) {
                 messageDao.setRead(latest, false)
                 conversationDao.recomputeUnreadCount(id)
             } else {
                 conversationDao.setUnreadCount(id, 1)
+            }
+        }
+        if (clientMode) {
+            clientActions.sendAction(ClientAction.MarkUnread(id)) {
+                database.withTransaction {
+                    val latest = revertLatestId
+                    if (latest != null) {
+                        messageDao.setRead(latest, revertLatestWasRead)
+                        conversationDao.recomputeUnreadCount(id)
+                    } else {
+                        revertUnreadCount?.let { conversationDao.setUnreadCount(id, it) }
+                    }
+                }
             }
         }
     }

@@ -26,6 +26,13 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -43,13 +50,20 @@ class ModeAwareContactRepositoryTest {
     private class FakeSyncedContactDao : SyncedContactDao {
         val rows = LinkedHashMap<String, SyncedContactEntity>()
         val gets = mutableListOf<String>()
+        private val observed = MutableStateFlow<List<SyncedContactEntity>>(emptyList())
+
+        private fun publish() {
+            observed.value = rows.values.toList()
+        }
 
         override suspend fun upsert(contact: SyncedContactEntity) {
             rows[contact.number] = contact
+            publish()
         }
 
         override suspend fun upsertAll(contacts: List<SyncedContactEntity>) {
             contacts.forEach { rows[it.number] = it }
+            publish()
         }
 
         override suspend fun get(number: String): SyncedContactEntity? {
@@ -60,18 +74,23 @@ class ModeAwareContactRepositoryTest {
         override suspend fun listAll(): List<SyncedContactEntity> =
             rows.values.sortedBy { it.displayName }
 
+        override fun observeAll(): Flow<List<SyncedContactEntity>> = observed
+
         override suspend fun numbers(): List<String> = rows.keys.toList()
 
         override suspend fun deleteNumbers(numbers: List<String>) {
             numbers.forEach { rows.remove(it) }
+            publish()
         }
 
         override suspend fun setAvatarPath(number: String, path: String?) {
             rows[number]?.let { rows[number] = it.copy(avatarLocalPath = path) }
+            publish()
         }
 
         override suspend fun deleteAll() {
             rows.clear()
+            publish()
         }
     }
 
@@ -322,6 +341,24 @@ class ModeAwareContactRepositoryTest {
         )
         val bytes = f.repo.openPhotoStream("+15145550123")?.use { it.readBytes() }
         assertThat(bytes).isEqualTo(byteArrayOf(4, 5, 6))
+    }
+
+    @Test fun `observeContactChanges re-emits when a synced avatar lands`() = runTest {
+        val f = Fixture(DeviceMode.CLIENT)
+        every { f.local.observeContactChanges() } returns flowOf(0L)
+        f.dao.upsert(row("+15145550123", "Alice", hasPhoto = true, photoUpdatedAt = 1L))
+        val emissions = mutableListOf<Long>()
+        val job = launch {
+            f.repo.observeContactChanges().take(2).toList(emissions)
+        }
+        runCurrent()
+        // The avatar file lands after the first resolution:
+        // setAvatarPath must move the change version so the
+        // list / thread lookups re-run and pick the photo up.
+        f.dao.setAvatarPath("+15145550123", "+15145550123")
+        job.join()
+        assertThat(emissions).hasSize(2)
+        assertThat(emissions[1]).isNotEqualTo(emissions[0])
     }
 
     // -- NANP equivalent forms -------------------------------------------------

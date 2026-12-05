@@ -162,6 +162,13 @@ class ConversationMirror @Inject constructor(
          * the snapshot — see [resolveIncomingReply].
          */
         replyQuote: ReplyQuote? = null,
+        /**
+         * Edit/delete (schema v41) — the stable UUID an identified
+         * encrypted text (or an identified reply) carried, stored
+         * on the row so a later mutation can name it. Null for
+         * plain and legacy encrypted texts.
+         */
+        e2eMessageId: String? = null,
     ): Long = withContext(io) {
         database.withTransaction {
             val convId = ensureConversation(listOf(PhoneAddress.of(address)))
@@ -190,6 +197,7 @@ class ConversationMirror @Inject constructor(
                 replyToMessageId = reply.replyToMessageId,
                 replyQuoteSender = reply.replyQuoteSender,
                 replyQuoteText = reply.replyQuoteText,
+                e2eMessageId = e2eMessageId,
             )
             // v1.26.1 (audit M11) — on distingue une INSERTION RÉELLE d'un conflit ignoré.
             //
@@ -298,6 +306,8 @@ class ConversationMirror @Inject constructor(
          * out of [body] instead.
          */
         replyQuote: ReplyQuote? = null,
+        /** Edit/delete (schema v41) — the stable UUID, like [upsertIncomingSms]. */
+        e2eMessageId: String? = null,
     ): Long = withContext(io) {
         database.withTransaction {
             // Item 7 — same ingest step as the 1:1 path: the stored
@@ -324,6 +334,7 @@ class ConversationMirror @Inject constructor(
                 replyToMessageId = reply.replyToMessageId,
                 replyQuoteSender = reply.replyQuoteSender,
                 replyQuoteText = reply.replyQuoteText,
+                e2eMessageId = e2eMessageId,
             )
             val insertedId = messageDao.insert(msg)
             if (insertedId > 0L) {
@@ -1040,6 +1051,9 @@ class ConversationMirror @Inject constructor(
          * an override may not declare one — the interface provides it.)
          */
         encrypted: Boolean,
+        // Edit/delete (schema v41) — the stable wire UUID, on the
+        // visible row only (the caller passes null for sentinels).
+        e2eMessageId: String?,
     ): Long = withContext(io) {
         val mirrorBody = localMirrorBody ?: body
         database.withTransaction {
@@ -1063,6 +1077,7 @@ class ConversationMirror @Inject constructor(
                 replyToMessageId = replyToMessageId,
                 clientMessageId = clientMessageId,
                 encrypted = encrypted,
+                e2eMessageId = e2eMessageId,
                 // v1.28.4 — la sentinelle de réaction sortante se DÉCLARE, elle n'est plus devinée.
                 hidden = localMirrorBody != null && localMirrorBody.isEmpty(),
             )
@@ -1306,6 +1321,8 @@ class ConversationMirror @Inject constructor(
         attachments: List<MediaAttachmentSpec>,
         clientMessageId: String?,
         encrypted: Boolean,
+        // Edit/delete (schema v41) — the stable wire UUID, on the echo only.
+        e2eMessageId: String?,
     ): Long = withContext(io) {
         val corps = body.trim()
         val preview = corps.ifBlank { attachments.firstOrNull()?.let { mediaPreviewLabel(it) }.orEmpty() }
@@ -1331,6 +1348,7 @@ class ConversationMirror @Inject constructor(
                     replyToMessageId = replyToMessageId,
                     clientMessageId = clientMessageId,
                     encrypted = encrypted,
+                    e2eMessageId = e2eMessageId,
                 ),
             )
             for (a in attachments) {
@@ -2768,7 +2786,14 @@ class ConversationMirror @Inject constructor(
                             // revived in place by E2E rescue
                             // (same id, placeholder → plaintext)
                             // otherwise stayed an empty bubble.
-                            body = data.body,
+                            // E2E edit/delete — but never backwards:
+                            // a stale batch carrying an older edit
+                            // revision must not revert a newer edit.
+                            body = if (data.editRevision >= existing.editRevision) {
+                                data.body
+                            } else {
+                                existing.body
+                            },
                             status = data.status,
                             read = data.read,
                             starred = data.starred,
@@ -2790,6 +2815,16 @@ class ConversationMirror @Inject constructor(
                             // still-unread message) never clears a
                             // stored read time.
                             readAt = data.readAt ?: existing.readAt,
+                            // E2E edit/delete — the identity and
+                            // edited markers ride the update under
+                            // the same revision guard as the body.
+                            e2eMessageId = data.e2eMessageId ?: existing.e2eMessageId,
+                            editedAt = if (data.editRevision >= existing.editRevision) {
+                                data.editedAt ?: existing.editedAt
+                            } else {
+                                existing.editedAt
+                            },
+                            editRevision = maxOf(data.editRevision, existing.editRevision),
                         ),
                     )
                     upsertSyncedAttachments(attachmentDao, existing.id, data.attachments)
@@ -2850,6 +2885,14 @@ class ConversationMirror @Inject constructor(
                                 // message was already read; an echo
                                 // without it leaves the row alone.
                                 readAt = data.readAt ?: optimistic.readAt,
+                                // E2E edit/delete — the echo carries
+                                // the identity the hub stamped on
+                                // our send (the optimistic row has
+                                // none), so Edit / Delete for
+                                // everyone can offer itself here.
+                                e2eMessageId = data.e2eMessageId ?: optimistic.e2eMessageId,
+                                editedAt = data.editedAt ?: optimistic.editedAt,
+                                editRevision = maxOf(data.editRevision, optimistic.editRevision),
                             ),
                         )
                         upsertSyncedAttachments(attachmentDao, optimistic.id, data.attachments)
@@ -2914,6 +2957,11 @@ class ConversationMirror @Inject constructor(
                         encrypted = data.encrypted,
                         decryptFailed = data.decryptFailed,
                         readAt = data.readAt,
+                        // E2E edit/delete — a fresh row lands
+                        // with its identity + edited markers.
+                        e2eMessageId = data.e2eMessageId,
+                        editedAt = data.editedAt,
+                        editRevision = data.editRevision,
                     ),
                 )
                 if (localId == -1L) {
