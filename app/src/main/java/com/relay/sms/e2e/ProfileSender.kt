@@ -121,9 +121,7 @@ class ProfileSender @Inject constructor(
             )
             if (!sent) return@withContext false
             val thumbnail = snapshot.thumbnailBytes
-            if (includeChunks && thumbnail != null &&
-                snapshot.avatarHashHex != null && thumbnail.isNotEmpty()
-            ) {
+            if (shouldSendAvatarChunks(includeChunks, snapshot) && thumbnail != null) {
                 sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail)
                 // The profile packet again AFTER the chunks:
                 // if the first packet was lost, the completed
@@ -194,6 +192,13 @@ class ProfileSender @Inject constructor(
         }
         return anySent
     }
+
+    private fun shouldSendAvatarChunks(
+        includeChunks: Boolean,
+        snapshot: OwnProfileRepository.Snapshot,
+    ): Boolean = includeChunks &&
+        snapshot.avatarHashHex != null &&
+        snapshot.thumbnailBytes?.isNotEmpty() == true
 
     /** One thumbnail, chunked, one data SMS per chunk. Best-effort: a refused chunk is skipped. */
     private fun sendThumbnailChunks(
