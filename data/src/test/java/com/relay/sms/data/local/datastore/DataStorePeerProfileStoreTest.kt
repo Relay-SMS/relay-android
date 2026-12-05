@@ -140,4 +140,10 @@ class DataStorePeerProfileStoreTest {
         huge[2] = 0xFF.toByte()
         assertThat(DataStorePeerProfileStore.isValidAvatarBytes(huge)).isFalse()
     }
+
+    @Test fun `avatarHashHex is the first 8 SHA-256 bytes as hex`() {
+        // SHA-256("abc") = ba7816bf8f01cfea414140de...
+        assertThat(DataStorePeerProfileStore.avatarHashHex("abc".toByteArray()))
+            .isEqualTo("ba7816bf8f01cfea")
+    }
 }

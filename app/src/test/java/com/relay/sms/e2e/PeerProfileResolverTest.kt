@@ -124,4 +124,34 @@ class PeerProfileResolverTest {
         ).isFalse()
         assertThat(PeerProfileResolver.hasPushedProfile(null)).isFalse()
     }
+
+    @Test
+    fun `address book off lets the pushed name and avatar win`() {
+        val resolved = PeerProfileResolver.resolve(
+            number,
+            contactName = "Robert",
+            contactPhotoUri = "content://contacts/photo",
+            peer = pushed,
+            peerAvatarUri = "file://peer.jpg",
+            useAddressBookPhotos = false,
+        )
+
+        assertThat(resolved.displayName).isEqualTo("Bob")
+        assertThat(resolved.avatarUri).isEqualTo("file://peer.jpg")
+    }
+
+    @Test
+    fun `address book off still falls back to the contact`() {
+        val resolved = PeerProfileResolver.resolve(
+            number,
+            contactName = "Robert",
+            contactPhotoUri = "content://contacts/photo",
+            peer = null,
+            peerAvatarUri = null,
+            useAddressBookPhotos = false,
+        )
+
+        assertThat(resolved.displayName).isEqualTo("Robert")
+        assertThat(resolved.avatarUri).isEqualTo("content://contacts/photo")
+    }
 }

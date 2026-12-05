@@ -13,6 +13,8 @@ import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 
 /**
@@ -491,19 +493,34 @@ internal class E2eHandshakeSignalHandler(
         if (isBlocked(address)) return false
         val store = optionalStores.peerProfileStore ?: return true
         val sender = address.canonicalPhone()
-        runCatching {
-            store.applyIfNewer(sender, packet.displayName, packet.updatedAtMs, packet.avatarHashHex)
-        }
-        // Chunks can complete before this packet lands (data
-        // SMS order is not guaranteed): a buffered thumbnail
-        // matching this profile is stored now instead of
-        // having been dropped as an orphan.
-        val pending = pendingAvatars.remove(sender)
-        if (pending != null &&
-            pending.updatedAtMs == packet.updatedAtMs &&
-            pending.hash == packet.avatarHashHex
-        ) {
-            runCatching { store.saveAvatar(sender, pending.bytes) }
+        // Serialized with chunk completion: profile and
+        // chunks race on a multi-thread dispatcher, and the
+        // orphan buffer lost thumbnails to that race.
+        profileMutex.withLock {
+            val won = runCatching {
+                store.applyIfNewer(
+                    sender,
+                    packet.displayName,
+                    packet.updatedAtMs,
+                    packet.avatarHashHex,
+                )
+            }.getOrDefault(false)
+            // Chunks can complete before this packet lands
+            // (data SMS order is not guaranteed): a buffered
+            // thumbnail matching this profile is stored now.
+            // Only when this packet actually won (or is the
+            // stored record): a stale packet must never
+            // overwrite a newer avatar, and an expired
+            // buffer entry is dropped, not applied.
+            val pending = pendingAvatars.remove(sender)
+            val now = System.currentTimeMillis()
+            val pendingMatches = pending != null &&
+                pending.updatedAtMs == packet.updatedAtMs &&
+                pending.hash == packet.avatarHashHex &&
+                now - pending.receivedAtMs <= PENDING_AVATAR_TTL_MS
+            if (won && pendingMatches) {
+                runCatching { store.saveAvatar(sender, pending!!.bytes) }
+            }
         }
         return true
     }
@@ -540,32 +557,44 @@ internal class E2eHandshakeSignalHandler(
     ) {
         val store = optionalStores.peerProfileStore ?: return
         val sender = address.canonicalPhone()
-        val reassembled = avatarReassembler.addChunk(sender, chunk, now) ?: return
+        val reassembled = runCatching {
+            avatarReassembler.addChunk(sender, chunk, now)
+        }.getOrNull() ?: return
         if (!ProfileAvatarCodec.isValidImageBytes(reassembled) ||
             reassembled.size > DataStorePeerProfileStore.MAX_AVATAR_BYTES
         ) {
             return
         }
         val hash = ProfileAvatarCodec.avatarHashHex(reassembled)
-        val record = runCatching { store.flow.first()[sender] }.getOrNull()
         // The thumbnail belongs to the profile whose write time
         // it carries: a hash that matches no stored record (or
         // a record with a different timestamp) is stale — the
         // profile packet for it never arrived, or a newer
         // profile already won. Never store an orphan thumbnail.
-        if (record == null || record.updatedAtMs != chunk.updatedAtMs ||
-            record.avatarHashHex != hash
-        ) {
-            // The profile packet may simply not have landed
-            // yet — buffer the completed thumbnail briefly
-            // (see [handleProfile]) instead of dropping it.
-            // A genuinely stale thumbnail never matches a
-            // later profile and expires with the buffer.
-            pendingAvatars.entries.removeIf { now - it.value.receivedAtMs > PENDING_AVATAR_TTL_MS }
-            pendingAvatars[sender] = PendingAvatar(chunk.updatedAtMs, hash, reassembled, now)
-            return
+        profileMutex.withLock {
+            // Re-read under the lock: a newer profile (or a
+            // no-avatar delete) may have landed while the
+            // chunks reassembled.
+            val current = runCatching { store.flow.first()[sender] }.getOrNull()
+            if (current == null || current.updatedAtMs != chunk.updatedAtMs ||
+                current.avatarHashHex != hash
+            ) {
+                // The profile packet may simply not have
+                // landed yet — buffer briefly (see
+                // [handleProfile]). Bounded + TTL-swept.
+                pendingAvatars.entries.removeIf {
+                    now - it.value.receivedAtMs > PENDING_AVATAR_TTL_MS
+                }
+                if (pendingAvatars.size < MAX_PENDING_AVATARS ||
+                    pendingAvatars.containsKey(sender)
+                ) {
+                    pendingAvatars[sender] =
+                        PendingAvatar(chunk.updatedAtMs, hash, reassembled, now)
+                }
+                return
+            }
+            runCatching { store.saveAvatar(sender, reassembled) }
         }
-        runCatching { store.saveAvatar(sender, reassembled) }
     }
 
     /** A completed thumbnail awaiting its profile packet. */
@@ -578,9 +607,15 @@ internal class E2eHandshakeSignalHandler(
 
     private val pendingAvatars = mutableMapOf<String, PendingAvatar>()
 
+    /** Serializes profile packets against chunk completion. */
+    private val profileMutex = Mutex()
+
     private companion object {
         /** How long a completed thumbnail waits for its profile packet. */
         const val PENDING_AVATAR_TTL_MS: Long = 10 * 60 * 1000L
+
+        /** Most orphaned thumbnails buffered at once. */
+        const val MAX_PENDING_AVATARS: Int = 20
     }
 
     /** The chunk reassembler for in-flight avatar thumbnails (one instance per handler). */

@@ -8,6 +8,7 @@
 package com.relay.sms.data.local.datastore
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Round 74 — the PEER profiles pushed by other Relay users
@@ -53,6 +54,16 @@ interface PeerProfileStore {
     val flow: Flow<Map<String, Record>>
 
     /**
+     * Bumps whenever a thumbnail file is saved or deleted.
+     * [flow] alone cannot signal that: the record map is
+     * unchanged when only the file lands, and StateFlow
+     * collectors conflate the equal map — the avatar stayed
+     * invisible until an unrelated emission or a restart.
+     * Display/sync collectors combine this with [flow].
+     */
+    val avatarVersion: Flow<Long> get() = flowOf(0L)
+
+    /**
      * Records ([displayName], [updatedAtMs], [avatarHashHex])
      * as this peer's profile when it wins last-writer-wins
      * against the stored record — later timestamp wins, and
@@ -91,6 +102,16 @@ interface PeerProfileStore {
      * profile is superseded by a no-avatar profile.
      */
     fun avatarFile(peerAddress: String): java.io.File?
+
+    /**
+     * The thumbnail file for [peerAddress] matching
+     * [avatarHashHex] (hash-named on disk), or null when that
+     * exact thumbnail is not stored. A null hash reads the
+     * legacy unhashed file. Callers that hold a record pass
+     * its hash so a stale file is never shown as current.
+     */
+    fun avatarFile(peerAddress: String, avatarHashHex: String?): java.io.File? =
+        avatarFile(peerAddress)
 
     /** Deletes the stored thumbnail for [peerAddress], if any. Fail-soft: never throws. */
     suspend fun deleteAvatar(peerAddress: String)

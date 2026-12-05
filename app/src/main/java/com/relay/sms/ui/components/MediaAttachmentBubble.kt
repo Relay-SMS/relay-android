@@ -779,7 +779,13 @@ fun ImageGroupStackBubble(
     val peekCardStepX = 19.dp
     val peekCardStepY = 0.dp
     val stackWidth = MEDIA_IMAGE_WIDTH + peekLayoutStepX * peeks.size
-    val stackHeight = MEDIA_IMAGE_HEIGHT
+    // Kristin's smallest-image rule (2026-12-04): size the
+    // stack tile with the most constrained visible layer in
+    // mind, so a square front is not cover-zoomed into the
+    // full portrait tile while its back layer towers over it.
+    val stackHeight = stackTileHeight(
+        (listOf(front) + peeks).map { it.width to it.height },
+    )
     // Arrival: a photo joining the stack slides up into it —
     // the deepest peek card rises from below with a subtle
     // bounce and fades in. Driven only by [arrivalKey] changes
@@ -897,7 +903,7 @@ fun ImageGroupStackBubble(
                                     // poke out below the front card.
                                     .size(
                                         width = MEDIA_IMAGE_WIDTH,
-                                        height = MEDIA_IMAGE_HEIGHT,
+                                        height = stackHeight,
                                     )
                                     .clip(shape),
                             ) {
@@ -908,6 +914,7 @@ fun ImageGroupStackBubble(
                                     onLongClick = { menuExpanded = true },
                                     onClick = onExpand,
                                     uniformTile = true,
+                                    uniformTileHeight = stackHeight,
                                 )
                             }
                         }
@@ -923,7 +930,7 @@ fun ImageGroupStackBubble(
                                 )
                                 .size(
                                     width = MEDIA_IMAGE_WIDTH,
-                                    height = MEDIA_IMAGE_HEIGHT,
+                                    height = stackHeight,
                                 )
                                 .clip(shape),
                         ) {
@@ -934,6 +941,7 @@ fun ImageGroupStackBubble(
                                 onLongClick = { menuExpanded = true },
                                 onClick = onExpand,
                                 uniformTile = true,
+                                uniformTileHeight = stackHeight,
                             )
                             // Count pill, top-start inside the
                             // front photo (the mockup).
@@ -1703,6 +1711,32 @@ internal fun naturalAspectTileHeight(
     return aspectHeight.coerceIn(80.dp, 560.dp)
 }
 
+/**
+ * Collapsed stack tile height from the visible layers'
+ * dimensions (Kristin 2026-12-04: size with the smallest
+ * image in mind). The most constrained layer — the smallest
+ * natural height at tile width — sets the tile, clamped so
+ * a panorama cannot flatten the stack and a portrait group
+ * keeps the full uniform tile. Every layer then cover-crops
+ * to that one size: no side gaps, no mismatched heights,
+ * and the constrained photo is not excessively zoomed.
+ * Unknown dimensions keep the fixed uniform tile.
+ */
+internal fun stackTileHeight(
+    dimensions: List<Pair<Int?, Int?>>,
+): androidx.compose.ui.unit.Dp {
+    val smallest = dimensions.mapNotNull { (widthPx, heightPx) ->
+        if (widthPx == null || heightPx == null) {
+            null
+        } else if (widthPx <= 0 || heightPx <= 0) {
+            null
+        } else {
+            MEDIA_IMAGE_WIDTH * (heightPx.toFloat() / widthPx.toFloat())
+        }
+    }.minOrNull() ?: return MEDIA_IMAGE_HEIGHT
+    return smallest.coerceIn(200.dp, MEDIA_IMAGE_HEIGHT)
+}
+
 @Composable
 private fun ImagePreview(
     attachment: Attachment,
@@ -1736,6 +1770,8 @@ private fun ImagePreview(
      * its square box).
      */
     uniformTile: Boolean = false,
+    /** Stack tile height from [stackTileHeight] when [uniformTile]. */
+    uniformTileHeight: androidx.compose.ui.unit.Dp = MEDIA_IMAGE_HEIGHT,
 ) {
     val context = LocalContext.current
     // The shared sticker loader: GIF + animated WebP (API 28+).
@@ -1747,11 +1783,15 @@ private fun ImagePreview(
     // AND notes, since both render here.
     val showPlaceholderBackground =
         imagePreviewShowsPlaceholderBackground(hasOverride, modelOverride)
-    val tileHeight = naturalAspectTileHeight(
-        naturalAspect = naturalAspect,
-        widthPx = attachment.width,
-        heightPx = attachment.height,
-    )
+    val tileHeight = if (uniformTile) {
+        uniformTileHeight
+    } else {
+        naturalAspectTileHeight(
+            naturalAspect = naturalAspect,
+            widthPx = attachment.width,
+            heightPx = attachment.height,
+        )
+    }
     val isStickerCandidate = attachment.isAnimatedStickerCandidate()
     Box(
         modifier = Modifier
@@ -1771,7 +1811,14 @@ private fun ImagePreview(
         // bitmap and scaling on the GPU. Without the cap, a thread with 10 photo MMS easily
         // allocates 120 MiB of Bitmap on the Java heap → OOM on Android Go (Redmi 9A, 2 GiB RAM).
         // 480 px ≈ 240 dp × 2 density factor (xxhdpi) — sharp on every device, ~230 KiB per image.
-        if ((!hasOverride || modelOverride != null) && isStickerCandidate) {
+        if (
+            (!hasOverride || modelOverride != null) &&
+            imagePreviewUsesStickerRenderer(
+                isStickerCandidate,
+                uniformTile,
+                naturalAspect,
+            )
+        ) {
             // Animated WebP / APNG / .tgs stickers animate through
             // the own-code renderer; Coil alone would show a still
             // (or nothing). Fit, never Crop: the whole sticker
@@ -2244,6 +2291,23 @@ internal fun Attachment.isAnimatedStickerCandidate(): Boolean =
  * photos, and the collapsed stack's uniform tile, keep the
  * caller's rounded [shape]. Pure, unit-tested.
  */
+/**
+ * Whether [ImagePreview] renders through the sticker renderer
+ * (Fit, whole canvas). A grouped photo never does: small
+ * PNG/WebP photos are sticker-shaped by size alone, and Fit
+ * inside the uniform stack tile left the front card narrower
+ * than its back layers with dark side gaps (Kristin
+ * 2026-12-04). Collapsed stack members cover-crop to the
+ * uniform tile and expanded members cover-crop at tile width,
+ * every layer the same size; stickers are excluded from
+ * grouping, so a lone sticker keeps Fit and is never cropped.
+ */
+internal fun imagePreviewUsesStickerRenderer(
+    isStickerCandidate: Boolean,
+    uniformTile: Boolean,
+    naturalAspect: Boolean,
+): Boolean = isStickerCandidate && !uniformTile && !naturalAspect
+
 internal fun imagePreviewClipShape(
     isStickerCandidate: Boolean,
     uniformTile: Boolean,

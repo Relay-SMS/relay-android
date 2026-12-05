@@ -52,6 +52,10 @@ class ProfileAvatarReassembler {
      * the arrival time (the caller passes
      * `System.currentTimeMillis()`). Never throws.
      */
+    // Chunks arrive on a multi-thread dispatcher: every
+    // entry point is synchronized so concurrent chunks can
+    // neither lose a transfer nor corrupt the map.
+    @Synchronized
     fun addChunk(
         senderAddress: String,
         chunk: ProfileAvatarChunkPacket.Decoded,
@@ -73,7 +77,10 @@ class ProfileAvatarReassembler {
             else -> existing
         }
         transfer.lastChunkAtMs = nowMs
-        transfer.chunks.putIfAbsent(chunk.chunkIndex, chunk.payload)
+        // A re-sent chunk (same index, different bytes) is
+        // the newer copy: keeping the first poisoned the
+        // hash with no recovery.
+        transfer.chunks[chunk.chunkIndex] = chunk.payload
         pruneStale(nowMs)
         if (transfer.chunks.size != transfer.chunkCount) return null
         transfers.remove(key)
@@ -93,7 +100,9 @@ class ProfileAvatarReassembler {
     }
 
     /** The profile timestamp of [senderAddress]'s in-flight transfer, or 0 when none. */
-    fun inFlightTimestamp(senderAddress: String): Long = transfers[senderAddress]?.updatedAtMs ?: 0L
+    @Synchronized
+    fun inFlightTimestamp(senderAddress: String): Long =
+        transfers[senderAddress]?.updatedAtMs ?: 0L
 
     companion object {
         /** A transfer with no new chunk for this long is forgotten. */
@@ -109,7 +118,12 @@ class ProfileAvatarReassembler {
             .map { it.key }
         for (key in expired) transfers.remove(key)
         if (transfers.size <= MAX_TRANSFERS) return
+        // Evict the OLDEST over the cap. (This used to drop
+        // the newest — including the transfer that just
+        // arrived, which then could never complete.)
         val sorted = transfers.entries.sortedBy { it.value.lastChunkAtMs }
-        for (entry in sorted.drop(MAX_TRANSFERS)) transfers.remove(entry.key)
+        for (entry in sorted.take(transfers.size - MAX_TRANSFERS)) {
+            transfers.remove(entry.key)
+        }
     }
 }

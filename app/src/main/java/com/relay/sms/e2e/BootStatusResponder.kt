@@ -299,6 +299,19 @@ class BootStatusResponder @Inject constructor(
                 if (sent) answered = true
             }
         }
+        // Our profile, like the 1:1 answer: the requester is
+        // an ENCRYPTED group member, so the gate is met. A
+        // group-only peer otherwise never received it.
+        val profileSent = runCatching {
+            val sender = profileSender
+            val repository = ownProfileRepository
+            if (sender != null && repository != null) {
+                sender.sendProfile(address, subId, repository.snapshot())
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (profileSent) answered = true
         return answered
     }
 

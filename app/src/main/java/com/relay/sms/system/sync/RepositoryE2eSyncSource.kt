@@ -215,7 +215,11 @@ class RepositoryE2eSyncSource @Inject constructor(
      * source in a test) sends the 1:1 half only.
      */
     override suspend fun presenceSnapshot(): List<SyncedPresenceEntry> {
-        val oneToOne = lastSeenStore.snapshot()
+        // In-memory stamps merge over the persisted store (the
+        // group half's rule): a stamp whose fail-soft write
+        // failed still reaches linked devices.
+        val oneToOne = (presenceManager?.lastSeenSnapshot()
+            ?: lastSeenStore.snapshot())
             .entries
             .map { (conversationId, seenAtMs) ->
                 SyncedPresenceEntry(conversationId.toString(), seenAtMs)
@@ -669,10 +673,12 @@ class RepositoryE2eSyncSource @Inject constructor(
         val map = store.flow.first()
         return SyncProtocol.PeerProfiles(
             profiles = map.entries.map { (address, record) ->
-                val thumbBytes = runCatching { store.avatarFile(address)?.readBytes() }.getOrNull()
+                val thumbBytes = runCatching {
+                    store.avatarFile(address, record.avatarHashHex)?.readBytes()
+                }.getOrNull()
                 SyncProtocol.PeerProfile(
                     address = address,
-                    displayName = record.displayName,
+                    displayName = record.displayName?.take(50),
                     avatarBase64 = thumbBytes?.let {
                         java.util.Base64.getEncoder().encodeToString(it)
                     },
@@ -692,13 +698,18 @@ class RepositoryE2eSyncSource @Inject constructor(
      */
     override fun observePeerProfiles(): Flow<SyncProtocol.PeerProfiles> {
         val store = profileDeps.peerProfileStore ?: return kotlinx.coroutines.flow.emptyFlow()
-        return store.flow.map { map ->
+        return kotlinx.coroutines.flow.combine(
+            store.flow,
+            store.avatarVersion,
+        ) { map, _ ->
             SyncProtocol.PeerProfiles(
                 profiles = map.entries.map { (address, record) ->
-                    val thumbBytes = runCatching { store.avatarFile(address)?.readBytes() }.getOrNull()
+                    val thumbBytes = runCatching {
+                        store.avatarFile(address, record.avatarHashHex)?.readBytes()
+                    }.getOrNull()
                     SyncProtocol.PeerProfile(
                         address = address,
-                        displayName = record.displayName,
+                        displayName = record.displayName?.take(50),
                         avatarBase64 = thumbBytes?.let {
                             java.util.Base64.getEncoder().encodeToString(it)
                         },
@@ -773,6 +784,17 @@ class RepositoryE2eSyncSource @Inject constructor(
                     {
                             current ->
                         current.copy(conversations = current.conversations.copy(showCategories = v))
+                    }
+                }
+            SyncProtocol.SetDisplaySetting.SETTING_USE_ADDRESS_BOOK_PHOTOS ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(
+                            conversations = current.conversations.copy(
+                                useAddressBookPhotos = v,
+                            ),
+                        )
                     }
                 }
             SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES ->
@@ -928,6 +950,7 @@ private fun ConversationSettings.toSynced(): SyncProtocol.DisplaySettings =
         showAvatars = showAvatars,
         showCategories = showCategories,
         previewLines = previewLines,
+        useAddressBookPhotos = useAddressBookPhotos,
     )
 
 /**

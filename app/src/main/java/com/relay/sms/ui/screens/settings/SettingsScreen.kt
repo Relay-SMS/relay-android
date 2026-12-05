@@ -1224,6 +1224,23 @@ private fun AppearanceSectionContent(
                 },
             )
         }
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.PersonOutline,
+                title = stringResource(R.string.settings_use_address_book_photos),
+                subtitle = stringResource(
+                    R.string.settings_use_address_book_photos_subtitle,
+                ),
+                checked = conversations.useAddressBookPhotos,
+                onCheckedChange = { v ->
+                    onSetDisplaySetting(
+                        SyncProtocol.SetDisplaySetting
+                            .SETTING_USE_ADDRESS_BOOK_PHOTOS,
+                        JsonPrimitive(v),
+                    )
+                },
+            )
+        }
         // The number under a conversation's name when two
         // conversations share one — off by default, so a lone
         // number under one row never reads as a glitch.

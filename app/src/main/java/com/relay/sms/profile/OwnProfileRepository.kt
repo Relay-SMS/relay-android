@@ -82,19 +82,29 @@ class OwnProfileRepository @Inject constructor(
         if (thumbnail != null && thumbnail.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) {
             regenerateThumbnail()?.let { return it }
         }
-        val hash = current.avatarHashHex
-        val hashValid = hash != null && hash.length == 16 &&
-            hash.all { it in '0'..'9' || it in 'a'..'f' }
-        if (thumbnail != null && hash != null && !hashValid) {
-            val fixed = ProfileAvatarCodec.avatarHashHex(thumbnail)
-            val now = System.currentTimeMillis()
-            runCatching { store.setAvatarHash(fixed, now) }
-            return Snapshot(current.displayName, now, fixed, thumbnail)
+        // The hash must describe the actual thumbnail bytes:
+        // a well-formed-but-wrong hash (or a hash with no
+        // thumbnail, or a thumbnail with no hash) made every
+        // resend deterministically un-storable on the peer.
+        // Recompute from the bytes and repair the store.
+        if (thumbnail != null) {
+            val actual = ProfileAvatarCodec.avatarHashHex(thumbnail)
+            if (current.avatarHashHex != actual) {
+                val now = System.currentTimeMillis()
+                runCatching { store.setAvatarHash(actual, now) }
+                return Snapshot(current.displayName, now, actual, thumbnail)
+            }
+        }
+        // Hash without a thumbnail: rebuild from the stored
+        // avatar; if that fails, send name-only rather than
+        // a hash no chunk can ever match.
+        if (thumbnail == null && current.avatarHashHex != null) {
+            regenerateThumbnail()?.let { return it }
         }
         return Snapshot(
             displayName = current.displayName,
             updatedAtMs = current.updatedAtMs,
-            avatarHashHex = current.avatarHashHex,
+            avatarHashHex = current.avatarHashHex.takeIf { thumbnail != null },
             thumbnailBytes = thumbnail,
         )
     }

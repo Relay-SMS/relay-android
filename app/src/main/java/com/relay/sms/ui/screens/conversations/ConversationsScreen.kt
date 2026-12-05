@@ -979,8 +979,11 @@ fun ConversationsScreen(
                             previewLines = state.settings.conversations.previewLines.coerceIn(1, 2),
                             // Round 74 — the pushed avatar thumbnail
                             // is the fallback after the contact photo.
-                            contactPhotoUri = contactPhotos[conv.id]
-                                ?: peerAvatarUris[conv.id],
+                            contactPhotoUri = resolvedRowPhoto(
+                                state.settings.conversations.useAddressBookPhotos,
+                                contactPhotos[conv.id],
+                                peerAvatarUris[conv.id],
+                            ),
                             groupMemberPhotos = groupMemberPhotos[conv.id],
                             isEncrypted = isConversationEncrypted(
                                 conv,
@@ -1118,8 +1121,11 @@ fun ConversationsScreen(
                                 showAvatars = state.settings.conversations.showAvatars,
                                 previewLines = state.settings.conversations.previewLines
                                     .coerceIn(1, 2),
-                                contactPhotoUri = contactPhotos[conv.id]
-                                    ?: peerAvatarUris[conv.id],
+                                contactPhotoUri = resolvedRowPhoto(
+                                    state.settings.conversations.useAddressBookPhotos,
+                                    contactPhotos[conv.id],
+                                    peerAvatarUris[conv.id],
+                                ),
                                 groupMemberPhotos = groupMemberPhotos[conv.id],
                                 isEncrypted = isConversationEncrypted(
                                     conv,
@@ -1155,7 +1161,11 @@ fun ConversationsScreen(
                         hits = messageHits,
                         showAvatars = state.settings.conversations.showAvatars,
                         selectionMode = state.selectionMode,
-                        contactPhotos = contactPhotos,
+                        contactPhotos = resolvedRowPhotos(
+                            state.settings.conversations.useAddressBookPhotos,
+                            contactPhotos,
+                            peerAvatarUris,
+                        ),
                         onOpenThread = onOpenThread,
                     )
                 }
@@ -2988,4 +2998,26 @@ private fun BlockedConversationDialogs(
             },
         )
     }
+}
+
+/** Row photo precedence: address book first, or Relay profile first when the toggle is off. */
+private fun resolvedRowPhoto(
+    useAddressBookPhotos: Boolean,
+    contactPhoto: String?,
+    peerPhoto: String?,
+): String? = if (useAddressBookPhotos) {
+    contactPhoto ?: peerPhoto
+} else {
+    peerPhoto ?: contactPhoto
+}
+
+/** Map form of [resolvedRowPhoto] for search hits. */
+private fun resolvedRowPhotos(
+    useAddressBookPhotos: Boolean,
+    contactPhotos: Map<Long, String>,
+    peerPhotos: Map<Long, String>,
+): Map<Long, String> = if (useAddressBookPhotos) {
+    peerPhotos + contactPhotos
+} else {
+    contactPhotos + peerPhotos
 }

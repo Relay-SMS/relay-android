@@ -321,6 +321,21 @@ class PresenceManager @Inject constructor(
         return persisted + _groupLastSeenMs.value
     }
 
+    /**
+     * The 1:1 last-seen map for the `presence_snapshot`
+     * backfill: persisted merged with in-memory, in-memory
+     * winning — the group half's rule. Reading the persisted
+     * store alone omitted stamps whose fail-soft DataStore
+     * write had not landed (or failed), so the phone header
+     * showed last-seen while desktop got an empty snapshot
+     * (Kristin 2026-12-04). A store read failure THROWS, so
+     * the caller skips the frame, like the group half.
+     */
+    suspend fun lastSeenSnapshot(): Map<Long, Long> {
+        val persisted = lastSeenStore?.snapshot() ?: emptyMap()
+        return persisted + _lastSeenMs.value
+    }
+
     /** For tests: whether [conversationId]'s peer is viewing right now. */
     fun isActive(conversationId: Long): Boolean =
         _activeConversationIds.value.contains(conversationId)

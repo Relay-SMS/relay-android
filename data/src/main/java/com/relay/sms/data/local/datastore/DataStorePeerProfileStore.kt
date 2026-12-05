@@ -69,6 +69,13 @@ class DataStorePeerProfileStore @Inject constructor(
             emit(emptyMap())
         }
 
+    override val avatarVersion: Flow<Long> = dataStore.data
+        .map { prefs -> prefs[KEY_AVATAR_VERSION] ?: 0L }
+        .catch { t ->
+            Timber.w(t, "PeerProfileStore: avatar version read failed")
+            emit(0L)
+        }
+
     override suspend fun applyIfNewer(
         peerAddress: String,
         displayName: String?,
@@ -112,28 +119,72 @@ class DataStorePeerProfileStore @Inject constructor(
         val canonical = peerAddress.canonicalPhone()
         return runCatching {
             val dir = File(context.filesDir, AVATAR_DIR).apply { mkdirs() }
-            val file = File(dir, "$canonical.jpg")
-            file.writeBytes(bytes)
-            // Emit: downstream (list, hub sync) keys off the
-            // record flow; a silent file write left the avatar
-            // invisible until restart/reconnect.
-            dataStore.edit { prefs ->
-                prefs[KEY_AVATAR_VERSION] = (prefs[KEY_AVATAR_VERSION] ?: 0L) + 1L
+            // Hash-named + atomic: a stale thumbnail can never
+            // be mistaken for the current one, readers never
+            // see a half-written file, and the URI changes
+            // with the image (no stale image-cache entry).
+            val file = File(dir, "$canonical-${avatarHashHex(bytes)}.jpg")
+            val tmp = File(dir, "$canonical.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                file.writeBytes(bytes)
             }
+            // Superseded thumbnails (older hashes + the legacy
+            // unhashed name) go, so only the current face can
+            // ever resolve.
+            dir.listFiles()?.forEach { other ->
+                if (other != file && isAvatarFileFor(other.name, canonical)) {
+                    other.delete()
+                }
+            }
+            bumpAvatarVersion()
             file
         }.onFailure { t ->
             Timber.w(t, "PeerProfileStore: avatar write failed")
         }.getOrNull()
     }
 
-    override fun avatarFile(peerAddress: String): File? {
-        val file = File(File(context.filesDir, AVATAR_DIR), "${peerAddress.canonicalPhone()}.jpg")
-        return file.takeIf { it.exists() }
+    override fun avatarFile(peerAddress: String): File? =
+        avatarFile(peerAddress, null)
+
+    override fun avatarFile(peerAddress: String, avatarHashHex: String?): File? {
+        val canonical = peerAddress.canonicalPhone()
+        val dir = File(context.filesDir, AVATAR_DIR)
+        if (avatarHashHex != null) {
+            val hashed = File(dir, "$canonical-$avatarHashHex.jpg")
+            if (hashed.exists()) return hashed
+            // Legacy fallback: thumbnails stored before
+            // hash-naming. The next save replaces it; until
+            // then showing it beats showing nothing.
+        }
+        return File(dir, "$canonical.jpg").takeIf { it.exists() }
+    }
+
+    /** Whether [name] is a thumbnail file (any hash, or legacy) for [canonical]. */
+    private fun isAvatarFileFor(name: String, canonical: String): Boolean =
+        name == "$canonical.jpg" ||
+            (name.startsWith("$canonical-") && name.endsWith(".jpg"))
+
+    private suspend fun bumpAvatarVersion() {
+        runCatching {
+            dataStore.edit { prefs ->
+                prefs[KEY_AVATAR_VERSION] = (prefs[KEY_AVATAR_VERSION] ?: 0L) + 1L
+            }
+        }
     }
 
     override suspend fun deleteAvatar(peerAddress: String) {
         runCatching {
-            avatarFile(peerAddress)?.delete()
+            val canonical = peerAddress.canonicalPhone()
+            val dir = File(context.filesDir, AVATAR_DIR)
+            var deleted = false
+            dir.listFiles()?.forEach { file ->
+                if (isAvatarFileFor(file.name, canonical) && file.delete()) {
+                    deleted = true
+                }
+            }
+            if (deleted) bumpAvatarVersion()
         }.onFailure { t ->
             Timber.w(t, "PeerProfileStore: avatar delete failed")
         }
@@ -237,6 +288,11 @@ class DataStorePeerProfileStore @Inject constructor(
          * [ProfileAvatarCodecTest] / store tests.
          */
         const val MAX_AVATAR_BYTES: Int = 8 * 1024
+
+        /** First 8 bytes of the SHA-256 of [bytes], 16 lowercase hex chars. Pure. */
+        fun avatarHashHex(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                .take(8).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
         fun isValidAvatarBytes(bytes: ByteArray): Boolean {
             if (bytes.isEmpty() || bytes.size > MAX_AVATAR_BYTES) return false

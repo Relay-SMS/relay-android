@@ -2260,6 +2260,7 @@ class ClientSyncEngine @Inject constructor(
                         showAvatars = value.showAvatars,
                         showCategories = value.showCategories,
                         previewLines = value.previewLines.coerceIn(1, 2),
+                        useAddressBookPhotos = value.useAddressBookPhotos,
                     ),
                 )
             }
@@ -2378,8 +2379,16 @@ class ClientSyncEngine @Inject constructor(
                 // skipping here discarded the avatar forever.
                 if (!applied && avatarBytes == null) continue
                 if (avatarBytes != null) {
-                    store.saveAvatar(peer.address, avatarBytes)
-                } else if (peer.avatarHashHex == null) {
+                    // Never store bytes that do not hash to the
+                    // frame's avatar hash — a stale frame must
+                    // not overwrite the current thumbnail.
+                    val hashMatches = peer.avatarHashHex != null &&
+                        com.relay.sms.e2e.ProfileAvatarCodec
+                            .avatarHashHex(avatarBytes) == peer.avatarHashHex
+                    if (hashMatches) {
+                        store.saveAvatar(peer.address, avatarBytes)
+                    }
+                } else if (peer.avatarHashHex == null && applied) {
                     store.deleteAvatar(peer.address)
                 }
                 // Hash present but no bytes: the name won, the

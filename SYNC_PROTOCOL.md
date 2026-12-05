@@ -399,7 +399,10 @@ required: `show_avatars` (the list-row avatar, default `true`),
 `show_categories` (the category tab row, default `true`),
 `preview_lines` (the list-row preview line count, `1` or `2`,
 default `2` — the conversation-list preview, NOT the
-notification preview and NOT the link preview). A linked device
+notification preview and NOT the link preview), and
+`use_address_book_photos` (address-book contact photo/name
+override the Relay profile, default `true`; optional on the
+wire so older hubs still parse — absent means `true`). A linked device
 writes one value back with `set_display_setting` (below); the
 re-send of this frame is the confirmation the other linked
 devices apply. A null read on the phone skips the frame (the
@@ -407,10 +410,10 @@ defaults would wrongly overwrite a linked device's newer state).
 
 `set_display_setting` (display-settings sync) is the
 Display-settings write-back, client → server only — the mirror
-of `set_encryption_setting`: `setting` is one of the three
+of `set_encryption_setting`: `setting` is one of the four
 snapshot field names (`show_avatars`, `show_categories`,
-`preview_lines`), `value` is the new state — a boolean for the
-two toggles, `1` or `2` for `preview_lines` (REQUIRED — a
+`preview_lines`, `use_address_book_photos`), `value` is the new
+state — a boolean for the toggles, `1` or `2` for `preview_lines` (REQUIRED — a
 missing flag is malformed, and a known key with a value of the
 wrong shape is malformed too). The phone applies it to its own
 settings (the same DataStore the mobile Appearance screen

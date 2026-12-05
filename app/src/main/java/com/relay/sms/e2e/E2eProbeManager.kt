@@ -332,7 +332,7 @@ class E2eProbeManager @Inject constructor(
         const val RESCUE_MIN_INTERVAL_MS: Long = 60_000L
 
         /** Minimum spacing between missing-profile requests to one peer. */
-        const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 6 * 60 * 60 * 1000L
+        const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 30 * 60 * 1000L
     }
 
     private val profileRequestedAtMs = mutableMapOf<String, Long>()
@@ -352,8 +352,9 @@ class E2eProbeManager @Inject constructor(
         if (store != null && encrypted) {
             val canonical = address.canonicalPhone()
             val record = runCatching { store.flow.first()[canonical] }.getOrNull()
+            val hash = record?.avatarHashHex
             val missing = record == null ||
-                (record.avatarHashHex != null && store.avatarFile(canonical) == null)
+                (hash != null && store.avatarFile(canonical, hash) == null)
             val now = System.currentTimeMillis()
             val due = missing && synchronized(profileRequestedAtMs) {
                 val last = profileRequestedAtMs[canonical] ?: 0L
@@ -397,6 +398,15 @@ class E2eProbeManager @Inject constructor(
                 PhoneAddress.list(it.addressesCsv).map { address -> address.raw }
             }.orEmpty()
             if (addresses.size > 1) {
+                // Group members' profiles too: a member whose
+                // avatar never arrived had no repair trigger
+                // from the group thread at all.
+                addresses.forEach { address ->
+                    runCatching { requestMissingProfile(conversationId, address) }
+                        .onFailure {
+                            Timber.w(it, "E2E: group profile request failed")
+                        }
+                }
                 runCatching { probeGroupMembers(addresses) }
                     .onFailure { Timber.w(it, "E2E: group probe on thread open failed") }
                 runCatching { checkAutoFallbackForGroup(addresses) }

@@ -127,4 +127,41 @@ class ProfileAvatarReassemblerTest {
         assertThat(reassembler.addChunk(sender, parts[2], 1000L + stale + 3))
             .isEqualTo(thumbnail)
     }
+
+    @Test
+    fun `over the transfer cap the oldest is evicted, not the newest`() {
+        val reassembler = ProfileAvatarReassembler()
+        val parts = chunks()
+        // Fill past MAX_TRANSFERS with partial transfers.
+        for (i in 0..ProfileAvatarReassembler.MAX_TRANSFERS) {
+            reassembler.addChunk("sender$i", parts[0], 1000L + i)
+        }
+        // The newest sender's transfer survived: it completes.
+        val newest = "sender${ProfileAvatarReassembler.MAX_TRANSFERS}"
+        assertThat(reassembler.addChunk(newest, parts[1], 2000L)).isNull()
+        assertThat(reassembler.addChunk(newest, parts[2], 2001L))
+            .isEqualTo(thumbnail)
+        // The oldest was evicted.
+        assertThat(reassembler.inFlightTimestamp("sender0")).isEqualTo(0L)
+    }
+
+    @Test
+    fun `concurrent chunks from many threads reassemble intact`() {
+        val reassembler = ProfileAvatarReassembler()
+        val big = ByteArray(124 * 20) { (it % 251).toByte() }
+        val payloads = ProfileAvatarChunkPacket.chunk(big)
+        val decoded = payloads.mapIndexed { index, payload ->
+            ProfileAvatarChunkPacket.Decoded(updatedAt, index, payloads.size, payload)
+        }
+        val results = java.util.Collections.synchronizedList(mutableListOf<ByteArray>())
+        val threads = decoded.map { chunk ->
+            Thread {
+                reassembler.addChunk(sender, chunk, 1000L)?.let { results.add(it) }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertThat(results).hasSize(1)
+        assertThat(results[0]).isEqualTo(big)
+    }
 }

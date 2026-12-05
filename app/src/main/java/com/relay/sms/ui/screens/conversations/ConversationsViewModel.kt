@@ -903,7 +903,11 @@ class ConversationsViewModel @Inject constructor(
     val peerDisplayNames: StateFlow<Map<Long, String>> =
         combine(state, peerProfiles) { ui, profiles ->
             ui.conversations
-                .filter { !it.isGroup && it.displayName == null }
+                .filter {
+                    val nameMayWin = it.displayName == null ||
+                        !ui.settings.conversations.useAddressBookPhotos
+                    !it.isGroup && nameMayWin
+                }
                 .mapNotNull { conv ->
                     val canonical = conv.firstAddress?.raw?.canonicalPhone() ?: return@mapNotNull null
                     profiles[canonical]?.displayName?.takeIf { it.isNotBlank() }
@@ -923,16 +927,20 @@ class ConversationsViewModel @Inject constructor(
      * missing thumbnail file, leaves no entry.
      */
     val peerAvatarUris: StateFlow<Map<Long, String>> =
-        combine(state, peerProfiles) { ui, profiles ->
+        combine(
+            state,
+            peerProfiles,
+            optionalDeps.peerProfileStore?.avatarVersion ?: flowOf(0L),
+        ) { ui, profiles, _ ->
             ui.conversations
                 .filter { !it.isGroup && it.avatarUri == null }
                 .mapNotNull { conv ->
                     val canonical = conv.firstAddress?.raw?.canonicalPhone() ?: return@mapNotNull null
                     val record = profiles[canonical] ?: return@mapNotNull null
                     if (record.avatarHashHex == null) return@mapNotNull null
-                    optionalDeps.peerProfileStore?.avatarFile(canonical)?.let { file ->
-                        conv.id to android.net.Uri.fromFile(file).toString()
-                    }
+                    val file = optionalDeps.peerProfileStore
+                        ?.avatarFile(canonical, record.avatarHashHex)
+                    file?.let { conv.id to android.net.Uri.fromFile(it).toString() }
                 }.toMap()
         }.distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
@@ -1007,20 +1015,45 @@ class ConversationsViewModel @Inject constructor(
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val groupMemberPhotos: StateFlow<Map<Long, List<String?>>> =
-        combine(state, contactPhotoTick) { ui, tick -> tick to ui.conversations }
-            .map { (tick, conversations) ->
-                tick to conversations
-                    .filter { it.isGroup && it.avatarUri == null }
-                    .map { it.id to it.addresses.take(2).map { addr -> addr.raw } }
+        combine(
+            state,
+            contactPhotoTick,
+            peerProfiles,
+            optionalDeps.peerProfileStore?.avatarVersion ?: flowOf(0L),
+        ) { ui, tick, profiles, _ ->
+            Triple(tick, ui, profiles)
+        }
+            .map { (tick, ui, profiles) ->
+                Triple(
+                    tick,
+                    ui.conversations
+                        .filter { it.isGroup && it.avatarUri == null }
+                        .map { it.id to it.addresses.take(2).map { addr -> addr.raw } },
+                    profiles to ui.settings.conversations.useAddressBookPhotos,
+                )
             }
             .distinctUntilChanged()
-            .mapLatest { (_, keys) ->
+            .mapLatest { (_, keys, profileState) ->
+                val (profiles, useAddressBookPhotos) = profileState
                 withContext(io) {
                     keys
                         .mapNotNull { (id, phones) ->
                             val photos = phones.map { raw ->
-                                runCatching { contacts.lookupByPhone(raw)?.photoUri }
-                                    .getOrNull()
+                                val contactPhoto = runCatching {
+                                    contacts.lookupByPhone(raw)?.photoUri
+                                }.getOrNull()?.takeIf { it.isNotBlank() }
+                                val canonical = raw.canonicalPhone()
+                                val record = profiles[canonical]
+                                val peerPhoto = record?.avatarHashHex?.let { hash ->
+                                    optionalDeps.peerProfileStore
+                                        ?.avatarFile(canonical, hash)
+                                        ?.let { android.net.Uri.fromFile(it).toString() }
+                                }
+                                if (useAddressBookPhotos) {
+                                    contactPhoto ?: peerPhoto
+                                } else {
+                                    peerPhoto ?: contactPhoto
+                                }
                             }
                             if (photos.any { it != null }) id to photos else null
                         }

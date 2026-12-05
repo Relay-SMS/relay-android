@@ -111,6 +111,14 @@ data class ConversationSettings(
     val previewLines: Int = 2,
     val showAvatars: Boolean = true,
     /**
+     * Whether address-book contact photos/names override a
+     * peer's pushed Relay profile photo/name. ON (default)
+     * preserves the historical precedence; OFF lets the Relay
+     * profile win where available, with the address book as
+     * fallback. Synced as a display setting.
+     */
+    val useAddressBookPhotos: Boolean = true,
+    /**
      * Round 12 — whether the category tab row shows on the main screen.
      * Toggled in Settings → Appearance. When OFF the list shows every
      * conversation unfiltered and no tab row is rendered.

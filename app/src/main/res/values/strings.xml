@@ -567,6 +567,8 @@
 
     <string name="settings_section_conversations">Conversations</string>
     <string name="settings_show_avatars">Show avatars</string>
+    <string name="settings_use_address_book_photos">Use address book photos</string>
+    <string name="settings_use_address_book_photos_subtitle">Display contact photos from your address book if available</string>
     <string name="settings_show_duplicate_number">Show number under duplicate names</string>
     <string name="settings_show_duplicate_number_subtitle">When two conversations share a name, show the number underneath.</string>
     <string name="settings_show_categories">Show categories</string>

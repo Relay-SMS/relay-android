@@ -2372,6 +2372,10 @@ object SyncProtocol {
         @SerialName("show_avatars") val showAvatars: Boolean,
         @SerialName("show_categories") val showCategories: Boolean,
         @SerialName("preview_lines") val previewLines: Int,
+        // Defaulted so a hub predating the toggle still parses:
+        // absent = address book wins (the historical rule).
+        @SerialName("use_address_book_photos")
+        val useAddressBookPhotos: Boolean = true,
     )
 
     /**
@@ -2596,6 +2600,9 @@ object SyncProtocol {
             /** The list-row preview line count, 1 or 2. */
             const val SETTING_PREVIEW_LINES = "preview_lines"
 
+            /** The address-book-photos toggle. */
+            const val SETTING_USE_ADDRESS_BOOK_PHOTOS = "use_address_book_photos"
+
             /** One toggle write: [value] is the new state. */
             fun forToggle(setting: String, value: Boolean): SetDisplaySetting =
                 SetDisplaySetting(setting, JsonPrimitive(value))
@@ -2620,7 +2627,10 @@ object SyncProtocol {
          * on a key it simply does not know yet.
          */
         fun isValid(): Boolean = when (setting) {
-            SETTING_SHOW_AVATARS, SETTING_SHOW_CATEGORIES -> booleanValue() != null
+            SETTING_SHOW_AVATARS,
+            SETTING_SHOW_CATEGORIES,
+            SETTING_USE_ADDRESS_BOOK_PHOTOS,
+            -> booleanValue() != null
             SETTING_PREVIEW_LINES -> intValue() in 1..2
             else -> true
         }

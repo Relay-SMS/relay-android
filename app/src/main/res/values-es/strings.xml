@@ -561,6 +561,8 @@
 
     <string name="settings_section_conversations">Conversaciones</string>
     <string name="settings_show_avatars">Mostrar los avatares</string>
+    <string name="settings_use_address_book_photos">Usar fotos de la agenda</string>
+    <string name="settings_use_address_book_photos_subtitle">Mostrar las fotos de contacto de tu agenda si están disponibles</string>
     <string name="settings_show_duplicate_number">Mostrar el número bajo nombres duplicados</string>
     <string name="settings_show_duplicate_number_subtitle">Cuando dos conversaciones comparten un nombre, muestra el número debajo.</string>
     <string name="settings_show_categories">Mostrar categorías</string>

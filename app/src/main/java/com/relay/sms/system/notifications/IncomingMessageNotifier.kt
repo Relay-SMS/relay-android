@@ -27,6 +27,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.relay.sms.MainActivity
 import com.relay.sms.R
+import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.stickers.hideSignalPackLink
@@ -49,6 +51,7 @@ import com.relay.sms.ui.components.PHONE_DIGITS_MIN
 import com.relay.sms.ui.components.countDigits
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -61,6 +64,7 @@ class IncomingMessageNotifier @Inject constructor(
     private val contacts: ContactRepository,
     private val activeConversationTracker: ActiveConversationTracker,
     private val conversationDao: ConversationDao,
+    private val peerProfileStore: PeerProfileStore,
     // v1.26.1 (audit H2) — authentifie l'intent d'ouverture de conversation, cf.
     // [NotificationIntentToken]. `MainActivity` est expose : sans ce secret, une app tierce
     // pouvait forger `ACTION_OPEN_CONVERSATION` et forcer l'affichage d'un fil arbitraire.
@@ -128,8 +132,21 @@ class IncomingMessageNotifier @Inject constructor(
         // result is also what tells the category check below whether the sender is a
         // contact — one lookup serves both.
         val contact = runCatching { contacts.lookupByPhone(address) }.getOrNull()
-        val senderName = contact?.displayName
-            ?.takeIf { it.isNotBlank() } ?: address
+        val contactName = contact?.displayName?.takeIf { it.isNotBlank() }
+        // Pushed Relay profile: name/photo fallback, or the
+        // winner when address-book photos are off.
+        val canonical = address.canonicalPhone()
+        val peerRecord = runCatching {
+            peerProfileStore.flow.first()[canonical]
+        }.getOrNull()
+        val pushedName = peerRecord?.displayName?.takeIf { it.isNotBlank() }
+        val useAddressBookPhotos = settings.hydratedOrNull()
+            ?.conversations?.useAddressBookPhotos ?: true
+        val senderName = if (useAddressBookPhotos) {
+            contactName ?: pushedName ?: address
+        } else {
+            pushedName ?: contactName ?: address
+        }
         // v1.6.1 (audit PERF-11) — on évite `flow.first()` sur chaque SMS entrant (ouverture
         // DataStore + désérialisation, 5-15 ms sous charge, notification retardée d'autant).
         //
@@ -235,7 +252,7 @@ class IncomingMessageNotifier @Inject constructor(
         // renders inside the notification's circle, replacing the
         // grey silhouette); no photo, no icon — the Person posts
         // exactly as before.
-        val person = buildSenderPerson(address, senderName)
+        val person = buildSenderPerson(address, senderName, useAddressBookPhotos)
         val notificationId = stableNotificationId(messageId)
 
         val openIntent = PendingIntent.getActivity(
@@ -377,8 +394,18 @@ class IncomingMessageNotifier @Inject constructor(
      * on the right of the popup instead). No photo, no icon: the
      * Person posts exactly as before, silhouette included.
      */
-    private suspend fun buildSenderPerson(address: String, senderName: String): Person {
-        val avatar = loadNotificationAvatarBitmap(contacts, address)
+    private suspend fun buildSenderPerson(
+        address: String,
+        senderName: String,
+        useAddressBookPhotos: Boolean,
+    ): Person {
+        val contactAvatar = loadNotificationAvatarBitmap(contacts, address)
+        val peerAvatar = loadPeerAvatarBitmap(address)
+        val avatar = if (useAddressBookPhotos) {
+            contactAvatar ?: peerAvatar
+        } else {
+            peerAvatar ?: contactAvatar
+        }
         return Person.Builder()
             .setName(senderName)
             .setKey(address)
@@ -386,6 +413,21 @@ class IncomingMessageNotifier @Inject constructor(
                 avatar?.let { builder.setIcon(IconCompat.createWithBitmap(it)) }
             }
             .build()
+    }
+
+    /** The pushed Relay thumbnail as a bitmap, or null. Guarded decode. */
+    private suspend fun loadPeerAvatarBitmap(address: String): Bitmap? {
+        val canonical = address.canonicalPhone()
+        val record = runCatching {
+            peerProfileStore.flow.first()[canonical]
+        }.getOrNull() ?: return null
+        val hash = record.avatarHashHex ?: return null
+        val bytes = runCatching {
+            peerProfileStore.avatarFile(canonical, hash)?.readBytes()
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
     }
 
     /**

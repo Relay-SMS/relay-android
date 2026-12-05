@@ -173,6 +173,43 @@ class MediaAttachmentBubbleTest {
         assertThat(imagePreviewClipShape(true, true, rounded)).isEqualTo(rounded)
     }
 
+    /**
+     * Kristin 2026-12-04 — odd-sized small PNG/WebP photos are
+     * sticker-shaped by size, and the sticker renderer's Fit
+     * left grouped front/back layers mismatched with side
+     * gaps. Grouped members (uniform stack tile or expanded
+     * natural aspect) cover-crop like photos; only a lone
+     * sticker keeps the Fit renderer.
+     */
+    @Test
+    fun `grouped photos never use the sticker fit renderer`() {
+        assertThat(imagePreviewUsesStickerRenderer(true, false, false)).isTrue()
+        assertThat(imagePreviewUsesStickerRenderer(true, true, false)).isFalse()
+        assertThat(imagePreviewUsesStickerRenderer(true, false, true)).isFalse()
+        assertThat(imagePreviewUsesStickerRenderer(false, true, false)).isFalse()
+    }
+
+    /**
+     * Kristin's smallest-image rule: the most constrained
+     * visible layer sets the stack tile height, clamped to
+     * 200–325dp; unknown dimensions keep the uniform tile.
+     */
+    @Test
+    fun `stack tile height follows the smallest visible image`() {
+        // Square front + portrait back: square tile, no zoom.
+        assertThat(stackTileHeight(listOf(512 to 512, 512 to 768)))
+            .isEqualTo(240.dp)
+        // All portrait: full uniform tile.
+        assertThat(stackTileHeight(listOf(512 to 768, 512 to 1024)))
+            .isEqualTo(MEDIA_IMAGE_HEIGHT)
+        // Panorama cannot flatten the stack.
+        assertThat(stackTileHeight(listOf(1024 to 256, 512 to 768)))
+            .isEqualTo(200.dp)
+        // Unknown dimensions: fixed uniform tile.
+        assertThat(stackTileHeight(listOf(null to null, 0 to 512)))
+            .isEqualTo(MEDIA_IMAGE_HEIGHT)
+    }
+
     @Test
     fun `joined shapes round only the outer corners`() {
         val media = joinedMediaShape()

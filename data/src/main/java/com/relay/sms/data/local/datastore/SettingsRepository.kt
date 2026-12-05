@@ -317,6 +317,7 @@ class SettingsRepository(
                 sortMode = enumOr(p, K.sortMode, SortMode.DATE, SortMode::valueOf),
                 previewLines = p[K.previewLines] ?: 2,
                 showAvatars = p[K.showAvatars] ?: true,
+                useAddressBookPhotos = p[K.useAddressBookPhotos] ?: true,
                 showCategories = p[K.showCategories] ?: true,
                 showDuplicateNameNumber = p[K.showDuplicateNameNumber] ?: false,
                 signature = p[K.signature],
@@ -586,6 +587,7 @@ class SettingsRepository(
         this[K.sortMode] = s.conversations.sortMode.name
         this[K.previewLines] = s.conversations.previewLines
         this[K.showAvatars] = s.conversations.showAvatars
+        this[K.useAddressBookPhotos] = s.conversations.useAddressBookPhotos
         this[K.showCategories] = s.conversations.showCategories
         this[K.showDuplicateNameNumber] = s.conversations.showDuplicateNameNumber
         s.conversations.signature?.let { this[K.signature] = it } ?: remove(K.signature)
@@ -784,6 +786,7 @@ class SettingsRepository(
         val sortMode = stringPreferencesKey("conv.sort")
         val previewLines = intPreferencesKey("conv.previewLines")
         val showAvatars = booleanPreferencesKey("conv.avatars")
+        val useAddressBookPhotos = booleanPreferencesKey("conv.useAddressBookPhotos")
         val showCategories = booleanPreferencesKey("conv.showCategories")
         val showDuplicateNameNumber = booleanPreferencesKey("conv.duplicateNameNumber")
         val signature = stringPreferencesKey("conv.signature")

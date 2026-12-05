@@ -105,6 +105,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -960,8 +961,19 @@ fun ThreadScreen(
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
             var anchorInterrupted = false
+            var lastAppliedOffsetPx: Int? = null
             val anchorJob = launch {
+                // Frame-synced, change-only re-pinning: the
+                // old delay(16) loop ran out of phase with
+                // vsync, so scroll corrections landed on
+                // irregular frames (none, then double) and
+                // every photo shook as it opened (Kristin
+                // 2026-12-04). One correction per frame, and
+                // only when the pin offset actually moved —
+                // a separate-member leader's offset never
+                // changes, so it is never re-scrolled at all.
                 while (progress.value < 1f) {
+                    withFrameNanos { }
                     if (listState.isScrollInProgress) {
                         anchorInterrupted = true
                         break
@@ -970,14 +982,17 @@ fun ThreadScreen(
                         .visibleItemsInfo
                         .firstOrNull { it.key == key }?.size
                     if (measuredSize != null && measuredSize > 0) {
-                        runCatching {
-                            listState.scrollToItem(
-                                lazyIndex,
-                                pinOffsetPx(measuredSize),
-                            )
+                        val targetOffsetPx = pinOffsetPx(measuredSize)
+                        if (targetOffsetPx != lastAppliedOffsetPx) {
+                            lastAppliedOffsetPx = targetOffsetPx
+                            runCatching {
+                                listState.scrollToItem(
+                                    lazyIndex,
+                                    targetOffsetPx,
+                                )
+                            }
                         }
                     }
-                    delay(16)
                 }
             }
             // Fluid, slower spill (Kristin 2026-12-03: the
@@ -997,11 +1012,14 @@ fun ThreadScreen(
                     .visibleItemsInfo
                     .firstOrNull { it.key == key }?.size
                 if (measuredSize != null && measuredSize > 0) {
-                    runCatching {
-                        listState.scrollToItem(
-                            lazyIndex,
-                            pinOffsetPx(measuredSize),
-                        )
+                    val targetOffsetPx = pinOffsetPx(measuredSize)
+                    if (targetOffsetPx != lastAppliedOffsetPx) {
+                        runCatching {
+                            listState.scrollToItem(
+                                lazyIndex,
+                                targetOffsetPx,
+                            )
+                        }
                     }
                 }
             }
@@ -1555,8 +1573,10 @@ fun ThreadScreen(
     // never overridden here. The pushed name rides the same
     // `formatPhoneNumberForDisplay` call (a name passes through
     // it unchanged — only number-like text is reformatted).
+    // The ViewModel already applied the address-book toggle:
+    // peerDisplayName is set only when the pushed name may win.
     val peerName = state.peerDisplayName?.takeIf {
-        state.conversation?.displayName == null && state.conversation?.isGroup != true
+        state.conversation?.isGroup != true
     }
     val title = (peerName ?: state.conversation?.title.orEmpty()).formatPhoneNumberForDisplay()
     // Round 71 — the members line under a NAMED group's title ("Mark,
@@ -3291,7 +3311,8 @@ fun ThreadScreen(
                 // panel: one probe now, bypassing the budget.
                 onRetryE2eProbe = { viewModel.retryE2eProbe() },
                 isUnknownContact = !detailsConversation.isGroup &&
-                    detailsConversation.displayName == null,
+                    detailsConversation.displayName == null &&
+                    state.peerDisplayName == null,
                 memberNames = state.memberNames,
                 memberPhotos = state.memberPhotos,
                 showAddToContacts = !detailsConversation.isGroup &&

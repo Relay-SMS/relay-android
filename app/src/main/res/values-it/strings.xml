@@ -561,6 +561,8 @@
 
     <string name="settings_section_conversations">Conversazioni</string>
     <string name="settings_show_avatars">Mostra gli avatar</string>
+    <string name="settings_use_address_book_photos">Usa le foto della rubrica</string>
+    <string name="settings_use_address_book_photos_subtitle">Mostra le foto dei contatti della rubrica se disponibili</string>
     <string name="settings_show_duplicate_number">Mostra il numero sotto i nomi duplicati</string>
     <string name="settings_show_duplicate_number_subtitle">Quando due conversazioni hanno lo stesso nome, mostra il numero sotto.</string>
     <string name="settings_show_categories">Mostra categorie</string>

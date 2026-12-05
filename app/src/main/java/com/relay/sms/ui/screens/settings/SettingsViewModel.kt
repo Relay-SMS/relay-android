@@ -460,6 +460,17 @@ class SettingsViewModel @Inject constructor(
                         current.copy(conversations = current.conversations.copy(showCategories = v))
                     }
                 }
+            SyncProtocol.SetDisplaySetting.SETTING_USE_ADDRESS_BOOK_PHOTOS ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(
+                            conversations = current.conversations.copy(
+                                useAddressBookPhotos = v,
+                            ),
+                        )
+                    }
+                }
             SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES ->
                 primitive.intOrNull?.takeIf { it in 1..2 }?.let { n ->
                     {

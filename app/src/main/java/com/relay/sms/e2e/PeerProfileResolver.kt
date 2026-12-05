@@ -64,12 +64,24 @@ object PeerProfileResolver {
         contactPhotoUri: String?,
         peer: PeerProfileStore.Record?,
         peerAvatarUri: String?,
+        useAddressBookPhotos: Boolean = true,
     ): ResolvedProfile {
-        val name = contactName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: peer?.displayName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: number
-        val avatar = contactPhotoUri?.takeIf { it.isNotEmpty() }
-            ?: peerAvatarUri?.takeIf { peer?.avatarHashHex != null && it.isNotEmpty() }
+        val contact = contactName?.trim()?.takeIf { it.isNotEmpty() }
+        val pushedName = peer?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+        val name = if (useAddressBookPhotos) {
+            contact ?: pushedName ?: number
+        } else {
+            pushedName ?: contact ?: number
+        }
+        val contactPhoto = contactPhotoUri?.takeIf { it.isNotBlank() }
+        val pushedPhoto = peerAvatarUri?.takeIf {
+            peer?.avatarHashHex != null && it.isNotEmpty()
+        }
+        val avatar = if (useAddressBookPhotos) {
+            contactPhoto ?: pushedPhoto
+        } else {
+            pushedPhoto ?: contactPhoto
+        }
         return ResolvedProfile(displayName = name, avatarUri = avatar)
     }
 

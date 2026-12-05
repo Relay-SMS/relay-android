@@ -560,6 +560,8 @@
 
     <string name="settings_section_conversations">Unterhaltungen</string>
     <string name="settings_show_avatars">Kontaktbilder anzeigen</string>
+    <string name="settings_use_address_book_photos">Adressbuchfotos verwenden</string>
+    <string name="settings_use_address_book_photos_subtitle">Kontaktfotos aus deinem Adressbuch anzeigen, falls verfügbar</string>
     <string name="settings_show_duplicate_number">Nummer unter doppelten Namen anzeigen</string>
     <string name="settings_show_duplicate_number_subtitle">Wenn zwei Unterhaltungen denselben Namen haben, wird die Nummer darunter angezeigt.</string>
     <string name="settings_show_categories">Kategorien anzeigen</string>

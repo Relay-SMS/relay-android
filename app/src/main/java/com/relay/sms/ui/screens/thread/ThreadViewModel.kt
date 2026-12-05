@@ -1307,8 +1307,14 @@ class ThreadViewModel @Inject constructor(
                 }
             }.distinctUntilChanged(),
             contactPhotoTick,
-        ) { address, _ -> address }
-            .onEach { address ->
+            peerProfileStore?.flow ?: kotlinx.coroutines.flow.flowOf(emptyMap()),
+            peerProfileStore?.avatarVersion ?: kotlinx.coroutines.flow.flowOf(0L),
+            settings.state.map { it.conversations.useAddressBookPhotos }
+                .distinctUntilChanged(),
+        ) { address, _, profiles, _, useAddressBookPhotos ->
+            Triple(address, profiles, useAddressBookPhotos)
+        }
+            .onEach { (address, peerProfiles, useAddressBookPhotos) ->
                 val numbers = address?.first.orEmpty()
                 val isGroup = address?.second == true
                 val displayName = address?.third
@@ -1329,24 +1335,24 @@ class ThreadViewModel @Inject constructor(
                         .getOrNull()?.let { numero to it }
                 }.toMap()
                 val firstContact = numbers.firstOrNull()?.let { contacts[it] }
+
                 // Round 74 — the pushed peer profiles, for the
                 // contact fallbacks below: a peer that is not a
                 // contact shows their pushed name and avatar
                 // thumbnail instead of the number / initials.
                 // Read once per lookup pass (the store flow's
                 // current map); a null store reads as empty.
-                val peerProfiles = runCatching {
-                    peerProfileStore?.let { it.flow.first() }
-                }.getOrNull().orEmpty()
                 fun peerThumbnailUri(raw: String): String? {
                     val canonical = raw.canonicalPhone()
                     val record = peerProfiles[canonical] ?: return null
-                    if (record.avatarHashHex == null) return null
-                    return peerProfileStore?.avatarFile(canonical)?.let { file ->
+                    val hash = record.avatarHashHex ?: return null
+                    return peerProfileStore?.avatarFile(canonical, hash)?.let { file ->
                         android.net.Uri.fromFile(file).toString()
                     }
                 }
-                val peerDisplayName = if (!isGroup && firstContact == null) {
+                val peerDisplayName = if (
+                    !isGroup && (firstContact == null || !useAddressBookPhotos)
+                ) {
                     numbers.firstOrNull()?.let { raw ->
                         peerProfiles[raw.canonicalPhone()]
                             ?.displayName?.takeIf { it.isNotBlank() }
@@ -1364,9 +1370,12 @@ class ThreadViewModel @Inject constructor(
                         // fallback after the contact photo.
                         contactPhotoUri = if (isGroup) {
                             null
-                        } else {
-                            firstContact?.photoUri
+                        } else if (useAddressBookPhotos) {
+                            firstContact?.photoUri?.takeIf { it.isNotBlank() }
                                 ?: numbers.firstOrNull()?.let { peerThumbnailUri(it) }
+                        } else {
+                            numbers.firstOrNull()?.let { peerThumbnailUri(it) }
+                                ?: firstContact?.photoUri?.takeIf { it.isNotBlank() }
                         },
                         // Round 43 — the best available photo for the
                         // Details panel's 96dp header avatar (same
@@ -1377,13 +1386,35 @@ class ThreadViewModel @Inject constructor(
                         // fallback after the contact photo here too.
                         contactPhotoLargeUri = if (isGroup) {
                             null
-                        } else {
-                            firstContact?.photoFullUri ?: firstContact?.photoUri
+                        } else if (useAddressBookPhotos) {
+                            firstContact?.photoFullUri?.takeIf { it.isNotBlank() }
+                                ?: firstContact?.photoUri?.takeIf { it.isNotBlank() }
                                 ?: numbers.firstOrNull()?.let { peerThumbnailUri(it) }
+                        } else {
+                            numbers.firstOrNull()?.let { peerThumbnailUri(it) }
+                                ?: firstContact?.photoFullUri?.takeIf { it.isNotBlank() }
+                                ?: firstContact?.photoUri?.takeIf { it.isNotBlank() }
                         },
                         // Round 74 — the pushed display name for a
                         // 1:1 thread with no contact (see the field).
                         peerDisplayName = peerDisplayName,
+                        memberNames = if (!isGroup) {
+                            it.memberNames
+                        } else {
+                            it.memberNames + numbers.mapNotNull { numero ->
+                                val contactName = contacts[numero]?.displayName
+                                    ?.takeIf { name -> name.isNotBlank() }
+                                val pushedName = peerProfiles[
+                                    numero.canonicalPhone(),
+                                ]?.displayName?.takeIf { name -> name.isNotBlank() }
+                                val resolved = if (useAddressBookPhotos) {
+                                    contactName ?: pushedName
+                                } else {
+                                    pushedName ?: contactName
+                                }
+                                resolved?.let { name -> numero to name }
+                            }.toMap()
+                        },
                         memberPhotos = if (!isGroup) {
                             emptyMap()
                         } else {
@@ -1392,8 +1423,13 @@ class ThreadViewModel @Inject constructor(
                             // their pushed thumbnail (same rule as
                             // the 1:1 header above), in address order.
                             numbers.mapNotNull { numero ->
-                                val uri = contacts[numero]?.photoUri?.takeIf { it.isNotBlank() }
-                                    ?: peerThumbnailUri(numero)
+                                val contactPhoto = contacts[numero]?.photoUri
+                                    ?.takeIf { it.isNotBlank() }
+                                val uri = if (useAddressBookPhotos) {
+                                    contactPhoto ?: peerThumbnailUri(numero)
+                                } else {
+                                    peerThumbnailUri(numero) ?: contactPhoto
+                                }
                                 uri?.let { numero to it }
                             }.toMap()
                         },

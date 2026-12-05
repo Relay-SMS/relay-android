@@ -121,6 +121,10 @@ enum class SettingsItem(
     APPEARANCE_GLASS_BARS("appearance.glassBars", SettingsSection.APPEARANCE),
     APPEARANCE_TEXT_SCALE("appearance.textScale", SettingsSection.APPEARANCE),
     APPEARANCE_SHOW_AVATARS("conversations.showAvatars", SettingsSection.APPEARANCE),
+    APPEARANCE_USE_ADDRESS_BOOK_PHOTOS(
+        "conversations.useAddressBookPhotos",
+        SettingsSection.APPEARANCE,
+    ),
     APPEARANCE_SHOW_DUPLICATE_NUMBER(
         "conversations.showDuplicateNameNumber",
         SettingsSection.APPEARANCE,
