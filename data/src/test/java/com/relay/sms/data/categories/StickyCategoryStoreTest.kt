@@ -286,14 +286,103 @@ class StickyCategoryStoreTest {
     }
 
     @Test
-    fun `backfill skips conversations already filed promotional`() = runTest {
+    fun `backfill upgrades a promotional thread whose latest incoming is the mint autopaid sample`() =
+        runTest {
+            // Autopay follow-up (2026-12-05) — the existing Mint thread is
+            // stored PROMOTIONAL (filed on its sender alone before the
+            // classifier learned completed-autopay signals) and the stored
+            // value wins at render, so the backfill must re-examine it and
+            // upgrade it to Transactions from the exact reported sample.
+            coEvery { conversationDao.snapshotOneToOneConversations() } returns listOf(
+                conv(stickyCategory = MessageCategory.PROMOTIONAL),
+            )
+            coEvery { messageDao.findRecentIncomingSinceLastOutgoing(9L, 10) } returns listOf(
+                message(
+                    1L,
+                    "Mint Mobile: Your Mint 12 Month 6GB plan has been successfully " +
+                        "autopaid until 11/04/27. Now get back to enjoying the no bill " +
+                        "chill life.",
+                    1000L,
+                ),
+            )
+            coEvery {
+                conversationDao.setStickyCategory(9L, MessageCategory.TRANSACTIONS)
+            } just Runs
+
+            val stored = store.backfill()
+
+            assertThat(stored).isEqualTo(1)
+            coVerify { conversationDao.setStickyCategory(9L, MessageCategory.TRANSACTIONS) }
+        }
+
+    @Test
+    fun `backfill upgrades a promotional thread whose latest incoming is the verizon temp pin sample`() =
+        runTest {
+            // Temp-PIN follow-up (2026-12-05) — the existing Verizon
+            // thread is stored PROMOTIONAL (filed on its sender alone
+            // before the OTP detector learned temp PINs) and the stored
+            // value wins at render, so the backfill must re-examine it
+            // and upgrade it to OTP from the exact reported sample.
+            coEvery { conversationDao.snapshotOneToOneConversations() } returns listOf(
+                conv(stickyCategory = MessageCategory.PROMOTIONAL),
+            )
+            coEvery { messageDao.findRecentIncomingSinceLastOutgoing(9L, 10) } returns listOf(
+                message(
+                    1L,
+                    "Verizon Msg: Your temp PIN is 3063 & is only valid during " +
+                        "your current call w/us. Safeguarding may allow agent " +
+                        "access to mobile data/insights if applicable.",
+                    1000L,
+                ),
+            )
+            coEvery {
+                conversationDao.setStickyCategory(9L, MessageCategory.OTP)
+            } just Runs
+
+            val stored = store.backfill()
+
+            assertThat(stored).isEqualTo(1)
+            coVerify { conversationDao.setStickyCategory(9L, MessageCategory.OTP) }
+        }
+
+    @Test
+    fun `backfill leaves a promotional marketing thread promotional without a write`() = runTest {
+        // The counterexample: same carrier pitching a plan "with autopay"
+        // is marketing — re-examination must not pull it into Transactions
+        // and must not rewrite the value it already holds.
         coEvery { conversationDao.snapshotOneToOneConversations() } returns listOf(
             conv(stickyCategory = MessageCategory.PROMOTIONAL),
+        )
+        coEvery { messageDao.findRecentIncomingSinceLastOutgoing(9L, 10) } returns listOf(
+            message(
+                1L,
+                "Mint Mobile: Switch today and get 50% off a 12 Month 6GB plan " +
+                    "with autopay. Limited time offer, reply STOP to end.",
+                1000L,
+            ),
         )
 
         val stored = store.backfill()
 
         assertThat(stored).isEqualTo(0)
-        coVerify(exactly = 0) { messageDao.findRecentIncomingSinceLastOutgoing(any(), any()) }
+        // No setStickyCategory stub: the strict mock would throw if
+        // the store wrote anyway.
+    }
+
+    @Test
+    fun `backfill never downgrades a promotional thread with an all plain window`() = runTest {
+        coEvery { conversationDao.snapshotOneToOneConversations() } returns listOf(
+            conv(stickyCategory = MessageCategory.PROMOTIONAL),
+        )
+        coEvery { messageDao.findRecentIncomingSinceLastOutgoing(9L, 10) } returns listOf(
+            message(2L, "Hey, just checking in", 2000L),
+            message(1L, "See you Saturday!", 1000L),
+        )
+
+        val stored = store.backfill()
+
+        assertThat(stored).isEqualTo(0)
+        // No setStickyCategory stub: the strict mock would throw if
+        // the store wrote anyway.
     }
 }

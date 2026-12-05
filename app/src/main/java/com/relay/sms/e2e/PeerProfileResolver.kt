@@ -7,7 +7,9 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.datastore.PeerProfileStore
+import java.io.File
 
 /**
  * Round 74 — the peer display rule (pure Kotlin, no Android
@@ -31,6 +33,17 @@ import com.relay.sms.data.local.datastore.PeerProfileStore
  * with an empty name or a missing photo counts as absent for
  * that half (a blank contact name never blanks the pushed
  * name).
+ *
+ * Avatar fallback (2026-12-05): the rule holds on EVERY
+ * surface, whatever the "Use address book photos" toggle —
+ * toggle ON with a contact photo shows the contact photo,
+ * toggle ON with NO contact photo shows the pushed Relay
+ * avatar, toggle OFF shows the Relay avatar first. A surface
+ * that only ever loads the contact photo (forward picker,
+ * Vault, Scheduled, compose picker, call popup) breaks the
+ * middle case; those surfaces resolve through [resolvePhoto]
+ * / [peerAvatarFile] below instead of the contact lookup
+ * alone. The name half follows the same shape ([resolveName]).
  */
 object PeerProfileResolver {
 
@@ -96,4 +109,61 @@ object PeerProfileResolver {
      */
     fun hasPushedProfile(peer: PeerProfileStore.Record?): Boolean =
         peer?.displayName != null || peer?.avatarHashHex != null
+
+    /**
+     * The photo half of [resolve] on its own, for surfaces
+     * that already hold both candidate URIs: toggle ON puts
+     * the contact photo first and the pushed Relay avatar is
+     * the fallback when the contact has none; toggle OFF
+     * reverses the order. Blank counts as absent.
+     */
+    fun resolvePhoto(
+        useAddressBookPhotos: Boolean,
+        contactPhotoUri: String?,
+        peerPhotoUri: String?,
+    ): String? {
+        val contactPhoto = contactPhotoUri?.takeIf { it.isNotBlank() }
+        val pushedPhoto = peerPhotoUri?.takeIf { it.isNotBlank() }
+        return if (useAddressBookPhotos) {
+            contactPhoto ?: pushedPhoto
+        } else {
+            pushedPhoto ?: contactPhoto
+        }
+    }
+
+    /**
+     * The name half of [resolve] on its own (no number
+     * fallback — null when neither side names the peer, so
+     * the caller keeps its own unknown treatment): toggle ON
+     * puts the contact name first, the pushed Relay name is
+     * the fallback; toggle OFF reverses the order. Blank
+     * counts as absent.
+     */
+    fun resolveName(
+        useAddressBookPhotos: Boolean,
+        contactName: String?,
+        pushedName: String?,
+    ): String? {
+        val contact = contactName?.trim()?.takeIf { it.isNotEmpty() }
+        val pushed = pushedName?.trim()?.takeIf { it.isNotEmpty() }
+        return if (useAddressBookPhotos) contact ?: pushed else pushed ?: contact
+    }
+
+    /**
+     * The stored pushed thumbnail file for [rawAddress], or
+     * null when the peer pushed no avatar, the record carries
+     * no hash, or the thumbnail file is gone. [profiles] is
+     * the store's current map (canonical-address keyed); the
+     * caller turns the file into a URI. A null [store]
+     * (tests) reads as no thumbnail.
+     */
+    fun peerAvatarFile(
+        store: PeerProfileStore?,
+        profiles: Map<String, PeerProfileStore.Record>,
+        rawAddress: String,
+    ): File? {
+        val canonical = rawAddress.canonicalPhone()
+        val hash = profiles[canonical]?.avatarHashHex ?: return null
+        return store?.avatarFile(canonical, hash)
+    }
 }

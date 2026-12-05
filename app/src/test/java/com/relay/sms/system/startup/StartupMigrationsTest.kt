@@ -291,6 +291,8 @@ class StartupMigrationsTest {
         coVerify(exactly = 1) { stickyCategories.backfill() }
         assertThat(state.first().advanced.stickyCategoryBackfilledV20).isTrue()
         assertThat(state.first().advanced.stickyCategoryBackfilledV22).isTrue()
+        assertThat(state.first().advanced.stickyCategoryBackfilledAutopay).isTrue()
+        assertThat(state.first().advanced.stickyCategoryBackfilledTempPin).isTrue()
     }
 
     @Test
@@ -301,6 +303,8 @@ class StartupMigrationsTest {
                 advanced = AppSettings().advanced.copy(
                     stickyCategoryBackfilledV20 = true,
                     stickyCategoryBackfilledV22 = true,
+                    stickyCategoryBackfilledAutopay = true,
+                    stickyCategoryBackfilledTempPin = true,
                 ),
             ),
         )
@@ -331,6 +335,59 @@ class StartupMigrationsTest {
         coVerify(exactly = 1) { stickyCategories.backfill() }
         assertThat(state.first().advanced.stickyCategoryBackfilledV20).isTrue()
         assertThat(state.first().advanced.stickyCategoryBackfilledV22).isTrue()
+    }
+
+    /**
+     * Autopay follow-up (2026-12-05) — the third pass: an install that
+     * already ran both earlier passes (V20 + V22 flags set, the fleet
+     * holding the Mint thread stored Promotional) still runs the
+     * backfill once under the new flag, so Promotional-stored threads
+     * are re-examined under the completed-autopay signals.
+     */
+    @Test
+    fun backfillThirdPassRunsWhenV20AndV22DoneAndAutopayNotDone() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { stickyCategories.backfill() } returns 1
+        val (settings, state) = fakeSettings(
+            AppSettings().copy(
+                advanced = AppSettings().advanced.copy(
+                    stickyCategoryBackfilledV20 = true,
+                    stickyCategoryBackfilledV22 = true,
+                ),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { stickyCategories.backfill() }
+        assertThat(state.first().advanced.stickyCategoryBackfilledAutopay).isTrue()
+    }
+
+    /**
+     * Temp-PIN follow-up (2026-12-05) — the fourth pass: an install
+     * that already ran the three earlier passes (the fleet holding the
+     * Verizon thread stored Promotional) still runs the backfill once
+     * under the new flag, so Promotional-stored threads are
+     * re-examined under the temp-PIN OTP signals.
+     */
+    @Test
+    fun backfillFourthPassRunsWhenEarlierPassesDoneAndTempPinNotDone() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { stickyCategories.backfill() } returns 1
+        val (settings, state) = fakeSettings(
+            AppSettings().copy(
+                advanced = AppSettings().advanced.copy(
+                    stickyCategoryBackfilledV20 = true,
+                    stickyCategoryBackfilledV22 = true,
+                    stickyCategoryBackfilledAutopay = true,
+                ),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { stickyCategories.backfill() }
+        assertThat(state.first().advanced.stickyCategoryBackfilledTempPin).isTrue()
     }
 
     /**

@@ -83,6 +83,31 @@ class OtpCodeDetectorTest {
         assertThat(OtpCodeDetector.detect("Your passcode: 556677")).isEqualTo("556677")
     }
 
+    @Test fun `temp pin valid during current call`() {
+        // Verizon sample (2026-12-05): a 4-digit temp PIN embedded in a
+        // longer message — the validity/current-call wording is what
+        // makes it a one-time code.
+        assertThat(
+            OtpCodeDetector.detect(
+                "Verizon Msg: Your temp PIN is 3063 & is only valid during " +
+                    "your current call w/us. Safeguarding may allow agent " +
+                    "access to mobile data/insights if applicable.",
+            ),
+        ).isEqualTo("3063")
+    }
+
+    @Test fun `temporary and one-time pin with validity wording`() {
+        assertThat(
+            OtpCodeDetector.detect("Your temporary PIN is 123456. It expires in 10 minutes."),
+        ).isEqualTo("123456")
+        assertThat(
+            OtpCodeDetector.detect("One-time PIN: 4321, valid for 5 minutes."),
+        ).isEqualTo("4321")
+        assertThat(
+            OtpCodeDetector.detect("654321 is your temp PIN for this call."),
+        ).isEqualTo("654321")
+    }
+
     // ──────────────── Tier 2 : standalone ────────────────
 
     @Test fun `bare six digit message`() {
@@ -169,5 +194,25 @@ class OtpCodeDetectorTest {
 
     @Test fun `code word without digits is not a code`() {
         assertThat(OtpCodeDetector.detect("Your verification code is on its way")).isNull()
+    }
+
+    @Test fun `ordinary pin mention is not a code`() {
+        // A bare PIN is a standing credential reference, not a one-time
+        // code — no temp/temporary wording, no validity window.
+        assertThat(OtpCodeDetector.detect("Your PIN is 1234. Keep it secret.")).isNull()
+        assertThat(OtpCodeDetector.detect("Never share your PIN 1234 with anyone.")).isNull()
+    }
+
+    @Test fun `temp pin without validity wording is not a code`() {
+        assertThat(OtpCodeDetector.detect("Your temp PIN is 1234.")).isNull()
+    }
+
+    @Test fun `temp pin marketing is not a code`() {
+        assertThat(
+            OtpCodeDetector.detect("Use temp PIN 1234 to get 20% off today. Reply STOP to end."),
+        ).isNull()
+        assertThat(
+            OtpCodeDetector.detect("Your temporary PIN 1234 unlocks a special offer."),
+        ).isNull()
     }
 }

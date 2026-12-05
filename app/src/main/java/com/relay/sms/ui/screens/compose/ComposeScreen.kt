@@ -76,11 +76,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.core.result.AppError
 import com.relay.sms.domain.model.Contact
 import com.relay.sms.domain.model.NOTE_TITLE_MAX_LENGTH
 import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.system.settings.ouvrirLaFicheDeLApplication
 import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.RelayAvatar
@@ -115,6 +117,10 @@ fun ComposeScreen(
     // Client mode C3 — the create-contact row is hidden on a linked
     // device (no contact frames until C4).
     val isClientMode by viewModel.isClientMode.collectAsStateWithLifecycle()
+    // Avatar fallback (2026-12-05): pushed Relay names/avatars +
+    // the address-book toggle, resolved per row below.
+    val peerDisplays by viewModel.peerDisplays.collectAsStateWithLifecycle()
+    val useAddressBookPhotos by viewModel.useAddressBookPhotos.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHost = remember { SnackbarHostState() }
@@ -237,6 +243,8 @@ fun ComposeScreen(
                     onGroupNameChange = { groupName = it },
                     recipients = state.recipients,
                     contacts = state.results,
+                    peerDisplays = peerDisplays,
+                    useAddressBookPhotos = useAddressBookPhotos,
                     onRemoveRecipient = viewModel::removeRecipient,
                     onContinue = { viewModel.createConversation(groupName) },
                     modifier = Modifier.weight(1f),
@@ -456,10 +464,24 @@ fun ComposeScreen(
                         // Display-only formatting, same as the thread header:
                         // the reference screen shows (xxx) xxx-xxxx numbers.
                         val displayNumber = number.formatPhoneNumberForDisplay()
+                        // Avatar fallback (2026-12-05): contact
+                        // name/photo win under the toggle, the
+                        // pushed Relay name/avatar are the
+                        // fallback (and win with it off) — each
+                        // half independently.
+                        val peer = peerDisplays[number.canonicalPhone()]
                         ContactRow(
-                            name = contact.displayName ?: displayNumber,
+                            name = PeerProfileResolver.resolveName(
+                                useAddressBookPhotos,
+                                contact.displayName,
+                                peer?.name,
+                            ) ?: displayNumber,
                             detail = displayNumber,
-                            photoUri = contact.photoUri,
+                            photoUri = PeerProfileResolver.resolvePhoto(
+                                useAddressBookPhotos,
+                                contact.photoUri,
+                                peer?.avatarUri,
+                            ),
                             showSelection = picking,
                             selected = selectedNumbers.contains(PhoneAddress.of(number).normalized),
                             onClick = {
@@ -530,6 +552,8 @@ private fun GroupNameContent(
     onGroupNameChange: (String) -> Unit,
     recipients: List<PhoneAddress>,
     contacts: List<Contact>,
+    peerDisplays: Map<String, ComposeViewModel.PeerDisplay>,
+    useAddressBookPhotos: Boolean,
     onRemoveRecipient: (PhoneAddress) -> Unit,
     onContinue: () -> Unit,
     modifier: Modifier = Modifier,
@@ -546,9 +570,22 @@ private fun GroupNameContent(
         }
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             items(recipients, key = { it.normalized }) { addr ->
+                val contact = contacts.firstOrNull { c ->
+                    c.phones.any { it.normalized == addr.normalized }
+                }
+                val peer = peerDisplays[addr.raw.canonicalPhone()]
                 GroupMemberRow(
                     address = addr,
-                    name = contacts.displayNameFor(addr),
+                    name = PeerProfileResolver.resolveName(
+                        useAddressBookPhotos,
+                        contact?.displayName,
+                        peer?.name,
+                    ),
+                    photoUri = PeerProfileResolver.resolvePhoto(
+                        useAddressBookPhotos,
+                        contact?.photoUri,
+                        peer?.avatarUri,
+                    ),
                     onRemove = { onRemoveRecipient(addr) },
                 )
             }
@@ -614,6 +651,7 @@ private fun NoteNameContent(
 private fun GroupMemberRow(
     address: PhoneAddress,
     name: String?,
+    photoUri: String?,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -626,7 +664,7 @@ private fun GroupMemberRow(
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RelayAvatar(label = name ?: displayNumber, size = 48.dp)
+        RelayAvatar(label = name ?: displayNumber, size = 48.dp, customUri = photoUri)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -664,16 +702,6 @@ private fun GroupMemberRow(
         }
     }
 }
-
-/**
- * The display name of the contact owning [addr], or null when the number
- * is not in the loaded contacts. Matches by normalized number, like the
- * selection circles in the picking list.
- */
-private fun List<Contact>.displayNameFor(addr: PhoneAddress): String? =
-    firstOrNull { contact ->
-        contact.phones.any { it.normalized == addr.normalized }
-    }?.displayName
 
 /**
  * Group-mode header, same geometry as the thread header: 44dp row, back chevron 22dp in

@@ -1391,8 +1391,14 @@ class ThreadViewModel @Inject constructor(
                         android.net.Uri.fromFile(file).toString()
                     }
                 }
+                // Avatar fallback (2026-12-05), name half: a
+                // contact entry with a BLANK name counts as no
+                // contact name — it must not block the pushed
+                // Relay name (the photo half already treats a
+                // missing photo the same way).
                 val peerDisplayName = if (
-                    !isGroup && (firstContact == null || !useAddressBookPhotos)
+                    !isGroup &&
+                    (firstContact?.displayName.isNullOrBlank() || !useAddressBookPhotos)
                 ) {
                     numbers.firstOrNull()?.let { raw ->
                         peerProfiles[raw.canonicalPhone()]

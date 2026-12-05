@@ -26,7 +26,10 @@ package com.relay.sms.domain.otp
  *    either order ("Your verification code is 123456", "123456 is your
  *    verification code"). Keywords cover the app's five languages (EN, FR,
  *    DE, ES, IT). 4–8 digits: the context is what makes a 4-digit code
- *    readable as a code rather than a year.
+ *    readable as a code rather than a year. A temp/temporary/one-time PIN
+ *    counts only with validity or current-call wording ("only valid during
+ *    your current call", "expires in 10 minutes") — a bare PIN mention is
+ *    an ordinary credential reference, not a one-time code.
  * 2. **Standalone** — no code word anywhere, the digits stand on their own:
  *    the whole message is just the code ("123456", "123 456", "G-123456"),
  *    or a single 6–8 digit run in an otherwise number-free message.
@@ -123,6 +126,24 @@ object OtpCodeDetector {
     )
 
     /**
+     * A temporary PIN phrase. Deliberately not part of [CODE_KEYWORDS]: it
+     * only counts together with [TEMP_PIN_VALIDITY_REGEX], so ordinary PIN
+     * mentions and marketing that borrows "temp PIN" stay undetected.
+     */
+    private val TEMP_PIN_REGEX = Regex(
+        """\b(?:temp|temporary|one[-\s]time)\s+pin\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Validity / session wording that makes a temporary PIN a one-time code. */
+    private val TEMP_PIN_VALIDITY_REGEX = Regex(
+        """\b(?:only\s+valid|valid\s+(?:during|for\s+\d+\s*(?:minutes?|mins?|hours?))""" +
+            """|expires?|expiring|current\s+call|during\s+(?:this|your|the)\s+call""" +
+            """|for\s+(?:this|your|the)\s+call)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
      * A plain code run: 4–8 digits, neither preceded nor followed by a digit
      * or a letter (a 9-digit ID must not match as its first 8 digits, and
      * "AB123456" is a reference, not a code), and not one group of a spaced
@@ -149,6 +170,9 @@ object OtpCodeDetector {
         if (body.isBlank()) return null
         val text = if (body.length > MAX_BODY_LENGTH) body.substring(0, MAX_BODY_LENGTH) else body
         findContextCode(text)?.let { return it }
+        if (TEMP_PIN_VALIDITY_REGEX.containsMatchIn(text)) {
+            findContextCode(text, TEMP_PIN_REGEX)?.let { return it }
+        }
         return findStandaloneCode(text)
     }
 
@@ -161,8 +185,8 @@ object OtpCodeDetector {
      * mention, and a later number is usually something else (an expiry, a
      * helpline).
      */
-    private fun findContextCode(text: String): String? {
-        val keyword = KEYWORD_REGEX.find(text) ?: return null
+    private fun findContextCode(text: String, keywordRegex: Regex = KEYWORD_REGEX): String? {
+        val keyword = keywordRegex.find(text) ?: return null
         // Digits after the keyword, within [MAX_CONTEXT_DISTANCE] chars.
         val after = text.substring(
             keyword.range.last + 1,

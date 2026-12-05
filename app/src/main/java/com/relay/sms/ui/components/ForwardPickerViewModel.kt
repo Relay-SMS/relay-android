@@ -6,11 +6,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.e2e.PeerProfileResolver
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -45,6 +49,14 @@ class ForwardPickerViewModel @Inject constructor(
     private val contacts: ContactRepository,
     private val settings: SettingsRepository,
     @IoDispatcher private val io: CoroutineDispatcher,
+    /**
+     * Avatar fallback (2026-12-05) — the pushed Relay profiles,
+     * so a peer whose contact entry has no photo still shows
+     * their Relay avatar here (and their Relay name when it
+     * wins). Nullable with a null default so existing tests
+     * keep compiling; Hilt provides the real store.
+     */
+    private val peerProfileStore: PeerProfileStore? = null,
 ) : ViewModel() {
 
     // v1.6.1 (audit QUAL-17) — @Stable pour Compose recomposition skipping.
@@ -116,26 +128,68 @@ class ForwardPickerViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     /**
-     * Round 56 — contact photos for the sheet's rows, keyed by conversation id.
-     * Same source as the list: the cached `ContactRepository` lookup on IO. A custom
-     * avatar still wins (those rows are skipped here), groups are skipped (their member
-     * photos come from [groupMemberPhotos]), and a denied `READ_CONTACTS` just yields
-     * no photos — initials stay the fallback.
+     * The pushed Relay profiles + the address-book toggle, the
+     * two inputs the avatar fallback resolves from (see
+     * [PeerProfileResolver]): toggle ON, the contact photo
+     * wins and the Relay avatar shows when the contact has
+     * none; toggle OFF, the Relay avatar wins. A null store
+     * (tests) reads as no profiles.
+     */
+    private val peerProfiles: StateFlow<Map<String, PeerProfileStore.Record>> =
+        (peerProfileStore?.flow ?: flowOf(emptyMap()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    private val useAddressBookPhotos: StateFlow<Boolean> = settings.state
+        .map { it.conversations.useAddressBookPhotos }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
+
+    /** One address's resolved photo URI under the toggle, or null. */
+    private suspend fun resolvedPhoto(
+        raw: String,
+        profiles: Map<String, PeerProfileStore.Record>,
+        useAddressBook: Boolean,
+    ): String? {
+        val contactPhoto = runCatching { contacts.lookupByPhone(raw)?.photoUri }
+            .getOrNull()
+        val peerPhoto = PeerProfileResolver.peerAvatarFile(peerProfileStore, profiles, raw)
+            ?.let { android.net.Uri.fromFile(it).toString() }
+        return PeerProfileResolver.resolvePhoto(useAddressBook, contactPhoto, peerPhoto)
+    }
+
+    /**
+     * Round 56 — photos for the sheet's rows, keyed by conversation id.
+     * Same source as the list: the cached `ContactRepository` lookup on IO,
+     * with the pushed Relay avatar as the fallback when the contact has
+     * no photo (avatar fallback, 2026-12-05 — this flow used to read the
+     * contact photo alone, so a Relay-only avatar showed initials here
+     * while the list showed the photo). A custom avatar still wins
+     * (those rows are skipped here), groups are skipped (their member
+     * photos come from [groupMemberPhotos]), and a denied `READ_CONTACTS`
+     * just yields no contact photos — the Relay avatar still shows.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val contactPhotos: StateFlow<Map<Long, String>> = _state
-        .map { state ->
-            state.conversations
-                .filter { !it.isGroup && it.avatarUri == null }
-                .map { it.id to it.firstAddress?.raw }
+    val contactPhotos: StateFlow<Map<Long, String>> = combine(
+        _state,
+        peerProfiles,
+        peerProfileStore?.avatarVersion ?: flowOf(0L),
+        useAddressBookPhotos,
+    ) { state, profiles, _, useAddressBook -> Triple(state, profiles, useAddressBook) }
+        .map { (state, profiles, useAddressBook) ->
+            Triple(
+                state.conversations
+                    .filter { !it.isGroup && it.avatarUri == null }
+                    .map { it.id to it.firstAddress?.raw },
+                profiles,
+                useAddressBook,
+            )
         }
         .distinctUntilChanged()
-        .mapLatest { keys ->
+        .mapLatest { (keys, profiles, useAddressBook) ->
             withContext(io) {
                 keys.mapNotNull { (id, phone) ->
                     val raw = phone ?: return@mapNotNull null
-                    runCatching { contacts.lookupByPhone(raw)?.photoUri }
-                        .getOrNull()?.let { id to it }
+                    resolvedPhoto(raw, profiles, useAddressBook)?.let { id to it }
                 }.toMap()
             }
         }
@@ -143,25 +197,36 @@ class ForwardPickerViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
     /**
-     * Round 56 — contact photos of the first two members of each group conversation,
-     * keyed by conversation id. Same shape as [contactPhotos]: a group with a custom
-     * avatar is skipped, and an entry is emitted only when at least one of the two
-     * members has a photo (a member without one leaves a null slot, so the minis keep
-     * their address order).
+     * Round 56 — photos of the first two members of each group conversation,
+     * keyed by conversation id, each member resolved like [contactPhotos]
+     * (contact photo first under the toggle, Relay avatar as fallback).
+     * A group with a custom avatar is skipped, and an entry is emitted
+     * only when at least one of the two members has a photo (a member
+     * without one leaves a null slot, so the minis keep their address
+     * order).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val groupMemberPhotos: StateFlow<Map<Long, List<String?>>> = _state
-        .map { state ->
-            state.conversations
-                .filter { it.isGroup && it.avatarUri == null }
-                .map { it.id to it.addresses.take(2).map { addr -> addr.raw } }
+    val groupMemberPhotos: StateFlow<Map<Long, List<String?>>> = combine(
+        _state,
+        peerProfiles,
+        peerProfileStore?.avatarVersion ?: flowOf(0L),
+        useAddressBookPhotos,
+    ) { state, profiles, _, useAddressBook -> Triple(state, profiles, useAddressBook) }
+        .map { (state, profiles, useAddressBook) ->
+            Triple(
+                state.conversations
+                    .filter { it.isGroup && it.avatarUri == null }
+                    .map { it.id to it.addresses.take(2).map { addr -> addr.raw } },
+                profiles,
+                useAddressBook,
+            )
         }
         .distinctUntilChanged()
-        .mapLatest { keys ->
+        .mapLatest { (keys, profiles, useAddressBook) ->
             withContext(io) {
                 keys.mapNotNull { (id, phones) ->
                     val photos = phones.map { raw ->
-                        runCatching { contacts.lookupByPhone(raw)?.photoUri }.getOrNull()
+                        resolvedPhoto(raw, profiles, useAddressBook)
                     }
                     if (photos.any { it != null }) id to photos else null
                 }.toMap()
@@ -169,6 +234,30 @@ class ForwardPickerViewModel @Inject constructor(
         }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * Avatar fallback (2026-12-05), name half — the pushed Relay
+     * display name per 1:1 conversation, for rows where that name
+     * wins: no contact name (the row's `displayName`, resolved by
+     * the mirror), or the address-book toggle off. The sheet
+     * applies it over the row label; a custom name still wins
+     * there. Groups keep their joined title.
+     */
+    val peerDisplayNames: StateFlow<Map<Long, String>> =
+        combine(_state, peerProfiles, useAddressBookPhotos) { state, profiles, useAddressBook ->
+            state.conversations
+                .filter {
+                    val nameMayWin = it.displayName.isNullOrBlank() || !useAddressBook
+                    !it.isGroup && nameMayWin
+                }
+                .mapNotNull { conv ->
+                    val canonical = conv.firstAddress?.raw?.canonicalPhone()
+                        ?: return@mapNotNull null
+                    profiles[canonical]?.displayName?.takeIf { it.isNotBlank() }
+                        ?.let { conv.id to it }
+                }.toMap()
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
     /**
      * Round 56 — whether avatars show at all, same setting as the list: off hides

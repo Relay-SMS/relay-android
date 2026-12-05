@@ -150,14 +150,15 @@ fun ConversationRow(
     // still scales it, like before.
     val previewStyle =
         RelayText.Preview.copy(fontSize = 14.sp, lineHeight = 18.sp).scaledBy(textFactor)
-    // Round 65 — the preview line's height, in dp: the typing
-    // dots sit in a Box of exactly this height, so swapping the
-    // preview Text for the dots never changes the row's height
-    // and the name / date never move when typing starts. The
-    // height follows the message-text-size setting (the dots'
-    // box is derived from the same scaled style, not a magic
-    // constant).
+    // Reserve the configured preview height even when the
+    // current preview only fills one line. Otherwise sending
+    // a one-word message after a multiline preview shrinks
+    // the centered text column and the name / date / badge
+    // visibly drop. The typing dots use the same reserved
+    // height, so swapping preview text for dots is stable too.
+    val reservedPreviewLines = conversationPreviewReservedLines(previewLines)
     val previewLineHeight = with(LocalDensity.current) { previewStyle.lineHeight.toPx().toDp() }
+    val previewReservedHeight = previewLineHeight * reservedPreviewLines
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -273,18 +274,14 @@ fun ConversationRow(
                         // draft and last-message preview included).
                         // The unread chip below stays — it is not
                         // part of the preview line.
-                        // Round 65 — the dots sit in a Box exactly
-                        // as tall as the preview line they replace
-                        // (see previewLineHeight above), so the row
-                        // keeps its height and the name / date stay
-                        // put when the peer starts typing. Without
-                        // it, the row shrank by the line-height
-                        // minus the dot height (18dp − 6dp) and the
-                        // centered text Column moved the name /
-                        // date down ~6dp.
+                        // The dots sit in a Box exactly as tall
+                        // as the reserved preview area they
+                        // replace, so the row keeps its height
+                        // and the name / date stay put when the
+                        // peer starts typing.
                         if (isTyping) {
                             Box(
-                                modifier = Modifier.weight(1f).height(previewLineHeight),
+                                modifier = Modifier.weight(1f).height(previewReservedHeight),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 TypingIndicatorDots()
@@ -394,7 +391,8 @@ fun ConversationRow(
                                 },
                                 style = previewStyle,
                                 color = cs.onSurfaceVariant,
-                                maxLines = previewLines,
+                                minLines = reservedPreviewLines,
+                                maxLines = reservedPreviewLines,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
@@ -420,6 +418,10 @@ fun ConversationRow(
         }
     }
 }
+
+/** Preview lines reserved by a conversation row, clamped to the supported setting range. */
+internal fun conversationPreviewReservedLines(previewLines: Int): Int =
+    previewLines.coerceIn(1, 2)
 
 /**
  * The leading avatar of a list row: two overlapping member avatars for a

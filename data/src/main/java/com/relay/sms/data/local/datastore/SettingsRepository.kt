@@ -546,6 +546,8 @@ class SettingsRepository(
                 emptyConversationsPurgedV1272 = p[K.emptyConversationsPurgedV1272] ?: false,
                 stickyCategoryBackfilledV20 = p[K.stickyCategoryBackfilledV20] ?: false,
                 stickyCategoryBackfilledV22 = p[K.stickyCategoryBackfilledV22] ?: false,
+                stickyCategoryBackfilledAutopay = p[K.stickyCategoryBackfilledAutopay] ?: false,
+                stickyCategoryBackfilledTempPin = p[K.stickyCategoryBackfilledTempPin] ?: false,
                 stickyCategoryBackfilledPostImport = p[K.stickyCategoryBackfilledPostImport] ?: false,
                 groupConversationsRepairedV26 = p[K.groupConversationsRepairedV26] ?: false,
                 missingMmsRepairedV60 = p[K.missingMmsRepairedV60] ?: false,
@@ -723,6 +725,8 @@ class SettingsRepository(
         this[K.emptyConversationsPurgedV1272] = s.advanced.emptyConversationsPurgedV1272
         this[K.stickyCategoryBackfilledV20] = s.advanced.stickyCategoryBackfilledV20
         this[K.stickyCategoryBackfilledV22] = s.advanced.stickyCategoryBackfilledV22
+        this[K.stickyCategoryBackfilledAutopay] = s.advanced.stickyCategoryBackfilledAutopay
+        this[K.stickyCategoryBackfilledTempPin] = s.advanced.stickyCategoryBackfilledTempPin
         this[K.stickyCategoryBackfilledPostImport] = s.advanced.stickyCategoryBackfilledPostImport
         this[K.groupConversationsRepairedV26] = s.advanced.groupConversationsRepairedV26
         this[K.missingMmsRepairedV60] = s.advanced.missingMmsRepairedV60
@@ -1025,6 +1029,14 @@ class SettingsRepository(
         /** Spam follow-up (schema v22) — second passe du backfill one-shot. */
         val stickyCategoryBackfilledV22 =
             booleanPreferencesKey("advanced.stickyCategoryBackfilledV22")
+
+        /** Autopay follow-up (2026-12-05) — troisieme passe du backfill one-shot. */
+        val stickyCategoryBackfilledAutopay =
+            booleanPreferencesKey("advanced.stickyCategoryBackfilledAutopay")
+
+        /** Temp-PIN follow-up (2026-12-05) — quatrieme passe du backfill one-shot. */
+        val stickyCategoryBackfilledTempPin =
+            booleanPreferencesKey("advanced.stickyCategoryBackfilledTempPin")
 
         /** Round 50 — backfill one-shot APRES import (voir AppSettings). */
         val stickyCategoryBackfilledPostImport =

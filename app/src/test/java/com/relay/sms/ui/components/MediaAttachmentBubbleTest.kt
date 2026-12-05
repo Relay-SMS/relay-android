@@ -170,10 +170,16 @@ class MediaAttachmentBubbleTest {
         assertThat(stickerContentScale(ContentScale.Crop)).isEqualTo(ContentScale.Fit)
         assertThat(stickerContentScale(ContentScale.Fit)).isEqualTo(ContentScale.Fit)
         val rounded = RoundedCornerShape(24.dp)
-        assertThat(imagePreviewClipShape(true, false, rounded))
+        assertThat(imagePreviewClipShape(true, false, false, rounded))
             .isEqualTo(RectangleShape)
-        assertThat(imagePreviewClipShape(false, false, rounded)).isEqualTo(rounded)
-        assertThat(imagePreviewClipShape(true, true, rounded)).isEqualTo(rounded)
+        assertThat(imagePreviewClipShape(false, false, false, rounded))
+            .isEqualTo(rounded)
+        assertThat(imagePreviewClipShape(true, true, false, rounded))
+            .isEqualTo(rounded)
+        // Expanded group members keep the rounded photo clip even
+        // when a small PNG/WebP is sticker-shaped by size alone.
+        assertThat(imagePreviewClipShape(true, false, true, rounded))
+            .isEqualTo(rounded)
     }
 
     /**

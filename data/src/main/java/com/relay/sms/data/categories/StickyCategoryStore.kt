@@ -105,9 +105,9 @@ class StickyCategoryStore @Inject constructor(
      * the latest incoming is OTP or Transactions, stores it; else if ANY
      * is Promotional, stores PROMOTIONAL. Returns how many conversations
      * were filed. Bounded (one capped query per conversation), idempotent
-     * (a conversation already filed OTP, Transactions or Promotional is
-     * skipped), and safe to re-run — the flag in `AdvancedSettings` is
-     * the once-guard.
+     * (a conversation already filed OTP or Transactions is skipped, and
+     * re-filing the value a thread already holds writes nothing), and
+     * safe to re-run — the flag in `AdvancedSettings` is the once-guard.
      *
      * Spam follow-up — a thread stored PERSONAL or OTHER is re-examined,
      * not skipped: the classifier gains new signals after the first
@@ -116,19 +116,29 @@ class StickyCategoryStore @Inject constructor(
      * Re-examining is safe — [backfillOne] only ever stores OTP,
      * Transactions or Promotional, never overwrites a stored value with
      * Personal, and leaves an all-plain thread untouched.
+     *
+     * Autopay follow-up (2026-12-05) — a thread stored PROMOTIONAL is
+     * re-examined too: the Mint autopay sample filed Promotional on its
+     * sender alone before the classifier learned completed-autopay
+     * signals, and the stored value wins at render, so without
+     * re-examination the existing thread would stay Promotional until
+     * its next message. Re-examination can only UPGRADE it — the latest
+     * incoming earning OTP or Transactions under the new rules — never
+     * downgrade it: a marketing thread re-files Promotional (no write,
+     * the value is unchanged) and an all-plain window leaves it stored
+     * Promotional untouched.
      */
     suspend fun backfill(): Int {
-        // Contacts never store, and a conversation already filed OTP,
-        // Transactions or Promotional was filed by the receive-time hook
-        // (or a previous backfill run) — filtering up front keeps the
-        // loop to one call per candidate and the backfill idempotent.
-        // PERSONAL / OTHER-stored threads are re-examined (see above).
+        // Contacts never store, and a conversation already filed OTP or
+        // Transactions was filed by the receive-time hook (or a previous
+        // backfill run) — filtering up front keeps the loop to one call
+        // per candidate and the backfill idempotent. PERSONAL / OTHER /
+        // PROMOTIONAL-stored threads are re-examined (see above).
         val conversations = conversationDao.snapshotOneToOneConversations()
             .filter {
                 it.displayName == null &&
                     it.stickyCategory != MessageCategory.OTP &&
-                    it.stickyCategory != MessageCategory.TRANSACTIONS &&
-                    it.stickyCategory != MessageCategory.PROMOTIONAL
+                    it.stickyCategory != MessageCategory.TRANSACTIONS
             }
         var stored = 0
         for (conversation in conversations) {
@@ -162,7 +172,10 @@ class StickyCategoryStore @Inject constructor(
             latest == MessageCategory.OTP || latest == MessageCategory.TRANSACTIONS -> latest
             categories.any { it == MessageCategory.PROMOTIONAL } -> MessageCategory.PROMOTIONAL
             else -> null
-        } ?: return false
+        }
+        // Re-examination re-filing the value already stored (a marketing
+        // thread stored Promotional) is not a change: write nothing.
+        if (value == null || value == conversation.stickyCategory) return false
         conversationDao.setStickyCategory(conversation.id, value)
         return true
     }

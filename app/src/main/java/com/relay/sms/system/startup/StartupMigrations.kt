@@ -144,6 +144,13 @@ class StartupMigrations @Inject constructor(
         // Spam follow-up (schema v22) — une seconde passe rejoue le même
         // backfill sous un second drapeau : le classifieur a gagné de
         // nouveaux signaux depuis la première passe.
+        // Autopay follow-up (2026-12-05) — une troisième passe sous un
+        // troisième drapeau : signaux d'autopay complété (échantillon
+        // Mint classé Promotional sur le seul expéditeur), et les fils
+        // stockés PROMOTIONAL sont réexaminés (upgrade seulement).
+        // Temp-PIN follow-up (2026-12-05) — une quatrième passe sous un
+        // quatrième drapeau : PIN temporaire avec mention de validité /
+        // appel en cours (échantillon Verizon classé Promotional).
         runCatching { backfillStickyCategories(advanced) }
             .onFailure { Timber.w(it, "sticky category backfill failed") }
 
@@ -307,20 +314,44 @@ class StartupMigrations @Inject constructor(
      * gardée par les deux drapeaux : une installation fraîche pose les
      * deux d'un coup, une installation déjà passée en v20 ne rejoue
      * que la seconde passe.
+     *
+     * Autopay follow-up (2026-12-05) — une troisième passe sous un
+     * troisième drapeau, même mécanique : le classifieur a gagné les
+     * signaux d'autopay complété et le backfill réexamine les fils
+     * stockés PROMOTIONAL (upgrade vers Transactions/OTP seulement,
+     * jamais de rétrogradation), donc le fil Mint déjà classé
+     * Promotional rejoint Transactions sans attendre un nouveau
+     * message. Une seule invocation, gardée par les trois drapeaux.
+     *
+     * Temp-PIN follow-up (2026-12-05) — une quatrième passe sous un
+     * quatrième drapeau, même mécanique : le détecteur OTP a gagné les
+     * PIN temporaires avec mention de validité / appel en cours, donc
+     * le fil Verizon déjà classé Promotional rejoint OTP sans attendre
+     * un nouveau message. Une seule invocation, gardée par les quatre
+     * drapeaux.
      */
     private suspend fun backfillStickyCategories(advanced: AdvancedSettings) {
-        if (advanced.stickyCategoryBackfilledV20 && advanced.stickyCategoryBackfilledV22) return
+        if (stickyCategoryBackfillComplete(advanced)) return
         val stored = stickyCategories.get().backfill()
         settings.update { s ->
             s.copy(
                 advanced = s.advanced.copy(
                     stickyCategoryBackfilledV20 = true,
                     stickyCategoryBackfilledV22 = true,
+                    stickyCategoryBackfilledAutopay = true,
+                    stickyCategoryBackfilledTempPin = true,
                 ),
             )
         }
         if (stored > 0) Timber.i("sticky category backfill: %d conversation(s) filed", stored)
     }
+
+    private fun stickyCategoryBackfillComplete(advanced: AdvancedSettings): Boolean = listOf(
+        advanced.stickyCategoryBackfilledV20,
+        advanced.stickyCategoryBackfilledV22,
+        advanced.stickyCategoryBackfilledAutopay,
+        advanced.stickyCategoryBackfilledTempPin,
+    ).all { it }
 
     /**
      * Round 50 — re-files the group threads the pre-round-50 MMS import

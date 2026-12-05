@@ -15,12 +15,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.ext.foldForSearch
 import com.relay.sms.core.ext.normalizePhone
 import com.relay.sms.core.ext.oneShotEvents
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.core.result.runCatchingCancellable
+import com.relay.sms.data.local.datastore.PeerProfileStore
+import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.clientmode.ClientActionGateway
 import com.relay.sms.domain.clientmode.NoOpClientActionGateway
@@ -40,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -67,7 +71,51 @@ class ComposeViewModel @Inject constructor(
      * tests compiling; Hilt always provides the real one.
      */
     private val clientActions: ClientActionGateway = NoOpClientActionGateway,
+    /**
+     * Avatar fallback (2026-12-05) — the pushed Relay profiles +
+     * settings, so a contact with no photo still shows their
+     * Relay avatar in the picker (and their Relay name when it
+     * wins). Nullable with null defaults so existing tests keep
+     * compiling; Hilt provides the real collaborators.
+     */
+    private val peerProfileStore: PeerProfileStore? = null,
+    private val settings: SettingsRepository? = null,
 ) : ViewModel() {
+
+    /** One peer's pushed display: Relay name + avatar thumbnail URI. */
+    data class PeerDisplay(val name: String?, val avatarUri: String?)
+
+    /**
+     * Avatar fallback (2026-12-05) — every pushed Relay profile,
+     * keyed by canonical address, for the picker's rows: the
+     * screen resolves each contact against this map under the
+     * address-book toggle ([useAddressBookPhotos]). A null
+     * store (tests) reads as no profiles.
+     */
+    val peerDisplays: StateFlow<Map<String, PeerDisplay>> = combine(
+        peerProfileStore?.flow ?: flowOf(emptyMap()),
+        peerProfileStore?.avatarVersion ?: flowOf(0L),
+    ) { profiles, _ ->
+        profiles.mapValues { (canonical, record) ->
+            PeerDisplay(
+                name = record.displayName?.takeIf { it.isNotBlank() },
+                avatarUri = record.avatarHashHex?.let { hash ->
+                    peerProfileStore?.avatarFile(canonical, hash)
+                        ?.let { android.net.Uri.fromFile(it).toString() }
+                },
+            )
+        }
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /** The "Use address book photos" toggle (default ON). */
+    val useAddressBookPhotos: StateFlow<Boolean> =
+        (
+            settings?.state?.map { it.conversations.useAddressBookPhotos }
+                ?: flowOf(true)
+            )
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
 
     // v1.6.1 (audit QUAL-17) — @Stable pour Compose recomposition skipping.
     @androidx.compose.runtime.Stable
@@ -332,11 +380,21 @@ class ComposeViewModel @Inject constructor(
         // `snapshotFlow` fait le pont état Compose → Flow : le champ lit [searchInput] dans la frame
         // courante, le filtrage se déclenche derrière, sur IO, sans jamais réécrire le champ.
         snapshotFlow { searchInput.trim() }.distinctUntilChanged(),
-        _state.map { it.results }.distinctUntilChanged().map { list ->
+        combine(
+            _state.map { it.results }.distinctUntilChanged(),
+            peerDisplays,
+        ) { list, peers ->
             list.map { c ->
+                // Avatar fallback (2026-12-05), name half: the
+                // pushed Relay name is searchable too — it is
+                // the name the row shows when it wins.
+                val peerName = c.phones.firstNotNullOfOrNull { phone ->
+                    peers[phone.raw.canonicalPhone()]?.name
+                }
                 IndexedContact(
                     contact = c,
-                    foldedName = c.displayName?.foldForSearch().orEmpty(),
+                    foldedName = listOfNotNull(c.displayName, peerName)
+                        .joinToString(" ") { it.foldForSearch() },
                     phoneDigits = c.phones.map { it.normalized },
                 )
             }

@@ -36,7 +36,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.R
 import com.relay.sms.core.ext.asEvents
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.ext.oneShotEvents
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.model.ScheduledMessage
@@ -46,6 +48,7 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.usecase.CancelScheduledMessageUseCase
 import com.relay.sms.domain.usecase.DeleteScheduledMessageUseCase
 import com.relay.sms.domain.usecase.RetryScheduledMessageUseCase
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.ui.components.BottomMenuDestination
 import com.relay.sms.ui.components.MainOverflowMenuButton
 import com.relay.sms.ui.components.RelayBottomMenu
@@ -68,6 +71,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -114,11 +118,19 @@ class ScheduledMessagesViewModel @Inject constructor(
     // row, whose key is non-null, passes this filter like a
     // client-created schedule, and only keyless leftovers stay
     // hidden.
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
     // Scheduled avatars — the cached contacts lookup, the same
     // mechanism as the conversation list's contact photos.
     private val contacts: ContactRepository,
     @IoDispatcher private val io: CoroutineDispatcher,
+    /**
+     * Avatar fallback (2026-12-05) — the pushed Relay profiles,
+     * so a recipient whose contact entry has no photo still
+     * shows their Relay avatar (and Relay name when it wins).
+     * Nullable with a null default so existing tests keep
+     * compiling; Hilt provides the real store.
+     */
+    private val peerProfileStore: PeerProfileStore? = null,
 ) : ViewModel() {
 
     private val isClientMode: StateFlow<Boolean> = settings.flow
@@ -163,19 +175,48 @@ class ScheduledMessagesViewModel @Inject constructor(
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val recipients: StateFlow<Map<Long, List<ScheduledRecipient>>> =
-        combine(pending, failed, contactPhotoTick) { p, f, tick ->
-            tick to (p + f)
+        combine(
+            pending,
+            failed,
+            contactPhotoTick,
+            combine(
+                peerProfileStore?.flow ?: flowOf(emptyMap()),
+                peerProfileStore?.avatarVersion ?: flowOf(0L),
+                settings.flow
+                    .map { it.conversations.useAddressBookPhotos }
+                    .distinctUntilChanged(),
+            ) { profiles, _, useAddressBook -> profiles to useAddressBook },
+        ) { p, f, tick, profileState ->
+            Triple(tick, p + f, profileState)
         }
-            .map { (tick, messages) ->
-                tick to messages.map { it.id to it.addresses.map { addr -> addr.raw } }
+            .map { (tick, messages, profileState) ->
+                Triple(
+                    tick,
+                    messages.map { it.id to it.addresses.map { addr -> addr.raw } },
+                    profileState,
+                )
             }
             .distinctUntilChanged()
-            .mapLatest { (_, keys) ->
+            .mapLatest { (_, keys, profileState) ->
+                val (profiles, useAddressBook) = profileState
                 withContext(io) {
                     keys.associate { (id, raws) ->
                         id to raws.map { raw ->
-                            val contact = runCatching { contacts.lookupByPhone(raw) }.getOrNull()
-                            scheduledRecipient(raw, contact)
+                            val contact = runCatching {
+                                contacts.lookupByPhone(raw)
+                            }.getOrNull()
+                            val peerPhoto = PeerProfileResolver.peerAvatarFile(
+                                peerProfileStore,
+                                profiles,
+                                raw,
+                            )?.let { android.net.Uri.fromFile(it).toString() }
+                            scheduledRecipient(
+                                raw = raw,
+                                contact = contact,
+                                peerName = profiles[raw.canonicalPhone()]?.displayName,
+                                peerPhotoUri = peerPhoto,
+                                useAddressBookPhotos = useAddressBook,
+                            )
                         }
                     }
                 }

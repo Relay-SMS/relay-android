@@ -10,7 +10,9 @@ package com.relay.sms.ui.screens.settings
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.ext.formatPhoneNumberForDisplay
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.settings.AppSettingsSource
@@ -19,11 +21,14 @@ import com.relay.sms.e2e.E2eAccountManager
 import com.relay.sms.e2e.E2eDisplayFormat
 import com.relay.sms.e2e.E2eFailureRecorder
 import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.e2e.PeerProfileResolver
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -65,6 +70,14 @@ class EncryptionSettingsViewModel @Inject constructor(
     private val recorder: E2eFailureRecorder,
     private val settings: AppSettingsSource,
     @IoDispatcher private val io: CoroutineDispatcher,
+    /**
+     * Avatar fallback (2026-12-05), name half — the pushed Relay
+     * profiles, so a verified peer with no contact name shows
+     * their Relay name here instead of the bare number.
+     * Nullable with a null default so existing tests keep
+     * compiling; Hilt provides the real store.
+     */
+    private val peerProfileStore: PeerProfileStore? = null,
 ) : ViewModel() {
 
     /** One verified contact: the peer address plus its display name. */
@@ -161,11 +174,19 @@ class EncryptionSettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch(io) {
-            peerRepository.observeVerifiedPeers().collect { peers ->
+            combine(
+                peerRepository.observeVerifiedPeers(),
+                peerProfileStore?.flow ?: flowOf(emptyMap()),
+                settings.flow,
+            ) { peers, profiles, appSettings ->
+                Triple(peers, profiles, appSettings.conversations.useAddressBookPhotos)
+            }.collect { (peers, profiles, useAddressBook) ->
                 val contacts = peers.map { peer ->
-                    val name = contactRepository.lookupByPhone(peer.address)?.displayName
-                        ?.takeIf { it.isNotBlank() }
-                        ?: peer.address.formatPhoneNumberForDisplay()
+                    val name = PeerProfileResolver.resolveName(
+                        useAddressBook,
+                        contactRepository.lookupByPhone(peer.address)?.displayName,
+                        profiles[peer.address.canonicalPhone()]?.displayName,
+                    ) ?: peer.address.formatPhoneNumberForDisplay()
                     VerifiedContact(address = peer.address, displayName = name)
                 }
                 _state.update { it.copy(verifiedContacts = contacts) }

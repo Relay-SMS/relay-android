@@ -9,13 +9,16 @@ package com.relay.sms.ui.screens.clientcall
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.client.ClientActionSender
 import com.relay.sms.sync.client.ClientCallPhase
@@ -81,6 +84,14 @@ class ClientCallViewModel @Inject constructor(
     private val contacts: ContactRepository,
     private val conversations: ConversationRepository,
     private val settings: SettingsRepository,
+    /**
+     * Avatar fallback (2026-12-05) — the pushed Relay profiles
+     * (synced from the hub), so a caller whose contact entry
+     * has no photo still shows their Relay avatar on the
+     * popup. Nullable with a null default so existing tests
+     * keep compiling; Hilt provides the real store.
+     */
+    private val peerProfileStore: PeerProfileStore? = null,
 ) : ViewModel() {
 
     /**
@@ -131,17 +142,40 @@ class ClientCallViewModel @Inject constructor(
      * photo when the cache knows the number (the lookup is
      * mode-aware — the synced cache in client mode, with a lazy
      * avatar request when the photo is not cached yet), the bare
-     * number otherwise. A failed lookup never hides the popup —
-     * the number alone is still worth showing.
+     * number otherwise. Avatar fallback (2026-12-05): under the
+     * address-book toggle the contact wins and the pushed Relay
+     * name/avatar are the fallback when the contact has none;
+     * with the toggle off the Relay side wins — each half
+     * independently ([PeerProfileResolver]). A failed lookup
+     * never hides the popup — the number alone is still worth
+     * showing.
      */
     private suspend fun resolvePopup(number: String): ClientCallPopup {
         val contact = number.takeIf { it.isNotBlank() }?.let {
             runCatching { contacts.lookupByPhone(it) }.getOrNull()
         }
+        val profiles = runCatching { peerProfileStore?.flow?.first() }
+            .getOrNull().orEmpty()
+        val peer = number.takeIf { it.isNotBlank() }
+            ?.let { profiles[it.canonicalPhone()] }
+        val peerPhoto = number.takeIf { it.isNotBlank() }?.let {
+            PeerProfileResolver.peerAvatarFile(peerProfileStore, profiles, it)
+                ?.let { file -> android.net.Uri.fromFile(file).toString() }
+        }
+        val useAddressBook = settings.hydratedOrNull()
+            ?.conversations?.useAddressBookPhotos ?: true
         return ClientCallPopup(
             number = number,
-            displayName = contact?.displayName,
-            avatarUri = contact?.photoUri,
+            displayName = PeerProfileResolver.resolveName(
+                useAddressBook,
+                contact?.displayName,
+                peer?.displayName,
+            ),
+            avatarUri = PeerProfileResolver.resolvePhoto(
+                useAddressBook,
+                contact?.photoUri,
+                peerPhoto,
+            ),
         )
     }
 

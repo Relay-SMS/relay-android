@@ -140,6 +140,60 @@ class PeerProfileResolverTest {
         assertThat(resolved.avatarUri).isEqualTo("file://peer.jpg")
     }
 
+    // Avatar fallback (2026-12-05): the photo/name halves on
+    // their own, for surfaces that resolve outside [resolve].
+    @Test
+    fun `resolvePhoto - toggle on, no contact photo, Relay avatar shows`() {
+        assertThat(
+            PeerProfileResolver.resolvePhoto(true, null, "file://peer.jpg"),
+        ).isEqualTo("file://peer.jpg")
+        assertThat(
+            PeerProfileResolver.resolvePhoto(true, "  ", "file://peer.jpg"),
+        ).isEqualTo("file://peer.jpg")
+    }
+
+    @Test
+    fun `resolvePhoto - toggle on contact wins, toggle off Relay wins`() {
+        assertThat(
+            PeerProfileResolver.resolvePhoto(
+                true,
+                "content://contacts/photo",
+                "file://peer.jpg",
+            ),
+        ).isEqualTo("content://contacts/photo")
+        assertThat(
+            PeerProfileResolver.resolvePhoto(
+                false,
+                "content://contacts/photo",
+                "file://peer.jpg",
+            ),
+        ).isEqualTo("file://peer.jpg")
+        assertThat(
+            PeerProfileResolver.resolvePhoto(false, "content://contacts/photo", null),
+        ).isEqualTo("content://contacts/photo")
+        assertThat(PeerProfileResolver.resolvePhoto(true, null, null)).isNull()
+    }
+
+    @Test
+    fun `resolveName - halves resolve independently of the photo`() {
+        assertThat(
+            PeerProfileResolver.resolveName(true, "Robert", "Bob"),
+        ).isEqualTo("Robert")
+        assertThat(
+            PeerProfileResolver.resolveName(true, null, "Bob"),
+        ).isEqualTo("Bob")
+        assertThat(
+            PeerProfileResolver.resolveName(true, "  ", "Bob"),
+        ).isEqualTo("Bob")
+        assertThat(
+            PeerProfileResolver.resolveName(false, "Robert", "Bob"),
+        ).isEqualTo("Bob")
+        assertThat(
+            PeerProfileResolver.resolveName(false, "Robert", null),
+        ).isEqualTo("Robert")
+        assertThat(PeerProfileResolver.resolveName(true, null, null)).isNull()
+    }
+
     @Test
     fun `address book off still falls back to the contact`() {
         val resolved = PeerProfileResolver.resolve(

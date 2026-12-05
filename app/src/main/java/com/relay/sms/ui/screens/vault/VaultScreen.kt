@@ -58,6 +58,7 @@ import androidx.lifecycle.withResumed
 import com.relay.sms.R
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
@@ -68,6 +69,7 @@ import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.settings.LockMode
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.security.VaultManager
 import com.relay.sms.ui.components.BottomMenuDestination
 import com.relay.sms.ui.components.ConversationRow
@@ -112,7 +114,7 @@ class VaultViewModel @Inject constructor(
     repo: ConversationRepository,
     private val vault: VaultManager,
     private val toggle: ToggleConversationStateUseCase,
-    settings: SettingsRepository,
+    private val settings: SettingsRepository,
     private val vaultPin: com.relay.sms.security.VaultPinManager,
     private val biometricGate: com.relay.sms.ui.security.BiometricGate,
     // v1.13.0 audit SEC-2 — vaultPinRequired flow appelle `isVaultPinConfigured`
@@ -138,6 +140,14 @@ class VaultViewModel @Inject constructor(
      * real repository.
      */
     private val noteRepo: NoteRepository? = null,
+    /**
+     * Avatar fallback (2026-12-05) — the pushed Relay profiles,
+     * so a vault row whose contact entry has no photo still
+     * shows the Relay avatar (and the Relay name when it
+     * wins). Nullable with a null default, same precedent as
+     * [contacts]; Hilt provides the real store.
+     */
+    private val peerProfileStore: PeerProfileStore? = null,
 ) : ViewModel() {
     val state: StateFlow<List<Conversation>> =
         repo.observeVault().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
@@ -160,15 +170,48 @@ class VaultViewModel @Inject constructor(
     }
 
     /**
-     * Round 62 — contact photos for the vault rows, same shape as
+     * Avatar fallback (2026-12-05) — the pushed Relay profiles +
+     * the address-book toggle, the inputs the photo/name
+     * resolution below reads (see [PeerProfileResolver]): toggle
+     * ON, the contact photo wins and the Relay avatar shows when
+     * the contact has none; toggle OFF, the Relay avatar wins.
+     * A null store (tests) reads as no profiles.
+     */
+    private val peerProfiles: StateFlow<Map<String, PeerProfileStore.Record>> =
+        (peerProfileStore?.flow ?: flowOf(emptyMap()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    private val useAddressBookPhotos: StateFlow<Boolean> = settings.state
+        .map { it.conversations.useAddressBookPhotos }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
+
+    /** One address's resolved photo URI under the toggle, or null. */
+    private suspend fun resolvedPhoto(
+        raw: String,
+        profiles: Map<String, PeerProfileStore.Record>,
+        useAddressBook: Boolean,
+    ): String? {
+        val contactPhoto = contacts?.let { repo ->
+            runCatching { repo.lookupByPhone(raw)?.photoUri }.getOrNull()
+        }
+        val peerPhoto = PeerProfileResolver.peerAvatarFile(peerProfileStore, profiles, raw)
+            ?.let { android.net.Uri.fromFile(it).toString() }
+        return PeerProfileResolver.resolvePhoto(useAddressBook, contactPhoto, peerPhoto)
+    }
+
+    /**
+     * Round 62 — photos for the vault rows, same shape as
      * the list's [com.relay.sms.ui.screens.conversations
      * .ConversationsViewModel.contactPhotos]: the per-conversation
      * custom avatar ([Conversation.avatarUri]) still wins, groups
      * are skipped (their member photos come from
      * [groupMemberPhotos]), and a denied `READ_CONTACTS` just
-     * yields no photos. Until round 62 the vault passed nothing
-     * here, so every vault row fell back to initials even when the
-     * contact had a photo.
+     * yields no contact photos. Until round 62 the vault passed
+     * nothing here, so every vault row fell back to initials
+     * even when the contact had a photo. Avatar fallback
+     * (2026-12-05): a contact with no photo falls back to the
+     * pushed Relay avatar, whatever the toggle.
      */
     private val contactPhotoTick = MutableStateFlow(0L)
 
@@ -179,21 +222,33 @@ class VaultViewModel @Inject constructor(
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val contactPhotos: StateFlow<Map<Long, String>> =
-        combine(state, contactPhotoTick) { rows, tick -> tick to rows }
-            .map { (tick, rows) ->
-                tick to rows
-                    .filter { !it.isGroup && it.avatarUri == null }
-                    .map { it.id to it.firstAddress?.raw }
+        combine(
+            state,
+            contactPhotoTick,
+            peerProfiles,
+            peerProfileStore?.avatarVersion ?: flowOf(0L),
+            useAddressBookPhotos,
+        ) { rows, tick, profiles, _, useAddressBook ->
+            Triple(tick, rows, profiles to useAddressBook)
+        }
+            .map { (tick, rows, profileState) ->
+                Triple(
+                    tick,
+                    rows
+                        .filter { !it.isGroup && it.avatarUri == null }
+                        .map { it.id to it.firstAddress?.raw },
+                    profileState,
+                )
             }
             .distinctUntilChanged()
-            .mapLatest { (_, keys) ->
-                val repo = contacts ?: return@mapLatest emptyMap()
+            .mapLatest { (_, keys, profileState) ->
+                val (profiles, useAddressBook) = profileState
                 withContext(io) {
                     keys
                         .mapNotNull { (id, phone) ->
                             val raw = phone ?: return@mapNotNull null
-                            runCatching { repo.lookupByPhone(raw)?.photoUri }
-                                .getOrNull()?.let { id to it }
+                            resolvedPhoto(raw, profiles, useAddressBook)
+                                ?.let { id to it }
                         }
                         .toMap()
                 }
@@ -202,28 +257,40 @@ class VaultViewModel @Inject constructor(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
     /**
-     * Round 62 — contact photos of the first two members of each
+     * Round 62 — photos of the first two members of each
      * vault group, same shape as the list's
      * [com.relay.sms.ui.screens.conversations
-     * .ConversationsViewModel.groupMemberPhotos].
+     * .ConversationsViewModel.groupMemberPhotos], each member
+     * resolved like [contactPhotos] (Relay avatar fallback).
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val groupMemberPhotos: StateFlow<Map<Long, List<String?>>> =
-        combine(state, contactPhotoTick) { rows, tick -> tick to rows }
-            .map { (tick, rows) ->
-                tick to rows
-                    .filter { it.isGroup && it.avatarUri == null }
-                    .map { it.id to it.addresses.take(2).map { addr -> addr.raw } }
+        combine(
+            state,
+            contactPhotoTick,
+            peerProfiles,
+            peerProfileStore?.avatarVersion ?: flowOf(0L),
+            useAddressBookPhotos,
+        ) { rows, tick, profiles, _, useAddressBook ->
+            Triple(tick, rows, profiles to useAddressBook)
+        }
+            .map { (tick, rows, profileState) ->
+                Triple(
+                    tick,
+                    rows
+                        .filter { it.isGroup && it.avatarUri == null }
+                        .map { it.id to it.addresses.take(2).map { addr -> addr.raw } },
+                    profileState,
+                )
             }
             .distinctUntilChanged()
-            .mapLatest { (_, keys) ->
-                val repo = contacts ?: return@mapLatest emptyMap()
+            .mapLatest { (_, keys, profileState) ->
+                val (profiles, useAddressBook) = profileState
                 withContext(io) {
                     keys
                         .mapNotNull { (id, phones) ->
                             val photos = phones.map { raw ->
-                                runCatching { repo.lookupByPhone(raw)?.photoUri }
-                                    .getOrNull()
+                                resolvedPhoto(raw, profiles, useAddressBook)
                             }
                             if (photos.any { it != null }) id to photos else null
                         }
@@ -231,6 +298,30 @@ class VaultViewModel @Inject constructor(
                 }
             }
             .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * Avatar fallback (2026-12-05), name half — the pushed Relay
+     * display name per 1:1 vault row, for rows where that name
+     * wins (no contact name, or the address-book toggle off).
+     * The screen copies it over the row's `displayName` before
+     * search, so searching the Relay name finds the row too; a
+     * custom name still wins in the row title.
+     */
+    val peerDisplayNames: StateFlow<Map<Long, String>> =
+        combine(state, peerProfiles, useAddressBookPhotos) { rows, profiles, useAddressBook ->
+            rows
+                .filter {
+                    val nameMayWin = it.displayName.isNullOrBlank() || !useAddressBook
+                    !it.isGroup && nameMayWin
+                }
+                .mapNotNull { conv ->
+                    val canonical = conv.firstAddress?.raw?.canonicalPhone()
+                        ?: return@mapNotNull null
+                    profiles[canonical]?.displayName?.takeIf { it.isNotBlank() }
+                        ?.let { conv.id to it }
+                }.toMap()
+        }.distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
     /**
@@ -467,6 +558,7 @@ fun VaultScreen(
     // same encrypted-address sets.
     val contactPhotos by viewModel.contactPhotos.collectAsStateWithLifecycle()
     val groupMemberPhotos by viewModel.groupMemberPhotos.collectAsStateWithLifecycle()
+    val peerDisplayNames by viewModel.peerDisplayNames.collectAsStateWithLifecycle()
     val encryptedAddresses by viewModel.encryptedAddresses.collectAsStateWithLifecycle()
     val groupEncryptedAddresses by viewModel.groupEncryptedAddresses.collectAsStateWithLifecycle()
     // v1.25.4 — `null` tant que les réglages n'ont pas répondu. Voir [VaultViewModel.EntryGate].
@@ -735,7 +827,15 @@ fun VaultScreen(
     }
 
     // Round 72 — the top search pill (see [rememberVaultSearch]).
-    val vaultSearch = rememberVaultSearch(rows)
+    // Avatar fallback (2026-12-05), name half: the winning Relay
+    // name rides on the row copy, so the row title and the search
+    // pill both see it (a custom name still wins in the title).
+    val displayRows = remember(rows, peerDisplayNames) {
+        rows.map { row ->
+            peerDisplayNames[row.id]?.let { row.copy(displayName = it) } ?: row
+        }
+    }
+    val vaultSearch = rememberVaultSearch(displayRows)
     // Note category/Vault — vault notes under the same search pill
     // (title match, like the main list's note search).
     val visibleVaultNotes = remember(vaultSearch.query, vaultNotes) {

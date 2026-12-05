@@ -62,8 +62,57 @@ class ScheduledRecipientsTest {
         assertThat(recipient.photoUri).isEqualTo(PHOTO_URI)
     }
 
+    // Avatar fallback (2026-12-05): a contact with no photo
+    // shows the pushed Relay avatar, whatever the toggle; the
+    // name half resolves independently.
+    @Test
+    fun `a contact without a photo falls back to the Relay avatar`() {
+        val contact = Contact(1L, "Alice", listOf(PhoneAddress.of(PHONE)), null)
+
+        val recipient = scheduledRecipient(
+            PHONE,
+            contact,
+            peerName = "Alicia",
+            peerPhotoUri = PEER_PHOTO_URI,
+        )
+
+        assertThat(recipient.label).isEqualTo("Alice")
+        assertThat(recipient.photoUri).isEqualTo(PEER_PHOTO_URI)
+    }
+
+    @Test
+    fun `toggle off lets the Relay name and avatar win`() {
+        val contact = Contact(1L, "Alice", listOf(PhoneAddress.of(PHONE)), PHOTO_URI)
+
+        val recipient = scheduledRecipient(
+            PHONE,
+            contact,
+            peerName = "Alicia",
+            peerPhotoUri = PEER_PHOTO_URI,
+            useAddressBookPhotos = false,
+        )
+
+        assertThat(recipient.label).isEqualTo("Alicia")
+        assertThat(recipient.photoUri).isEqualTo(PEER_PHOTO_URI)
+    }
+
+    @Test
+    fun `no contact name falls back to the Relay name and avatar`() {
+        val recipient = scheduledRecipient(
+            PHONE,
+            null,
+            peerName = "Alicia",
+            peerPhotoUri = PEER_PHOTO_URI,
+        )
+
+        assertThat(recipient.label).isEqualTo("Alicia")
+        assertThat(recipient.isUnknownContact).isFalse()
+        assertThat(recipient.photoUri).isEqualTo(PEER_PHOTO_URI)
+    }
+
     companion object {
         private const val PHONE = "+33612345678"
         private const val PHOTO_URI = "content://com.android.contacts/contacts/1/photo"
+        private const val PEER_PHOTO_URI = "file://peer_avatars/33612345678.jpg"
     }
 }

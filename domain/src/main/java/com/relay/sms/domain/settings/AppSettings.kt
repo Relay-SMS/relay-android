@@ -867,6 +867,32 @@ data class AdvancedSettings(
      */
     val stickyCategoryBackfilledV22: Boolean = false,
     /**
+     * Autopay follow-up (2026-12-05) — the third one-shot
+     * sticky-category backfill has run. The classifier gained
+     * completed-autopay transaction signals (the Mint "plan has been
+     * successfully autopaid" sample filed Promotional on its sender
+     * alone), and the backfill now re-examines threads stored
+     * PROMOTIONAL, upgrading one to Transactions/OTP when its latest
+     * incoming message earns it under the new rules — never
+     * downgrading a Promotional thread. Same placement and semantics
+     * as [stickyCategoryBackfilledV20]: independent of
+     * [startupDbMigrationsDone], set only after a complete pass.
+     */
+    val stickyCategoryBackfilledAutopay: Boolean = false,
+    /**
+     * Temp-PIN follow-up (2026-12-05) — the fourth one-shot
+     * sticky-category backfill has run. The OTP detector learned
+     * temp/temporary/one-time PINs with validity or current-call
+     * wording (the Verizon temp-PIN sample filed Promotional on its
+     * sender alone), and the backfill re-examines threads stored
+     * PROMOTIONAL, upgrading one to OTP when its latest incoming
+     * message earns it under the new rules — never downgrading a
+     * Promotional thread. Same placement and semantics as
+     * [stickyCategoryBackfilledV20]: independent of
+     * [startupDbMigrationsDone], set only after a complete pass.
+     */
+    val stickyCategoryBackfilledTempPin: Boolean = false,
+    /**
      * Round 50 — the post-import sticky-category backfill has run.
      * The startup backfills above run at cold start, BEFORE the
      * MigrationScreen import on a fresh install, so they file nothing

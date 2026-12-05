@@ -77,6 +77,15 @@ object MessageClassifier {
      * (FR) is out ("les soldes" is a sale); only "votre solde" and
      * "solde de votre compte" count. Bare "termin" (DE) is out ("ich habe
      * einen Termin" is personal); only "ihr termin" and its phrases count.
+     *
+     * Autopay (2026-12-05, Mint sample): a COMPLETED autopay is a
+     * transaction ("Your Mint 12 Month 6GB plan has been successfully
+     * autopaid until 11/04/27"), so "autopaid" and the completed-payment
+     * phrases count. Bare "autopay" and bare "plan" deliberately do NOT:
+     * carrier marketing pitches both ("get 50% off a 12 Month plan with
+     * autopay") and must stay Promotional. Transactions are checked
+     * before Promotional and before the short-code/alphanumeric sender
+     * fallback, so the completed-payment signal wins over both.
      */
     private val TRANSACTION_KEYWORDS = listOf(
         // EN
@@ -93,6 +102,12 @@ object MessageClassifier {
         "statement ready", "direct debit", "withdrawal", "deposit received",
         "your receipt", "receipt for", "invoice", "your invoice",
         "amount due", "refund issued", "your refund",
+        "autopaid", "auto paid", "autopay successful",
+        "autopay was successful", "autopay processed",
+        "autopay payment received",
+        "autopayment received", "autopayment successful",
+        "auto payment received", "successfully paid", "plan paid",
+        "paid until", "plan renewed", "subscription renewed",
         "your appointment", "appointment reminder", "appointment confirmed",
         "appointment scheduled", "appointment cancelled", "your booking",
         "booking confirmation", "booking confirmed", "your reservation",

@@ -8,19 +8,23 @@
 package com.relay.sms.ui.screens.scheduled
 
 import com.relay.sms.domain.model.Contact
+import com.relay.sms.e2e.PeerProfileResolver
 
 /**
  * One resolved recipient of a scheduled message: the label the row shows
- * (the contact's display name, or the raw number when there is no contact),
- * whether the number is unknown (no contact name — the row renders the grey
- * person glyph, like a 1-to-1 conversation row), and the contact photo URI
- * when the contact has one.
+ * (the winning name under the address-book toggle, or the raw number when
+ * neither side names them), whether the number is unknown (no resolved
+ * name — the row renders the grey person glyph, like a 1-to-1
+ * conversation row), and the resolved photo URI when either side has one.
  *
  * Relay-added (scheduled avatars): the scheduled screen used to render
  * digit initials from the raw addresses — it never resolved its recipients
  * to contacts. [ScheduledMessagesViewModel.recipients] resolves them
  * through the cached [com.relay.sms.domain.repository.ContactRepository]
  * lookup, the same mechanism as the conversation list's contact photos.
+ * Avatar fallback (2026-12-05): a contact with no photo falls back to
+ * the recipient's pushed Relay avatar, whatever the toggle; the name
+ * half resolves the same way, independently.
  */
 data class ScheduledRecipient(
     val label: String,
@@ -29,18 +33,35 @@ data class ScheduledRecipient(
 )
 
 /**
- * Resolves one scheduled recipient from a contacts lookup result: the
- * display name when the lookup found a named contact, else the raw number
- * with the unknown flag (the row renders the grey person glyph, like the
- * conversation list does for a 1-to-1 with no display name). A contact
- * with no usable name counts as unknown — the list's rule, not a new one.
- * A throwing lookup never reaches here: the caller maps failures to null.
+ * Resolves one scheduled recipient from a contacts lookup result and
+ * the recipient's pushed Relay profile ([peerName] / [peerPhotoUri],
+ * null when they never pushed one) under the address-book toggle
+ * ([PeerProfileResolver]): toggle ON, the contact name/photo win and
+ * the Relay name/avatar are the fallback; toggle OFF, the Relay side
+ * wins. No resolved name reads as the raw number with the unknown
+ * flag (the row renders the grey person glyph, like the conversation
+ * list does for a 1-to-1 with no display name). A throwing lookup
+ * never reaches here: the caller maps failures to null.
  */
-fun scheduledRecipient(raw: String, contact: Contact?): ScheduledRecipient {
-    val name = contact?.displayName?.takeIf { it.isNotBlank() }
+fun scheduledRecipient(
+    raw: String,
+    contact: Contact?,
+    peerName: String? = null,
+    peerPhotoUri: String? = null,
+    useAddressBookPhotos: Boolean = true,
+): ScheduledRecipient {
+    val name = PeerProfileResolver.resolveName(
+        useAddressBookPhotos,
+        contact?.displayName,
+        peerName,
+    )
     return ScheduledRecipient(
         label = name ?: raw,
         isUnknownContact = name == null,
-        photoUri = contact?.photoUri,
+        photoUri = PeerProfileResolver.resolvePhoto(
+            useAddressBookPhotos,
+            contact?.photoUri,
+            peerPhotoUri,
+        ),
     )
 }

@@ -1818,7 +1818,14 @@ private fun ImagePreview(
             // thumbs-up cut off at the top). The collapsed photo
             // stack keeps its uniform rounded tile; stickers are
             // excluded from grouping, so that path is photos.
-            .clip(imagePreviewClipShape(isStickerCandidate, uniformTile, shape))
+            .clip(
+                imagePreviewClipShape(
+                    isStickerCandidate,
+                    uniformTile,
+                    naturalAspect,
+                    shape,
+                ),
+            )
             .then(if (showPlaceholderBackground) Modifier.background(bgColor) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
@@ -2315,8 +2322,9 @@ internal fun Attachment.isAnimatedStickerCandidate(): Boolean =
 /**
  * The clip shape for an [ImagePreview]: a lone sticker gets the
  * plain rectangle (no rounded bubble clip over its canvas);
- * photos, and the collapsed stack's uniform tile, keep the
- * caller's rounded [shape]. Pure, unit-tested.
+ * photos, the collapsed stack's uniform tile, and expanded
+ * group members keep the caller's rounded [shape]. Pure,
+ * unit-tested.
  */
 /**
  * Whether [ImagePreview] renders through the sticker renderer
@@ -2338,9 +2346,14 @@ internal fun imagePreviewUsesStickerRenderer(
 internal fun imagePreviewClipShape(
     isStickerCandidate: Boolean,
     uniformTile: Boolean,
+    naturalAspect: Boolean,
     shape: androidx.compose.ui.graphics.Shape,
 ): androidx.compose.ui.graphics.Shape =
-    if (isStickerCandidate && !uniformTile) RectangleShape else shape
+    if (isStickerCandidate && !uniformTile && !naturalAspect) {
+        RectangleShape
+    } else {
+        shape
+    }
 
 /** WebP/PNG no larger than the 512px sticker side (dimensions must be known). */
 private fun Attachment.isStickerShapedRaster(): Boolean {

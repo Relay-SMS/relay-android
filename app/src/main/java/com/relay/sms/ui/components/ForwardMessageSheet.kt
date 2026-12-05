@@ -72,6 +72,7 @@ fun ForwardMessageSheet(
 ) {
     val filtered by viewModel.filtered.collectAsStateWithLifecycle()
     val contactPhotos by viewModel.contactPhotos.collectAsStateWithLifecycle()
+    val peerDisplayNames by viewModel.peerDisplayNames.collectAsStateWithLifecycle()
     val groupMemberPhotos by viewModel.groupMemberPhotos.collectAsStateWithLifecycle()
     val showAvatars by viewModel.showAvatars.collectAsStateWithLifecycle()
     // v1.3.11 (P1) — hand the source conversation id to the ViewModel so the filter
@@ -155,7 +156,14 @@ fun ForwardMessageSheet(
                 LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                     items(filtered, key = { it.id }) { conv ->
                         val firstAddress = conv.addresses.firstOrNull()?.raw.orEmpty()
-                        val label = conv.displayName?.takeIf { it.isNotBlank() } ?: firstAddress
+                        // Avatar fallback (2026-12-05), name half: the
+                        // pushed Relay name where it wins (no contact
+                        // name, or the address-book toggle off); a
+                        // custom name still wins over both.
+                        val label = conv.customName?.takeIf { it.isNotBlank() }
+                            ?: peerDisplayNames[conv.id]
+                            ?: conv.displayName?.takeIf { it.isNotBlank() }
+                            ?: firstAddress
                         // Round 56 — the list's avatar rendering
                         // ([ConversationAvatar]): same size, same colours,
                         // contact photo when the person has one. The old
