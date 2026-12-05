@@ -217,8 +217,12 @@ class RepositoryE2eSyncSource @Inject constructor(
     override suspend fun presenceSnapshot(): List<SyncedPresenceEntry> {
         // In-memory stamps merge over the persisted store (the
         // group half's rule): a stamp whose fail-soft write
-        // failed still reaches linked devices.
-        val oneToOneSnapshot = presenceManager?.lastSeenSnapshot() ?: lastSeenStore.snapshot()
+        // failed still reaches linked devices. The source's own
+        // store stays in the merge — delegating the persisted
+        // read to the manager alone would drop it whenever the
+        // manager was hand-constructed without a store.
+        val oneToOneSnapshot = lastSeenStore.snapshot() +
+            (presenceManager?.lastSeenSnapshot() ?: emptyMap())
         val oneToOne = oneToOneSnapshot.entries.map { (conversationId, seenAtMs) ->
             SyncedPresenceEntry(conversationId.toString(), seenAtMs)
         }
