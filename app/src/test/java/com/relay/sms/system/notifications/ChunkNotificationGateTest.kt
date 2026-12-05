@@ -11,6 +11,8 @@ import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.stickers.mediaChunkFileName
+import com.relay.sms.data.stickers.singleStickerChunkFileName
+import com.relay.sms.data.stickers.stickerPackChunkFileName
 import com.relay.sms.e2e.E2eMediaKeyStore
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -90,6 +92,39 @@ class ChunkNotificationGateTest {
         val names = mapOf("aaaaaaaaaaaaaaaa" to "photo.jpg")
         assertThat(gate(listOf(part), listOf(part), names).decisionForMessage(9, 1))
             .isEqualTo(ChunkNotificationGate.Decision.NotChunk)
+    }
+
+    @Test
+    fun `re-sent chunk after completion does not notify again`() = runTest {
+        val first = attachment(1, 1, mediaChunkFileName(transfer, 1, 2, "mp4"))
+        val second = attachment(2, 2, mediaChunkFileName(transfer, 2, 2, "mp4"))
+        val resent = attachment(3, 3, mediaChunkFileName(transfer, 2, 2, "mp4"))
+        assertThat(
+            gate(listOf(resent), listOf(first, second, resent)).decisionForMessage(9, 3),
+        ).isEqualTo(ChunkNotificationGate.Decision.Suppress)
+    }
+
+    @Test
+    fun `sticker and sticker pack chunks gate the same way`() = runTest {
+        val stickerFirst =
+            attachment(1, 1, singleStickerChunkFileName(transfer, 1, 2, "webp"))
+        val stickerSecond =
+            attachment(2, 2, singleStickerChunkFileName(transfer, 2, 2, "webp"))
+        assertThat(
+            gate(listOf(stickerFirst), listOf(stickerFirst)).decisionForMessage(9, 1),
+        ).isEqualTo(ChunkNotificationGate.Decision.Suppress)
+        assertThat(
+            gate(listOf(stickerSecond), listOf(stickerFirst, stickerSecond))
+                .decisionForMessage(9, 2),
+        ).isEqualTo(ChunkNotificationGate.Decision.Complete("🏷️ Sticker"))
+        val packFirst = attachment(3, 3, stickerPackChunkFileName(transfer, 1, 2))
+        val packSecond = attachment(4, 4, stickerPackChunkFileName(transfer, 2, 2))
+        assertThat(
+            gate(listOf(packFirst), listOf(packFirst)).decisionForMessage(9, 3),
+        ).isEqualTo(ChunkNotificationGate.Decision.Suppress)
+        assertThat(
+            gate(listOf(packSecond), listOf(packFirst, packSecond)).decisionForMessage(9, 4),
+        ).isEqualTo(ChunkNotificationGate.Decision.Complete("🏷️ Sticker pack"))
     }
 
     @Test

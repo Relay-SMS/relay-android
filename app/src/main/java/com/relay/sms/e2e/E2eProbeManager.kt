@@ -331,19 +331,23 @@ class E2eProbeManager @Inject constructor(
          */
         const val RESCUE_MIN_INTERVAL_MS: Long = 60_000L
 
-        /** Minimum spacing between missing-profile requests to one peer. */
-        const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 30 * 60 * 1000L
+        /** Minimum spacing between profile-refresh requests to one peer. */
+        const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L
     }
 
     private val profileRequestedAtMs = mutableMapOf<String, Long>()
 
     /**
-     * Profile self-heal: an ENCRYPTED 1:1 peer whose pushed
-     * profile never arrived (no record, or a hash with no
-     * thumbnail file) is asked for it via a boot-status
-     * request, throttled per peer. Covers profiles saved
-     * before encryption existed or before this build
-     * understood profile packets — no edit or reboot needed.
+     * Profile self-heal on thread open: an ENCRYPTED peer is
+     * asked to re-send its profile when it differs from what
+     * we hold ([ProfileRequestPacket] carries the known
+     * timestamp/hash, so an unchanged profile costs one small
+     * packet back, never a chunk burst), throttled per peer.
+     * Covers a profile that never arrived AND a lost
+     * profile-change burst — the stored record looked
+     * healthy in that case, so the old avatar showed forever
+     * with no repair trigger. No record at all keeps the
+     * boot-status request an older peer understands.
      */
     private suspend fun requestMissingProfile(conversationId: Long, address: String) {
         val store = peerProfileStore
@@ -353,17 +357,25 @@ class E2eProbeManager @Inject constructor(
             val canonical = address.canonicalPhone()
             val record = runCatching { store.flow.first()[canonical] }.getOrNull()
             val hash = record?.avatarHashHex
-            val missing = record == null ||
-                (hash != null && store.avatarFile(canonical, hash) == null)
+            val hasAvatarFile = hash != null &&
+                store.avatarFile(canonical, hash) != null
             val now = System.currentTimeMillis()
-            val due = missing && synchronized(profileRequestedAtMs) {
+            val due = synchronized(profileRequestedAtMs) {
                 val last = profileRequestedAtMs[canonical] ?: 0L
                 (now - last >= PROFILE_REQUEST_MIN_INTERVAL_MS).also { ok ->
                     if (ok) profileRequestedAtMs[canonical] = now
                 }
             }
             if (due) {
-                runCatching { bootStatusRequester.get().requestProfile(address, conversationId) }
+                runCatching {
+                    bootStatusRequester.get().requestProfile(
+                        address = address,
+                        conversationId = conversationId,
+                        knownUpdatedAtMs = record?.updatedAtMs ?: 0L,
+                        knownAvatarHashHex = hash,
+                        hasAvatarFile = hasAvatarFile,
+                    )
+                }
             }
         }
     }

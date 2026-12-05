@@ -244,23 +244,43 @@ class BootStatusRequester @Inject constructor(
     }
 
     /**
-     * Profile self-heal: one status request to [address] outside
-     * the boot pass — the responder's answer always carries its
-     * profile, so this is how a phone that never received a
-     * peer's name/avatar (saved before encryption, or before
-     * this build understood profile packets) asks for it on
-     * thread open instead of waiting for a reboot or an edit.
-     * Caller gates on ENCRYPTED + missing profile + throttle.
+     * Profile self-heal on thread open. With no stored record
+     * ([knownUpdatedAtMs] 0) this is the old status request —
+     * the responder's answer always carries its profile, and
+     * an older peer build understands it. With a stored
+     * record it is a [ProfileRequestPacket] carrying what we
+     * hold: a lost profile-change burst otherwise left the
+     * OLD avatar showing forever, because the stored record
+     * looked healthy and nothing ever re-asked. The peer
+     * answers in full only when its profile differs (or we
+     * lack the thumbnail file). Caller gates on ENCRYPTED +
+     * throttle.
      */
-    suspend fun requestProfile(address: String, conversationId: Long): Boolean {
+    suspend fun requestProfile(
+        address: String,
+        conversationId: Long,
+        knownUpdatedAtMs: Long = 0L,
+        knownAvatarHashHex: String? = null,
+        hasAvatarFile: Boolean = false,
+    ): Boolean {
         val current = settings.hydratedOrNull() ?: AppSettings()
-        val packet = BootStatusRequestPacket.encode(
-            presenceRequested = true,
-            readRequested = false,
-        )
-        val sent = sendRequest(address, packet, current.sending.defaultSubId)
-        if (sent) presenceManager.noteBootRequested(conversationId)
-        return sent
+        if (knownUpdatedAtMs == 0L) {
+            val packet = BootStatusRequestPacket.encode(
+                presenceRequested = true,
+                readRequested = false,
+            )
+            val sent = sendRequest(address, packet, current.sending.defaultSubId)
+            if (sent) presenceManager.noteBootRequested(conversationId)
+            return sent
+        }
+        val packet = runCatching {
+            ProfileRequestPacket.encode(
+                knownUpdatedAtMs,
+                knownAvatarHashHex,
+                hasAvatarFile,
+            )
+        }.getOrNull() ?: return false
+        return sendRequest(address, packet, current.sending.defaultSubId)
     }
 
     /** One status-request data SMS on the handshake port; `true` when the radio accepted it. */

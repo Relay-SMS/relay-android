@@ -46,7 +46,6 @@ class DeletedMessageTombstones(
     private data class Entry(val messageId: Long, val conversationId: Long, val deletedAt: Long)
 
     private val lock = Any()
-    private var loaded = false
     private val entries = LinkedHashMap<Long, Entry>()
 
     /** Records a deletion (idempotent per message id) and persists the log. */
@@ -85,9 +84,18 @@ class DeletedMessageTombstones(
         }
     }
 
+    /**
+     * Merges the on-disk log into memory on EVERY access. Several
+     * instances share the one file (the mutation forwarder records
+     * peer/phone deletions; the sync source replays them), and a
+     * load-once cache made each instance blind to the others'
+     * entries — worse, its next [persistLocked] overwrote the file
+     * without them, so a peer delete recorded by the forwarder
+     * vanished before the source could replay it to a reconnecting
+     * desktop/tablet. Merging first makes every writer preserve
+     * every other writer's tombstones.
+     */
     private fun ensureLoadedLocked() {
-        if (loaded) return
-        loaded = true
         val file = file() ?: return
         runCatching {
             if (!file.isFile) return
@@ -98,7 +106,10 @@ class DeletedMessageTombstones(
                     val conversationId = parts[1].toLongOrNull()
                     val deletedAt = parts[2].toLongOrNull()
                     if (messageId != null && conversationId != null && deletedAt != null) {
-                        entries[messageId] = Entry(messageId, conversationId, deletedAt)
+                        val existing = entries[messageId]
+                        if (existing == null || deletedAt >= existing.deletedAt) {
+                            entries[messageId] = Entry(messageId, conversationId, deletedAt)
+                        }
                     }
                 }
             }

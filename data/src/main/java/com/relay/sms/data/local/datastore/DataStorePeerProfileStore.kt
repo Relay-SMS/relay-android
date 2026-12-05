@@ -83,11 +83,14 @@ class DataStorePeerProfileStore @Inject constructor(
         avatarHashHex: String?,
     ): Boolean {
         var won = false
+        var previousHash: String? = null
         val canonical = peerAddress.canonicalPhone()
         runCatching {
             dataStore.edit { prefs ->
+                val current = decode(prefs[KEY_PROFILES])
+                previousHash = current[canonical]?.avatarHashHex
                 val updated = merged(
-                    decode(prefs[KEY_PROFILES]),
+                    current,
                     canonical,
                     displayName,
                     updatedAtMs,
@@ -99,10 +102,16 @@ class DataStorePeerProfileStore @Inject constructor(
                     record.avatarHashHex == avatarHashHex
                 prefs[KEY_PROFILES] = encode(updated)
             }
-            // A no-avatar profile that won deletes the previous
-            // thumbnail, so the old face never shows for a peer
-            // who removed their avatar.
-            if (won && avatarHashHex == null) deleteAvatar(canonical)
+            // A winning profile with a DIFFERENT avatar (or no
+            // avatar) deletes every superseded thumbnail at
+            // once, keeping only a file already stored under
+            // the new hash. The old face must never keep
+            // showing while the new chunks are in flight — and
+            // if they never complete, the missing file is what
+            // triggers the thread-open repair request.
+            if (won && avatarHashHex != previousHash) {
+                deleteSupersededAvatars(canonical, avatarHashHex)
+            }
         }.onFailure { t ->
             Timber.w(t, "PeerProfileStore: record failed")
             won = false
@@ -154,9 +163,17 @@ class DataStorePeerProfileStore @Inject constructor(
         if (avatarHashHex != null) {
             val hashed = File(dir, "$canonical-$avatarHashHex.jpg")
             if (hashed.exists()) return hashed
-            // Legacy fallback: thumbnails stored before
-            // hash-naming. The next save replaces it; until
-            // then showing it beats showing nothing.
+            // Legacy fallback ONLY when the unhashed file's
+            // bytes actually hash to the requested avatar.
+            // Returning it unverified showed the OLD face
+            // indefinitely after a change (and made the
+            // missing-avatar repair think nothing was missing).
+            val legacy = File(dir, "$canonical.jpg")
+            val legacyMatches = legacy.exists() && runCatching {
+                legacy.length() in 1..MAX_AVATAR_BYTES.toLong() &&
+                    avatarHashHex(legacy.readBytes()) == avatarHashHex
+            }.getOrDefault(false)
+            return legacy.takeIf { legacyMatches }
         }
         return File(dir, "$canonical.jpg").takeIf { it.exists() }
     }
@@ -176,18 +193,26 @@ class DataStorePeerProfileStore @Inject constructor(
 
     override suspend fun deleteAvatar(peerAddress: String) {
         runCatching {
-            val canonical = peerAddress.canonicalPhone()
-            val dir = File(context.filesDir, AVATAR_DIR)
-            var deleted = false
-            dir.listFiles()?.forEach { file ->
-                if (isAvatarFileFor(file.name, canonical) && file.delete()) {
-                    deleted = true
-                }
-            }
-            if (deleted) bumpAvatarVersion()
+            deleteSupersededAvatars(peerAddress.canonicalPhone(), keepHashHex = null)
         }.onFailure { t ->
             Timber.w(t, "PeerProfileStore: avatar delete failed")
         }
+    }
+
+    /** Deletes this peer's thumbnails except one stored under [keepHashHex]. */
+    private suspend fun deleteSupersededAvatars(canonical: String, keepHashHex: String?) {
+        val dir = File(context.filesDir, AVATAR_DIR)
+        val keepName = keepHashHex?.let { "$canonical-$it.jpg" }
+        var deleted = false
+        dir.listFiles()?.forEach { file ->
+            if (file.name != keepName &&
+                isAvatarFileFor(file.name, canonical) &&
+                file.delete()
+            ) {
+                deleted = true
+            }
+        }
+        if (deleted) bumpAvatarVersion()
     }
 
     companion object {

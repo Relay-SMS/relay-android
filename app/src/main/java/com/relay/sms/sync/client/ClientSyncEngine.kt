@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -2409,12 +2410,23 @@ class ClientSyncEngine @Inject constructor(
                 if (!applied && avatarBytes == null) continue
                 if (avatarBytes != null) {
                     // Never store bytes that do not hash to the
-                    // frame's avatar hash — a stale frame must
-                    // not overwrite the current thumbnail.
+                    // frame's avatar hash, and never store a
+                    // frame older than the stored record — a
+                    // stale frame must not overwrite (or, via
+                    // saveAvatar's superseded cleanup, delete)
+                    // the current thumbnail. The identical
+                    // record still saves: its bytes may be
+                    // arriving after the record landed.
+                    val current = runCatching {
+                        store.flow.first()[peer.address.canonicalPhone()]
+                    }.getOrNull()
+                    val isCurrent = current != null &&
+                        current.updatedAtMs == peer.updatedAtMs &&
+                        current.avatarHashHex == peer.avatarHashHex
                     val hashMatches = peer.avatarHashHex != null &&
                         com.relay.sms.e2e.ProfileAvatarCodec
                             .avatarHashHex(avatarBytes) == peer.avatarHashHex
-                    if (hashMatches) {
+                    if (isCurrent && hashMatches) {
                         store.saveAvatar(peer.address, avatarBytes)
                     }
                 } else if (peer.avatarHashHex == null && applied) {

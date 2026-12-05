@@ -1146,13 +1146,12 @@ class SyncEngine(
         // Offline edit/delete backfill (E2E edit/delete slice):
         // same gap as the read backfill — an edit or deletion
         // landing while this device was offline is invisible to
-        // the delta. Replay the hub's deletion tombstones (every
-        // FULL sync) and, after a delta, the edited state of
-        // recent messages at or below the cursor
-        // ([MessageMutationBackfill]).
-        if (request.mode == SyncProtocol.SyncRequest.FULL) {
-            MessageMutationBackfill(source, send).backfillAfterSync(conversations, sinceId)
-        }
+        // the delta. Replay the hub's deletion tombstones on
+        // EVERY sync (a new-only device holds copies too, and a
+        // peer delete it missed must still remove them) and,
+        // after a delta, the edited state of recent messages at
+        // or below the cursor ([MessageMutationBackfill]).
+        MessageMutationBackfill(source, send).backfillAfterSync(conversations, sinceId)
         val endCursor = source.maxMessageId()
         val endNoteCursor = noteEngine?.maxNoteMessageId() ?: 0L
         // Val-extracted (was a 5-line nested `send(encode(...))`): keeps the

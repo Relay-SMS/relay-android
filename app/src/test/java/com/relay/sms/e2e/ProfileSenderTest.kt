@@ -83,6 +83,43 @@ class ProfileSenderTest {
     }
 
     @Test
+    fun `avatar send repeats profile packet after chunks`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        // Profile packet, one chunk, profile packet again — a
+        // lost first packet must not orphan the thumbnail.
+        assertThat(recording.sent).hasSize(3)
+        assertThat(ProfilePacket.decode(recording.sent[0])?.avatarHashHex)
+            .isEqualTo(hash)
+        assertThat(ProfileAvatarChunkPacket.decode(recording.sent[1])).isNotNull()
+        assertThat(ProfilePacket.decode(recording.sent[2])?.avatarHashHex)
+            .isEqualTo(hash)
+    }
+
+    @Test
+    fun `packet only send skips chunks for unchanged refresh`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        assertThat(
+            sender.sendProfile(
+                "5551234567",
+                null,
+                snapshot,
+                includeChunks = false,
+            ),
+        ).isTrue()
+        assertThat(recording.sent).hasSize(1)
+        assertThat(ProfilePacket.decode(recording.sent.single())).isNotNull()
+    }
+
+    @Test
     fun `empty profile sends nothing`() = runTest {
         val recording = RecordingSender()
         val sender = senderWith(

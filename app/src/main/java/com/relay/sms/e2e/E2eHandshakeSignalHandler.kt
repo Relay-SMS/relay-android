@@ -406,6 +406,23 @@ internal class E2eHandshakeSignalHandler(
     }
 
     /**
+     * Profile refresh request ([ProfileRequestPacket], sent
+     * on thread open): answer through the responder, which
+     * re-sends our profile in full only when it differs from
+     * what the requester holds. Blocked senders are dropped
+     * like every other handshake packet. Returns `true` —
+     * the packet was ours — even when nothing was sent.
+     */
+    suspend fun handleProfileRequest(
+        address: String,
+        request: ProfileRequestPacket.Decoded,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        optionalStores.bootStatusResponder?.onProfileRequest(address, request)
+        return true
+    }
+
+    /**
      * Round 71 — group name sync (Relay-to-Relay): resolve the
      * group conversation from the packet's group id and apply
      * the rename to its `customName` — but only when the rename

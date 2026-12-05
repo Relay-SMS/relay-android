@@ -81,9 +81,22 @@ class ChunkNotificationGate @Inject constructor(
             }
             return Decision.NotChunk
         }
-        val present = effectiveRefs(
-            attachmentDao.findForConversation(conversationId).map { it.fileName },
-        ).filter {
+        val conversation = attachmentDao.findForConversation(conversationId)
+        // A re-sent chunk whose index another message already
+        // carries never re-notifies (Kristin 2026-12-05, desktop
+        // per-chunk "file" popups — same rule here): the original
+        // chunk completes, or already completed, the transfer.
+        // The key-arrival re-decision is unaffected — there this
+        // message is the only carrier of its index.
+        val duplicate = effectiveRefs(
+            conversation.filter { it.messageId != messageId }.map { it.fileName },
+        ).any {
+            it.transferId == ref.transferId &&
+                it.kindKey == ref.kindKey &&
+                it.index == ref.index
+        }
+        if (duplicate) return Decision.Suppress
+        val present = effectiveRefs(conversation.map { it.fileName }).filter {
             it.transferId == ref.transferId && it.kindKey == ref.kindKey
         }.map { it.index }.toSet()
         return if (present.size >= ref.total) {

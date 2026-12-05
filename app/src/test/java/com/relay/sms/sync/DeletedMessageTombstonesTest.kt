@@ -44,6 +44,23 @@ class DeletedMessageTombstonesTest {
         assertThat(reopened.conversationIdOf(789L)).isEqualTo(123L)
     }
 
+    @Test fun `live instances over one dir never lose each other's entries`(@TempDir dir: File) {
+        // The hub has several instances over the one file (the
+        // mutation forwarder records peer deletions, the sync
+        // source replays them): each must see the others' entries
+        // and never overwrite them away.
+        val forwarder = DeletedMessageTombstones(dir)
+        val source = DeletedMessageTombstones(dir)
+        source.record(1L, 10L)
+        forwarder.record(2L, 10L)
+        assertThat(source.frames().map { it.messageId }).containsExactly("1", "2")
+        source.record(3L, 10L)
+        assertThat(forwarder.frames().map { it.messageId })
+            .containsExactly("1", "2", "3")
+        assertThat(DeletedMessageTombstones(dir).frames().map { it.messageId })
+            .containsExactly("1", "2", "3")
+    }
+
     @Test fun `old tombstones are forgotten`() {
         var now = 1_700_000_000_000L
         val tombstones = DeletedMessageTombstones(dir = null, nowMs = { now })

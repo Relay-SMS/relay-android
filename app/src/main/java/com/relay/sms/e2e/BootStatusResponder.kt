@@ -175,6 +175,34 @@ class BootStatusResponder @Inject constructor(
     ): Boolean = runCatching { answerGroup(address, request) }.getOrDefault(false)
 
     /**
+     * Answers one profile refresh request from [address]
+     * ([ProfileRequestPacket], sent on thread open): our
+     * current profile goes back in full — packet plus avatar
+     * chunks — when it differs from what the requester
+     * holds, or when the requester lacks the thumbnail file.
+     * When it matches and the file is held, only the small
+     * profile packet goes back (it also re-confirms the
+     * name), never another chunk burst. ENCRYPTED peers only,
+     * like every profile send; no 1:1 thread is required, so
+     * a group-only member refreshes too. Never throws.
+     */
+    suspend fun onProfileRequest(
+        address: String,
+        request: ProfileRequestPacket.Decoded,
+    ): Boolean = runCatching {
+        if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
+        val sender = profileSender ?: return@runCatching false
+        val repository = ownProfileRepository ?: return@runCatching false
+        val snapshot = repository.snapshot()
+        val unchanged = snapshot.updatedAtMs == request.knownUpdatedAtMs &&
+            snapshot.avatarHashHex == request.knownAvatarHashHex
+        val chunksNeeded = !unchanged ||
+            (snapshot.avatarHashHex != null && !request.hasAvatarFile)
+        val subId = (settings.hydratedOrNull() ?: AppSettings()).sending.defaultSubId
+        sender.sendProfile(address, subId, snapshot, includeChunks = chunksNeeded)
+    }.getOrDefault(false)
+
+    /**
      * The answer pass: session + thread checks, then one
      * response packet per requested-and-enabled signal. A signal
      * whose send the radio refuses still leaves the other one

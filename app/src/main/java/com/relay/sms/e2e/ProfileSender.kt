@@ -104,6 +104,7 @@ class ProfileSender @Inject constructor(
         address: String,
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
+        includeChunks: Boolean = true,
     ): Boolean {
         val packet = runCatching {
             ProfilePacket.encode(snapshot.displayName, snapshot.updatedAtMs, snapshot.avatarHashHex)
@@ -120,8 +121,22 @@ class ProfileSender @Inject constructor(
             )
             if (!sent) return@withContext false
             val thumbnail = snapshot.thumbnailBytes
-            if (thumbnail != null && snapshot.avatarHashHex != null && thumbnail.isNotEmpty()) {
+            if (includeChunks && thumbnail != null &&
+                snapshot.avatarHashHex != null && thumbnail.isNotEmpty()
+            ) {
                 sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail)
+                // The profile packet again AFTER the chunks:
+                // if the first packet was lost, the completed
+                // thumbnail sits in the receiver's orphan
+                // buffer and this repeat is what lets it land
+                // instead of expiring. One extra segment.
+                dataSmsSender.sendDataMessage(
+                    address = address,
+                    subId = subId,
+                    port = E2eHandshake.E2E_DATA_SMS_PORT,
+                    data = packet,
+                    kind = DataSmsKind.PROFILE,
+                )
             }
             true
         }
