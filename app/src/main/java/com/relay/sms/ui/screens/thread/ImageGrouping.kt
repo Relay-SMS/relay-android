@@ -315,3 +315,17 @@ internal fun imageGroupShowStatus(
     group: ImageGroup,
     nextAfterGroup: com.relay.sms.domain.model.Message?,
 ): Boolean = isLastOutgoingOfRun(group.last, nextAfterGroup)
+
+/**
+ * The leader height the expansion anchor pins from: this
+ * frame's measured size when the leader is laid out, else
+ * the last known size. The fallback matters when member
+ * growth has already displaced the leader out of the
+ * visible items — pinning from the last known size brings
+ * it back to the top instead of abandoning the anchor
+ * up-thread (Kristin 2026-12-05, E2E HD groups).
+ */
+internal fun expansionAnchorLeaderSizePx(
+    measuredSizePx: Int?,
+    lastKnownSizePx: Int,
+): Int = measuredSizePx?.takeIf { it > 0 } ?: lastKnownSizePx

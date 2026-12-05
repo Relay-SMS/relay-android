@@ -301,12 +301,18 @@ class SettingsViewModel @Inject constructor(
         return result
     }
 
-    /** Round 74 — removes the avatar (both files, hash cleared), then pushes the profile. */
+    /**
+     * Round 74 — removes the avatar (both files, hash cleared),
+     * then pushes the profile. On a linked device the push
+     * carries `clear_avatar` — a null thumbnail alone means
+     * "leave unchanged" on the hub, so without the flag the
+     * hub (and every peer) kept the removed avatar.
+     */
     fun removeProfileAvatar() = viewModelScope.launch {
         val repository = ownProfileRepository ?: return@launch
         val before = runCatching { repository.snapshot() }.getOrNull()
         repository.removeAvatar()
-        pushProfileAfterEdit(before?.displayName)
+        pushProfileAfterEdit(before?.displayName, clearAvatar = true)
     }
 
     /**
@@ -321,7 +327,7 @@ class SettingsViewModel @Inject constructor(
      * already replaced, and the hub's frame carries the
      * authoritative thumbnail back on the next sync.
      */
-    private suspend fun pushProfileAfterEdit(beforeName: String?) {
+    private suspend fun pushProfileAfterEdit(beforeName: String?, clearAvatar: Boolean = false) {
         val repository = ownProfileRepository ?: return
         val snapshot = runCatching { repository.snapshot() }.getOrNull() ?: return
         val before = settings.hydratedOrNull() ?: return
@@ -331,9 +337,18 @@ class SettingsViewModel @Inject constructor(
                 val outcome = sender.setProfile(
                     SyncProtocol.SetProfile(
                         displayName = snapshot.displayName,
-                        avatarBase64 = snapshot.thumbnailBytes?.let {
-                            java.util.Base64.getEncoder().encodeToString(it)
+                        // A clear carries no thumbnail (the hub
+                        // refuses both together); every other
+                        // edit sends the current thumbnail, or
+                        // null to leave the hub's avatar alone.
+                        avatarBase64 = if (clearAvatar) {
+                            null
+                        } else {
+                            snapshot.thumbnailBytes?.let {
+                                java.util.Base64.getEncoder().encodeToString(it)
+                            }
                         },
+                        clearAvatar = clearAvatar,
                     ),
                 )
                 if (outcome is Outcome.Failure) {

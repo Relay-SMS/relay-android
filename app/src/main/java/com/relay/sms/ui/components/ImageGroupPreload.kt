@@ -1,0 +1,89 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms. The original work
+ * is copyright its respective holders and is licensed under the Apache
+ * License 2.0. See LICENSE.
+ */
+
+package com.relay.sms.ui.components
+
+import coil.request.ImageRequest
+import com.relay.sms.domain.model.Attachment
+import com.relay.sms.stickers.stickerImageLoader
+
+/**
+ * Whether [ImagePreview] crossfades its photo in. Grouped
+ * surfaces never do: the collapsed stack's cards and the
+ * expanded members are the same photos changing composition
+ * identity, and a crossfade from the dark fallback tile is
+ * the flash Kristin filmed on opening a group-SMS stack
+ * (2026-12-05) — the front photo went dark for ~100ms, then
+ * faded back. The shared loader's memory cache (plus the
+ * tap-time preload, [preloadImageGroupAttachments]) makes
+ * grouped photos paint solid on the first frame instead.
+ * A lone photo keeps the gentle fade on first load.
+ * Pure, unit-tested.
+ */
+internal fun imagePreviewCrossfade(
+    uniformTile: Boolean,
+    naturalAspect: Boolean,
+): Boolean = !uniformTile && !naturalAspect
+
+/**
+ * The Coil memory/disk cache key for a plain photo preview:
+ * URI + size, so an HD reassembled file landing at the same
+ * path reloads (see [ImagePreview]). The group preload uses
+ * the same key, or it would warm a cache entry the expanded
+ * members never read.
+ */
+internal fun imagePreviewCacheKey(attachment: Attachment): String =
+    "${attachment.localUri}:${attachment.sizeBytes}"
+
+/**
+ * The attachments a stack tap warms before the spill: the
+ * first [IMAGE_GROUP_PRELOAD_LIMIT] with bytes on disk, in
+ * group order. Members past the cap decode when scrolled to,
+ * like any photo; warming an unbounded group would decode
+ * hundreds of thumbnails into the shared cache for nothing.
+ * Pure, unit-tested.
+ */
+internal fun imageGroupPreloadAttachments(
+    attachments: List<Attachment>,
+): List<Attachment> = attachments
+    .filter { it.localUri.isNotBlank() }
+    .take(IMAGE_GROUP_PRELOAD_LIMIT)
+
+/** How many group photos a stack tap preloads (see above). */
+internal const val IMAGE_GROUP_PRELOAD_LIMIT = 24
+
+/**
+ * Warms the shared loader's memory cache with a photo
+ * group's thumbnails while the tapped stack scrolls to the
+ * top, so every member is already decoded when the spill
+ * reveals it — a member first composed mid-unfold otherwise
+ * paints the dark fallback tile until its decode lands,
+ * flashing inside the unfold (Kristin 2026-12-05). Same
+ * request shape as [ImagePreview] (size cap + cache key),
+ * or the warm entry would not be the one read back.
+ * Fire-and-forget: a failed preload just leaves the normal
+ * load path. Plain attachments only — the caller passes the
+ * group's effective photos, never decrypted overrides.
+ */
+internal fun preloadImageGroupAttachments(
+    context: android.content.Context,
+    attachments: List<Attachment>,
+) {
+    val loader = stickerImageLoader(context)
+    for (attachment in imageGroupPreloadAttachments(attachments)) {
+        loader.enqueue(
+            ImageRequest.Builder(context)
+                .data(attachment.modeleImage())
+                .size(THUMBNAIL_PX)
+                .memoryCacheKey(imagePreviewCacheKey(attachment))
+                .diskCacheKey(imagePreviewCacheKey(attachment))
+                .build(),
+        )
+    }
+}

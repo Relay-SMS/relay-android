@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -46,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
@@ -76,6 +78,8 @@ import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.rememberStickerImageLoader
+import com.relay.sms.stickers.rememberVideoImageLoader
+import com.relay.sms.stickers.videoFrameCacheKey
 import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.bubbleIncomingColor
@@ -1335,6 +1339,10 @@ private fun DownloadTile(
     outgoingTextColor: androidx.compose.ui.graphics.Color,
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val thumb = attachment.hubAttachmentId?.let {
+        java.io.File(context.cacheDir, "sync_thumbs/$it.jpg")
+    }?.takeIf { it.isFile }
     val textColor = if (isOutgoing) outgoingTextColor else cs.onSurface
     if (state == null || state is ClientDownloadState.NotDownloaded) {
         LaunchedEffect(attachment.id) { onRequestDownload(attachment.id) }
@@ -1359,6 +1367,14 @@ private fun DownloadTile(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        if (thumb != null) {
+            AsyncImage(
+                model = thumb,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().alpha(0.5f),
+            )
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(16.dp),
@@ -1842,7 +1858,9 @@ private fun ImagePreview(
                 model = ImageRequest.Builder(context)
                     .data(modelOverride ?: attachment.modeleImage())
                     .size(THUMBNAIL_PX)
-                    .crossfade(true)
+                    .crossfade(
+                        imagePreviewCrossfade(uniformTile, naturalAspect),
+                    )
                     // HD stack front/peek: the reassembled cache
                     // file lands AFTER first compose at the same
                     // path (size 0 → full). Keying the cache on
@@ -1853,14 +1871,14 @@ private fun ImagePreview(
                         if (hasOverride) {
                             null
                         } else {
-                            "${attachment.localUri}:${attachment.sizeBytes}"
+                            imagePreviewCacheKey(attachment)
                         },
                     )
                     .diskCacheKey(
                         if (hasOverride) {
                             null
                         } else {
-                            "${attachment.localUri}:${attachment.sizeBytes}"
+                            imagePreviewCacheKey(attachment)
                         },
                     )
                     // Round 48 — an override model is decrypted
@@ -1901,10 +1919,12 @@ private fun ImagePreview(
  * The decoder only applies when Coil reports a `video/` MIME type for the
  * source ([VideoFrameDecoder.Factory] gates on it): `content://mms/part/N`
  * parts resolve it via `ContentResolver.getType`, files via their extension.
- * The [ImageLoader] is local to this preview (remembered) so the app-wide
- * Coil setup is untouched — `RealImageLoader` appends all the default
- * fetchers/decoders on top of the added factory, so a plain
- * `.components { add(...) }` here does NOT drop them.
+ * The [ImageLoader] is the shared video-frame loader
+ * ([rememberVideoImageLoader]) so the app-wide Coil setup is
+ * untouched and the frame cache survives scroll remounts —
+ * `RealImageLoader` appends all the default fetchers/decoders
+ * on top of the added factory, so a plain
+ * `.components { add(...) }` there does NOT drop them.
  *
  * Fallback: if the frame cannot be decoded (corrupt/unsupported video, dead
  * `content://` URI — the same failure mode [ImagePreview] already handles),
@@ -1941,14 +1961,11 @@ private fun VideoPreview(
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    // Round 13 — local loader with the video-frame decoder, remembered for
-    // the lifetime of this preview. One loader per video bubble is cheap:
-    // the frame itself is ~230 KiB, same 480px cap as [ImagePreview].
-    val videoImageLoader = remember(context) {
-        ImageLoader.Builder(context)
-            .components { add(VideoFrameDecoder.Factory()) }
-            .build()
-    }
+    // The shared video-frame loader: a per-bubble loader lost
+    // its memory cache on scroll-out, so the frame
+    // re-extracted (grey tile, then snap-in) on every
+    // scroll-back.
+    val videoImageLoader = rememberVideoImageLoader()
     // Keyed on the video itself so a different attachment resets the state
     // (a recycled list item must not keep the previous video's loaded/failed).
     var thumbLoaded by remember(attachment.localUri) { mutableStateOf(false) }
@@ -1994,7 +2011,17 @@ private fun VideoPreview(
                 model = ImageRequest.Builder(context)
                     .data(modelOverride ?: attachment.modeleImage())
                     .size(THUMBNAIL_PX)
-                    .crossfade(true)
+                    // No crossfade: on a cache miss it faded the
+                    // frame in over the grey tile (the snap-in
+                    // Kristin reported); a memory hit paints
+                    // instantly either way.
+                    .crossfade(false)
+                    .memoryCacheKey(
+                        if (hasOverride) null else videoFrameCacheKey(attachment),
+                    )
+                    .diskCacheKey(
+                        if (hasOverride) null else videoFrameCacheKey(attachment),
+                    )
                     // Round 48 — an override model is decrypted
                     // plaintext (notes / encrypted media): Coil
                     // must never write it to its disk cache (see
@@ -2257,7 +2284,7 @@ private fun fileTypeIconRes(attachment: Attachment): Int {
  * which is the actual upper bound used by [ImagePreview]'s 240 dp thumbnail box. Capping the
  * decode here keeps a 12 MiB photo at ~230 KiB of bitmap memory — critical on Android Go.
  */
-private const val THUMBNAIL_PX: Int = 480
+internal const val THUMBNAIL_PX: Int = 480
 
 /** True for a Telegram .tgs sticker attachment (by MIME type or file name). */
 internal fun Attachment.isTelegramSticker(): Boolean =

@@ -70,7 +70,8 @@ fun CustomCategoryActionsSheet(
     autoDeleteEnabled: Boolean,
     onDismiss: () -> Unit,
     onToggleMute: () -> Unit,
-    onDeleteAllRequested: () -> Unit,
+    /** Null in client mode: Delete-all is gated off on a linked device (no delete frame). */
+    onDeleteAllRequested: (() -> Unit)?,
     onMarkAllRead: () -> Unit,
     onToggleAutoDelete: () -> Unit,
 ) {
@@ -125,22 +126,24 @@ fun CustomCategoryActionsSheet(
                 },
                 modifier = Modifier.clickable(onClick = onToggleAutoDelete),
             )
-            ListItem(
-                leadingContent = {
-                    Icon(
-                        painterResource(R.drawable.ic_trash),
-                        contentDescription = null,
-                        tint = cs.error,
-                    )
-                },
-                headlineContent = {
-                    Text(
-                        stringResource(R.string.category_menu_delete_all),
-                        color = cs.error,
-                    )
-                },
-                modifier = Modifier.clickable(onClick = onDeleteAllRequested),
-            )
+            if (onDeleteAllRequested != null) {
+                ListItem(
+                    leadingContent = {
+                        Icon(
+                            painterResource(R.drawable.ic_trash),
+                            contentDescription = null,
+                            tint = cs.error,
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            stringResource(R.string.category_menu_delete_all),
+                            color = cs.error,
+                        )
+                    },
+                    modifier = Modifier.clickable(onClick = onDeleteAllRequested),
+                )
+            }
         }
     }
 }

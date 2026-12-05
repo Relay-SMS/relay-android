@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.thread
 
+import com.relay.sms.e2e.ChunkRecoveryManager
 import com.relay.sms.e2e.E2eMediaKeyRequester
 import com.relay.sms.e2e.E2eMediaResolver
 import dagger.hilt.EntryPoint
@@ -32,4 +33,12 @@ interface E2eMediaResolverEntryPoint {
      * retained key when the thread renders it.
      */
     fun mediaKeyRequester(): E2eMediaKeyRequester
+
+    /**
+     * Chunk recovery — the stall detector, for the chunked
+     * transfer bubble: an incomplete incoming transfer with no
+     * recent chunk asks its sender to re-send the missing
+     * parts when the receiving card renders.
+     */
+    fun chunkRecoveryManager(): ChunkRecoveryManager
 }

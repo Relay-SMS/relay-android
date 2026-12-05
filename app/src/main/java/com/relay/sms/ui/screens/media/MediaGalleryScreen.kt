@@ -56,18 +56,20 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.withResumed
-import coil.ImageLoader
 import coil.compose.AsyncImage
-import coil.decode.VideoFrameDecoder
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.model.Attachment
+import com.relay.sms.stickers.rememberVideoImageLoader
+import com.relay.sms.stickers.videoFrameCacheKey
 import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.components.RelayEmptyState
 import com.relay.sms.ui.components.modeleImage
 import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.theme.RelayText
 import timber.log.Timber
+import java.io.File
 
 /** Issue #59 — la grille des photos et vidéos. Toucher une vignette ouvre le fichier comme depuis la bulle. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -177,7 +179,7 @@ internal fun MediaGalleryContent(
  * one look.
  *
  * Round 33 — video tiles show their first frame (the thread bubble's
- * [VideoFrameDecoder] loader), not just the play icon; and every tile
+ * shared video-frame loader), not just the play icon; and every tile
  * carries the download icon top-right ([onSaveCopy] in the panel —
  * hub mode saves a copy out of Relay, client mode fetches the bytes
  * from the hub when they have not landed yet). The gallery passes no
@@ -365,8 +367,8 @@ private val VIDEO_PLAY_HALO_SIZE = 36.dp
 
 /**
  * Round 33 — a video tile's first frame, the thread bubble's
- * mechanism (`VideoPreview`): a local loader with Coil's
- * [VideoFrameDecoder], the outlined play icon underneath while the
+ * mechanism (`VideoPreview`): the shared video-frame loader,
+ * the outlined play icon underneath while the
  * frame loads, and the play disc on top once it lands (so a video
  * tile never reads as a photo). A frame that cannot be decoded
  * leaves the plain icon — never a blank hole.
@@ -387,13 +389,34 @@ private fun VideoTileThumbnail(
     hasOverride: Boolean = false,
 ) {
     val context = LocalContext.current
-    val videoImageLoader = remember(context) {
-        ImageLoader.Builder(context)
-            .components { add(VideoFrameDecoder.Factory()) }
-            .build()
+    // Shared loader: a per-tile loader re-extracted the frame
+    // on every scroll-back (grey tile, then snap-in).
+    val videoImageLoader = rememberVideoImageLoader()
+    // Tablet (client mode) pre-download: no local bytes yet, so
+    // no frame to extract — but the mirror wrote the hub's tiny
+    // first-frame thumb to `sync_thumbs/<hubAttachmentId>.jpg`
+    // (the thread DownloadTile's source). Show it instead of
+    // the play icon alone; the real frame replaces it once the
+    // download lands and `localUri` fills in.
+    val syncThumb = if (!hasOverride && attachment.localUri.isBlank()) {
+        attachment.hubAttachmentId?.let {
+            File(context.cacheDir, "sync_thumbs/$it.jpg")
+        }?.takeIf { it.isFile }
+    } else {
+        null
     }
-    var thumbLoaded by remember(attachment.localUri) { mutableStateOf(false) }
-    var thumbFailed by remember(attachment.localUri) { mutableStateOf(false) }
+    val model = when {
+        hasOverride -> modelOverride
+        syncThumb != null -> syncThumb
+        attachment.localUri.isNotBlank() -> attachment.modeleImage()
+        else -> null
+    }
+    var thumbLoaded by remember(attachment.localUri, syncThumb != null) {
+        mutableStateOf(false)
+    }
+    var thumbFailed by remember(attachment.localUri, syncThumb != null) {
+        mutableStateOf(false)
+    }
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
@@ -404,12 +427,32 @@ private fun VideoTileThumbnail(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(VIDEO_ICON_SIZE),
         )
-        if (!thumbFailed && !(hasOverride && modelOverride == null)) {
+        if (!thumbFailed && model != null) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(modelOverride ?: attachment.modeleImage())
+                    .data(model)
                     .size(THUMBNAIL_PX)
-                    .crossfade(true)
+                    .crossfade(false)
+                    // The sync thumb must not ride the frame cache
+                    // key: pre-download every blank-`localUri`
+                    // video of the same size would share it.
+                    .memoryCacheKey(
+                        if (hasOverride || syncThumb != null) {
+                            null
+                        } else {
+                            videoFrameCacheKey(attachment)
+                        },
+                    )
+                    .diskCacheKey(
+                        if (hasOverride || syncThumb != null) {
+                            null
+                        } else {
+                            videoFrameCacheKey(attachment)
+                        },
+                    )
+                    .diskCachePolicy(
+                        if (hasOverride) CachePolicy.DISABLED else CachePolicy.ENABLED,
+                    )
                     .build(),
                 imageLoader = videoImageLoader,
                 contentDescription = attachment.fileName

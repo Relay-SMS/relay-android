@@ -49,6 +49,7 @@ import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.UnblockNumberUseCase
 import com.relay.sms.e2e.E2eMediaResolver
+import com.relay.sms.e2e.E2eMessageMutationManager
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.withMediaKey
 import com.relay.sms.stickers.CustomStickerSendFileResult
@@ -61,7 +62,10 @@ import com.relay.sms.sync.CancelResult
 import com.relay.sms.sync.ChatBackgroundEntry
 import com.relay.sms.sync.ContactReadiness
 import com.relay.sms.sync.CreateConversationResult
+import com.relay.sms.sync.DeletedMessageTombstones
 import com.relay.sms.sync.MapsProviderState
+import com.relay.sms.sync.MessageMutationEntryPoint
+import com.relay.sms.sync.MessageMutationResult
 import com.relay.sms.sync.MessageState
 import com.relay.sms.sync.Readiness
 import com.relay.sms.sync.ScheduleResult
@@ -267,6 +271,32 @@ class RepositorySyncMessageSource @Inject constructor(
      * stub `filesDir` — even when no background is ever touched.
      */
     private val backgroundStore by lazy { ChatBackgroundStore(context.filesDir) }
+
+    /**
+     * E2E edit/delete — the hub's deleted-message tombstone log,
+     * recorded on every delete applied through this glue (and by
+     * the phone UI's forwarder into the same file) and replayed
+     * to a reconnecting device. Lazy like [backgroundStore]: a
+     * mocked Context in tests may not stub `filesDir`.
+     */
+    private val tombstones by lazy { DeletedMessageTombstones(context.filesDir) }
+
+    /**
+     * E2E edit/delete — the mutation manager a linked device's
+     * `edit_message` / `delete_message` (scope everyone) applies
+     * through, resolved via the entry point (the constructor is
+     * at the Detekt 20-parameter cap). Null when Hilt cannot
+     * serve it (unit tests with a mocked context) — those
+     * actions then fail generically, the safe default.
+     */
+    private val mutationManager: E2eMessageMutationManager? by lazy {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                MessageMutationEntryPoint::class.java,
+            ).mutationManager()
+        }.getOrNull()
+    }
 
     /**
      * Round 48 — (conversationId, messageId) pairs withheld as
@@ -544,6 +574,13 @@ class RepositorySyncMessageSource @Inject constructor(
         // Round 69 — the peer's first-read time, or null while
         // unread (omitted on the wire then); first-read only.
         readAt = readAt,
+        // E2E edit/delete — the stable E2E identity and the
+        // edited markers, so a linked device offers Edit /
+        // Delete for everyone on the user's own encrypted text
+        // and renders "Edited". Omitted while at their defaults.
+        e2eMessageId = e2eMessageId,
+        editedAt = editedAt,
+        editRevision = editRevision,
     )
 
     /** Round 48 — one attachment → its wire DTO, substituting key metadata when keyed. */
@@ -556,7 +593,12 @@ class RepositorySyncMessageSource @Inject constructor(
         } else {
             null
         }
-        return if (key != null) withMediaKey(key).toSynced() else toSynced()
+        val mapped = if (key != null) withMediaKey(key) else this
+        return mapped.toSynced().copy(
+            thumbBase64 = withContext(Dispatchers.IO) {
+                syncThumbBase64(context, mapped, key?.let { resolver?.thumbJpeg(it) })
+            },
+        )
     }
 
     override suspend fun totalMessageCount(): Long = repository.totalMessageCount()
@@ -1526,6 +1568,15 @@ class RepositorySyncMessageSource @Inject constructor(
         repository.markRead(conversationId)
         return ActionResult(ok = true)
     }
+
+    override suspend fun markUnread(conversationId: Long): ActionResult {
+        if (resolveActionTarget(conversationId) == null) return unknownConversation()
+        // The hub repository write (hub mode: no frame back out);
+        // the unread-count change reaches every session on the
+        // engine's `conversation_updated` collector.
+        repository.markUnread(conversationId)
+        return ActionResult(ok = true)
+    }
     override suspend fun markAllRead(): ActionResult {
         repository.markAllRead()
         return ActionResult(ok = true)
@@ -1967,6 +2018,141 @@ class RepositorySyncMessageSource @Inject constructor(
         return ActionResult(ok = true)
     }
 
+    /**
+     * E2E edit/delete — a linked device's `edit_message`. The
+     * message must resolve outside the vault (an unknown, vault,
+     * or ineligible id all fail the same generic way, so ids
+     * can't be probed); eligibility itself is the mutation
+     * manager's call — it re-validates own / encrypted /
+     * identified / SENT-or-DELIVERED text and the peer's current
+     * capability before dispatching. On success the applied row
+     * is re-read so the broadcast carries the stored body and
+     * revision, not the request's claim.
+     */
+    override suspend fun editMessage(messageId: Long, body: String): MessageMutationResult {
+        val message = resolveMutationTarget(messageId)
+        if (message == null || body.isBlank()) {
+            return mutationFailure(
+                "This message couldn't be edited.",
+                invalidRequest = message != null,
+            )
+        }
+        if (body.toByteArray(Charsets.UTF_8).size > SyncProtocol.MAX_SEND_BODY_BYTES) {
+            return MessageMutationResult(
+                ActionResult(
+                    ok = false,
+                    code = SyncProtocol.MessageFailed.MESSAGE_TOO_LONG,
+                    message = "This message is too long to edit.",
+                ),
+                conversationId = message.conversationId,
+            )
+        }
+        val manager = mutationManager
+            ?: return mutationFailure("This message couldn't be edited.")
+        return when (val outcome = manager.editMessage(messageId, body)) {
+            is Outcome.Success -> {
+                val applied = repository.findMessageById(messageId) ?: message
+                MessageMutationResult(
+                    result = ActionResult(ok = true),
+                    conversationId = applied.conversationId,
+                    updated = SyncProtocol.MessageUpdated(
+                        messageId = messageId.toString(),
+                        conversationId = applied.conversationId.toString(),
+                        body = applied.body,
+                        editedAt = applied.editedAt,
+                        editRevision = applied.editRevision,
+                        e2eMessageId = applied.e2eMessageId,
+                    ),
+                )
+            }
+            is Outcome.Failure -> mutationFailure(
+                "This message couldn't be edited.",
+                error = outcome.error,
+                conversationId = message.conversationId,
+            )
+        }
+    }
+
+    /**
+     * E2E edit/delete — a linked device's `delete_message`.
+     * Scope `me` deletes the hub copy through the repository's
+     * own delete path (chunked transfers take their whole
+     * transfer with them); scope `everyone` applies through the
+     * mutation manager, which re-validates eligibility. Either
+     * way a tombstone is recorded so offline devices reconcile
+     * on reconnect, and the broadcast frame rides the result.
+     * Deleting an already-deleted message whose tombstone is
+     * still remembered answers success with the same frame — a
+     * retry after a lost ack must not strand the client's copy.
+     */
+    override suspend fun deleteMessage(messageId: Long, scope: String): MessageMutationResult {
+        val scopeKnown = scope == SyncProtocol.DeleteMessage.SCOPE_ME ||
+            scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE
+        val manager = if (scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE) {
+            mutationManager
+        } else {
+            null
+        }
+        if (!scopeKnown || (scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE && manager == null)) {
+            return mutationFailure(
+                "This message couldn't be deleted.",
+                invalidRequest = !scopeKnown,
+            )
+        }
+        val message = resolveMutationTarget(messageId)
+        if (message == null) {
+            val tombstoneConversation = runCatching { tombstones.conversationIdOf(messageId) }
+                .getOrNull()
+            return if (tombstoneConversation != null) {
+                MessageMutationResult(
+                    result = ActionResult(ok = true),
+                    conversationId = tombstoneConversation,
+                    deleted = SyncProtocol.MessageDeleted(
+                        messageId = messageId.toString(),
+                        conversationId = tombstoneConversation.toString(),
+                    ),
+                )
+            } else {
+                mutationFailure("This message couldn't be deleted.")
+            }
+        }
+        if (manager != null) {
+            when (val outcome = manager.deleteForEveryone(messageId)) {
+                is Outcome.Success -> Unit
+                is Outcome.Failure -> return mutationFailure(
+                    "This message couldn't be deleted.",
+                    error = outcome.error,
+                    conversationId = message.conversationId,
+                )
+            }
+        } else {
+            repository.deleteMessage(messageId)
+        }
+        runCatching { tombstones.record(messageId, message.conversationId) }
+        return MessageMutationResult(
+            result = ActionResult(ok = true),
+            conversationId = message.conversationId,
+            deleted = SyncProtocol.MessageDeleted(
+                messageId = messageId.toString(),
+                conversationId = message.conversationId.toString(),
+            ),
+        )
+    }
+
+    /** E2E edit/delete — the hub tombstones, replayed after a reconnect sync. */
+    override suspend fun deletedMessageTombstones(): List<SyncProtocol.MessageDeleted> =
+        runCatching { tombstones.frames() }.getOrDefault(emptyList())
+
+    /**
+     * The message a mutation may touch: existing, with its
+     * conversation outside the vault. Null for unknown and vault
+     * alike — the caller answers both the same generic failure.
+     */
+    private suspend fun resolveMutationTarget(messageId: Long): Message? {
+        val message = repository.findMessageById(messageId) ?: return null
+        return message.takeIf { resolveActionTarget(it.conversationId) != null }
+    }
+
     /** The conversation an action may touch: existing and never vault. */
     private suspend fun resolveActionTarget(conversationId: Long): Conversation? =
         repository.findById(conversationId)?.takeIf { !it.inVault }
@@ -2013,6 +2199,33 @@ private fun unknownConversation(): ActionResult = ActionResult(
     code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
     message = "Conversation not found.",
 )
+
+/**
+ * E2E edit/delete — one generic mutation failure. The code maps
+ * the manager's [AppError] onto the wire set; the message stays
+ * generic so a linked device learns nothing about the row (vault,
+ * ineligible, and unknown all read the same). File scope, like
+ * [unknownConversation].
+ */
+private fun mutationFailure(
+    message: String,
+    error: AppError? = null,
+    conversationId: Long? = null,
+    invalidRequest: Boolean = false,
+): MessageMutationResult {
+    val code = when {
+        invalidRequest || error is AppError.Validation ->
+            SyncProtocol.MessageFailed.INVALID_REQUEST
+        error is AppError.RecipientBlocked -> SyncProtocol.MessageFailed.BLOCKED_RECIPIENT
+        error == null || error is AppError.NotFound ->
+            SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION
+        else -> SyncProtocol.MessageFailed.SEND_FAILED
+    }
+    return MessageMutationResult(
+        result = ActionResult(ok = false, code = code, message = message),
+        conversationId = conversationId,
+    )
+}
 
 /**
  * The `hub_no_contacts_write` action failure (round 3, item 9):
@@ -2289,6 +2502,12 @@ private fun DomainMessageState.toSynced(): MessageState = MessageState(
     // Round 69 — the states watch carries the first-read time so a
     // receipt landing pushes a `message_updated` with `read_at`.
     readAt = readAt,
+    // E2E edit/delete — the states watch carries the edited
+    // state so an edit landing on the hub pushes the new body.
+    body = body,
+    editedAt = editedAt,
+    editRevision = editRevision,
+    e2eMessageId = e2eMessageId,
 )
 
 /**

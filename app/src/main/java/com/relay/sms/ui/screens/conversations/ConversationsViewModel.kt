@@ -1440,9 +1440,8 @@ class ConversationsViewModel @Inject constructor(
     /**
      * Long-press "Mark unread / Mark read" (desktop parity): a
      * read conversation (0 unread) becomes unread, an unread one
-     * becomes read. Client mode: the unread mark is local-only
-     * (no mark-unread frame exists); the read mark still writes
-     * back to the hub like every other mark-read.
+     * becomes read. Client mode: both marks write back to the
+     * hub (`mark_unread` / `mark_read` frames).
      */
     fun toggleUnread(conversation: Conversation) = viewModelScope.launch {
         toggle.setUnread(conversation.id, conversation.unreadCount == 0)

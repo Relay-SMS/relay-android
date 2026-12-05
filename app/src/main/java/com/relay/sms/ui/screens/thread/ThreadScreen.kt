@@ -214,6 +214,7 @@ import com.relay.sms.ui.components.SearchHighlight
 import com.relay.sms.ui.components.ThreadBackground
 import com.relay.sms.ui.components.groupSenderAvatar
 import com.relay.sms.ui.components.imageGroupUnfold
+import com.relay.sms.ui.components.preloadImageGroupAttachments
 import com.relay.sms.ui.components.replyQuoteSenderLabel
 import com.relay.sms.ui.components.resolveGroupTypingAvatars
 import com.relay.sms.ui.components.resolveQuoteTap
@@ -657,6 +658,16 @@ fun ThreadScreen(
     // the screen with the panel open. The close button, the keyboard
     // button and drag-to-close are the other routes.
     androidx.activity.compose.BackHandler(enabled = emojiPickerOpen) { emojiPickerOpen = false }
+    // E2E edit/delete — back cancels the edit session before it
+    // leaves the screen (the picker/search handlers above win
+    // while they are open); starting an edit closes the picker
+    // so the edit text and its Save/Cancel are what the user sees.
+    androidx.activity.compose.BackHandler(
+        enabled = state.editingMessage != null && !emojiPickerOpen && !threadSearchOpen,
+    ) { viewModel.cancelEditMessage() }
+    LaunchedEffect(state.editingMessage?.messageId) {
+        if (state.editingMessage != null) emojiPickerOpen = false
+    }
     LaunchedEffect(threadSearchOpen) {
         if (threadSearchOpen) {
             // Feedback round 5 — same retry as the conversations list search:
@@ -878,6 +889,17 @@ fun ThreadScreen(
         if (key in expandedImageGroups) return
         val chronoIndex = state.messages.indexOfFirst { it.id == key }
         if (chronoIndex < 0) return
+        // Warm every member's thumbnail into the shared image
+        // cache during the scroll-to-top phase below, so the
+        // spill reveals decoded photos instead of dark
+        // fallback tiles flashing inside the unfold (Kristin
+        // 2026-12-05). The group's effective attachments are
+        // the reassembled cache photos for an HD group, the
+        // stored parts for a plain MMS group — either way the
+        // exact files the expanded members render.
+        imageGroups[key]?.let { group ->
+            preloadImageGroupAttachments(context, group.attachments)
+        }
         val lazyIndex = ThreadListIndexing.lazyIndexForMessage(
             chronoIndex,
             messageCount,
@@ -961,17 +983,29 @@ fun ThreadScreen(
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
             var anchorInterrupted = false
-            var lastAppliedOffsetPx: Int? = null
+            var lastKnownLeaderSizePx = collapsedLeaderSize
             val anchorJob = launch {
-                // Frame-synced, change-only re-pinning: the
+                // Frame-synced re-pinning EVERY frame: the
                 // old delay(16) loop ran out of phase with
                 // vsync, so scroll corrections landed on
                 // irregular frames (none, then double) and
                 // every photo shook as it opened (Kristin
-                // 2026-12-04). One correction per frame, and
-                // only when the pin offset actually moved —
-                // a separate-member leader's offset never
-                // changes, so it is never re-scrolled at all.
+                // 2026-12-04). One correction per frame.
+                //
+                // The correction must not be change-only on
+                // the pin offset. A multi-photo MMS leader
+                // grows inside its own item, so its offset
+                // moves and re-pinning followed it — SMS
+                // groups open down the thread. An E2E HD
+                // group is separate member items below a
+                // constant-height leader: the offset never
+                // moves, but the growing members still
+                // displace the leader up the reversed list,
+                // so skipping the unchanged offset threw
+                // the whole group up-thread (Kristin
+                // 2026-12-05). Reapplying the same offset
+                // each frame is what holds the first photo
+                // at the top while the rest spill downward.
                 while (progress.value < 1f) {
                     withFrameNanos { }
                     if (listState.isScrollInProgress) {
@@ -981,17 +1015,15 @@ fun ThreadScreen(
                     val measuredSize = listState.layoutInfo
                         .visibleItemsInfo
                         .firstOrNull { it.key == key }?.size
-                    if (measuredSize != null && measuredSize > 0) {
-                        val targetOffsetPx = pinOffsetPx(measuredSize)
-                        if (targetOffsetPx != lastAppliedOffsetPx) {
-                            lastAppliedOffsetPx = targetOffsetPx
-                            runCatching {
-                                listState.scrollToItem(
-                                    lazyIndex,
-                                    targetOffsetPx,
-                                )
-                            }
-                        }
+                    lastKnownLeaderSizePx = expansionAnchorLeaderSizePx(
+                        measuredSize,
+                        lastKnownLeaderSizePx,
+                    )
+                    runCatching {
+                        listState.scrollToItem(
+                            lazyIndex,
+                            pinOffsetPx(lastKnownLeaderSizePx),
+                        )
                     }
                 }
             }
@@ -1008,19 +1040,22 @@ fun ThreadScreen(
             )
             anchorJob.cancel()
             if (!anchorInterrupted && !listState.isScrollInProgress) {
+                // Final pin is unconditional for the same
+                // reason: a constant-height HD leader's
+                // offset equals the last applied one even
+                // though member growth displaced it.
                 val measuredSize = listState.layoutInfo
                     .visibleItemsInfo
                     .firstOrNull { it.key == key }?.size
-                if (measuredSize != null && measuredSize > 0) {
-                    val targetOffsetPx = pinOffsetPx(measuredSize)
-                    if (targetOffsetPx != lastAppliedOffsetPx) {
-                        runCatching {
-                            listState.scrollToItem(
-                                lazyIndex,
-                                targetOffsetPx,
-                            )
-                        }
-                    }
+                lastKnownLeaderSizePx = expansionAnchorLeaderSizePx(
+                    measuredSize,
+                    lastKnownLeaderSizePx,
+                )
+                runCatching {
+                    listState.scrollToItem(
+                        lazyIndex,
+                        pinOffsetPx(lastKnownLeaderSizePx),
+                    )
                 }
             }
             if (expandingImageGroupKey == key) {
@@ -1843,7 +1878,7 @@ fun ThreadScreen(
                     // watchdog confirmation still applies.
                     // Audit R3 (v1.14.8) — WATCHDOG_TIMEOUT → confirmation dialog (risque doublon).
                     // SYNCHRONOUS = rejeté radio, retry direct sans risque.
-                    if (msg.errorCode == SendErrorCode.WATCHDOG_TIMEOUT) {
+                    if (SendErrorCode.mayHaveReachedRecipient(msg.errorCode)) {
                         pendingRetryWatchdog = msg
                     } else {
                         viewModel.retry(msg.id)
@@ -1864,6 +1899,10 @@ fun ThreadScreen(
                     pendingDeleteGroup = members
                     pendingDelete = msg
                 },
+                // E2E edit/delete — Edit opens the composer edit
+                // session (the item only wires it on an eligible
+                // message; the ViewModel re-checks).
+                onEdit = { msg -> viewModel.startEditMessage(msg) },
                 onReply = { msg -> viewModel.startReply(msg) },
                 onReact = { msgId -> pickingReactionFor = msgId },
                 // Round 12 — quick-reaction bar: sends the emoji immediately
@@ -2672,17 +2711,27 @@ fun ThreadScreen(
                     // #8 contextual reply chip — renders above the composer when a reply is armed.
                     // Cancelling drops the target without sending; sending the message clears it
                     // automatically through `ThreadViewModel.doSend`.
-                    state.replyingTo?.let { target ->
-                        ComposerReplyChip(
-                            preview = previewOf(target),
-                            onCancel = viewModel::cancelReply,
-                        )
+                    // E2E edit/delete — while editing, the reply
+                    // chip and attachments bar hide (their state
+                    // is preserved underneath and restored when
+                    // the session ends); the editing banner takes
+                    // their place with an explicit Cancel.
+                    if (state.editingMessage != null) {
+                        EditingMessageBanner(onCancel = viewModel::cancelEditMessage)
+                    }
+                    if (state.editingMessage == null) {
+                        state.replyingTo?.let { target ->
+                            ComposerReplyChip(
+                                preview = previewOf(target),
+                                onCancel = viewModel::cancelReply,
+                            )
+                        }
                     }
                     // v1.3.4 — bande staging des pièces jointes empilées (image / vidéo /
                     // fichier). Affichée si non vide. Chaque chip a un X pour retirer la
                     // PJ + supprimer son fichier cache. Tap sur Envoyer dans le composer
                     // ci-dessous = 1 MMS multipart (texte + toutes les PJ).
-                    if (state.pendingAttachments.isNotEmpty()) {
+                    if (state.editingMessage == null && state.pendingAttachments.isNotEmpty()) {
                         com.relay.sms.ui.components.PendingAttachmentsBar(
                             pending = state.pendingAttachments.map { p ->
                                 com.relay.sms.ui.components.PendingAttachmentChipData(
@@ -2714,21 +2763,36 @@ fun ThreadScreen(
                     ComposerBar(
                         voice = state.voice,
                         playback = playbackState,
-                        draft = state.draft,
+                        // E2E edit/delete — the composer shows the
+                        // edit text while editing; the draft waits
+                        // underneath, untouched.
+                        draft = state.editingMessage?.text ?: state.draft,
+                        editMode = state.editingMessage != null,
                         isSendingVoice = state.isSendingVoice,
-                        isSending = state.isSending,
-                        hasPendingAttachments = state.pendingAttachments.isNotEmpty(),
+                        isSending = state.isSending ||
+                            state.editingMessage?.isSaving == true,
+                        hasPendingAttachments = state.editingMessage == null &&
+                            state.pendingAttachments.isNotEmpty(),
                         // E2E — an encrypted 1:1 thread: "Relay message"
                         // placeholder + the encrypted-send glyph.
                         isEncrypted = isThreadEncrypted,
                         onDraftChanged = viewModel::updateDraft,
                         onSendText = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.send()
-                            // v1.3.11 (F1) — drop focus + hide IME so the freshly-sent
-                            // message becomes visible at the bottom of the thread.
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
+                            // E2E edit/delete — in edit mode the
+                            // circle is Save: it applies the edit
+                            // (or cancels an unchanged text) and
+                            // the composer stays up with the
+                            // restored draft.
+                            if (state.editingMessage != null) {
+                                viewModel.saveEditMessage()
+                            } else {
+                                viewModel.send()
+                                // v1.3.11 (F1) — drop focus + hide IME so the freshly-sent
+                                // message becomes visible at the bottom of the thread.
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                            }
                         },
                         // Round 13 — long-press the send button to schedule: the
                         // preset time goes through the existing `scheduleSend` path,
@@ -2777,8 +2841,13 @@ fun ThreadScreen(
                             }
                         },
                         onPasteImages = { uris ->
-                            uris.forEach { uri ->
-                                viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                            // E2E edit/delete — no staging while
+                            // editing (the staged set is preserved
+                            // as it was).
+                            if (state.editingMessage == null) {
+                                uris.forEach { uri ->
+                                    viewModel.onAttachmentPicked(uri, AttachmentKind.PHOTO)
+                                }
                             }
                         },
                     )
@@ -2805,9 +2874,20 @@ fun ThreadScreen(
                     onClose = { emojiPickerOpen = false },
                     onEmojiSelected = { emoji ->
                         onPickerTabSelected(EmojiPickerTab.EMOJI)
-                        viewModel.updateDraft(state.draft + emoji)
+                        // E2E edit/delete — an emoji picked while
+                        // editing lands in the edit text, not the
+                        // preserved draft.
+                        viewModel.updateDraft(
+                            (state.editingMessage?.text ?: state.draft) + emoji,
+                        )
                     },
                     onStickerSelected = { unicode ->
+                        // E2E edit/delete — no sticker send while
+                        // editing; the session owns the composer.
+                        if (state.editingMessage != null) {
+                            emojiPickerOpen = false
+                            return@StickerPackPickerHost
+                        }
                         onPickerTabSelected(EmojiPickerTab.STICKER)
                         scope.launch {
                             stickerSendUri(context, unicode)?.let { uri ->
@@ -2817,6 +2897,10 @@ fun ThreadScreen(
                         emojiPickerOpen = false
                     },
                     onGifSelected = { uri ->
+                        if (state.editingMessage != null) {
+                            emojiPickerOpen = false
+                            return@StickerPackPickerHost
+                        }
                         onPickerTabSelected(EmojiPickerTab.GIF)
                         viewModel.onAttachmentPicked(Uri.parse(uri), AttachmentKind.PHOTO)
                         emojiPickerOpen = false
@@ -2826,6 +2910,10 @@ fun ThreadScreen(
                     // the host already resolved the send URI
                     // (plain: WebP → PNG, E2E: the original).
                     onCustomStickerReady = { uri ->
+                        if (state.editingMessage != null) {
+                            emojiPickerOpen = false
+                            return@StickerPackPickerHost
+                        }
                         onPickerTabSelected(EmojiPickerTab.STICKER)
                         viewModel.sendStickerNow(uri)
                     },
@@ -3220,16 +3308,25 @@ fun ThreadScreen(
         )
     }
     pendingDelete?.let { msg ->
-        DestructiveConfirmDialog(
-            title = stringResource(R.string.action_delete),
-            message = stringResource(R.string.thread_confirm_delete_message),
-            confirmLabel = stringResource(R.string.action_delete),
-            onConfirm = {
+        // E2E edit/delete — Delete opens the scope choice:
+        // Delete for me always, Delete for everyone only on an
+        // eligible message (never a disabled teaser). The dialog
+        // is the confirmation, as the old confirm dialog was.
+        MessageDeleteDialog(
+            canDeleteForEveryone = pendingDeleteGroup.isEmpty() &&
+                msg.isE2eMutationEligible(),
+            onDeleteForMe = {
                 if (pendingDeleteGroup.isNotEmpty()) {
                     viewModel.deleteChunkedGroup(pendingDeleteGroup)
                 } else {
                     viewModel.deleteMessage(msg.id, pendingDeleteTransferIds)
                 }
+                pendingDelete = null
+                pendingDeleteTransferIds = emptySet()
+                pendingDeleteGroup = emptyList()
+            },
+            onDeleteForEveryone = {
+                viewModel.deleteMessageForEveryone(msg.id)
                 pendingDelete = null
                 pendingDeleteTransferIds = emptySet()
                 pendingDeleteGroup = emptyList()
@@ -4233,6 +4330,10 @@ private fun ComposerBar(
     voice: ThreadViewModel.VoiceState,
     playback: VoicePlaybackController.PlaybackState,
     draft: String,
+    /** E2E edit/delete — the composer is editing a sent message:
+     * [draft] carries the edit text, the circle is Save, and the
+     * mic/attach/camera/schedule affordances step aside. */
+    editMode: Boolean = false,
     isSendingVoice: Boolean,
     /** v1.26.1 (audit H7) — envoi texte/media en cours : desactive le bouton Envoyer. */
     isSending: Boolean,
@@ -4293,6 +4394,7 @@ private fun ComposerBar(
                 elapsedMs = (voice as? ThreadViewModel.VoiceState.Recording)?.elapsedMs ?: 0L,
                 amplitude = (voice as? ThreadViewModel.VoiceState.Recording)?.amplitude ?: 0,
                 draft = draft,
+                editMode = editMode,
                 permissionGranted = permissionGranted,
                 hasPendingAttachments = hasPendingAttachments,
                 isSending = isSending,
@@ -4426,6 +4528,8 @@ private fun ComposingRow(
     elapsedMs: Long,
     amplitude: Int,
     draft: String,
+    /** E2E edit/delete — see [ComposerBar]. */
+    editMode: Boolean = false,
     permissionGranted: Boolean,
     /** v1.3.4 M1 — quand `true`, force l'affichage du bouton Send au lieu du mic même
      *  si `draft.isBlank()` (l'user a juste empilé des PJ et veut les envoyer sans texte). */
@@ -4463,11 +4567,14 @@ private fun ComposingRow(
 ) {
     // v1.3.4 M1 — afficher le Mic seulement si pas de PJ stagées ; sinon l'utilisateur
     // doit pouvoir envoyer les PJ via le bouton Send même sans texte.
-    val showMic = isRecording || (draft.isBlank() && !hasPendingAttachments)
+    // E2E edit/delete — no mic while editing, even on a blank
+    // edit text: the circle stays Save (disabled by the blank
+    // guard in the ViewModel's save).
+    val showMic = !editMode && (isRecording || (draft.isBlank() && !hasPendingAttachments))
     // Round 13 — long-press schedule menu on the send button. Opens only when
     // there is something to schedule (draft non-blank or attachments pending —
     // the same gate as the header's Schedule action); a tap still sends immediately.
-    val canSchedule = draft.isNotBlank() || hasPendingAttachments
+    val canSchedule = !editMode && (draft.isNotBlank() || hasPendingAttachments)
     var scheduleMenuOpen by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
 
@@ -4592,7 +4699,10 @@ private fun ComposingRow(
                                             contentDescription = stringResource(R.string.action_backspace),
                                             onClick = { onDraftChanged(dropLastGrapheme(draft)) },
                                         )
-                                    } else {
+                                    } else if (!editMode) {
+                                        // E2E edit/delete — no attach
+                                        // while editing (camera hides
+                                        // with the mic above).
                                         ComposerIconButton(
                                             painter = painterResource(R.drawable.ic_add_circle_outline),
                                             contentDescription = stringResource(R.string.action_attach),
@@ -4629,8 +4739,12 @@ private fun ComposingRow(
                 // le bouton vocal l'est déjà.
                 Box {
                     SendCircleButton(
-                        enabled = !isSending,
+                        // E2E edit/delete — Save disables on a
+                        // blank edit text (an edit cannot empty
+                        // the message; delete is the way).
+                        enabled = !isSending && (!editMode || draft.isNotBlank()),
                         isEncrypted = isEncrypted,
+                        saveMode = editMode,
                         onClick = onSendText,
                         onLongClick = if (canSchedule) {
                             {
@@ -4723,6 +4837,8 @@ private fun SendCircleButton(
      * ratio against the plain 24dp paper plane).
      */
     isEncrypted: Boolean = false,
+    /** E2E edit/delete — the circle is Save: check glyph, Save label. */
+    saveMode: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -4766,7 +4882,9 @@ private fun SendCircleButton(
                 interactionSource = interactionSource,
                 indication = null,
                 enabled = enabled,
-                onClickLabel = stringResource(R.string.action_send),
+                onClickLabel = stringResource(
+                    if (saveMode) R.string.action_save else R.string.action_send,
+                ),
                 onLongClickLabel = if (onLongClick != null) {
                     stringResource(R.string.thread_schedule_action)
                 } else {
@@ -4778,8 +4896,16 @@ private fun SendCircleButton(
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        // E2E — an encrypted thread sends with the lock glyph.
-        if (isEncrypted) {
+        // E2E edit/delete — Save wears the check glyph.
+        if (saveMode) {
+            Icon(
+                painter = painterResource(R.drawable.ic_checkmark),
+                contentDescription = stringResource(R.string.action_save),
+                tint = buttonColors.content,
+                modifier = Modifier.size(24.dp),
+            )
+        } else if (isEncrypted) {
+            // E2E — an encrypted thread sends with the lock glyph.
             Icon(
                 painter = painterResource(R.drawable.ic_send_encrypted),
                 contentDescription = stringResource(R.string.action_send),
@@ -5622,6 +5748,8 @@ private class ThreadMessageItemActions(
     /** Delete a whole collapsed HD group (member leaders + transfer ids). */
     val onDeleteChunkedGroup: (Message, List<Pair<Long, Set<String>>>) -> Unit =
         { msg, _ -> onDelete(msg) },
+    /** E2E edit/delete — open the composer edit session for this message. */
+    val onEdit: (Message) -> Unit = {},
     val onReply: (Message) -> Unit,
     val onReact: (Long) -> Unit,
     /** Round 12 — quick-reaction bar: sends [String] emoji for [Long] message id at once. */
@@ -5679,7 +5807,6 @@ private fun CollapsedImageGroupBranch(
     senderAvatar: GroupMessageAvatar?,
     isIncomingGroup: Boolean,
     bubbleColorArgb: Int?,
-    isClientMode: Boolean,
     actions: ThreadMessageItemActions,
     gatedOnDelete: (() -> Unit)?,
     gatedOnReply: (() -> Unit)?,
@@ -5714,15 +5841,22 @@ private fun CollapsedImageGroupBranch(
                     nextAfterImageGroup,
                 ),
                 onExpand = { onExpandImageGroup(imageGroup.key) },
-                onDeleteGroup = if (isClientMode) {
-                    null
-                } else {
-                    {
-                        actions.onDeleteChunkedGroup(
-                            msg,
-                            chunkedGroupProgress.members,
-                        )
-                    }
+                reactionEmoji = msg.reactionEmoji,
+                reactionIsOwn = msg.reactionIsOwn,
+                senderAvatar = senderAvatar,
+                onReply = gatedOnReply,
+                onReact = gatedOnReact,
+                quickReactions = gatedQuickReactions,
+                onForward = gatedOnForward,
+                toggles = gatedToggles,
+                // E2E edit/delete — group delete is wired on a
+                // linked device too (each leader deletes on the
+                // hub; its broadcasts remove the rows here).
+                onDeleteGroup = {
+                    actions.onDeleteChunkedGroup(
+                        msg,
+                        chunkedGroupProgress.members,
+                    )
                 },
             )
         }
@@ -5760,7 +5894,6 @@ private fun CollapsedImageGroupBranch(
                 customBubbleColorArgb = bubbleColorArgb,
                 onExpand = { onExpandImageGroup(imageGroup.key) },
                 onDelete = if (
-                    !isClientMode &&
                     chunkedGroupProgress?.members?.isNotEmpty() == true
                 ) {
                     {
@@ -6078,11 +6211,14 @@ private fun ThreadMessageItem(
             }
             // Client mode C3 — the gated actions, one decision for the
             // three bubble types below: `null` hides the menu item (or
-            // the quick bar). Only Delete stays gated (no delete frame);
-            // Reply, React, Forward and the pin/reaction-badge toggles
-            // are wired on a linked device. Copy, Translate, playback
-            // and phone-click are not gated — they never write.
-            val gatedOnDelete = if (isClientMode) null else onDelete
+            // the quick bar). Reply, React, Forward and the
+            // pin/reaction-badge toggles are wired on a linked device.
+            // Copy, Translate, playback and phone-click are not gated
+            // — they never write. E2E edit/delete — Delete is wired
+            // on a linked device too now: it asks the hub over the
+            // link (`delete_message`) and the hub's broadcast removes
+            // the row here.
+            val gatedOnDelete = onDelete
             // v1.3.3 bug #2 — pour les pièces jointes NON-audio (image/video/file), on délègue à
             // MediaAttachmentBubble qui ajoute le tap-to-view (ACTION_VIEW via FileProvider).
             // v1.28.3 (audit global, X-04 — mesuré sur le S9) — TOUTES, pas la première : F16 gardait
@@ -6123,7 +6259,6 @@ private fun ThreadMessageItem(
                             senderAvatar = senderAvatar,
                             isIncomingGroup = derived.isIncomingGroup,
                             bubbleColorArgb = bubbleColorArgb,
-                            isClientMode = isClientMode,
                             actions = actions,
                             gatedOnDelete = gatedOnDelete,
                             gatedOnReply = onReply,
@@ -6341,6 +6476,8 @@ private fun ThreadMessageItem(
                             burstPosition = burstPosition,
                             onTap = onTapFailed,
                             onDelete = gatedOnDelete,
+                            // E2E edit/delete — Edit only on eligible own E2E text.
+                            onEdit = if (msg.isE2eMutationEligible()) ({ actions.onEdit(msg) }) else null,
                             onReply = onReply,
                             // v1.7.1 — Translate via ACTION_PROCESS_TEXT system intent. Only wired when
                             // the body is non-blank (nothing to translate on attachment-only messages).

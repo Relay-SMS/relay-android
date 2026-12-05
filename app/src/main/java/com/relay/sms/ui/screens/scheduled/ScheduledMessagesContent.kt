@@ -288,7 +288,14 @@ private fun ScheduledRow(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Column {
-                    when (val content = scheduledBubbleContent(message.body, message.attachments.isNotEmpty())) {
+                    when (
+                        val content = scheduledBubbleContent(
+                            message.body,
+                            // A mirrored hub schedule has the flag
+                            // but no local files (tablet display).
+                            message.hasAttachments || message.attachments.isNotEmpty(),
+                        )
+                    ) {
                         is ScheduledBubbleContent.Text -> Text(
                             text = content.body,
                             style = RelayText.MessageBody,

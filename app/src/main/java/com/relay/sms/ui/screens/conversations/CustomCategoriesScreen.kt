@@ -88,6 +88,7 @@ fun CustomCategoriesScreen(
 ) {
     val items by viewModel.items.collectAsStateWithLifecycle()
     val retention by viewModel.retention.collectAsStateWithLifecycle()
+    val isClientMode by viewModel.isClientMode.collectAsStateWithLifecycle()
     var createOpen by remember { mutableStateOf(false) }
     var renameFor by remember { mutableStateOf<CategoryManageItem?>(null) }
     var confirmDeleteFor by remember { mutableStateOf<CategoryManageItem?>(null) }
@@ -137,7 +138,13 @@ fun CustomCategoriesScreen(
                     onDelete = { confirmDeleteFor = item },
                     onToggleMute = { viewModel.toggleMute(item) },
                     onMarkAllRead = { viewModel.markAllRead(item) },
-                    onDeleteAllRequested = { confirmDeleteAllFor = item },
+                    // Client mode: Delete-all gated off (no
+                    // delete frame to the hub).
+                    onDeleteAllRequested = if (isClientMode) {
+                        null
+                    } else {
+                        { confirmDeleteAllFor = item }
+                    },
                     onToggleAutoDelete = { viewModel.toggleAutoDelete(item) },
                     onSetRetention = viewModel::setVerificationCodeRetention,
                 )
@@ -243,7 +250,8 @@ private fun CategoryManageBox(
     onDelete: () -> Unit,
     onToggleMute: () -> Unit,
     onMarkAllRead: () -> Unit,
-    onDeleteAllRequested: () -> Unit,
+    /** Null in client mode: Delete-all is gated off on a linked device. */
+    onDeleteAllRequested: (() -> Unit)?,
     onToggleAutoDelete: () -> Unit,
     onSetRetention: (VerificationCodeRetention) -> Unit,
 ) {
@@ -353,12 +361,14 @@ private fun CategoryManageBox(
                 },
             )
         }
-        CategoryBoxOption(
-            iconPainter = painterResource(R.drawable.ic_trash),
-            label = stringResource(R.string.category_menu_delete_all),
-            textColor = destructive,
-            onClick = onDeleteAllRequested,
-        )
+        if (onDeleteAllRequested != null) {
+            CategoryBoxOption(
+                iconPainter = painterResource(R.drawable.ic_trash),
+                label = stringResource(R.string.category_menu_delete_all),
+                textColor = destructive,
+                onClick = onDeleteAllRequested,
+            )
+        }
     }
 }
 

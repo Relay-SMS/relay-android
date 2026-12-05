@@ -15,6 +15,7 @@ import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
+import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.VerificationCodeRetention
 import com.relay.sms.system.scheduler.VerificationCodePurgeWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -74,6 +75,16 @@ class CustomCategoriesViewModel @Inject constructor(
     val retention: StateFlow<VerificationCodeRetention> = settings.flow
         .map { it.sending.verificationCodeRetention }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VerificationCodeRetention.KEEP)
+
+    /**
+     * Tablet (client mode): the boxes hide "Delete all
+     * messages" — no delete frame to the hub exists, so it
+     * would erase only this device's mirrored copies (the
+     * handlers gate it off too, as a backstop).
+     */
+    val isClientMode: StateFlow<Boolean> = settings.flow
+        .map { it.mode == DeviceMode.CLIENT }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /**
      * Round 67 — the management screen's single list: built-ins and

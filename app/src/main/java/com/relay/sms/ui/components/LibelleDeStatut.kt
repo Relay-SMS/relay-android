@@ -33,6 +33,10 @@ internal fun libelleDeStatut(message: Message): LibelleDeStatut? = when (message
                 R.string.thread_status_refused_by_carrier,
                 "0x%02X".format(Locale.ROOT, refus),
             )
+            // An ambiguous MMS failure may in fact have been delivered:
+            // the label says so instead of a flat "Not sent".
+            message.errorCode == SendErrorCode.AMBIGUOUS_MMS_FAILURE ->
+                LibelleDeStatut(R.string.thread_status_maybe_sent)
             message.type == Message.Type.MMS -> LibelleDeStatut(R.string.thread_status_failed_mms)
             else -> LibelleDeStatut(R.string.thread_status_failed)
         }

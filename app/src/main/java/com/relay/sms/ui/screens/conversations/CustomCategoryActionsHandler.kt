@@ -9,6 +9,7 @@ package com.relay.sms.ui.screens.conversations
 
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.settings.DeviceMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -71,8 +72,21 @@ class CustomCategoryActionsHandler(
      * both logged: the old path logged nothing, which is why the
      * management screen's silent no-op and a genuinely empty
      * category were indistinguishable in the field.
+     *
+     * Tablet (client mode) — gated OFF, like the built-in twin
+     * ([CategoryActionsHandler.deleteAllMessagesInCategory]):
+     * no delete frame to the hub exists, so this would erase
+     * only the tablet's mirrored copies. The UI hides the row
+     * in client mode; this guard is the backstop.
      */
     fun deleteAllMessagesInCustomCategory(categoryId: Long) = scope.launch {
+        if (settings.hydratedOrNull()?.mode == DeviceMode.CLIENT) {
+            Timber.i(
+                "Category delete-all: gated off in client mode for custom category %d",
+                categoryId,
+            )
+            return@launch
+        }
         val ids = customCategoryConversationIds(categoryId)
         if (ids.isEmpty()) {
             Timber.i(

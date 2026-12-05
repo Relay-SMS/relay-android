@@ -273,6 +273,7 @@
     <string name="thread_status_read">Lu %1$s</string>
     <string name="thread_status_failed">Échec — appuyer pour réessayer</string>
     <string name="thread_status_failed_mms">Non envoyé</string>
+    <string name="thread_status_maybe_sent">Peut-être envoyé</string>
     <string name="thread_status_refused_by_carrier">Refusé par l\'opérateur (code %1$s)</string>
     <string name="date_today">Aujourd\'hui</string>
     <string name="date_yesterday">Hier</string>
@@ -280,6 +281,13 @@
     <string name="date_this_month">Ce mois-ci</string>
     <string name="date_older">Plus anciens</string>
     <string name="thread_confirm_delete_message">Supprimer ce message ? Action irréversible.</string>
+    <string name="thread_delete_for_me">Supprimer pour moi</string>
+    <string name="thread_delete_for_everyone">Supprimer pour tout le monde</string>
+    <string name="thread_delete_choice_body">Supprimer pour tout le monde retire ce message pour toutes les personnes de la conversation. Action irréversible.</string>
+    <string name="thread_editing_message">Modification du message</string>
+    <string name="thread_edit_message_failed">Impossible de modifier ce message. Réessayez.</string>
+    <string name="thread_delete_message_failed">Impossible de supprimer ce message. Réessayez.</string>
+    <string name="thread_message_edited">Modifié</string>
     <string name="thread_confirm_unpin_message">Désépingler ce message ?</string>
     <string name="thread_export_success">PDF enregistré (%1$d pages)</string>
 
@@ -1043,6 +1051,7 @@
     <string name="channel_safety_call_receipt_desc">Trace silencieuse d\'une alerte déjà envoyée. N\'émet aucun son.</string>
 
     <string name="notif_reply_label">Répondre</string>
+    <string name="notif_self_name">Vous</string>
     <string name="notif_mark_read_label">Marquer comme lu</string>
     <string name="notif_copy_code_label">Copier le code</string>
     <string name="notif_call_label">Appeler</string>

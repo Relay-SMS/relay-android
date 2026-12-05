@@ -106,6 +106,9 @@ fun ScheduledInlineItem(
     // (Image / Video / File) instead of an empty bubble. A row
     // with neither body nor attachments cannot be scheduled (the
     // repository rejects it), so the fallback below is unreachable.
+    // A mirrored hub schedule (tablet) carries only the flag, no
+    // files and no mime type: the generic attachment label, like
+    // the Scheduled screen's placeholder.
     val displayBody = when {
         // A scheduled Signal pack offer shows its label, never
         // the install URL (the stored body still sends as-is).
@@ -114,6 +117,9 @@ fun ScheduledInlineItem(
             ScheduledInline.scheduledAttachmentLabelRes(
                 scheduled.attachments.first().mimeType,
             ),
+        )
+        scheduled.hasAttachments -> stringResource(
+            R.string.conversations_preview_attachment,
         )
         else -> scheduled.body
     }

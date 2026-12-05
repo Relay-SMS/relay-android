@@ -133,7 +133,13 @@ internal fun BubbleTimestamp(
     val showRead = readLabel != null && showStatus && !isFailed
     val showTime = (showTimestamp || isFailed) && !showRead
     val showLabel = label != null && (showStatus || isFailed) && !showRead
-    if (!showTime && !showLabel && !showRead) return
+    // E2E edit/delete — the "Edited" marker always shows, like a
+    // failure: an edited message mid-burst (no timestamp, no
+    // status) still carries it, so the reader can tell the text
+    // changed after it was sent.
+    val showEdited = message.editedAt != null
+    val showAny = showTime || showLabel || showRead || showEdited
+    if (!showAny) return
     // Audit P-Q7 (v1.2.0) : l'heure formatée est mise en cache, pas recalculée à chaque recomposition.
     val time = remember(message.date) { formatters.time.format(Date(message.date)) }
     // Blanc = texte sur bulle sortante colorée : léger retrait seulement. Toute autre
@@ -150,7 +156,12 @@ internal fun BubbleTimestamp(
         bubbleStatusColor(MaterialTheme.colorScheme)
     }
     val labelText = if (showLabel) label else null
+    val editedText = if (showEdited) stringResource(R.string.thread_message_edited) else null
     val text = buildAnnotatedString {
+        editedText?.let { edited ->
+            append(edited)
+            if (showRead || showTime || labelText != null) append(" • ")
+        }
         if (showRead) {
             // `showRead` implies a non-null label, but the
             // compiler cannot see through the Boolean — re-check.

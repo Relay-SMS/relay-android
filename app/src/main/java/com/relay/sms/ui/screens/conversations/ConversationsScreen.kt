@@ -1191,6 +1191,7 @@ fun ConversationsScreen(
     // bottom sheet on long-press, plus the delete-all confirmation.
     CategoryMenuOverlays(
         viewModel = viewModel,
+        isClientMode = isClientMode,
         categoryTabs = state.categoryTabs,
         autoDelete24hCategories = state.settings.conversations.autoDelete24hCategories,
         categoryMenuFor = categoryMenuFor,
@@ -1335,6 +1336,8 @@ private fun CustomCategoryAssignSheetHost(
 @Composable
 private fun CategoryMenuOverlays(
     viewModel: ConversationsViewModel,
+    /** Client mode: Delete-all rows are hidden (no delete frame to the hub). */
+    isClientMode: Boolean = false,
     categoryTabs: List<CategoryTab>,
     autoDelete24hCategories: Set<MessageCategory>,
     categoryMenuFor: MessageCategory?,
@@ -1364,7 +1367,11 @@ private fun CategoryMenuOverlays(
                 viewModel.toggleCategoryMute(menuCategory)
                 onDismissMenu()
             },
-            onDeleteAllRequested = { onDeleteAllRequested(menuCategory) },
+            onDeleteAllRequested = if (isClientMode) {
+                null
+            } else {
+                { onDeleteAllRequested(menuCategory) }
+            },
             onMarkAllRead = {
                 viewModel.categoryActions.markCategoryAsRead(menuCategory)
                 onDismissMenu()
@@ -1392,7 +1399,11 @@ private fun CategoryMenuOverlays(
                     viewModel.customCategorySelection.toggleCustomCategoryMute(customMenuId)
                     onDismissCustomMenu()
                 },
-                onDeleteAllRequested = { onDeleteAllCustomRequested(customMenuId) },
+                onDeleteAllRequested = if (isClientMode) {
+                    null
+                } else {
+                    { onDeleteAllCustomRequested(customMenuId) }
+                },
                 onMarkAllRead = {
                     viewModel.customCategoryActions.markCustomCategoryAsRead(customMenuId)
                     onDismissCustomMenu()
@@ -2801,7 +2812,8 @@ private fun CategoryActionsSheet(
     autoDeleteEnabled: Boolean,
     onDismiss: () -> Unit,
     onToggleMute: () -> Unit,
-    onDeleteAllRequested: () -> Unit,
+    /** Null in client mode: Delete-all is gated off on a linked device (no delete frame). */
+    onDeleteAllRequested: (() -> Unit)?,
     onMarkAllRead: () -> Unit,
     onToggleAutoDelete: () -> Unit,
 ) {
@@ -2856,22 +2868,24 @@ private fun CategoryActionsSheet(
                 },
                 modifier = Modifier.clickable(onClick = onToggleAutoDelete),
             )
-            androidx.compose.material3.ListItem(
-                leadingContent = {
-                    Icon(
-                        painterResource(R.drawable.ic_trash),
-                        contentDescription = null,
-                        tint = cs.error,
-                    )
-                },
-                headlineContent = {
-                    Text(
-                        stringResource(R.string.category_menu_delete_all),
-                        color = cs.error,
-                    )
-                },
-                modifier = Modifier.clickable(onClick = onDeleteAllRequested),
-            )
+            if (onDeleteAllRequested != null) {
+                androidx.compose.material3.ListItem(
+                    leadingContent = {
+                        Icon(
+                            painterResource(R.drawable.ic_trash),
+                            contentDescription = null,
+                            tint = cs.error,
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            stringResource(R.string.category_menu_delete_all),
+                            color = cs.error,
+                        )
+                    },
+                    modifier = Modifier.clickable(onClick = onDeleteAllRequested),
+                )
+            }
         }
     }
 }

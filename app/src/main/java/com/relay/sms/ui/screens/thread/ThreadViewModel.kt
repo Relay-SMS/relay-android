@@ -22,6 +22,7 @@ import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.sms.SmsSegmentCounter
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.data.voice.VoiceRecorder
+import com.relay.sms.domain.clientmode.MessageDeleteScope
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageWindowSpec
@@ -54,6 +55,7 @@ import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptPolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.e2e.TypingIndicatorSender
+import com.relay.sms.sync.MessageMutationEntryPoint
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.client.ClientActionSenderEntryPoint
 import com.relay.sms.sync.client.ClientPresenceSender
@@ -155,6 +157,21 @@ class ThreadViewModel @Inject constructor(
      */
     private val recentReactionsStore =
         com.relay.sms.data.local.datastore.RecentReactionsStore(context)
+
+    /**
+     * Sender retention for chunked transfers (missing-chunk
+     * re-send / same-transfer retry), built from the context
+     * like [recentReactionsStore] — the constructor is at the
+     * Detekt parameter limit. The store serializes on a shared
+     * lock, so this instance and the responder's injected
+     * singleton cannot race each other.
+     */
+    // Lazy: constructing it reads context.filesDir, which unit
+    // tests mock as null — eager construction NPEs every
+    // ThreadViewModel test that never sends chunked media.
+    private val chunkRetainedStore by lazy {
+        com.relay.sms.e2e.E2eChunkRetainedStore(context)
+    }
 
     val recentReactions: StateFlow<List<String>> = recentReactionsStore.flow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
@@ -851,6 +868,30 @@ class ThreadViewModel @Inject constructor(
          * never starts.
          */
         val pendingScheduled: List<ScheduledMessage> = emptyList(),
+        /**
+         * E2E edit/delete — the composer edit session, or null
+         * when not editing. While set, the composer shows the
+         * edit text instead of [draft]; [draft],
+         * [pendingAttachments] and [replyingTo] are left exactly
+         * as they were (hidden, not cleared) and restored when
+         * the session ends, saved or cancelled.
+         */
+        val editingMessage: EditingMessage? = null,
+    )
+
+    /**
+     * E2E edit/delete — one composer edit session: the message
+     * being edited, its body when the session opened (saving an
+     * unchanged text just cancels), the current edit text, and
+     * whether a save is in flight (the composer locks Save
+     * then; a failure keeps the session open with the text
+     * intact).
+     */
+    data class EditingMessage(
+        val messageId: Long,
+        val originalBody: String,
+        val text: String,
+        val isSaving: Boolean = false,
     )
 
     /**
@@ -1716,8 +1757,139 @@ class ThreadViewModel @Inject constructor(
     private var pendingStickerConfirm: (() -> Unit)? = null
 
     fun updateDraft(text: String) {
+        // E2E edit/delete — while editing, keystrokes go to the
+        // edit session, never to the draft: the saved draft (and
+        // its persistence) stays untouched, and no typing signal
+        // goes out for text that is not a new message.
+        val editing = _state.value.editingMessage
+        if (editing != null) {
+            if (!editing.isSaving) {
+                _state.update { it.copy(editingMessage = editing.copy(text = text)) }
+            }
+            return
+        }
         updateDraftInternal(text, notifyTyping = true)
     }
+
+    /**
+     * E2E edit/delete — opens the composer edit session for an
+     * eligible message (the menu only offers Edit then; the
+     * check repeats here so a stale menu cannot open one). The
+     * draft, staged attachments and reply state stay untouched
+     * underneath and come back when the session ends.
+     */
+    fun startEditMessage(message: Message) {
+        if (!message.isE2eMutationEligible()) return
+        _state.update {
+            it.copy(
+                editingMessage = EditingMessage(
+                    messageId = message.id,
+                    originalBody = message.body,
+                    text = message.body,
+                ),
+            )
+        }
+    }
+
+    /** E2E edit/delete — cancels the edit session, restoring the composer as it was. */
+    fun cancelEditMessage() {
+        if (_state.value.editingMessage?.isSaving == true) return
+        _state.update { it.copy(editingMessage = null) }
+    }
+
+    /**
+     * E2E edit/delete — saves the edit session. An unchanged
+     * text just cancels (no dispatch, no revision bump). A
+     * blank text or a failed dispatch keeps the session open
+     * with the text intact and shows why; success closes the
+     * session and the prior draft/attachments/reply reappear
+     * exactly as they were. Hub mode applies through the
+     * mutation manager and broadcasts to linked devices;
+     * client mode awaits the hub's verdict over the link (its
+     * broadcast applies the new body here).
+     */
+    fun saveEditMessage() {
+        val editing = _state.value.editingMessage ?: return
+        if (editing.isSaving) return
+        if (editing.text == editing.originalBody) {
+            _state.update { it.copy(editingMessage = null) }
+            return
+        }
+        if (editing.text.isBlank()) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.thread_edit_message_failed),
+                    isError = true,
+                ),
+            )
+            return
+        }
+        _state.update { it.copy(editingMessage = editing.copy(isSaving = true)) }
+        viewModelScope.launch {
+            val outcome = if (_state.value.isClientMode) {
+                clientActionSenderOrNull()?.editMessage(editing.messageId, editing.text)
+                    ?: Outcome.Failure(AppError.ClientOffline)
+            } else {
+                val entryPoint = mutationEntryPointOrNull()
+                val result = entryPoint?.let {
+                    runCatching {
+                        it.mutationManager().editMessage(editing.messageId, editing.text)
+                    }.getOrNull()
+                } ?: Outcome.Failure(AppError.Validation("edit unavailable"))
+                if (result is Outcome.Success && entryPoint != null) {
+                    // Broadcast the applied row to linked devices
+                    // (the states watch is the backstop for
+                    // sessions whose watch covers the message).
+                    val applied = repo.findMessageById(editing.messageId)
+                    if (applied != null) {
+                        entryPoint.mutationForwarder().onMessageEdited(
+                            SyncProtocol.MessageUpdated(
+                                messageId = applied.id.toString(),
+                                conversationId = applied.conversationId.toString(),
+                                body = applied.body,
+                                editedAt = applied.editedAt,
+                                editRevision = applied.editRevision,
+                                e2eMessageId = applied.e2eMessageId,
+                            ),
+                        )
+                    }
+                }
+                result
+            }
+            when (outcome) {
+                is Outcome.Success -> _state.update { it.copy(editingMessage = null) }
+                is Outcome.Failure -> {
+                    _state.update { state ->
+                        state.copy(
+                            editingMessage = state.editingMessage?.copy(isSaving = false),
+                        )
+                    }
+                    _events.tryEmit(
+                        Event.ShowSnackbar(
+                            context.getString(
+                                com.relay.sms.R.string.thread_edit_message_failed,
+                            ),
+                            isError = true,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * E2E edit/delete — the mutation manager + sync forwarder,
+     * via the entry point (the constructor is at the Detekt
+     * 20-parameter cap). Null when Hilt cannot serve it (JVM
+     * unit tests with a mocked context).
+     */
+    private fun mutationEntryPointOrNull(): MessageMutationEntryPoint? =
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                MessageMutationEntryPoint::class.java,
+            )
+        }.getOrNull()
 
     /**
      * The shared draft write: bumps [draftRevision], updates the
@@ -4213,19 +4385,97 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
+    /**
+     * E2E edit/delete — "Delete for me". Hub mode deletes the
+     * local copy and forwards the deletion to linked devices
+     * (broadcast + tombstone, so an offline device reconciles
+     * on reconnect). Client mode asks the hub to delete its
+     * copy; the hub's broadcast removes the row here and on
+     * every other linked device, and a refusal/offline answer
+     * keeps the row and says so.
+     */
     fun deleteMessage(messageId: Long, chunkTransferIds: Set<String> = emptySet()) {
-        viewModelScope.launch { repo.deleteMessage(messageId, chunkTransferIds) }
+        viewModelScope.launch {
+            if (_state.value.isClientMode) {
+                val outcome = clientActionSenderOrNull()
+                    ?.deleteMessage(messageId, MessageDeleteScope.ME)
+                    ?: Outcome.Failure(AppError.ClientOffline)
+                if (outcome is Outcome.Failure) showDeleteFailed()
+                return@launch
+            }
+            val conversationId = _state.value.messages
+                .firstOrNull { it.id == messageId }?.conversationId
+                ?: repo.findMessageById(messageId)?.conversationId
+                ?: conversationId
+            repo.deleteMessage(messageId, chunkTransferIds)
+            mutationEntryPointOrNull()?.mutationForwarder()
+                ?.onMessageDeleted(messageId, conversationId)
+        }
+    }
+
+    /**
+     * E2E edit/delete — "Delete for everyone" (the menu offers
+     * it only on an eligible message). Hub mode applies through
+     * the mutation manager and forwards the deletion to linked
+     * devices; client mode awaits the hub's verdict over the
+     * link. A failure keeps the message and says so.
+     */
+    fun deleteMessageForEveryone(messageId: Long) {
+        viewModelScope.launch {
+            if (_state.value.isClientMode) {
+                val outcome = clientActionSenderOrNull()
+                    ?.deleteMessage(messageId, MessageDeleteScope.EVERYONE)
+                    ?: Outcome.Failure(AppError.ClientOffline)
+                if (outcome is Outcome.Failure) showDeleteFailed()
+                return@launch
+            }
+            val entryPoint = mutationEntryPointOrNull()
+            val outcome = entryPoint?.let {
+                runCatching { it.mutationManager().deleteForEveryone(messageId) }
+                    .getOrNull()
+            } ?: Outcome.Failure(AppError.Validation("delete unavailable"))
+            when (outcome) {
+                is Outcome.Success -> entryPoint?.mutationForwarder()
+                    ?.onMessageDeleted(messageId, conversationId)
+                is Outcome.Failure -> showDeleteFailed()
+            }
+        }
+    }
+
+    /** E2E edit/delete — the delete-failed snackbar (the message stays). */
+    private fun showDeleteFailed() {
+        _events.tryEmit(
+            Event.ShowSnackbar(
+                context.getString(com.relay.sms.R.string.thread_delete_message_failed),
+                isError = true,
+            ),
+        )
     }
 
     /**
      * Deletes a whole collapsed HD image group: every member
      * leader with its transfer id, sequentially in one coroutine
      * so the deletes cannot race each other's chunk scans.
+     * Client mode deletes each leader on the hub the same way
+     * (the hub takes the whole transfer with it; its broadcasts
+     * remove the rows here).
      */
     fun deleteChunkedGroup(members: List<Pair<Long, Set<String>>>) {
         viewModelScope.launch {
+            if (_state.value.isClientMode) {
+                val sender = clientActionSenderOrNull()
+                var failed = sender == null
+                for ((messageId, _) in members) {
+                    val outcome = sender?.deleteMessage(messageId, MessageDeleteScope.ME)
+                    if (outcome is Outcome.Failure) failed = true
+                }
+                if (failed) showDeleteFailed()
+                return@launch
+            }
             for ((messageId, transferIds) in members) {
                 repo.deleteMessage(messageId, transferIds)
+                mutationEntryPointOrNull()?.mutationForwarder()
+                    ?.onMessageDeleted(messageId, conversationId)
             }
         }
     }
@@ -5332,9 +5582,27 @@ class ThreadViewModel @Inject constructor(
                 runCatching {
                     val previewDir = File(context.cacheDir, "chunked_media")
                         .apply { mkdirs() }
-                    File(previewDir, "$transferId.$ext")
-                        .outputStream().use { it.write(bytes) }
+                    // Atomic, never truncating in place: an
+                    // external viewer reading this file must not
+                    // see it change underneath (HD flash).
+                    com.relay.sms.stickers.writeChunkedMediaAtomically(
+                        File(previewDir, "$transferId.$ext"),
+                        bytes,
+                    )
                 }
+                // Sender retention: keep the source durably so a
+                // peer's missing-chunk request (or a manual
+                // retry) re-sends only the lost indices under
+                // this transfer id.
+                chunkRetainedStore.retain(
+                    transferId = transferId,
+                    kind = com.relay.sms.e2e.E2eChunkRequest.KIND_MEDIA,
+                    extension = ext,
+                    bytes = bytes,
+                    addresses = conv.addresses.map { it.raw },
+                    total = chunks.size,
+                    conversationId = conversationId,
+                )
                 val dir = File(context.cacheDir, "media_chunk_send/$transferId")
                     .apply { mkdirs() }
                 try {
@@ -5464,9 +5732,23 @@ class ThreadViewModel @Inject constructor(
                 runCatching {
                     val previewDir = File(context.cacheDir, "chunked_media")
                         .apply { mkdirs() }
-                    File(previewDir, "$transferId.$extension")
-                        .outputStream().use { it.write(bytes) }
+                    com.relay.sms.stickers.writeChunkedMediaAtomically(
+                        File(previewDir, "$transferId.$extension"),
+                        bytes,
+                    )
                 }
+                // Sender retention, like chunked HD media: a
+                // missing-chunk request / manual retry re-sends
+                // only the lost indices under this transfer id.
+                chunkRetainedStore.retain(
+                    transferId = transferId,
+                    kind = com.relay.sms.e2e.E2eChunkRequest.KIND_STICKER,
+                    extension = extension,
+                    bytes = bytes,
+                    addresses = conv.addresses.map { it.raw },
+                    total = chunks.size,
+                    conversationId = conversationId,
+                )
                 val dir = File(context.cacheDir, "sticker_chunk_send/$transferId")
                     .apply { mkdirs() }
                 try {
@@ -5513,24 +5795,66 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
-     * Re-sends a stalled chunked transfer from the sender preview
-     * copy (`chunked_media/<transferId>.<ext>`) as a fresh
-     * transfer. No preview (synced device / cache cleared) means
-     * an honest failure message instead of a silent no-op.
+     * Retries a failed/stalled chunked transfer. With a retained
+     * source copy, re-sends only the indices whose latest chunk
+     * row FAILED or was never dispatched, under the SAME
+     * transfer id (a pure stall — every row sent, chunks lost
+     * in transit — re-sends every index; the receiver dedupes
+     * per index). Without retention (a transfer sent before it
+     * existed), falls back to the sender preview copy
+     * (`chunked_media/<transferId>.<ext>`) as a fresh transfer.
+     * Neither copy (synced device / cache cleared / retention
+     * expired) means an honest failure message instead of a
+     * silent no-op.
      */
     fun retryChunkedTransfer(transferId: String, extension: String, isSticker: Boolean) {
         val conv = _state.value.conversation ?: return
         val preview = File(context.cacheDir, "chunked_media/$transferId.$extension")
-        if (!preview.exists()) {
-            _events.tryEmit(
-                Event.ShowSnackbar(
-                    context.getString(com.relay.sms.R.string.media_lower_quality_failed),
-                    isError = true,
-                ),
-            )
-            return
-        }
         viewModelScope.launch {
+            val retained = withContext(io) { chunkRetainedStore.get(transferId) }
+                ?.takeIf {
+                    it.extension.equals(extension, ignoreCase = true) &&
+                        (it.kind == com.relay.sms.e2e.E2eChunkRequest.KIND_STICKER) ==
+                        isSticker
+                }
+            if (retained != null) {
+                val indices = chunkIndicesToResend(
+                    transferId,
+                    retained.total,
+                    isSticker,
+                )
+                val ok = withContext(io) {
+                    com.relay.sms.e2e.resendRetainedChunks(
+                        envoyer = envoyer,
+                        cacheDir = context.cacheDir,
+                        retained = retained,
+                        indices = indices,
+                        conversationId = conversationId,
+                    )
+                }
+                if (!ok) {
+                    _events.tryEmit(
+                        Event.ShowSnackbar(
+                            context.getString(
+                                com.relay.sms.R.string.transfer_send_failed,
+                            ),
+                            isError = true,
+                        ),
+                    )
+                }
+                return@launch
+            }
+            if (!preview.exists()) {
+                _events.tryEmit(
+                    Event.ShowSnackbar(
+                        context.getString(
+                            com.relay.sms.R.string.media_lower_quality_failed,
+                        ),
+                        isError = true,
+                    ),
+                )
+                return@launch
+            }
             if (!isSticker) {
                 dispatchChunkedMedia(
                     PendingAttachment(
@@ -5559,9 +5883,25 @@ class ThreadViewModel @Inject constructor(
                     ?: return@withContext false
                 val newTransferId = java.util.UUID.randomUUID().toString().replace("-", "")
                 runCatching {
-                    File(context.cacheDir, "chunked_media/$newTransferId.$extension")
-                        .outputStream().use { it.write(bytes) }
+                    com.relay.sms.stickers.writeChunkedMediaAtomically(
+                        File(
+                            context.cacheDir,
+                            "chunked_media/$newTransferId.$extension",
+                        ),
+                        bytes,
+                    )
                 }
+                // The fresh transfer retains its source too, so
+                // ITS retry can stay on the same transfer id.
+                chunkRetainedStore.retain(
+                    transferId = newTransferId,
+                    kind = com.relay.sms.e2e.E2eChunkRequest.KIND_STICKER,
+                    extension = extension,
+                    bytes = bytes,
+                    addresses = conv.addresses.map { it.raw },
+                    total = chunks.size,
+                    conversationId = conversationId,
+                )
                 val dir = File(context.cacheDir, "sticker_chunk_send/$newTransferId")
                     .apply { mkdirs() }
                 try {
@@ -5619,6 +5959,42 @@ class ThreadViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Indices of transfer [transferId] a same-transfer retry
+     * must re-send: every index whose LATEST chunk row in the
+     * loaded thread (oldest first, so later rows overwrite) is
+     * FAILED, plus indices with no row at all (the dispatch
+     * loop stopped before them). None needed means every row
+     * went out — a stall/loss retry re-sends all indices.
+     */
+    private fun chunkIndicesToResend(
+        transferId: String,
+        total: Int,
+        isSticker: Boolean,
+    ): List<Int> {
+        val latestStatusByIndex = mutableMapOf<Int, Message.Status>()
+        for (message in _state.value.messages) {
+            if (message.isIncoming) continue
+            for (attachment in message.attachments) {
+                val index = if (isSticker) {
+                    com.relay.sms.data.stickers
+                        .parseSingleStickerChunk(attachment.fileName)
+                        ?.takeIf { it.transferId == transferId }?.index
+                } else {
+                    com.relay.sms.data.stickers
+                        .parseMediaChunk(attachment.fileName)
+                        ?.takeIf { it.transferId == transferId }?.index
+                }
+                if (index != null) latestStatusByIndex[index] = message.status
+            }
+        }
+        val needed = (1..total).filter {
+            latestStatusByIndex[it] == null ||
+                latestStatusByIndex[it] == Message.Status.FAILED
+        }
+        return needed.ifEmpty { (1..total).toList() }
     }
 
     private fun snackStickerTooLarge(): String = context.getString(com.relay.sms.R.string.sticker_too_large)
