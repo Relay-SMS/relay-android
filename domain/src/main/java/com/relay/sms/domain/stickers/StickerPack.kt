@@ -24,10 +24,15 @@ package com.relay.sms.domain.stickers
  * `manifest.json`); this model carries only metadata — the UI resolves a
  * sticker's file through [com.relay.sms.data.stickers.StickerPackFiles].
  * Sticker Round B syncs the hub phone's packs to linked devices
- * (desktop + tablet): the hub is the source of truth for PHONE packs,
- * a locally imported pack is never touched by a snapshot, and removing
- * a PHONE pack on a linked device is local-only (tombstoned so the
- * next snapshot does not resurrect it; the pack stays on the phone).
+ * (desktop + tablet): the hub is the source of truth for PHONE packs.
+ * Tablet pack upload closes the loop: a pack installed on a linked
+ * device uploads to the hub and becomes a PHONE pack there and on
+ * every other linked device, and a rename / removal / reorder on any
+ * device replays to the hub (queued offline in
+ * [PendingStickerPackChanges]) and back out in the hub's snapshot.
+ * Removing a PHONE pack on a linked device tombstones it locally so
+ * the next snapshot does not resurrect it before the hub confirms
+ * the removal.
  */
 data class StickerPack(
     /** Random UUID at import; stable per device, the dedup key. */
@@ -113,6 +118,58 @@ data class SyncedStickerPackItem(
 data class StickerPackFileRef(
     val packId: String,
     val file: String,
+)
+
+/**
+ * Tablet pack upload — how an announced pack relates to the
+ * hub's store, decided before any file bytes move. The pack id
+ * is the dedup key and the sticker file set + SHA-256s are the
+ * content identity: the same id with the same content is the
+ * same pack (a re-announce is a no-op apart from metadata),
+ * the same id with different content is a conflict the hub
+ * never overwrites, and anything malformed is invalid.
+ */
+enum class StickerPackUploadStatus {
+    /** No pack with this id on the hub: pull every file, then install. */
+    ABSENT,
+
+    /** The hub holds this exact pack (same files, same digests). */
+    IDENTICAL,
+
+    /** The id exists on the hub with different sticker content. */
+    CONFLICT,
+
+    /** The announcement itself is malformed (names, sizes, digests). */
+    INVALID,
+}
+
+/**
+ * Tablet pack upload — the linked device's durable offline
+ * queue of pack changes the hub has not confirmed yet. Local
+ * edits land in the store immediately (the picker never waits
+ * for the hub) and are recorded here; the sync layer replays
+ * them on every (re)connect until the hub's snapshot or an
+ * action result confirms them. A locally installed pack needs
+ * no queue entry of its own: its IMPORTED / RECEIVED source
+ * is the queue entry until the hub confirms the upload and
+ * the pack becomes a PHONE pack.
+ */
+data class PendingStickerPackChanges(
+    /** PHONE packs removed locally; the hub still holds them. */
+    val removedPackIds: List<String> = emptyList(),
+
+    /** PHONE packs renamed locally, pack id → the new title. */
+    val renamedPacks: Map<String, String> = emptyMap(),
+
+    /** The locally chosen pack order, or null when none is pending. */
+    val packOrder: List<String>? = null,
+
+    /**
+     * Local packs whose id the hub holds with different
+     * content. They stay local-only and are never re-announced
+     * while the conflict stands.
+     */
+    val conflictedPackIds: List<String> = emptyList(),
 )
 
 /**

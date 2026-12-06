@@ -38,7 +38,13 @@ import java.io.File
  * surface, whatever the "Use address book photos" toggle —
  * toggle ON with a contact photo shows the contact photo,
  * toggle ON with NO contact photo shows the pushed Relay
- * avatar, toggle OFF shows the Relay avatar first. A surface
+ * avatar, toggle OFF shows the Relay avatar ONLY: the
+ * contact photo is never a fallback (Kristin 2026-12-05 —
+ * one person still showed their Android contact image with
+ * the toggle off because their Relay thumbnail was absent
+ * locally and the fallback supplied the contact photo; no
+ * Relay avatar means initials, or the custom conversation
+ * avatar where one is set). A surface
  * that only ever loads the contact photo (forward picker,
  * Vault, Scheduled, compose picker, call popup) breaks the
  * middle case; those surfaces resolve through [resolvePhoto]
@@ -93,7 +99,7 @@ object PeerProfileResolver {
         val avatar = if (useAddressBookPhotos) {
             contactPhoto ?: pushedPhoto
         } else {
-            pushedPhoto ?: contactPhoto
+            pushedPhoto
         }
         return ResolvedProfile(displayName = name, avatarUri = avatar)
     }
@@ -115,7 +121,8 @@ object PeerProfileResolver {
      * that already hold both candidate URIs: toggle ON puts
      * the contact photo first and the pushed Relay avatar is
      * the fallback when the contact has none; toggle OFF
-     * reverses the order. Blank counts as absent.
+     * offers the Relay avatar only — never the contact photo.
+     * Blank counts as absent.
      */
     fun resolvePhoto(
         useAddressBookPhotos: Boolean,
@@ -127,7 +134,7 @@ object PeerProfileResolver {
         return if (useAddressBookPhotos) {
             contactPhoto ?: pushedPhoto
         } else {
-            pushedPhoto ?: contactPhoto
+            pushedPhoto
         }
     }
 

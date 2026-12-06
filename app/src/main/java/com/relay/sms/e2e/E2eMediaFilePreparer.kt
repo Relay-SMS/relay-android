@@ -83,7 +83,12 @@ class E2eMediaFilePreparer @Inject constructor(
     /** The ciphertext temp-file directory (inside the private cache sandbox). */
     fun cipherDir(): File = File(context.cacheDir, CIPHER_DIR).apply { mkdirs() }
 
-    fun prepareOne(input: MediaFileInput, dir: File, caption: String? = null): PrepareOneResult {
+    fun prepareOne(
+        input: MediaFileInput,
+        dir: File,
+        caption: String? = null,
+        messageId: String? = null,
+    ): PrepareOneResult {
         val plaintext = runCatching { input.file.readBytes() }.getOrNull()
         return when {
             plaintext == null ->
@@ -139,6 +144,7 @@ class E2eMediaFilePreparer @Inject constructor(
                                 fileName = input.file.name,
                                 captionB64 = captionB64,
                                 thumbB64 = thumbB64,
+                                messageId = messageId,
                             )
                             val keyJson = E2eMediaKeyMessage.encode(mediaKey)
                             PrepareOneResult.Ok(PreparedMediaFile(outFile, keyJson, mediaKey))

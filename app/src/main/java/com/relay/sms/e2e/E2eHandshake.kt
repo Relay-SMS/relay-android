@@ -193,7 +193,9 @@ object E2eHandshake {
      * ([CHUNK_RECOVERY_FLAG]) says the sender handles
      * missing-chunk requests; bit 4 ([EDIT_DELETE_FLAG]) says
      * the sender handles identified texts and edit/delete
-     * mutations. Bits 5–7 are reserved (zero today) so a future
+     * mutations; bit 5 ([MEDIA_DELETE_FLAG]) says the sender
+     * stores media message UUIDs for delete-for-everyone.
+     * Bits 6–7 are reserved (zero today) so a future
      * capability can ride the same packet without a new type.
      */
     private const val CAPABILITY_FLAGS_OFFSET: Int = HEADER_SIZE
@@ -212,6 +214,9 @@ object E2eHandshake {
 
     /** Flags bit 4: the sender can send and receive edit/delete mutations. */
     private const val EDIT_DELETE_FLAG: Int = 0x10
+
+    /** Flags bit 5: the sender stores media message UUIDs for delete-for-everyone. */
+    private const val MEDIA_DELETE_FLAG: Int = 0x20
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -356,6 +361,14 @@ object E2eHandshake {
              * it only ever receives legacy text payloads.
              */
             val editDeleteCapable: Boolean = false,
+            /**
+             * True when the sender stores the stable UUID in
+             * media key messages (flags bit 5), so its media
+             * can be deleted for everyone. Defaults false: an
+             * older build never claims it and receives media
+             * with no UUID.
+             */
+            val mediaDeleteCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -433,8 +446,8 @@ object E2eHandshake {
      * Encode a capability declaration packet (round 48, 70 bytes
      * — probe-sized, see the class KDoc): the header, the flags
      * byte with bits 0 (media), 1 (groups, round 49), 2 (group
-     * media, round 54), 3 (chunk recovery) and 4 (edit/delete)
-     * set, and zeroes.
+     * media, round 54), 3 (chunk recovery), 4 (edit/delete)
+     * and 5 (media delete) set, and zeroes.
      * Sent after the
      * session is established, never before — a declaration from
      * a peer with no session is meaningless, and the receiver
@@ -446,7 +459,10 @@ object E2eHandshake {
             this[4] = VERSION
             this[5] = TYPE_CAPABILITY
             this[CAPABILITY_FLAGS_OFFSET] =
-                (MEDIA_FLAG or GROUP_FLAG or GROUP_MEDIA_FLAG or CHUNK_RECOVERY_FLAG or EDIT_DELETE_FLAG)
+                (
+                    MEDIA_FLAG or GROUP_FLAG or GROUP_MEDIA_FLAG or
+                        CHUNK_RECOVERY_FLAG or EDIT_DELETE_FLAG or MEDIA_DELETE_FLAG
+                    )
                     .toByte()
         }
     }
@@ -630,7 +646,8 @@ object E2eHandshake {
      * Decode a capability declaration: exactly [CAPABILITY_SIZE]
      * bytes, flags bits 0 (media), 1 (groups, round 49), 2
      * (group media, round 54), 3 (chunk recovery) and 4
-     * (edit/delete) read leniently — bits 5–7 are reserved for
+     * (edit/delete) and 5 (media delete) read leniently —
+     * bits 6–7 are reserved for
      * future capabilities
      * and must not break decoding when a newer build sets them.
      */
@@ -644,6 +661,7 @@ object E2eHandshake {
                 groupMediaCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and GROUP_MEDIA_FLAG) != 0,
                 chunkRecoveryCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and CHUNK_RECOVERY_FLAG) != 0,
                 editDeleteCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and EDIT_DELETE_FLAG) != 0,
+                mediaDeleteCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and MEDIA_DELETE_FLAG) != 0,
             )
         }
 

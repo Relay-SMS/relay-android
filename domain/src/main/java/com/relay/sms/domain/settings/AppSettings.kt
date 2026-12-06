@@ -729,6 +729,20 @@ data class AdvancedSettings(
      */
     val splashShown: Boolean = false,
     /**
+     * Onboarding permissions — the first-start setup sequence
+     * (default SMS, import behind setup, explained contacts,
+     * names/photos resolution, notifications) has resolved and
+     * the conversation list may be revealed. Absent on an install
+     * that already saw the splash reads as true (existing users
+     * are never gated); a fresh install's splash dismissal writes
+     * false explicitly so the gate survives process death.
+     */
+    val onboardingSetupCompleted: Boolean = false,
+    /** The core SMS permission bundle was already requested once during setup. */
+    val onboardingCoreSmsAsked: Boolean = false,
+    /** POST_NOTIFICATIONS was already requested once (never re-asked after denial). */
+    val notificationsPermissionAsked: Boolean = false,
+    /**
      * v1.8.0 (post-audit fix unread badges) — migration one-shot pour purger
      * l'état legacy v1.7.1 : au 1er cold-start v1.8.0, on RESET tous les
      * `conversations.unread_count` à 0 ET on marque tous les `messages.read`

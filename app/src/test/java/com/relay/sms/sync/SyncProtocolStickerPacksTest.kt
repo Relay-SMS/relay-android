@@ -232,4 +232,153 @@ class SyncProtocolStickerPacksTest {
             good.copy(dataBase64Url = "A".repeat(90_001)).isValid(),
         ).isFalse()
     }
+
+    // -- Tablet pack upload -------------------------------------------
+
+    private fun uploadPack() = samplePack().copy(
+        stickers = listOf(
+            SyncProtocol.SyncedStickerPackItem("0.webp", "😀", 41_234L, sha),
+            SyncProtocol.SyncedStickerPackItem("1.tgs", "🐱", 9_876L, "b".repeat(64)),
+        ),
+    )
+
+    @Test fun `sticker_packs encodes the display order`() {
+        val encoded = SyncProtocol.encodeStickerPacks(
+            SyncProtocol.StickerPacks(
+                packs = listOf(samplePack()),
+                order = listOf("pack-1"),
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["order"]!!.jsonArray.map { it.jsonPrimitive.content })
+            .containsExactly("pack-1")
+        // A duplicate or unsafe order id makes the frame invalid.
+        assertThat(
+            SyncProtocol.StickerPacks(
+                packs = listOf(samplePack()),
+                order = listOf("pack-1", "pack-1"),
+            ).isValid(),
+        ).isFalse()
+        assertThat(
+            SyncProtocol.StickerPacks(
+                packs = listOf(samplePack()),
+                order = listOf("../escape"),
+            ).isValid(),
+        ).isFalse()
+    }
+
+    @Test fun `sticker_pack_upload parses and validates claims`() {
+        val good = SyncProtocol.StickerPackUpload(uploadPack())
+        assertThat(good.isValid()).isTrue()
+        val parsed = SyncProtocol.parse(
+            """{"type":"sticker_pack_upload","pack":{"id":"pack-1","title":"Cats",""" +
+                """"cover_file":"0.webp","created_at":5,"stickers":[""" +
+                """{"file":"0.webp","emoji":"x","size_bytes":10,"sha256":"$sha"}]}}""",
+        )
+        assertThat(parsed)
+            .isInstanceOf(SyncProtocol.Parsed.StickerPackUpload::class.java)
+
+        // A missing digest, a zero size, and an over-cap total
+        // are malformed announcements, never pulls.
+        val noDigest = uploadPack().copy(
+            stickers = listOf(
+                SyncProtocol.SyncedStickerPackItem("0.webp", "😀", 10L, null),
+            ),
+        )
+        assertThat(SyncProtocol.StickerPackUpload(noDigest).isValid()).isFalse()
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"sticker_pack_upload","pack":{"id":"pack-1","title":"Cats",""" +
+                    """"cover_file":"0.webp","created_at":5,"stickers":[""" +
+                    """{"file":"0.webp","emoji":"x","size_bytes":10}]}}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+        val huge = uploadPack().copy(
+            stickers = (0 until 20).map { index ->
+                SyncProtocol.SyncedStickerPackItem(
+                    "$index.webp",
+                    "😀",
+                    SyncProtocol.MAX_STICKER_PACK_FILE_BYTES,
+                    sha,
+                )
+            },
+        )
+        assertThat(SyncProtocol.StickerPackUpload(huge).isValid()).isFalse()
+    }
+
+    @Test fun `pack write-back frames parse and validate`() {
+        val rename = SyncProtocol.parse(
+            """{"type":"rename_sticker_pack","pack_id":"pack-1","title":"Dogs"}""",
+        )
+        assertThat(rename)
+            .isInstanceOf(SyncProtocol.Parsed.RenameStickerPack::class.java)
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"rename_sticker_pack","pack_id":"../x","title":"Dogs"}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"rename_sticker_pack","pack_id":"pack-1","title":"  "}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+
+        val remove = SyncProtocol.parse(
+            """{"type":"remove_sticker_pack","pack_id":"pack-1"}""",
+        )
+        assertThat(remove)
+            .isInstanceOf(SyncProtocol.Parsed.RemoveStickerPack::class.java)
+
+        val reorder = SyncProtocol.parse(
+            """{"type":"reorder_sticker_packs","order":["pack-2","pack-1"]}""",
+        )
+        assertThat(reorder)
+            .isInstanceOf(SyncProtocol.Parsed.ReorderStickerPacks::class.java)
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"reorder_sticker_packs","order":["pack-1","pack-1"]}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+    }
+
+    @Test fun `reversed chunk and error frames parse as upload answers`() {
+        val chunk = SyncProtocol.parse(
+            """{"type":"sticker_pack_file_chunk","pack_id":"pack-1","file":"0.webp",""" +
+                """"offset":0,"data_base64url":"AAEC","final":true,""" +
+                """"sha256":"$sha","size_bytes":3}""",
+        )
+        assertThat(chunk)
+            .isInstanceOf(SyncProtocol.Parsed.StickerPackFileChunk::class.java)
+        val error = SyncProtocol.parse(
+            """{"type":"sticker_pack_file_error","pack_id":"pack-1","file":"0.webp",""" +
+                """"code":"unknown_sticker_file","message":"gone"}""",
+        )
+        assertThat(error)
+            .isInstanceOf(SyncProtocol.Parsed.StickerPackFileError::class.java)
+    }
+
+    @Test fun `upload result and pull request encode`() {
+        val result = Json.parseToJsonElement(
+            SyncProtocol.encodeStickerPackUploadResult(
+                SyncProtocol.StickerPackUploadResult(
+                    packId = "pack-1",
+                    ok = true,
+                    code = SyncProtocol.StickerPackUploadResult.INSTALLED,
+                ),
+            ),
+        ).jsonObject
+        assertThat(result["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_pack_upload_result")
+        assertThat(result["pack_id"]?.jsonPrimitive?.content).isEqualTo("pack-1")
+        assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+        assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("installed")
+
+        val pull = Json.parseToJsonElement(
+            SyncProtocol.encodeStickerPackFileRequest(
+                SyncProtocol.StickerPackFileRequest("pack-1", "0.webp"),
+            ),
+        ).jsonObject
+        assertThat(pull["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_pack_file_request")
+    }
 }

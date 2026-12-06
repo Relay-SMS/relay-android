@@ -22,7 +22,7 @@ import com.relay.sms.ui.components.RelayTextButton
  * E2E edit/delete — the delete choice behind the long-press
  * menu's Delete item. "Delete for me" is always offered;
  * "Delete for everyone" appears only when the message is
- * eligible ([Message.isE2eMutationEligible]) — received, plain,
+ * eligible ([Message.isE2eDeleteForEveryoneEligible]) — received, plain,
  * media, and legacy messages get the clean single choice, never
  * a disabled teaser. The dialog itself is the confirmation:
  * picking a scope deletes, Cancel (or dismiss) keeps the

@@ -8,11 +8,9 @@
 
 package com.relay.sms
 
-import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,12 +18,10 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -173,105 +169,14 @@ class MainActivity : FragmentActivity() {
 
     private val initialSettings = MutableStateFlow<AppSettings?>(null)
 
-    /**
-     * v1.3.10 — launcher pour demande EXPLICITE des permissions runtime critiques au
-     * cold-start. Contrat Android : quand une app devient `RoleManager.ROLE_SMS`
-     * holder, les permissions `READ_SMS`/`RECEIVE_SMS`/`RECEIVE_MMS`/`RECEIVE_WAP_PUSH`
-     * doivent être grantées automatiquement via `GRANTED_BY_ROLE`. **BUG OEM observé**
-     * sur Samsung Galaxy S9 Android 10 One UI : le grant automatique ne s'exécute pas,
-     * les permissions restent `restricted=true`, et l'utilisateur ne reçoit aucun SMS /
-     * MMS sans intervention manuelle (Paramètres → Apps → Relay → Autorisations).
-     * Pour rendre l'app robuste sans assumer ce contrat OEM, on demande nous-mêmes les
-     * permissions runtime manquantes au premier launch (et à chaque cold-start si user
-     * a refusé, jusqu'à grant explicite ou refus "Ne plus demander" du système).
-     */
-    private val permissionsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { grantResults ->
-        val denied = grantResults.filter { !it.value }.keys
-        if (denied.isNotEmpty()) {
-            Timber.w(
-                "MainActivity: %d critical permissions still denied after user prompt: %s",
-                denied.size,
-                denied.joinToString(),
-            )
-            // Pas d'action forcée — l'utilisateur peut toujours les activer plus tard
-            // via Paramètres système. L'app reste fonctionnelle pour les paths qui ne
-            // dépendent pas des perms denied (ex: SMS texte si seul RECEIVE_MMS est
-            // denied).
-        }
-        // Own-number auto-fill — the startup attempt in MainApplication
-        // runs before this dialog on a fresh install, so a grant here
-        // is the first moment the SIM read can succeed. runOnce()
-        // no-ops when the number is already set or outside hub mode.
-        if (grantResults[Manifest.permission.READ_PHONE_NUMBERS] == true) {
-            lifecycleScope.launch(ioDispatcher) {
-                runCatching { ownNumberAutoFill.runOnce() }
-                    .onFailure { Timber.w(it, "permissions grant own-number auto-fill failed") }
-            }
-        }
-    }
-
-    /**
-     * v1.3.10 — liste des permissions runtime "dangerous" indispensables au fonctionnement
-     * de Relay en tant qu'app SMS par défaut. Calculée dynamiquement à chaque check
-     * pour inclure `POST_NOTIFICATIONS` uniquement sur Android 13+ (API 33+) où elle a
-     * été introduite.
-     *
-     * v1.28.13 (MR F-Droid !38458) — `RECORD_AUDIO` n'en fait plus partie. Le micro ne sert qu'aux
-     * messages vocaux, et le bouton micro du fil le demande déjà au moment où l'on appuie dessus
-     * (`ThreadScreen`, `rememberPermissionState`). Le réclamer au premier lancement d'une app SMS
-     * a été relevé par le testeur de F-Droid, à raison : rien ne le justifie à cet instant.
-     */
-    private val criticalSmsPermissions: Array<String>
-        get() = mutableListOf(
-            Manifest.permission.READ_SMS,
-            Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.RECEIVE_MMS,
-            Manifest.permission.RECEIVE_WAP_PUSH,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.READ_PHONE_NUMBERS,
-            Manifest.permission.READ_PHONE_STATE,
-            Manifest.permission.READ_CONTACTS,
-        ).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
-
-    /**
-     * Demande les permissions runtime manquantes parmi [criticalSmsPermissions]. No-op
-     * si toutes déjà grantées (cas Pixel + Samsung One UI ≥ 11 où le grant automatique
-     * via ROLE_SMS fonctionne). Idempotent — Android dédoublonne les requests successifs.
-     *
-     * Client mode — a linked device has no SIM, so only
-     * `POST_NOTIFICATIONS` is requested: notifications still arrive
-     * from the hub, but the SMS permissions are meaningless there.
-     * (`READ_CONTACTS` is not requested either — contacts arrive
-     * from the hub, and the permission is asked with context when
-     * it is actually needed.)
-     */
-    private fun requestMissingCriticalPermissionsIfAny(mode: DeviceMode) {
-        val wanted: Array<String> = if (mode == DeviceMode.CLIENT) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                emptyArray()
-            }
-        } else {
-            criticalSmsPermissions
-        }
-        val missing = wanted.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) {
-            Timber.i(
-                "MainActivity: requesting %d missing critical permissions at cold-start",
-                missing.size,
-            )
-            permissionsLauncher.launch(missing.toTypedArray())
-        }
-    }
+    // Onboarding permissions — no cold-start permission bundle here
+    // anymore. The first-start sequence (default SMS -> core SMS
+    // bundle once -> import behind setup -> explained contacts ->
+    // names/photos -> notifications once -> list; client mode:
+    // notifications once) lives in OnboardingSetupGate. Camera, mic,
+    // files, phone numbers/state, call log and location are asked
+    // only at feature use. Denials are never re-asked on cold start;
+    // recovery is banners / system settings.
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Round 58 — the loading-logo swap: the system splash no longer
@@ -373,20 +278,6 @@ class MainActivity : FragmentActivity() {
                 throw ce
             } catch (_: Exception) {
                 true
-            }
-            // v1.3.10 — fail-safe contre le bug Samsung One UI Android 10
-            // où GRANTED_BY_ROLE ne grant pas les permissions runtime
-            // critiques malgré que Relay soit role holder. On demande
-            // explicitement les permissions manquantes au cold-start ;
-            // les ROMs où le grant automatique a fonctionné voient
-            // toutes les perms déjà à PERMISSION_GRANTED → no-op.
-            // Client mode — the request waits for this settings read so
-            // the mode is the stored one, not the default: a linked
-            // device is only asked for notifications.
-            if (splashShown) {
-                requestMissingCriticalPermissionsIfAny(
-                    initialSettings.value?.mode ?: DeviceMode.HUB,
-                )
             }
         }
 

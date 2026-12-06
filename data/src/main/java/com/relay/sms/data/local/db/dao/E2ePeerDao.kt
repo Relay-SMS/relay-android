@@ -227,6 +227,20 @@ interface E2ePeerDao {
     )
     suspend fun setEditDeleteAnnounced(address: String, announced: Boolean, updatedAt: Long)
 
+    /** Media delete — records that this peer declared bit 5. */
+    @Query(
+        "UPDATE e2e_peers SET media_delete_capable = :mediaDeleteCapable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setMediaDeleteCapable(address: String, mediaDeleteCapable: Boolean, updatedAt: Long)
+
+    /** Media delete — records that our declaration carrying bit 5 went out. */
+    @Query(
+        "UPDATE e2e_peers SET media_delete_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setMediaDeleteAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
     /**
      * Round 48 — records the channel our outbound handshake
      * packets provably used for this peer (`DATA_SMS` /

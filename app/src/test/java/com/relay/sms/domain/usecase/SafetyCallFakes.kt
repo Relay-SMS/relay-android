@@ -209,6 +209,7 @@ internal class NoopMirror(
         date: Long,
         subId: Int?,
         encrypted: Boolean,
+        e2eMessageId: String?,
     ): Long = error("non utilise")
 
     override suspend fun upsertOutgoingMediaMms(
@@ -220,6 +221,7 @@ internal class NoopMirror(
         clientMessageId: String?,
         encrypted: Boolean,
         replyToMessageId: Long?,
+        e2eMessageId: String?,
     ): Long = error("non utilise")
 
     override suspend fun upsertOutgoingGroupMms(
@@ -231,6 +233,7 @@ internal class NoopMirror(
         clientMessageId: String?,
         encrypted: Boolean,
         replyToMessageId: Long?,
+        e2eMessageId: String?,
     ): Long = 0L
 
     override suspend fun upsertGroupEcho(

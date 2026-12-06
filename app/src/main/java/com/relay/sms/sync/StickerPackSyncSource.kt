@@ -19,12 +19,14 @@ import kotlinx.coroutines.flow.Flow
  *
  * A separate interface from [SyncMessageSource] on purpose: the
  * pack store is a different subsystem (its own Room tables, its
- * own file dirs), and the engine's pack surface — one full-set
- * frame plus one file request — deserves its own seam, like
- * notes ([NoteSyncSource]) and E2E ([E2eSyncSource]). The phone
- * is the source of truth: a linked device merges the snapshot
- * into its local store and pulls the files it is missing;
- * nothing a linked device installs uploads back in this round.
+ * own file dirs), and the engine's pack surface — the full-set
+ * frame, the file pull both ways, and the rename / remove /
+ * reorder write-backs — deserves its own seam, like notes
+ * ([NoteSyncSource]) and E2E ([E2eSyncSource]). The phone is
+ * the source of truth: a linked device merges the snapshot
+ * into its local store and pulls the files it is missing, and
+ * a pack installed on a linked device uploads here and
+ * re-broadcasts in the snapshot like a phone-installed pack.
  */
 interface StickerPackSyncSource {
 
@@ -62,4 +64,68 @@ interface StickerPackSyncSource {
      * stream.
      */
     suspend fun openStickerPackFile(packId: String, file: String): AttachmentOpenResult
+
+    /**
+     * Tablet pack upload — how an announced pack relates to
+     * the hub's store, before any file bytes move:
+     * [UploadPlan.AlreadyPresent] (identical content held;
+     * the announcement's metadata is applied),
+     * [UploadPlan.Conflict] (the id is held with different
+     * content — never overwritten), [UploadPlan.Invalid]
+     * (malformed announcement), or [UploadPlan.PullFiles]
+     * (a new pack: the engine requests every sticker file).
+     * The default refuses, so a source without upload support
+     * (tests) never half-installs a pack.
+     */
+    suspend fun planStickerPackUpload(pack: SyncProtocol.SyncedStickerPack): UploadPlan =
+        UploadPlan.Invalid
+
+    /**
+     * Tablet pack upload — installs a pulled pack from its
+     * verified [stickerBytes] (every sticker, keyed by file
+     * name). The engine verified each file's size + SHA-256
+     * against the announcement; the store re-verifies before
+     * writing. False when the pack cannot land (a conflict
+     * raced in, a write failed).
+     */
+    suspend fun installUploadedStickerPack(
+        pack: SyncProtocol.SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+    ): Boolean = false
+
+    /**
+     * Tablet pack upload — a linked device's rename, applied
+     * on the hub. False when no such pack. The snapshot
+     * collector re-broadcasts the new title to every session.
+     */
+    suspend fun renameStickerPack(packId: String, title: String): Boolean = false
+
+    /**
+     * Tablet pack upload — a linked device's removal, applied
+     * on the hub. Idempotent: true when the pack is gone
+     * afterwards, including when it was already gone.
+     */
+    suspend fun removeStickerPack(packId: String): Boolean = false
+
+    /**
+     * Tablet pack upload — a linked device's pack order,
+     * applied on the hub (unknown ids dropped, unnamed packs
+     * keep their relative order after the named ones).
+     */
+    suspend fun reorderStickerPacks(order: List<String>): Boolean = false
+
+    /** The hub's decision on one upload announcement. */
+    sealed interface UploadPlan {
+        /** A new pack: pull every sticker file, then install. */
+        data object PullFiles : UploadPlan
+
+        /** Identical content already held; metadata applied. */
+        data object AlreadyPresent : UploadPlan
+
+        /** The id is held with different sticker content. */
+        data object Conflict : UploadPlan
+
+        /** The announcement is malformed. */
+        data object Invalid : UploadPlan
+    }
 }

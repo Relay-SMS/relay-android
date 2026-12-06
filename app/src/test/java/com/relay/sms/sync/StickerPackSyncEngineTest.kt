@@ -41,6 +41,15 @@ class StickerPackSyncEngineTest {
         var packsFailure: Throwable? = null
         var openResult: AttachmentOpenResult = AttachmentOpenResult.Unknown
         val requests = mutableListOf<Pair<String, String>>()
+        var uploadPlan: StickerPackSyncSource.UploadPlan =
+            StickerPackSyncSource.UploadPlan.PullFiles
+        var installResult = true
+        var planAfterInstall: StickerPackSyncSource.UploadPlan? = null
+        val installed = mutableListOf<Pair<String, Map<String, ByteArray>>>()
+        val renames = mutableListOf<Pair<String, String>>()
+        val removals = mutableListOf<String>()
+        val reorders = mutableListOf<List<String>>()
+        var renameResult = true
 
         override suspend fun stickerPacks(): SyncProtocol.StickerPacks {
             packsFailure?.let { throw it }
@@ -55,6 +64,34 @@ class StickerPackSyncEngineTest {
         ): AttachmentOpenResult {
             requests += packId to file
             return openResult
+        }
+
+        override suspend fun planStickerPackUpload(
+            pack: SyncProtocol.SyncedStickerPack,
+        ): StickerPackSyncSource.UploadPlan = uploadPlan
+
+        override suspend fun installUploadedStickerPack(
+            pack: SyncProtocol.SyncedStickerPack,
+            stickerBytes: Map<String, ByteArray>,
+        ): Boolean {
+            installed += pack.id to stickerBytes
+            planAfterInstall?.let { uploadPlan = it }
+            return installResult
+        }
+
+        override suspend fun renameStickerPack(packId: String, title: String): Boolean {
+            renames += packId to title
+            return renameResult
+        }
+
+        override suspend fun removeStickerPack(packId: String): Boolean {
+            removals += packId
+            return true
+        }
+
+        override suspend fun reorderStickerPacks(order: List<String>): Boolean {
+            reorders += order
+            return true
         }
     }
 
@@ -239,6 +276,200 @@ class StickerPackSyncEngineTest {
                 .isEqualTo("sticker_pack_file_error")
             assertThat(error["code"]?.jsonPrimitive?.content)
                 .isEqualTo("sticker_file_too_large")
+        }
+    }
+
+    // -- Tablet pack upload -------------------------------------------
+
+    private fun uploadPack(
+        files: List<Pair<String, ByteArray>> = listOf(
+            "0.webp" to ByteArray(100) { 1 },
+            "1.webp" to ByteArray(50) { 2 },
+        ),
+    ) = SyncProtocol.SyncedStickerPack(
+        id = "pack-1",
+        title = "Cats",
+        author = null,
+        coverFile = files.first().first,
+        createdAt = 5L,
+        stickers = files.map { (file, bytes) ->
+            SyncProtocol.SyncedStickerPackItem(
+                file = file,
+                emoji = "😀",
+                sizeBytes = bytes.size.toLong(),
+                sha256 = sha256Hex(bytes),
+            )
+        },
+    )
+
+    private fun uploadChunk(
+        file: String,
+        bytes: ByteArray,
+        offset: Long = 0L,
+        isFinal: Boolean = true,
+    ) = SyncProtocol.StickerPackFileChunk(
+        packId = "pack-1",
+        file = file,
+        offset = offset,
+        dataBase64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes),
+        isFinal = isFinal,
+        sha256 = if (isFinal) sha256Hex(bytes) else null,
+        sizeBytes = if (isFinal) bytes.size.toLong() else null,
+    )
+
+    @Test fun `an announced pack is pulled file by file then installed`() {
+        val source = FakeStickerPackSyncSource()
+        runEngineReal(source) { engine, sent ->
+            engine.onStickerPackUpload(SyncProtocol.StickerPackUpload(uploadPack()))
+            sent.awaitFrames(2)
+            val pulls = sent.map { it.asObject() }
+            assertThat(pulls.map { it["type"]?.jsonPrimitive?.content })
+                .containsExactly(
+                    "sticker_pack_file_request",
+                    "sticker_pack_file_request",
+                )
+            assertThat(pulls.map { it["file"]?.jsonPrimitive?.content })
+                .containsExactly("0.webp", "1.webp")
+
+            engine.onStickerPackUploadChunk(uploadChunk("0.webp", ByteArray(100) { 1 }))
+            engine.onStickerPackUploadChunk(uploadChunk("1.webp", ByteArray(50) { 2 }))
+            sent.awaitFrames(3)
+            val result = sent[2].asObject()
+            assertThat(result["type"]?.jsonPrimitive?.content)
+                .isEqualTo("sticker_pack_upload_result")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("installed")
+            assertThat(source.installed).hasSize(1)
+            assertThat(source.installed[0].second.keys)
+                .containsExactly("0.webp", "1.webp")
+        }
+    }
+
+    @Test fun `already present and conflict answer at once without a pull`() {
+        val source = FakeStickerPackSyncSource()
+        source.uploadPlan = StickerPackSyncSource.UploadPlan.AlreadyPresent
+        runEngineReal(source) { engine, sent ->
+            engine.onStickerPackUpload(SyncProtocol.StickerPackUpload(uploadPack()))
+            sent.awaitFrames(1)
+            val result = sent.single().asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(result["code"]?.jsonPrimitive?.content)
+                .isEqualTo("already_present")
+        }
+        val conflicted = FakeStickerPackSyncSource()
+        conflicted.uploadPlan = StickerPackSyncSource.UploadPlan.Conflict
+        runEngineReal(conflicted) { engine, sent ->
+            engine.onStickerPackUpload(SyncProtocol.StickerPackUpload(uploadPack()))
+            sent.awaitFrames(1)
+            val result = sent.single().asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("conflict")
+            assertThat(conflicted.installed).isEmpty()
+        }
+    }
+
+    @Test fun `a refused install is re-planned before answering`() {
+        // Still absent after the refusal (a transient store
+        // failure): internal, so the device retries instead of
+        // recording a durable conflict.
+        val transient = FakeStickerPackSyncSource()
+        transient.installResult = false
+        runEngineReal(transient) { engine, sent ->
+            engine.onStickerPackUpload(SyncProtocol.StickerPackUpload(uploadPack()))
+            sent.awaitFrames(2)
+            engine.onStickerPackUploadChunk(uploadChunk("0.webp", ByteArray(100) { 1 }))
+            engine.onStickerPackUploadChunk(uploadChunk("1.webp", ByteArray(50) { 2 }))
+            sent.awaitFrames(3)
+            val result = sent[2].asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("internal")
+        }
+        // A different same-id pack landed meanwhile: conflict.
+        val raced = FakeStickerPackSyncSource()
+        raced.installResult = false
+        raced.planAfterInstall = StickerPackSyncSource.UploadPlan.Conflict
+        runEngineReal(raced) { engine, sent ->
+            engine.onStickerPackUpload(SyncProtocol.StickerPackUpload(uploadPack()))
+            sent.awaitFrames(2)
+            engine.onStickerPackUploadChunk(uploadChunk("0.webp", ByteArray(100) { 1 }))
+            engine.onStickerPackUploadChunk(uploadChunk("1.webp", ByteArray(50) { 2 }))
+            sent.awaitFrames(3)
+            val result = sent[2].asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("conflict")
+        }
+    }
+
+    @Test fun `a digest mismatch aborts the upload unreadable`() {
+        val source = FakeStickerPackSyncSource()
+        runEngineReal(source) { engine, sent ->
+            engine.onStickerPackUpload(SyncProtocol.StickerPackUpload(uploadPack()))
+            sent.awaitFrames(2)
+            // Same size, wrong bytes: the claimed digest gives it away.
+            engine.onStickerPackUploadChunk(uploadChunk("0.webp", ByteArray(100) { 9 }))
+            sent.awaitFrames(3)
+            val result = sent[2].asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("unreadable")
+            assertThat(source.installed).isEmpty()
+        }
+    }
+
+    @Test fun `chunks for a pack never announced are ignored`() {
+        val source = FakeStickerPackSyncSource()
+        runEngineReal(source) { engine, sent ->
+            engine.onStickerPackUploadChunk(uploadChunk("0.webp", ByteArray(100) { 1 }))
+            Thread.sleep(200)
+            assertThat(sent).isEmpty()
+            assertThat(source.installed).isEmpty()
+        }
+    }
+
+    @Test fun `a file error from the device aborts the upload`() {
+        val source = FakeStickerPackSyncSource()
+        runEngineReal(source) { engine, sent ->
+            engine.onStickerPackUpload(SyncProtocol.StickerPackUpload(uploadPack()))
+            sent.awaitFrames(2)
+            engine.onStickerPackUploadError(
+                SyncProtocol.StickerPackFileError(
+                    packId = "pack-1",
+                    file = "0.webp",
+                    code = SyncProtocol.StickerPackFileError.UNKNOWN_STICKER_FILE,
+                    message = "gone",
+                ),
+            )
+            sent.awaitFrames(3)
+            assertThat(sent[2].asObject()["code"]?.jsonPrimitive?.content)
+                .isEqualTo("unreadable")
+        }
+    }
+
+    @Test fun `rename remove and reorder answer action_result with the pack id`() {
+        val source = FakeStickerPackSyncSource()
+        runEngineReal(source) { engine, sent ->
+            engine.onRenameStickerPack(
+                SyncProtocol.RenameStickerPack("pack-1", "Dogs"),
+            )
+            engine.onRemoveStickerPack(SyncProtocol.RemoveStickerPack("pack-2"))
+            engine.onReorderStickerPacks(
+                SyncProtocol.ReorderStickerPacks(listOf("pack-2", "pack-1")),
+            )
+            sent.awaitFrames(3)
+            val results = sent.map { it.asObject() }
+            assertThat(results.map { it["action"]?.jsonPrimitive?.content })
+                .containsExactly(
+                    "rename_sticker_pack",
+                    "remove_sticker_pack",
+                    "reorder_sticker_packs",
+                )
+            assertThat(results.all { it["ok"]?.jsonPrimitive?.content == "true" })
+                .isTrue()
+            assertThat(results[0]["pack_id"]?.jsonPrimitive?.content)
+                .isEqualTo("pack-1")
+            assertThat(source.renames).containsExactly("pack-1" to "Dogs")
+            assertThat(source.removals).containsExactly("pack-2")
+            assertThat(source.reorders)
+                .containsExactly(listOf("pack-2", "pack-1"))
         }
     }
 

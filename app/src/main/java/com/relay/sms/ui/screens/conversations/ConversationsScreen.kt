@@ -337,59 +337,27 @@ fun ConversationsScreen(
     var contactsPermissionGranted by remember {
         mutableStateOf(context.contactsPermissionGranted())
     }
-    val smsPermsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { viewModel.requestSyncNow() }
-    // Client mode — a linked device asks for no SMS permissions and
-    // triggers no telephony sync (its messages arrive from the hub).
-    // The mode is a key too, so a switch back to hub re-runs the
-    // permission + import trigger.
-    // Round 58 — the permission dialogs must not fire while the first-open
-    // splash is still playing: this screen composes underneath the splash
-    // overlay, so the request stacked over the logo animation and the user
-    // missed it. Gate on the splash flag (written by
-    // SplashViewModel.markShown() on tap/back); it is a key too, so the
-    // effect re-runs when the splash is dismissed. The re-grant paths are
-    // unaffected: the GRANTED_BY_ROLE else-branch below still calls
-    // requestSyncNow() once the gate opens, and the ON_RESUME re-check
-    // below still re-runs the import after a grant from Settings.
+    // Onboarding permissions — the first-start sequence lives in
+    // [OnboardingSetupGate] (default SMS -> core bundle once ->
+    // import behind setup -> explained contacts -> names/photos ->
+    // notifications once -> list). Once setup has resolved, becoming
+    // default (or returning with the role) just triggers the import;
+    // no permission is re-asked after a denial — recovery is the
+    // banners below / system settings.
     androidx.compose.runtime.LaunchedEffect(
         state.isDefaultSmsApp,
         state.settings.mode,
         state.settings.advanced.splashShown,
+        state.settings.advanced.onboardingSetupCompleted,
     ) {
-        if (state.isDefaultSmsApp && state.settings.mode != DeviceMode.CLIENT &&
-            state.settings.advanced.splashShown
-        ) {
-            val needed = listOf(
-                android.Manifest.permission.READ_SMS,
-                android.Manifest.permission.RECEIVE_SMS,
-                android.Manifest.permission.SEND_SMS,
-                android.Manifest.permission.RECEIVE_MMS,
-                android.Manifest.permission.READ_CONTACTS,
-            ).filter {
-                androidx.core.content.ContextCompat.checkSelfPermission(context, it) !=
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-            }
-            if (needed.isNotEmpty()) {
-                smsPermsLauncher.launch(needed.toTypedArray())
-            } else {
-                // v1.8.0 (fix bug S9 fresh install) — permissions déjà toutes
-                // accordées (cas du `GRANTED_BY_ROLE` automatique Android qui
-                // marche sur Pixel mais aussi sur Samsung One UI quand le rôle
-                // SMS-default vient juste d'être accordé). Sans ce `else`, le
-                // `smsPermsLauncher` n'était jamais déclenché et donc
-                // `requestSyncNow()` n'était JAMAIS appelé → l'utilisateur
-                // devait fermer/rouvrir l'app manuellement (au prochain cold-
-                // start, `MainApplication.onCreate` re-tentait `start()` avec
-                // `READ_SMS` désormais granted, et l'import démarrait enfin).
-                //
-                // En appelant `requestSyncNow()` directement ici, l'import
-                // démarre dans la foulée du grant, sans nécessiter un 2ème
-                // lancement de l'app. Mirror blocklist + filter inclus via
-                // `TelephonySyncManager.runSync` (cf. v1.8.0 fix).
-                viewModel.requestSyncNow()
-            }
+        val canImport = listOf(
+            state.isDefaultSmsApp,
+            state.settings.mode != DeviceMode.CLIENT,
+            state.settings.advanced.splashShown,
+            state.settings.advanced.onboardingSetupCompleted,
+        ).all { it }
+        if (canImport) {
+            viewModel.requestSyncNow()
         }
     }
 
@@ -785,6 +753,11 @@ fun ConversationsScreen(
                 mode = state.settings.mode,
                 onEnable = { ouvrirLaFicheDeLApplication(context) },
                 onDismiss = viewModel::dismissContactsPermissionBanner,
+            )
+            CoreSmsPermissionBannerIfNeeded(
+                state = state,
+                archived = archived,
+                onEnable = { ouvrirLaFicheDeLApplication(context) },
             )
             // v1.14.0 — Chip "Je vais bien" si déclenchement urgence < 30 min.
             //
@@ -1235,6 +1208,22 @@ fun ConversationsScreen(
         selection = viewModel.customCategorySelection,
         onDismiss = { assignCategoriesFor = null },
     )
+
+    // Onboarding permissions — first-start setup gate over the list
+    // (placeholder visuals; Kristin's onboarding design lands later).
+    if (!archived) {
+        OnboardingSetupGate(
+            state = state,
+            contactsPermissionGranted = contactsPermissionGranted,
+            onSetDefault = {
+                viewModel.buildChangeDefaultIntent()?.let { intent ->
+                    defaultAppLauncher.launch(intent)
+                }
+            },
+            onOpenLinkedDevices = onOpenLinkedDevices,
+            viewModel = viewModel,
+        )
+    }
 }
 
 /**
@@ -3022,7 +3011,8 @@ private fun resolvedRowPhoto(
 ): String? = if (useAddressBookPhotos) {
     contactPhoto ?: peerPhoto
 } else {
-    peerPhoto ?: contactPhoto
+    // Toggle OFF: Relay only — no contact-photo fallback.
+    peerPhoto
 }
 
 /** Map form of [resolvedRowPhoto] for search hits. */
@@ -3033,5 +3023,5 @@ private fun resolvedRowPhotos(
 ): Map<Long, String> = if (useAddressBookPhotos) {
     peerPhotos + contactPhotos
 } else {
-    contactPhotos + peerPhotos
+    peerPhotos
 }

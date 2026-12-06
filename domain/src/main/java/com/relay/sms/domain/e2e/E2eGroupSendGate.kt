@@ -69,7 +69,11 @@ interface E2eGroupSendGate {
          * without the bit keeps the whole group on the legacy
          * payload, so no member ever receives an unknown type.
          */
-        data class Encrypted(val editDeleteCapable: Boolean = false) : Decision
+        data class Encrypted(
+            val editDeleteCapable: Boolean = false,
+            /** Media delete-for-everyone (flags bit 5). */
+            val mediaDeleteCapable: Boolean = false,
+        ) : Decision
 
         /**
          * Refuse the send: the group IS encrypted but the body exceeds the
@@ -160,7 +164,11 @@ interface E2eGroupSendGate {
          * accepted by the radio before this returns (keys first,
          * parts second).
          */
-        data class Encrypted(val attachments: List<MmsAttachment>) : GroupMediaPrepareResult
+        data class Encrypted(
+            val attachments: List<MmsAttachment>,
+            /** See [E2eMediaGate.PrepareResult.Encrypted.messageId]. */
+            val messageId: String? = null,
+        ) : GroupMediaPrepareResult
 
         /** Plain by decision (the group is not fully encrypted for media): dispatch the originals. */
         data object Plain : GroupMediaPrepareResult
@@ -209,6 +217,8 @@ interface E2eGroupSendGate {
         date: Long,
         subId: Int?,
         caption: String? = null,
+        /** See [E2eMediaGate.prepareMediaSend]. */
+        messageId: String? = null,
     ): GroupMediaPrepareResult
 
     companion object {
@@ -250,6 +260,7 @@ interface E2eGroupSendGate {
                 date: Long,
                 subId: Int?,
                 caption: String?,
+                messageId: String?,
             ): GroupMediaPrepareResult = GroupMediaPrepareResult.Plain
         }
     }

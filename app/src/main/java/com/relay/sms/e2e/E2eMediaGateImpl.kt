@@ -11,6 +11,7 @@ import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.MediaFileInput
 import com.relay.sms.domain.mms.MmsAttachment
+import com.relay.sms.domain.mms.chunkedTransferMessageId
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 import javax.inject.Inject
@@ -103,6 +104,7 @@ class E2eMediaGateImpl @Inject constructor(
         date: Long,
         subId: Int?,
         caption: String?,
+        messageId: String?,
     ): E2eMediaGate.PrepareResult {
         if (files.isEmpty()) return E2eMediaGate.PrepareResult.Plain
         val state = runCatching { peers.state(address) }.getOrNull()
@@ -130,7 +132,7 @@ class E2eMediaGateImpl @Inject constructor(
                 runCatching { mediaCapability.announceIfNeeded(address, subId) }
                 E2eMediaGate.PrepareResult.Plain
             }
-            else -> encryptAll(address, files, maxTotalBytes, date, subId, caption)
+            else -> encryptAll(address, files, maxTotalBytes, date, subId, caption, messageId)
         }
     }
 
@@ -141,7 +143,25 @@ class E2eMediaGateImpl @Inject constructor(
         date: Long,
         subId: Int?,
         caption: String?,
+        messageId: String?,
     ): E2eMediaGate.PrepareResult {
+        // Media delete-for-everyone — the stable UUID rides the
+        // key messages only when the peer declared bit 5 (it
+        // stores the UUID; an older build would ignore it and
+        // the delete could never match). A chunked transfer
+        // derives its shared UUID from the transfer id so every
+        // chunk row carries the same one; a retry reuses the
+        // caller's; anything else mints fresh.
+        val mediaMessageId = if (
+            runCatching { peers.laterCapabilityFlags(address).mediaDeleteCapable }
+                .getOrDefault(false)
+        ) {
+            files.firstNotNullOfOrNull {
+                chunkedTransferMessageId(it.file.name)
+            } ?: messageId ?: java.util.UUID.randomUUID().toString()
+        } else {
+            null
+        }
         // Round 69 — a caption too long to ride the key message
         // (99 fragments × 106 bytes) refuses the send visibly:
         // it must never fall back to plain, which would leak
@@ -161,7 +181,7 @@ class E2eMediaGateImpl @Inject constructor(
                 // not to a file: only the first file's key
                 // message carries it.
                 val fileCaption = if (index == 0) caption else null
-                when (val one = preparer.prepareOne(input, dir, fileCaption)) {
+                when (val one = preparer.prepareOne(input, dir, fileCaption, mediaMessageId)) {
                     is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
                     is E2eMediaFilePreparer.PrepareOneResult.Failed -> return fallback(prepared, one.reason)
                 }
@@ -200,7 +220,8 @@ class E2eMediaGateImpl @Inject constructor(
                 fallback(prepared, keyFailure)
             } else {
                 E2eMediaGate.PrepareResult.Encrypted(
-                    prepared.map {
+                    messageId = mediaMessageId,
+                    attachments = prepared.map {
                         MmsAttachment(
                             file = it.file,
                             mimeType = E2eMediaKeyMessage.MEDIA_PART_MIME,

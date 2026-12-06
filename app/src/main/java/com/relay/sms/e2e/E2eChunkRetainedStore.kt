@@ -121,6 +121,102 @@ class E2eChunkRetainedStore internal constructor(
     }
 
     /**
+     * HD-send recovery for linked devices — retains ONE chunk
+     * part as it passes through the hub (a tablet chunk send
+     * uploads each chunk MMS separately; the hub, not the
+     * tablet, holds the pairwise session the peer's
+     * missing-chunk request arrives on). Parts assemble into
+     * the retained source when the last index lands, after
+     * which this is indistinguishable from a phone-origin
+     * retention. Until then [partBytes] serves the parts the
+     * hub actually received; an index that never reached the
+     * hub cannot be re-sent from here (the linked device must
+     * re-send it). Best-effort, never throws.
+     */
+    fun retainPart(
+        transferId: String,
+        kind: String,
+        extension: String,
+        index: Int,
+        total: Int,
+        bytes: ByteArray,
+        addresses: List<String>,
+        conversationId: Long?,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = synchronized(LOCK) {
+        runCatching {
+            val tid = transferId.lowercase()
+            val ext = extension.lowercase()
+            require(TID_PATTERN.matches(tid)) { "bad transfer id" }
+            require(EXT_PATTERN.matches(ext)) { "bad extension" }
+            require(kind in KINDS) { "bad kind" }
+            require(total in 1..MAX_TOTAL && index in 1..total) { "bad index" }
+            require(bytes.isNotEmpty() && addresses.isNotEmpty()) { "empty part" }
+            root.mkdirs()
+            // First part writes the metadata; later parts keep
+            // the original createdAt (retention age is the
+            // transfer's, not the last part's).
+            if (readMeta(tid) == null) {
+                val meta = buildString {
+                    appendLine("kind=$kind")
+                    appendLine("ext=$ext")
+                    appendLine("total=$total")
+                    appendLine("createdAt=$now")
+                    appendLine("conversationId=${conversationId ?: ""}")
+                    appendLine("addresses=${addresses.joinToString(";")}")
+                }
+                writeAtomically(File(root, "$tid.meta"), meta.toByteArray(Charsets.UTF_8))
+            }
+            writeAtomically(File(root, "$tid.part-$index"), bytes)
+            val parts = (1..total).map { File(root, "$tid.part-$it") }
+            if (parts.all { it.isFile && it.length() > 0L }) {
+                val assembled = parts.fold(ByteArray(0)) { acc, part ->
+                    acc + part.readBytes()
+                }
+                writeAtomically(File(root, "$tid.$ext"), assembled)
+                parts.forEach { runCatching { it.delete() } }
+            }
+            pruneLocked(now)
+            true
+        }.onFailure { Timber.w(it, "E2E: chunk part retention failed") }
+            .getOrDefault(false)
+    }
+
+    /** One retained part's bytes, or null when the hub never got it. */
+    fun partBytes(transferId: String, index: Int): ByteArray? = synchronized(LOCK) {
+        runCatching {
+            val tid = transferId.lowercase()
+            if (!TID_PATTERN.matches(tid)) return@runCatching null
+            File(root, "$tid.part-$index")
+                .takeIf { it.isFile && it.length() > 0L }
+                ?.readBytes()
+        }.getOrNull()
+    }
+
+    /**
+     * The retained metadata even when the source has not fully
+     * assembled yet (linked-device parts still arriving), or
+     * null when absent/expired. [get] stays the assembled-only
+     * read; the resender uses this to serve individual parts.
+     */
+    fun getMeta(
+        transferId: String,
+        now: Long = System.currentTimeMillis(),
+    ): RetainedChunkTransfer? = synchronized(LOCK) {
+        runCatching {
+            val tid = transferId.lowercase()
+            if (!TID_PATTERN.matches(tid)) return@runCatching null
+            val retained = readMeta(tid) ?: return@runCatching null
+            if (now - retained.createdAt > ttlMs) {
+                deleteLocked(tid)
+                null
+            } else {
+                retained
+            }
+        }.getOrNull()
+    }
+
+    /**
      * The retained transfer [transferId], or null when absent,
      * expired (deleted on the spot), or its metadata is corrupt
      * / inconsistent with the payload file.

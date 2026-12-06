@@ -60,6 +60,14 @@ data class E2eMediaKeyEntity(
      * project NULL = no encrypted caption.
      */
     @ColumnInfo(name = "caption_b64") val captionB64: String? = null,
+    /**
+     * Media delete-for-everyone — the stable message UUID the
+     * sender carried in this key message (`mid`), shared by
+     * every file/chunk of one visible media message. Null for
+     * senders predating bit 5. Stamped onto the MMS row when
+     * part and key meet, so a later delete can name it.
+     */
+    @ColumnInfo(name = "e2e_message_id") val e2eMessageId: String? = null,
     /** Epoch ms the key message arrived (pruning + ordering). */
     @ColumnInfo(name = "received_at") val receivedAt: Long,
 )

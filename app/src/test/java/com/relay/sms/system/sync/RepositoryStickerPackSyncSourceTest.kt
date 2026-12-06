@@ -13,8 +13,14 @@ import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.domain.stickers.StickerPackSource
+import com.relay.sms.domain.stickers.StickerPackUploadStatus
+import com.relay.sms.domain.stickers.SyncedStickerPack
+import com.relay.sms.domain.stickers.SyncedStickerPackItem
 import com.relay.sms.sync.AttachmentOpenResult
+import com.relay.sms.sync.StickerPackSyncSource
+import com.relay.sms.sync.SyncProtocol
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
@@ -83,6 +89,7 @@ class RepositoryStickerPackSyncSourceTest {
         val snapshot = source.stickerPacks()
 
         assertThat(snapshot.packs).hasSize(1)
+        assertThat(snapshot.order).containsExactly("pack-1")
         val wire = snapshot.packs.single()
         assertThat(wire.id).isEqualTo("pack-1")
         assertThat(wire.title).isEqualTo("Cats")
@@ -148,5 +155,82 @@ class RepositoryStickerPackSyncSourceTest {
         coEvery { repository.findById("pack-1") } returns pack()
         assertThat(source.openStickerPackFile("pack-1", "0.webp"))
             .isEqualTo(AttachmentOpenResult.Unreadable)
+    }
+
+    private fun wirePack() = SyncProtocol.SyncedStickerPack(
+        id = "pack-1",
+        title = "Cats",
+        author = "Kristin",
+        coverFile = "0.webp",
+        createdAt = 1_732_800_000_000L,
+        stickers = listOf(
+            SyncProtocol.SyncedStickerPackItem(
+                file = "0.webp",
+                emoji = "😀",
+                sizeBytes = 100L,
+                sha256 = "a".repeat(64),
+            ),
+        ),
+    )
+
+    private fun domainPack() = SyncedStickerPack(
+        id = "pack-1",
+        title = "Cats",
+        author = "Kristin",
+        coverFile = "0.webp",
+        createdAt = 1_732_800_000_000L,
+        items = listOf(
+            SyncedStickerPackItem(
+                file = "0.webp",
+                emoji = "😀",
+                sizeBytes = 100L,
+                sha256 = "a".repeat(64),
+            ),
+        ),
+    )
+
+    @Test fun `upload plans map repository statuses and identical applies metadata`() = runTest {
+        coEvery { repository.checkUploadedPack(domainPack()) } returnsMany listOf(
+            StickerPackUploadStatus.ABSENT,
+            StickerPackUploadStatus.IDENTICAL,
+            StickerPackUploadStatus.CONFLICT,
+            StickerPackUploadStatus.INVALID,
+        )
+        coEvery {
+            repository.installUploadedPack(domainPack(), emptyMap())
+        } returns true
+
+        assertThat(source.planStickerPackUpload(wirePack()))
+            .isEqualTo(StickerPackSyncSource.UploadPlan.PullFiles)
+        assertThat(source.planStickerPackUpload(wirePack()))
+            .isEqualTo(StickerPackSyncSource.UploadPlan.AlreadyPresent)
+        assertThat(source.planStickerPackUpload(wirePack()))
+            .isEqualTo(StickerPackSyncSource.UploadPlan.Conflict)
+        assertThat(source.planStickerPackUpload(wirePack()))
+            .isEqualTo(StickerPackSyncSource.UploadPlan.Invalid)
+        coVerify(exactly = 1) {
+            repository.installUploadedPack(domainPack(), emptyMap())
+        }
+    }
+
+    @Test fun `upload install and write-backs delegate to the repository`() = runTest {
+        val bytes = mapOf("0.webp" to ByteArray(100) { 1 })
+        coEvery { repository.installUploadedPack(domainPack(), bytes) } returns true
+        coEvery { repository.renamePackFromSync("pack-1", "Dogs") } returns true
+        coEvery { repository.removePackFromSync("pack-1") } returns true
+        coEvery {
+            repository.reorderPacksFromSync(listOf("pack-2", "pack-1"))
+        } returns Unit
+
+        assertThat(source.installUploadedStickerPack(wirePack(), bytes)).isTrue()
+        assertThat(source.renameStickerPack("pack-1", "Dogs")).isTrue()
+        assertThat(source.removeStickerPack("pack-1")).isTrue()
+        assertThat(source.reorderStickerPacks(listOf("pack-2", "pack-1"))).isTrue()
+        coVerify(exactly = 1) { repository.installUploadedPack(domainPack(), bytes) }
+        coVerify(exactly = 1) { repository.renamePackFromSync("pack-1", "Dogs") }
+        coVerify(exactly = 1) { repository.removePackFromSync("pack-1") }
+        coVerify(exactly = 1) {
+            repository.reorderPacksFromSync(listOf("pack-2", "pack-1"))
+        }
     }
 }

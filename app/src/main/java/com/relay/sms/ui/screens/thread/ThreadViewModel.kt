@@ -298,9 +298,21 @@ class ThreadViewModel @Inject constructor(
             }
         }
 
+    /**
+     * The window size a user-started "load older" is waiting for,
+     * or null when no pagination load is in flight. This — not a
+     * size/`hasMore` derivation on every window emission — is what
+     * raises the "Loading messages" pill: a live update (an
+     * incoming HD chunk, sticker/pack part, group message) has no
+     * pending limit and can never flash the pill. See
+     * [loadingOlderAfterWindow].
+     */
+    private var pendingOlderLimit: Int? = null
+
     /** Loads one more page of older messages. No-op when everything is already loaded. */
     fun loadOlder() {
         if (!_state.value.hasMoreMessages || _state.value.isLoadingOlder) return
+        pendingOlderLimit = tailLimit.value + PAGE_SIZE
         _state.update { it.copy(isLoadingOlder = true) }
         tailLimit.update { it + PAGE_SIZE }
     }
@@ -354,6 +366,8 @@ class ThreadViewModel @Inject constructor(
         viewModelScope.launch {
             val target = runCatching { repo.findMessageById(messageId) }.getOrNull()
                 ?: return@launch
+            pendingOlderLimit = null
+            _state.update { it.copy(isLoadingOlder = false) }
             windowAnchor.value = WindowAnchor(target.id, target.date)
         }
     }
@@ -363,6 +377,8 @@ class ThreadViewModel @Inject constructor(
      * scrolls to the bottom once the tail window lands.
      */
     fun clearWindowAnchor() {
+        pendingOlderLimit = null
+        _state.update { it.copy(isLoadingOlder = false) }
         windowAnchor.value = null
         _isPinAnchored.value = false
     }
@@ -413,6 +429,8 @@ class ThreadViewModel @Inject constructor(
             viewModelScope.launch {
                 val target = runCatching { repo.findMessageById(messageId) }.getOrNull()
                     ?: return@launch
+                pendingOlderLimit = null
+                _state.update { it.copy(isLoadingOlder = false) }
                 windowAnchor.value = WindowAnchor(target.id, target.date)
                 _quoteJumpTarget.value = messageId
             }
@@ -457,6 +475,8 @@ class ThreadViewModel @Inject constructor(
             viewModelScope.launch {
                 val target = runCatching { repo.findMessageById(messageId) }.getOrNull()
                     ?: return@launch
+                pendingOlderLimit = null
+                _state.update { it.copy(isLoadingOlder = false) }
                 windowAnchor.value = WindowAnchor(target.id, target.date)
                 _isPinAnchored.value = true
                 _pinJumpTarget.value = messageId
@@ -1421,8 +1441,9 @@ class ThreadViewModel @Inject constructor(
                             firstContact?.photoUri?.takeIf { it.isNotBlank() }
                                 ?: numbers.firstOrNull()?.let { peerThumbnailUri(it) }
                         } else {
+                            // Toggle OFF: Relay only, never the
+                            // contact photo as fallback.
                             numbers.firstOrNull()?.let { peerThumbnailUri(it) }
-                                ?: firstContact?.photoUri?.takeIf { it.isNotBlank() }
                         },
                         // Round 43 — the best available photo for the
                         // Details panel's 96dp header avatar (same
@@ -1439,8 +1460,6 @@ class ThreadViewModel @Inject constructor(
                                 ?: numbers.firstOrNull()?.let { peerThumbnailUri(it) }
                         } else {
                             numbers.firstOrNull()?.let { peerThumbnailUri(it) }
-                                ?: firstContact?.photoFullUri?.takeIf { it.isNotBlank() }
-                                ?: firstContact?.photoUri?.takeIf { it.isNotBlank() }
                         },
                         // Round 74 — the pushed display name for a
                         // 1:1 thread with no contact (see the field).
@@ -1475,7 +1494,7 @@ class ThreadViewModel @Inject constructor(
                                 val uri = if (useAddressBookPhotos) {
                                     contactPhoto ?: peerThumbnailUri(numero)
                                 } else {
-                                    peerThumbnailUri(numero) ?: contactPhoto
+                                    peerThumbnailUri(numero)
                                 }
                                 uri?.let { numero to it }
                             }.toMap()
@@ -1523,10 +1542,20 @@ class ThreadViewModel @Inject constructor(
                     isLoading = false,
                     messages = msgs,
                     hasMoreMessages = window.hasMore,
-                    // Seule l'émission qui porte la fenêtre élargie clôt le chargement : un SMS
-                    // arrivant entre le tap et cette émission rouvrirait sinon la garde de
-                    // `loadOlder`, et un second tap sauterait deux pages d'un coup.
-                    isLoadingOlder = window.hasMore && msgs.size < tailLimit.value,
+                    // Only the emission carrying the widened window
+                    // closes a user-started load: a message arriving
+                    // between the scroll and that emission must not
+                    // reopen the `loadOlder` guard (a second page
+                    // would jump in one go). With no load in flight
+                    // this is always false, so live chunk arrivals
+                    // never raise the pill.
+                    isLoadingOlder = loadingOlderAfterWindow(
+                        pendingLimit = pendingOlderLimit,
+                        windowSize = msgs.size,
+                        hasMore = window.hasMore,
+                    ).also { stillLoading ->
+                        if (!stillLoading) pendingOlderLimit = null
+                    },
                     messageCount = window.totalCount,
                     firstMessageAt = window.firstMessageAt,
                     lastMessageAt = window.lastMessageAt,
@@ -1785,7 +1814,7 @@ class ThreadViewModel @Inject constructor(
      * underneath and come back when the session ends.
      */
     fun startEditMessage(message: Message) {
-        if (!message.isE2eMutationEligible()) return
+        if (!message.isE2eEditEligible()) return
         _state.update {
             it.copy(
                 editingMessage = EditingMessage(
@@ -4456,6 +4485,46 @@ class ThreadViewModel @Inject constructor(
                 isError = true,
             ),
         )
+    }
+
+    /**
+     * Media delete-for-everyone for a whole collapsed HD image
+     * group: each member transfer deletes for everyone in turn
+     * (the dialog offered it only when every member is
+     * eligible). A partial failure keeps the failed members and
+     * says so — never a silent half-delete claim.
+     */
+    fun deleteChunkedGroupForEveryone(memberIds: List<Long>) {
+        viewModelScope.launch {
+            var failed = false
+            if (_state.value.isClientMode) {
+                val sender = clientActionSenderOrNull()
+                if (sender == null) failed = true
+                for (messageId in memberIds) {
+                    val outcome = sender?.deleteMessage(
+                        messageId,
+                        MessageDeleteScope.EVERYONE,
+                    )
+                    if (outcome is Outcome.Failure) failed = true
+                }
+            } else {
+                val entryPoint = mutationEntryPointOrNull()
+                if (entryPoint == null) failed = true
+                for (messageId in memberIds) {
+                    val outcome = entryPoint?.let {
+                        runCatching { it.mutationManager().deleteForEveryone(messageId) }
+                            .getOrNull()
+                    }
+                    if (outcome is Outcome.Success) {
+                        entryPoint?.mutationForwarder()
+                            ?.onMessageDeleted(messageId, conversationId)
+                    } else {
+                        failed = true
+                    }
+                }
+            }
+            if (failed) showDeleteFailed()
+        }
     }
 
     /**

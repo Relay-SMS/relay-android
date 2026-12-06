@@ -52,7 +52,21 @@ class SplashViewModel @Inject constructor(
 
     fun markShown() {
         viewModelScope.launch {
-            settings.update { it.copy(advanced = it.advanced.copy(splashShown = true)) }
+            settings.update {
+                it.copy(
+                    advanced = it.advanced.copy(
+                        splashShown = true,
+                        // Fresh install: pin the onboarding flags false
+                        // explicitly, so the absent-key existing-user
+                        // inference in SettingsRepository cannot read
+                        // this install as already set up once the
+                        // splash flag lands.
+                        onboardingSetupCompleted = false,
+                        onboardingCoreSmsAsked = false,
+                        notificationsPermissionAsked = false,
+                    ),
+                )
+            }
         }
     }
 }

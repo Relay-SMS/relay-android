@@ -565,6 +565,17 @@ class SyncEngine(
                     "delete_message",
                     command.value.messageId,
                 ) { messageId -> source.deleteMessage(messageId, command.value.scope) }
+
+                is SyncProtocol.Parsed.ChunkRecoveryRequest -> runAction(
+                    "chunk_recovery_request",
+                    command.value.conversationId,
+                    null,
+                ) { conversationId ->
+                    source.requestChunkRecovery(
+                        conversationId,
+                        command.value.transferId,
+                    )
+                }
             }
         }
     }
@@ -1852,10 +1863,13 @@ class SyncEngine(
                 // caption, and that difference alone must not
                 // emit an empty update.
                 val comparable = if (old != null && old.editRevision == state.editRevision) {
+                    // Media delete: e2eMessageId is NOT copied —
+                    // a UUID stamped when key and part meet must
+                    // reach linked devices so they can offer
+                    // delete-for-everyone.
                     old.copy(
                         body = state.body,
                         editedAt = state.editedAt,
-                        e2eMessageId = state.e2eMessageId,
                     )
                 } else {
                     old
@@ -2191,7 +2205,9 @@ private fun buildMessageUpdated(old: MessageState, new: MessageState): String {
         body = new.body.takeIf { new.editRevision != old.editRevision },
         editedAt = new.editedAt.takeIf { new.editRevision != old.editRevision },
         editRevision = new.editRevision.takeIf { it != old.editRevision },
-        e2eMessageId = new.e2eMessageId.takeIf { new.editRevision != old.editRevision },
+        e2eMessageId = new.e2eMessageId.takeIf {
+            new.editRevision != old.editRevision || new.e2eMessageId != old.e2eMessageId
+        },
     )
     return SyncProtocol.encodeMessageUpdated(updated)
 }

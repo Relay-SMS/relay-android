@@ -232,6 +232,19 @@ internal class FakeE2ePeerDao : E2ePeerDao {
         }
     }
 
+    // Media delete — capability columns.
+    override suspend fun setMediaDeleteCapable(address: String, mediaDeleteCapable: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(mediaDeleteCapable = mediaDeleteCapable, updatedAt = updatedAt)
+        }
+    }
+
+    override suspend fun setMediaDeleteAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(mediaDeleteAnnounced = announced, updatedAt = updatedAt)
+        }
+    }
+
     override suspend fun setHandshakeChannel(address: String, channel: String?, updatedAt: Long) {
         peers[address]?.let {
             peers[address] = it.copy(handshakeChannel = channel, updatedAt = updatedAt)

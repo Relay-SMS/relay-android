@@ -153,6 +153,22 @@ sealed interface ServerFrame {
      * re-requests it. Nothing user-facing to do.
      */
     data class StickerPackFileError(val value: SyncProtocol.StickerPackFileError) : ServerFrame
+
+    /**
+     * Tablet pack upload — the hub pulling one file of a pack
+     * this device announced (the Round B request frame,
+     * reversed). Only announced packs are served.
+     */
+    data class StickerPackFileRequest(val value: SyncProtocol.StickerPackFileRequest) :
+        ServerFrame
+
+    /**
+     * Tablet pack upload — the hub's answer to an announced
+     * pack: installed / already present, or refused
+     * (conflict / invalid / unreadable / internal).
+     */
+    data class StickerPackUploadResult(val value: SyncProtocol.StickerPackUploadResult) :
+        ServerFrame
     data class Notes(val value: SyncProtocol.Notes) : ServerFrame
     data class NoteMessagesBatch(val value: SyncProtocol.NoteMessagesBatch) : ServerFrame
     data class NoteCreated(val value: SyncProtocol.NoteCreated) : ServerFrame
@@ -398,6 +414,10 @@ object ServerFrameParser {
             ?.let(ServerFrame::StickerPackFileChunk) ?: ServerFrame.Malformed
         "sticker_pack_file_error" -> decode<SyncProtocol.StickerPackFileError>(obj)
             ?.let(ServerFrame::StickerPackFileError) ?: ServerFrame.Malformed
+        "sticker_pack_file_request" -> decode<SyncProtocol.StickerPackFileRequest>(obj)
+            ?.let(ServerFrame::StickerPackFileRequest) ?: ServerFrame.Malformed
+        "sticker_pack_upload_result" -> decode<SyncProtocol.StickerPackUploadResult>(obj)
+            ?.let(ServerFrame::StickerPackUploadResult) ?: ServerFrame.Malformed
         else -> ServerFrame.Unknown(type)
     }
 
@@ -522,6 +542,10 @@ object ClientFrames {
     /** E2E edit/delete — encodes a `delete_message` (hub message id + scope). */
     fun encodeDeleteMessage(value: SyncProtocol.DeleteMessage): String =
         withType(value, "delete_message").toString()
+
+    /** HD-send recovery — encodes a `chunk_recovery_request` write-back. */
+    fun encodeChunkRecoveryRequest(value: SyncProtocol.ChunkRecoveryRequest): String =
+        withType(value, "chunk_recovery_request").toString()
 
     /** Client mode C3 — encodes a `create_conversation` (1:1 or group, with an optional name). */
     fun encodeCreateConversation(value: SyncProtocol.CreateConversation): String =
@@ -669,6 +693,43 @@ object ClientFrames {
      */
     fun encodeStickerPackFileRequest(value: SyncProtocol.StickerPackFileRequest): String =
         withType(value, "sticker_pack_file_request").toString()
+
+    /**
+     * Tablet pack upload — encodes a `sticker_pack_upload`
+     * (announces a locally installed pack to the hub). The hub
+     * pulls the files it needs or answers
+     * `sticker_pack_upload_result` at once.
+     */
+    fun encodeStickerPackUpload(value: SyncProtocol.StickerPackUpload): String =
+        withType(value, "sticker_pack_upload").toString()
+
+    /**
+     * Tablet pack upload — encodes a `sticker_pack_file_chunk`
+     * (one slice of an announced pack's file, answering the
+     * hub's pull; the Round B chunk frame, reversed).
+     */
+    fun encodeStickerPackFileChunk(value: SyncProtocol.StickerPackFileChunk): String =
+        withType(value, "sticker_pack_file_chunk").toString()
+
+    /**
+     * Tablet pack upload — encodes a `sticker_pack_file_error`
+     * (an announced pack's file could not be served; the hub
+     * aborts the upload).
+     */
+    fun encodeStickerPackFileError(value: SyncProtocol.StickerPackFileError): String =
+        withType(value, "sticker_pack_file_error").toString()
+
+    /** Tablet pack upload — encodes a `rename_sticker_pack` write-back. */
+    fun encodeRenameStickerPack(value: SyncProtocol.RenameStickerPack): String =
+        withType(value, "rename_sticker_pack").toString()
+
+    /** Tablet pack upload — encodes a `remove_sticker_pack` write-back. */
+    fun encodeRemoveStickerPack(value: SyncProtocol.RemoveStickerPack): String =
+        withType(value, "remove_sticker_pack").toString()
+
+    /** Tablet pack upload — encodes a `reorder_sticker_packs` write-back. */
+    fun encodeReorderStickerPacks(value: SyncProtocol.ReorderStickerPacks): String =
+        withType(value, "reorder_sticker_packs").toString()
 
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =

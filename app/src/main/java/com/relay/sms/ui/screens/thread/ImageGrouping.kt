@@ -17,6 +17,8 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.ui.components.isStickerAttachment
+import com.relay.sms.ui.components.naturalAspectTileHeight
+import com.relay.sms.ui.components.stackTileHeight
 import java.util.Calendar
 
 /**
@@ -274,7 +276,9 @@ internal fun imageGroupItemExpandFraction(
  * every photo, so the member-item fraction above never folds
  * its extra photos (the leader is member 0, always fully out):
  * they appeared at once while separate-message HD groups
- * spilled out phased (Kristin 2026-12-04). Indexing by the
+ * spilled out phased (Kristin 2026-12-04). The first photo's
+ * fraction interpolates its slot from the collapsed stack
+ * height to its natural height (see below). Indexing by the
  * photo's place in the whole group gives both shapes the same
  * staggered spill.
  */
@@ -288,12 +292,61 @@ internal fun imageGroupAttachmentExpandFractions(
     if (memberIndex < 0) return emptyList()
     val offset = imageGroup.members.take(memberIndex).sumOf { it.attachments.size }
     return msg.attachments.indices.map { index ->
-        imageGroupMemberExpandFraction(
-            imageGroupExpandProgress.value,
-            offset + index,
-            imageGroup.imageCount,
-        )
+        if (offset + index == 0) {
+            // The first photo never folds, but its SLOT must not
+            // jump: collapsed it is the stack tile (smallest-layer
+            // height, clamped), expanded it is the photo's natural
+            // aspect height — for a plain MMS photo with known
+            // dimensions those differ by up to ~235dp, and the
+            // leader item growing that much in the first expanded
+            // frame displaced the neighbouring bubble beside the
+            // first image before the per-frame anchor could
+            // re-pin (Kristin 2026-12-05; E2E HD leaders carry no
+            // dimensions, so both heights are the uniform tile
+            // and no jump showed). Interpolate the slot from the
+            // collapsed height to the natural height across the
+            // spill, like every other member's growth.
+            val collapsedHeight = stackTileHeight(
+                imageGroup.attachments.take(3).map { it.width to it.height },
+            )
+            val first = imageGroup.attachments.first()
+            val naturalHeight = naturalAspectTileHeight(
+                naturalAspect = true,
+                widthPx = first.width,
+                heightPx = first.height,
+            )
+            imageGroupLeaderExpandFraction(
+                progress = imageGroupExpandProgress.value,
+                collapsedHeightDp = collapsedHeight.value,
+                naturalHeightDp = naturalHeight.value,
+            )
+        } else {
+            imageGroupMemberExpandFraction(
+                imageGroupExpandProgress.value,
+                offset + index,
+                imageGroup.imageCount,
+            )
+        }
     }
+}
+
+/**
+ * The first photo's slot fraction during the spill: at progress
+ * 0 the slot is exactly the collapsed stack height, at progress
+ * 1 exactly the natural height, linear in between — so the
+ * leader item's height is continuous across the collapsed →
+ * expanded swap and the following bubble is never displaced in
+ * one frame. Equal heights (unknown dimensions, E2E HD) stay 1.
+ */
+internal fun imageGroupLeaderExpandFraction(
+    progress: Float,
+    collapsedHeightDp: Float,
+    naturalHeightDp: Float,
+): Float {
+    if (naturalHeightDp <= 0f) return 1f
+    val start = (collapsedHeightDp / naturalHeightDp).coerceIn(0f, 3f)
+    val clamped = progress.coerceIn(0f, 1f)
+    return start + (1f - start) * clamped
 }
 
 /**

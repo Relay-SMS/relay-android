@@ -1132,6 +1132,10 @@ class ConversationMirror @Inject constructor(
      * Preview/body: emoji + duration label so the conversation list shows something meaningful
      * without having to fetch the attachment table.
      */
+    override suspend fun stampE2eMessageId(localId: Long, e2eMessageId: String?) {
+        withContext(io) { messageDao.setE2eMessageId(localId, e2eMessageId) }
+    }
+
     override suspend fun upsertOutgoingMms(
         address: String,
         audioFile: File,
@@ -1140,6 +1144,7 @@ class ConversationMirror @Inject constructor(
         date: Long,
         subId: Int?,
         encrypted: Boolean,
+        e2eMessageId: String?,
     ): Long = withContext(io) {
         val durationLabel = formatDurationLabel(durationMs)
         val preview = "🎤 $durationLabel"
@@ -1162,6 +1167,7 @@ class ConversationMirror @Inject constructor(
                 scheduledAt = null,
                 attachmentsCount = 1,
                 encrypted = encrypted,
+                e2eMessageId = e2eMessageId,
             )
             val msgId = messageDao.insert(msg)
             attachmentDao.insert(
@@ -1203,6 +1209,7 @@ class ConversationMirror @Inject constructor(
         // visible block; the row needs only the id — the target
         // is local by construction).
         replyToMessageId: Long?,
+        e2eMessageId: String?,
     ): Long = withContext(io) {
         require(attachments.isNotEmpty()) { "upsertOutgoingMediaMms requires at least one attachment" }
         // v1.3.10 — `messages.body` stores the **user caption verbatim** (possibly empty), so
@@ -1232,6 +1239,7 @@ class ConversationMirror @Inject constructor(
                 clientMessageId = clientMessageId,
                 encrypted = encrypted,
                 replyToMessageId = replyToMessageId,
+                e2eMessageId = e2eMessageId,
             )
             val msgId = messageDao.insert(msg)
             for (a in attachments) {
@@ -1264,6 +1272,7 @@ class ConversationMirror @Inject constructor(
         encrypted: Boolean,
         // Item 7 — the reply target, like [upsertOutgoingMediaMms].
         replyToMessageId: Long?,
+        e2eMessageId: String?,
     ): Long = withContext(io) {
         val corps = textBody.trim()
         require(attachments.isNotEmpty() || corps.isNotEmpty()) { "un MMS de groupe sans contenu" }
@@ -1290,6 +1299,7 @@ class ConversationMirror @Inject constructor(
                     clientMessageId = clientMessageId,
                     encrypted = encrypted,
                     replyToMessageId = replyToMessageId,
+                    e2eMessageId = e2eMessageId,
                 ),
             )
             for (a in attachments) {

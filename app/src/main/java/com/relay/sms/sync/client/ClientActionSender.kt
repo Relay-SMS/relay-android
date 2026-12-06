@@ -88,6 +88,7 @@ import javax.inject.Singleton
  * via [onNoteMessageUpdated] — the `action_result` `ok:true` does
  * the same, whichever arrives first.
  */
+@Suppress("TooManyFunctions")
 @Singleton
 class ClientActionSender @Inject constructor(
     private val channel: ClientSyncChannel,
@@ -280,6 +281,21 @@ class ClientActionSender @Inject constructor(
                 SyncProtocol.DeleteMessage(hubMessageId.toString(), wireScope),
             )
         }
+    }
+
+    /**
+     * HD-send recovery write-back: ask the hub to request the
+     * missing pieces of a stalled transfer this linked device is
+     * rendering. Fire-and-forget (the hub re-gates stall/backoff
+     * from its own rows; the next render re-asks if offline).
+     */
+    suspend fun requestChunkRecovery(localConversationId: Long, transferId: String) {
+        val hubId = hubConversationId(localConversationId) ?: return
+        channel.send(
+            ClientFrames.encodeChunkRecoveryRequest(
+                SyncProtocol.ChunkRecoveryRequest(hubId.toString(), transferId),
+            ),
+        )
     }
 
     /**

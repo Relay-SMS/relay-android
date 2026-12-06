@@ -186,6 +186,10 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE e2e_message_id = :e2eMessageId")
     suspend fun findByE2eMessageId(e2eMessageId: String): List<MessageEntity>
 
+    /** Media delete — stamps the stable UUID on an existing row (retry / key arrival). */
+    @Query("UPDATE messages SET e2e_message_id = :e2eMessageId WHERE id = :messageId")
+    suspend fun setE2eMessageId(messageId: Long, e2eMessageId: String?)
+
     /**
      * Edit/delete (schema v41) — applies one edit to one row:
      * body, edited marker and revision, and nothing else (the

@@ -41,6 +41,8 @@ class ImageGroupingTest {
         mimeType: String = "image/jpeg",
         fileName: String? = "photo$id.jpg",
         localUri: String = "/data/photo$id.jpg",
+        width: Int? = null,
+        height: Int? = null,
     ) = Attachment(
         id = id,
         messageId = messageId,
@@ -48,8 +50,8 @@ class ImageGroupingTest {
         fileName = fileName,
         sizeBytes = 1_000L,
         localUri = localUri,
-        width = null,
-        height = null,
+        width = width,
+        height = height,
         durationMs = null,
     )
 
@@ -253,6 +255,55 @@ class ImageGroupingTest {
         assertThat(done).containsExactly(1f, 1f, 1f).inOrder()
         // No unfold running: no fractions, photos render plain.
         assertThat(imageGroupAttachmentExpandFractions(null, group, multi)).isEmpty()
+    }
+
+    @Test
+    fun `leader slot interpolates collapsed to natural height`() {
+        // Portrait MMS photo: collapsed stack tile clamps to
+        // 325dp, natural height at tile width is 480dp. The
+        // first expanded frame must keep the collapsed height
+        // (no one-frame leader jump displacing the next bubble),
+        // then grow to natural across the spill.
+        assertThat(imageGroupLeaderExpandFraction(0f, 325f, 480f))
+            .isWithin(0.001f).of(325f / 480f)
+        assertThat(imageGroupLeaderExpandFraction(1f, 325f, 480f)).isEqualTo(1f)
+        val mid = imageGroupLeaderExpandFraction(0.5f, 325f, 480f)
+        assertThat(mid).isGreaterThan(325f / 480f)
+        assertThat(mid).isLessThan(1f)
+        // Landscape first photo: slot shrinks from the clamped
+        // stack height down to natural, never jumps either.
+        assertThat(imageGroupLeaderExpandFraction(0f, 200f, 120f))
+            .isWithin(0.001f).of(200f / 120f)
+        // Unknown dimensions / E2E HD: both heights are the
+        // uniform tile, fraction stays 1 (no change).
+        assertThat(imageGroupLeaderExpandFraction(0f, 325f, 325f)).isEqualTo(1f)
+        assertThat(imageGroupLeaderExpandFraction(0.5f, 325f, 325f)).isEqualTo(1f)
+    }
+
+    @Test
+    fun `multi-photo leader fraction starts at collapsed height`() {
+        val portrait = { id: Long ->
+            attachment(id, 1, width = 1000, height = 2000)
+        }
+        val multi = msg(
+            1,
+            at(10),
+            attachments = listOf(portrait(10), portrait(11), portrait(12)),
+        )
+        val group = computeImageGroups(listOf(multi)).getValue(1L)
+        val folded = imageGroupAttachmentExpandFractions(
+            androidx.compose.runtime.mutableStateOf(0f),
+            group,
+            multi,
+        )
+        assertThat(folded[0]).isWithin(0.001f).of(325f / 480f)
+        assertThat(folded.drop(1)).containsExactly(0f, 0f).inOrder()
+        val done = imageGroupAttachmentExpandFractions(
+            androidx.compose.runtime.mutableStateOf(1f),
+            group,
+            multi,
+        )
+        assertThat(done).containsExactly(1f, 1f, 1f).inOrder()
     }
 
     @Test

@@ -770,23 +770,27 @@ desktop composer is disabled.
 
 ## E2E message edit/delete (protocol version 1)
 
-Edit and delete-for-everyone for the user's own sent/delivered
-encrypted text, plus delete-for-me syncing to the user's linked
-devices. MESSAGE gains three optional fields: `e2e_message_id`
-(the stable E2E identity of an encrypted message, absent for
-plain/legacy rows), `edited_at` (epoch millis of the latest edit,
-absent while never edited) and `edit_revision` (0 = never edited,
-+1 per edit). A frame from an older hub omits all three and still
-parses; a client offers Edit / Delete for everyone only when
-`e2e_message_id` is present on an outgoing, encrypted,
-sent/delivered text message, and renders the "Edited" marker from
-`edited_at`. The hub re-validates eligibility on every mutation —
-the client's offer is never trusted.
+Edit for the user's own sent/delivered encrypted text, and
+delete-for-everyone for own identified encrypted text or media,
+plus delete-for-me syncing to the user's linked devices. MESSAGE
+gains three optional fields: `e2e_message_id` (the stable E2E
+identity of an encrypted message, absent for plain/legacy rows),
+`edited_at` (epoch millis of the latest edit, absent while never
+edited) and `edit_revision` (0 = never edited, +1 per edit). A
+frame from an older hub omits all three and still parses; a client
+offers Edit only for identified text, and Delete for everyone for
+identified text or media, on an outgoing, encrypted,
+sent/delivered/read message. Media carries an id only when it was
+sent after sender and receiver (every group member) declared the
+media-delete capability, so legacy media is delete-for-me only.
+The hub re-validates eligibility on every mutation — the client's
+offer is never trusted.
 
 | Direction | Message | Shape |
 |---|---|---|
 | Client → server | `edit_message` | `{"type":"edit_message","message_id":"789","body":"See you at 7"}` |
 | Client → server | `delete_message` | `{"type":"delete_message","message_id":"789","scope":"me"\|"everyone"}` |
+| Client → server | `chunk_recovery_request` | `{"type":"chunk_recovery_request","conversation_id":"123","transfer_id":"0123456789abcdef"}` |
 | Server → client | `message_deleted` | `{"type":"message_deleted","message_id":"789","conversation_id":"123"}` |
 
 `edit_message` / `delete_message` carry only the hub message id;
@@ -817,7 +821,22 @@ stream; after a reconnect delta it also pushes the edited state
 of recent messages at or below the client's cursor as
 `message_updated` frames. A fresh sync needs no edit backfill —
 every message streams with its current body and edited markers,
-and deleted messages are simply absent.
+and deleted messages are simply absent. Receivers also drop any
+Relay-owned cached/reassembled copy of deleted media.
+
+**Chunk recovery write-back.** A linked receiver that sees an
+incoming chunked transfer (HD media, oversize sticker, sticker
+pack) stalled incomplete sends `chunk_recovery_request` with only
+the conversation and transfer id. The hub recomputes the sender,
+present indices, total and last-arrival from its own rows, then
+applies the usual stall/backoff/capability gates before asking
+the sender for the missing pieces; it answers `action_result`.
+Chunk parts sent from a linked device are retained on the hub as
+they pass through (assembled once complete), so the hub can also
+answer a peer's missing-piece request for a tablet/desktop-
+initiated send. Chunk-named sends are refused unless the
+conversation is encrypted; HD media/sticker chunks also obey the
+phone's HD-sending setting.
 
 ## Slice 4 — attachment bytes (protocol version 1)
 
@@ -2189,28 +2208,45 @@ Desktop note: the `SYNC_MESSAGE_TYPES` allowlist in
 `note_message_saved`, `note_message_failed`) — a missing type is
 silently dropped.
 
-## Sticker pack sync (Sticker Round B, protocol version 1)
+## Sticker pack sync (Sticker Round B + tablet pack upload, protocol version 1)
 
 Sticker Round B syncs the hub phone's custom sticker packs to
 linked devices (desktop + tablet in client mode), so the phone's
-packs appear in every picker. Same JSON envelope, same `type`
-field, same rules. No protocol bump: every addition is additive —
-an older client ignores `sticker_packs` (unknown type) and never
-sends `sticker_pack_file_request`; a newer client talking to an
+packs appear in every picker. Tablet pack upload closes the
+loop: a pack installed on a linked device uploads to the hub
+and from there to every other linked device, and rename /
+remove / reorder on any device syncs both ways through the
+hub. Same JSON envelope, same `type` field, same rules. No
+protocol bump: every addition is additive — an older client
+ignores `sticker_packs` (unknown type) and never sends
+`sticker_pack_file_request`; a newer client talking to an
 older phone gets `error` for the request and keeps its local
-packs. The built-in sticker set is not a pack and never syncs.
+packs (its upload announcements and write-backs answer
+`error` unknown-type and stay queued locally). The built-in
+sticker set is not a pack and never syncs.
 
 | Direction | Message | Shape |
 |---|---|---|
-| Server → client | `sticker_packs` | `{"type":"sticker_packs","packs":[{"id":"3f2a…","title":"Cats","author":"…","cover_file":"0.webp","created_at":1732800000000,"stickers":[{"file":"0.webp","emoji":"😀","size_bytes":41234,"sha256":"ab12…"}]}]}` |
+| Server → client | `sticker_packs` | `{"type":"sticker_packs","packs":[{"id":"3f2a…","title":"Cats","author":"…","cover_file":"0.webp","created_at":1732800000000,"stickers":[{"file":"0.webp","emoji":"😀","size_bytes":41234,"sha256":"ab12…"}]}],"order":["3f2a…"]}` |
 | Client → server | `sticker_pack_file_request` | `{"type":"sticker_pack_file_request","pack_id":"3f2a…","file":"0.webp"}` |
 | Server → client | `sticker_pack_file_chunk` | `{"type":"sticker_pack_file_chunk","pack_id":"3f2a…","file":"0.webp","offset":0,"data_base64url":"…","final":true,"sha256":"ab12…","size_bytes":41234}` |
 | Server → client | `sticker_pack_file_error` | `{"type":"sticker_pack_file_error","pack_id":"3f2a…","file":"0.webp","code":"unknown_sticker_file","message":"…"}` |
+| Client → server | `sticker_pack_upload` | `{"type":"sticker_pack_upload","pack":{"id":"3f2a…","title":"Cats","cover_file":"0.webp","created_at":1732800000000,"stickers":[{"file":"0.webp","emoji":"😀","size_bytes":41234,"sha256":"ab12…"}]}}` |
+| Server → client | `sticker_pack_file_request` | `{"type":"sticker_pack_file_request","pack_id":"3f2a…","file":"0.webp"}` (the hub pulling an announced pack's file) |
+| Client → server | `sticker_pack_file_chunk` / `sticker_pack_file_error` | the Round B chunk/error shapes, reversed |
+| Server → client | `sticker_pack_upload_result` | `{"type":"sticker_pack_upload_result","pack_id":"3f2a…","ok":true,"code":"installed"}` |
+| Client → server | `rename_sticker_pack` | `{"type":"rename_sticker_pack","pack_id":"3f2a…","title":"Dogs"}` |
+| Client → server | `remove_sticker_pack` | `{"type":"remove_sticker_pack","pack_id":"3f2a…"}` |
+| Client → server | `reorder_sticker_packs` | `{"type":"reorder_sticker_packs","order":["3f2a…","9b1c…"]}` |
 
 **Snapshot.** `sticker_packs` is the hub's FULL custom-pack set,
 metadata only, sent after every snapshot (last, after the chat
-backgrounds) and live whenever a pack is installed or removed on
-the phone. `author` is omitted when the pack has none;
+backgrounds) and live whenever a pack is installed, removed,
+renamed, or reordered — on the phone or through a linked
+device's write-back. `order` is the hub's pack display order
+(pack ids, first first); a receiver adopts it unless its own
+reorder is still pending, and an older hub that sends no
+`order` leaves the receiver's local order alone. `author` is omitted when the pack has none;
 `created_at` is the install time on the phone in epoch millis;
 each sticker carries its `size_bytes` and `sha256` (lowercase
 hex) so a receiver can tell a missing or stale local copy from a
@@ -2226,19 +2262,75 @@ next change or reconnect re-sends it.
 
 **Merge rules (receiver).** The phone is the source of truth for
 the packs it lists. A snapshot pack upserts as a phone pack,
-unless the user removed it on the receiving device — a local
-removal is tombstoned and must not resurrect on the next
-snapshot, and it never removes the pack on the phone (there is
-no client→hub pack protocol in this round; a pack installed on
-the desktop or tablet does not upload). A local phone pack
-absent from the snapshot was removed on the phone: it leaves
-the receiver too, files included. A locally imported pack is
-never touched, even on an id collision (the same pack imported
-on both sides stays the local copy). Pack ids and file names are
-single path components (non-empty, ≤ 128 chars, no `/` or `\`,
-never `.` / `..`, never dot-leading) and sticker files carry a
-`webp` / `png` / `tgs` extension — a receiver must refuse
-anything else before a name touches its filesystem.
+unless the user removed it on the receiving device — the
+removal is queued (tombstoned) so the next snapshot does not
+resurrect it before it replays to the hub; once the snapshot
+no longer lists it, the hub has confirmed and the tombstone
+clears. A local phone pack absent from the snapshot was
+removed on the phone (or through another linked device): it
+leaves the receiver too, files included. A locally imported
+pack whose id the snapshot lists with identical sticker
+content (same file set, same SHA-256s) is adopted as a phone
+pack — it is the same pack, already on the hub — keeping a
+differing local title as a queued rename; the same id with
+different content is a conflict: the local pack stays
+untouched and local-only and is never announced while the
+conflict stands. A queued local rename keeps its title over
+the snapshot's until the snapshot carries that title. Pack
+ids and file names are single path components (non-empty,
+≤ 128 chars, no `/` or `\`, never `.` / `..`, never
+dot-leading) and sticker files carry a `webp` / `png` / `tgs`
+extension — a receiver must refuse anything else before a
+name touches its filesystem.
+
+**Upload (linked device → hub).** A pack installed on a linked
+device (imported, received, or installed from a link) is
+announced with `sticker_pack_upload` — metadata only, a
+claimed size + SHA-256 per sticker, each file ≤ 4 MB and the
+pack ≤ 64 MB claimed in total. Only an authenticated linked
+device may announce or write back; the frames sit behind the
+same auth gate as every post-auth frame. The hub dedups on
+the pack id: identical content already held answers
+`sticker_pack_upload_result` `ok: true`, code
+`already_present`, and the announcement's metadata (title,
+author, cover, emoji order) still applies, so a rename made
+before the first upload is not lost; the same id with
+different content answers `ok: false`, code `conflict`, and
+is never overwritten; a malformed announcement answers code
+`invalid`. A new pack makes the hub pull every sticker file
+with `sticker_pack_file_request` (server → client), answered
+by `sticker_pack_file_chunk` / `sticker_pack_file_error`
+(client → server) in the Round B shapes; the device serves
+only packs it announced this session and only the exact
+bytes it claimed. The hub assembles in offset order, verifies
+size + SHA-256 per file against the announcement, installs
+the pack (source RECEIVED; the install gate never applies),
+answers `ok: true`, code `installed`, and the snapshot
+collector re-broadcasts the pack to every linked device. A
+gap, oversize assembly, digest mismatch, or file error aborts
+with code `unreadable`. Everything is idempotent: a lost
+result heals on reconnect by re-announcing (`already_present`),
+and a re-announce mid-pull restarts the pull.
+
+**Rename / remove / reorder write-backs.** A linked device
+renames with `rename_sticker_pack`, removes with
+`remove_sticker_pack`, and reorders with
+`reorder_sticker_packs`; the hub applies each to its store
+and answers `action_result` with the action echoed (and
+`pack_id` for rename/remove), and the re-broadcast snapshot
+confirms it to every device. Removal is idempotent (an
+already-gone pack answers `ok: true`); renaming a pack the
+hub does not hold answers `ok: false`, code `unknown_pack`;
+a reorder drops ids the hub does not hold and keeps unnamed
+packs after the named ones in their current relative order.
+Local edits land immediately and queue durably on the device
+(pending rename / removal tombstone / pending order), then
+replay on every (re)connect, snapshot, and local pack change
+until the hub confirms them — so an offline edit syncs when
+the device next reaches the phone. A reorder replays only
+once no upload is in flight, so the hub's order can name the
+newly uploaded packs. Removing a locally installed pack that
+never uploaded is local-only: the hub never held it.
 
 **File fetch.** After merging, the receiver requests each file
 it is missing (or whose local SHA-256 differs from the
@@ -2295,10 +2387,12 @@ upload must exist either way: a missing staging file is
 
 Desktop note: the `SYNC_MESSAGE_TYPES` allowlist in
 `channel.rs` must include `sticker_packs`,
-`sticker_pack_file_chunk` and `sticker_pack_file_error` — a
-missing type is silently dropped. The
-`sticker_pack_file_request` travels client→server through the
-desktop's own command, not the allowlist.
+`sticker_pack_file_chunk`, `sticker_pack_file_error`,
+`sticker_pack_file_request` (the hub's upload pull) and
+`sticker_pack_upload_result` — a missing type is silently
+dropped. The client→server pack frames travel through the
+desktop's own `send_sticker_pack_frame` command (type-checked
+in Rust), not the allowlist.
 
 ## VPN / tunnel (protocol version 1)
 

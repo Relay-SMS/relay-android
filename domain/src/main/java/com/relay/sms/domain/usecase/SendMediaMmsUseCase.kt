@@ -289,6 +289,7 @@ class SendMediaMmsUseCase @Inject constructor(
                         clientMessageId = cleSurLigne,
                         encrypted = prepared.containsKey(r.raw),
                         replyToMessageId = replyToMessageId,
+                        e2eMessageId = prepared[r.raw]?.messageId,
                     )
                 },
                 envoi = { localId, r ->
@@ -426,6 +427,7 @@ class SendMediaMmsUseCase @Inject constructor(
                     clientMessageId = clientMessageId,
                     encrypted = encrypted != null,
                     replyToMessageId = replyToMessageId,
+                    e2eMessageId = encrypted?.messageId,
                 )
             },
             envoi = { localId, cibles ->

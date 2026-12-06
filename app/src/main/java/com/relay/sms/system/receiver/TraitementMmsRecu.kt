@@ -296,6 +296,9 @@ class TraitementMmsRecu @Inject constructor(
                 // has not arrived yet the restore is a no-op and
                 // the key-arrival hook restores it later.
                 val caption = captionRestorer?.restoreForMessage(messageId)?.caption
+                // Media delete: a pending delete applied by the
+                // restorer removed the row — post nothing.
+                if (messageDao.findById(messageId) == null) return@runCatchingCancellable
                 // A chunk of an incomplete HD/sticker transfer
                 // posts nothing; the completing chunk posts the
                 // one notification, captioned or with the kind

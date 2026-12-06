@@ -13,9 +13,10 @@ import org.junit.jupiter.api.Test
 
 /**
  * E2E edit/delete — the menu eligibility: only the user's own
- * SENT/DELIVERED encrypted text carrying its E2E identity may
- * be edited or deleted for everyone. Received, plain, media,
- * pending/failed, and legacy (unidentified) messages never are.
+ * SENT/DELIVERED encrypted message carrying its E2E identity
+ * may be edited (text only) or deleted for everyone (text or
+ * identified media). Received, plain, pending/failed, and
+ * legacy (unidentified) messages never are.
  */
 class MessageMutationPolicyTest {
 
@@ -50,21 +51,47 @@ class MessageMutationPolicyTest {
     )
 
     @Test fun `own delivered encrypted identified text is eligible`() {
-        assertThat(message().isE2eMutationEligible()).isTrue()
-        assertThat(message(status = Message.Status.SENT).isE2eMutationEligible()).isTrue()
+        assertThat(message().isE2eEditEligible()).isTrue()
+        assertThat(message(status = Message.Status.SENT).isE2eEditEligible()).isTrue()
     }
 
     @Test fun `received plain media and legacy messages are not eligible`() {
         assertThat(
-            message(direction = Message.Direction.INCOMING).isE2eMutationEligible(),
+            message(direction = Message.Direction.INCOMING).isE2eEditEligible(),
         ).isFalse()
-        assertThat(message(encrypted = false).isE2eMutationEligible()).isFalse()
-        assertThat(message(e2eMessageId = null).isE2eMutationEligible()).isFalse()
-        assertThat(message(e2eMessageId = " ").isE2eMutationEligible()).isFalse()
-        assertThat(message(type = Message.Type.MMS).isE2eMutationEligible()).isFalse()
-        assertThat(message(attachmentsCount = 1).isE2eMutationEligible()).isFalse()
-        assertThat(message(decryptFailed = true).isE2eMutationEligible()).isFalse()
-        assertThat(message(body = " ").isE2eMutationEligible()).isFalse()
+        assertThat(message(encrypted = false).isE2eEditEligible()).isFalse()
+        assertThat(message(e2eMessageId = null).isE2eEditEligible()).isFalse()
+        assertThat(message(e2eMessageId = " ").isE2eEditEligible()).isFalse()
+        assertThat(message(type = Message.Type.MMS).isE2eEditEligible()).isFalse()
+        assertThat(message(attachmentsCount = 1).isE2eEditEligible()).isFalse()
+        assertThat(message(decryptFailed = true).isE2eEditEligible()).isFalse()
+        assertThat(message(body = " ").isE2eEditEligible()).isFalse()
+    }
+
+    @Test fun `identified media deletes for everyone but never edits`() {
+        val media = message(type = Message.Type.MMS, attachmentsCount = 1, body = "")
+        assertThat(media.isE2eDeleteForEveryoneEligible()).isTrue()
+        assertThat(media.isE2eEditEligible()).isFalse()
+        // Legacy media (no UUID — sent before bit 5) stays out.
+        assertThat(
+            message(
+                type = Message.Type.MMS,
+                attachmentsCount = 1,
+                body = "",
+                e2eMessageId = null,
+            ).isE2eDeleteForEveryoneEligible(),
+        ).isFalse()
+        // Received media is never ours to delete for everyone.
+        assertThat(
+            message(
+                direction = Message.Direction.INCOMING,
+                type = Message.Type.MMS,
+                attachmentsCount = 1,
+                body = "",
+            ).isE2eDeleteForEveryoneEligible(),
+        ).isFalse()
+        // Identified text deletes for everyone too.
+        assertThat(message().isE2eDeleteForEveryoneEligible()).isTrue()
     }
 
     @Test fun `pending failed and scheduled messages are not eligible`() {
@@ -74,7 +101,7 @@ class MessageMutationPolicyTest {
             Message.Status.SCHEDULED,
             Message.Status.RECEIVED,
         )) {
-            assertThat(message(status = status).isE2eMutationEligible()).isFalse()
+            assertThat(message(status = status).isE2eEditEligible()).isFalse()
         }
     }
 }

@@ -146,6 +146,36 @@ internal fun Modifier.imageGroupUnfold(
 private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
 
 /**
+ * The FIRST photo's slot during a stack spill: height-only
+ * interpolation from the collapsed stack height to the natural
+ * height (the fraction comes from the grouping rule), with no
+ * fade and no slide — the front card was already fully visible
+ * collapsed, so dimming or sliding it would itself flash. The
+ * photo is clipped to the slot while it grows/shrinks into its
+ * natural height, keeping the leader item's height continuous
+ * so neighbouring bubbles never jump in the first frame.
+ */
+internal fun Modifier.imageGroupLeaderExpand(
+    fraction: Float?,
+): Modifier = if (fraction != null && fraction != 1f) {
+    this
+        .clipToBounds()
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(
+                constraints.copy(maxHeight = Constraints.Infinity),
+            )
+            val height = (placeable.height * fraction)
+                .roundToInt()
+                .coerceAtLeast(0)
+            layout(placeable.width, height) {
+                placeable.placeRelative(0, 0)
+            }
+        }
+} else {
+    this
+}
+
+/**
  * v1.3.3 bug #2 — bulle dédiée aux pièces jointes **non-audio** (image / vidéo /
  * fichier). Le tap ouvre la PJ via [Intent.ACTION_VIEW] + FileProvider URI dans
  * l'app système associée au MIME type (Galerie pour image, lecteur vidéo, etc.).
@@ -504,7 +534,7 @@ fun MediaAttachmentBubble(
             // keeps it too.
             val separateCaption = hasCaption && !joinedCaption
             val previewsContent: @Composable () -> Unit = {
-                Box(Modifier.imageGroupUnfold(groupExpandFractions.getOrNull(0))) {
+                Box(Modifier.imageGroupLeaderExpand(groupExpandFractions.getOrNull(0))) {
                     MediaPreviewRow(
                         attachment = attachment,
                         previewShape = if (joinedCaption) joinedMediaShape() else shape,

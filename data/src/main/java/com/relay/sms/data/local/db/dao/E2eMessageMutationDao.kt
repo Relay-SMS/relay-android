@@ -40,6 +40,10 @@ interface E2eMessageMutationDao {
         e2eMessageId: String,
     ): E2eMessageMutationEntity?
 
+    /** Every stored mutation naming one UUID (media stamp path). */
+    @Query("SELECT * FROM e2e_message_mutations WHERE e2e_message_id = :e2eMessageId")
+    suspend fun findByE2eMessageId(e2eMessageId: String): List<E2eMessageMutationEntity>
+
     /** Inserts or replaces the stored mutation for its key. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(mutation: E2eMessageMutationEntity)

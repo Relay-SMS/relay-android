@@ -400,9 +400,15 @@ class RetrySendUseCase @Inject constructor(
             // first file's fresh key, exactly like the first send
             // (the mirror row keeps the plaintext sender copy).
             caption = rebuild.textBody,
+            // Media delete — reuse the row's stable UUID so the
+            // retry names the same message on the receiver.
+            messageId = msg.e2eMessageId,
         )
         return when (prepared) {
             is E2eMediaGate.PrepareResult.Encrypted -> {
+                if (prepared.messageId != msg.e2eMessageId) {
+                    mirror.stampE2eMessageId(msg.id, prepared.messageId)
+                }
                 try {
                     // Voix chiffrée : sendMediaMms, pas sendVoiceMms
                     // — ce dernier force le genre AUDIO dans le SMIL,
@@ -458,9 +464,13 @@ class RetrySendUseCase @Inject constructor(
             date = msg.date,
             subId = msg.subId,
             caption = rebuild.textBody,
+            messageId = msg.e2eMessageId,
         )
         return when (prepared) {
             is E2eGroupSendGate.GroupMediaPrepareResult.Encrypted -> {
+                if (prepared.messageId != msg.e2eMessageId) {
+                    mirror.stampE2eMessageId(msg.id, prepared.messageId)
+                }
                 try {
                     mmsDispatcher.sendMediaMms(
                         localMessageId = msg.id,

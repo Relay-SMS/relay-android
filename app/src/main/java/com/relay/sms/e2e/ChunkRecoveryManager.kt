@@ -75,6 +75,10 @@ class ChunkRecoveryManager @Inject constructor(
     private val sendManager: E2eSendManager,
     private val mediaKeyRequester: E2eMediaKeyRequester,
     private val settings: AppSettingsSource,
+    // HD-send recovery write-back sender for client mode, or null
+    // in tests. Lazy: the sender graph must not cycle back here.
+    private val clientActionSender:
+    dagger.Lazy<com.relay.sms.sync.client.ClientActionSender>? = null,
 ) {
 
     /** One transfer's request clock: when, how many, at what progress. */
@@ -115,6 +119,7 @@ class ChunkRecoveryManager @Inject constructor(
         encrypted: Boolean,
         subId: Int?,
         now: Long = System.currentTimeMillis(),
+        conversationId: Long? = null,
     ): Boolean {
         return runCatching {
             // Client mode never asks: no pairwise session or
@@ -126,7 +131,26 @@ class ChunkRecoveryManager @Inject constructor(
             // cold process has not hydrated yet and the default
             // would read as hub mode.
             val mode = settings.hydratedOrNull()?.mode
-            if (mode == null || mode == DeviceMode.CLIENT) return@runCatching false
+            if (mode == null) return@runCatching false
+            if (mode == DeviceMode.CLIENT) {
+                // HD-send recovery write-back: the tablet has no
+                // session/radio, so it asks the hub to request the
+                // missing pieces. The hub recomputes state and
+                // re-gates stall/backoff; offline, the next render
+                // after reconnect re-asks.
+                val sender = clientActionSender?.get()
+                val canWriteBack = listOf(
+                    sender != null,
+                    conversationId != null,
+                    encrypted,
+                    now - lastChunkAtMs >= STALL_MS,
+                ).all { it }
+                if (canWriteBack && sender != null && conversationId != null) {
+                    sender.requestChunkRecovery(conversationId, tid)
+                    return@runCatching true
+                }
+                return@runCatching false
+            }
             val present = presentIndices.filter { it in 1..total }.distinct()
             val missing = (1..total).filter { it !in present }
             val keyMissing = keyMissingFileIds

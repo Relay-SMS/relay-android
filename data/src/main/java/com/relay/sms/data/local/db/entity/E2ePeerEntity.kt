@@ -271,6 +271,18 @@ data class E2ePeerEntity(
      */
     @ColumnInfo(name = "edit_delete_announced", defaultValue = "0")
     val editDeleteAnnounced: Boolean = false,
+    /**
+     * Media delete-for-everyone — true once this peer declared it
+     * stores the stable message UUID carried in media key
+     * messages (flags bit 5). False by default: an older build
+     * ignores the UUID, so media to it carries none and cannot
+     * be deleted for everyone.
+     */
+    @ColumnInfo(name = "media_delete_capable", defaultValue = "0")
+    val mediaDeleteCapable: Boolean = false,
+    /** True once WE sent our declaration carrying bit 5. */
+    @ColumnInfo(name = "media_delete_announced", defaultValue = "0")
+    val mediaDeleteAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

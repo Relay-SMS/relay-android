@@ -15,11 +15,13 @@ import com.relay.sms.data.local.db.entity.StickerPackEntity
 import com.relay.sms.data.local.db.entity.StickerPackItemEntity
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.repository.StickerPackRepository
+import com.relay.sms.domain.stickers.PendingStickerPackChanges
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackInstallSource
 import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.domain.stickers.StickerPackSource
+import com.relay.sms.domain.stickers.StickerPackUploadStatus
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -28,6 +30,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -50,9 +54,12 @@ import javax.inject.Singleton
  * Sticker Round B adds the linked-device mirror
  * ([applyPhoneSyncedPacks] / [storeSyncedStickerFile]): the hub
  * phone's pack set merges in as PHONE packs under the desktop's
- * merge rules (tombstones for local removals, locally imported
- * packs never touched), and removing a PHONE pack here records
- * the tombstone instead of reaching back to the phone.
+ * merge rules. Tablet pack upload adds the reverse: locally
+ * installed packs announce to the hub (the hub installs them
+ * through [installUploadedPack]), and rename / remove / reorder
+ * of synced packs queue as pending changes beside the pack dirs
+ * until the hub confirms them — the same plain-text shape as
+ * the manual order and the removed-synced tombstones.
  */
 @Singleton
 class StickerPackRepositoryImpl @Inject constructor(
@@ -73,6 +80,15 @@ class StickerPackRepositoryImpl @Inject constructor(
      */
     private val manualOrder = MutableStateFlow<List<String>?>(null)
 
+    /**
+     * Serializes hub-side upload installs: two linked devices
+     * announcing the same new pack id with different content
+     * must not both pass the absent check and overwrite each
+     * other's files — the second install re-checks under the
+     * lock and answers conflict.
+     */
+    private val uploadMutex = Mutex()
+
     override fun observeAll(): Flow<List<StickerPack>> =
         combine(dao.observeAllPacks(), dao.observeAllItems(), manualOrder) { packs, items, order ->
             val byPack = items.groupBy { it.packId }
@@ -85,16 +101,25 @@ class StickerPackRepositoryImpl @Inject constructor(
     override suspend fun reorderPacks(orderedIds: List<String>) {
         withContext(io) {
             val clean = orderedIds.distinct()
-            runCatching {
-                packOrderFile().parentFile?.mkdirs()
-                packOrderFile().writeText(clean.joinToString("\n", postfix = "\n"))
-            }
-            manualOrder.value = clean
+            writePackOrder(clean)
+            // The pending record is what replays this order to
+            // the hub from a linked device; on the hub itself it
+            // is never replayed (its snapshot carries the order).
+            writeIdList(packsDir().pendingOrderFile(), clean)
         }
     }
 
-    private fun packOrderFile(): File =
-        File(StickerPackFiles.packsDir(context), PACK_ORDER_FILE_NAME)
+    private fun writePackOrder(order: List<String>) {
+        runCatching {
+            packOrderFile().parentFile?.mkdirs()
+            packOrderFile().writeText(order.joinToString("\n", postfix = "\n"))
+        }
+        manualOrder.value = order
+    }
+
+    private fun packsDir(): File = StickerPackFiles.packsDir(context)
+
+    private fun packOrderFile(): File = File(packsDir(), PACK_ORDER_FILE_NAME)
 
     private fun readPackOrder(): List<String> = runCatching {
         packOrderFile().readLines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -173,7 +198,8 @@ class StickerPackRepositoryImpl @Inject constructor(
             // Installing a pack the user once removed from the
             // synced set clears its tombstone — it is a
             // deliberate local install now.
-            clearTombstone(pack.id)
+            packsDir().clearTombstone(pack.id)
+            packsDir().clearConflict(pack.id)
             return@withContext StickerPackRepository.InstallResult.AlreadyInstalled(full)
         }
         if (pack.items.isEmpty() || pack.title.isBlank()) {
@@ -221,29 +247,67 @@ class StickerPackRepositoryImpl @Inject constructor(
                 StickerPackRepository.InstallRejection.IO_ERROR,
             )
         }
-        clearTombstone(pack.id)
+        packsDir().clearTombstone(pack.id)
+        packsDir().clearConflict(pack.id)
         StickerPackRepository.InstallResult.Installed(pack)
     }
 
     override suspend fun removePack(id: String) {
         withContext(io) {
-            // Sticker Round B — removing a PHONE pack on a
-            // linked device is local-only: the tombstone keeps
-            // the hub's next snapshot from resurrecting it. The
-            // pack stays on the phone.
+            // Removing a PHONE pack on a linked device records
+            // a pending removal: the tombstone keeps the hub's
+            // next snapshot from resurrecting it before the
+            // removal replays to the hub. A locally installed
+            // pack that never uploaded leaves no record — the
+            // hub never held it.
             val existing = dao.findPackById(id)
             dao.deletePackById(id)
             runCatching { StickerPackFiles.packDir(context, id).deleteRecursively() }
-            if (existing?.source == StickerPackSource.PHONE.name) addTombstone(id)
+            if (existing?.source == StickerPackSource.PHONE.name) packsDir().addTombstone(id)
+            packsDir().clearPendingRename(id)
+            packsDir().clearConflict(id)
         }
     }
 
+    override suspend fun removePackFromSync(id: String): Boolean = withContext(io) {
+        // Hub side: the removal is authoritative here, so no
+        // tombstone — and any stale local records for the id go.
+        dao.deletePackById(id)
+        runCatching { StickerPackFiles.packDir(context, id).deleteRecursively() }
+        packsDir().clearTombstone(id)
+        packsDir().clearPendingRename(id)
+        packsDir().clearConflict(id)
+        true
+    }
+
     override suspend fun renamePack(id: String, title: String) {
+        renamePackInternal(id, title, recordPending = true)
+    }
+
+    override suspend fun renamePackFromSync(id: String, title: String): Boolean =
+        renamePackInternal(id, title, recordPending = false)
+
+    /**
+     * The rename itself. [recordPending] is the linked-device
+     * path: renaming a PHONE pack queues the new title for the
+     * hub. The hub applying a linked device's rename passes
+     * false — its snapshot is the confirmation, and a pending
+     * record on the hub would never replay. Answers whether
+     * the pack exists (and the title was usable).
+     */
+    private suspend fun renamePackInternal(
+        id: String,
+        title: String,
+        recordPending: Boolean,
+    ): Boolean {
         val cleanTitle = title.trim()
-        if (cleanTitle.isEmpty()) return
-        withContext(io) {
-            val existing = dao.findPackById(id) ?: return@withContext
+        if (cleanTitle.isEmpty()) return false
+        return withContext(io) {
+            val existing = dao.findPackById(id) ?: return@withContext false
             dao.updatePackTitle(id, cleanTitle)
+            if (recordPending && existing.source == StickerPackSource.PHONE.name) {
+                packsDir().recordPendingRename(id, cleanTitle)
+            }
             // Keep the pack dir's manifest title in step (export
             // and the stored Signal key read it), preserving the
             // rest of the manifest as written.
@@ -261,15 +325,21 @@ class StickerPackRepositoryImpl @Inject constructor(
                 )
                 manifestFile.outputStream().use { it.write(updated.toJsonBytes()) }
             }
+            true
         }
     }
 
     override suspend fun applyPhoneSyncedPacks(
         packs: List<SyncedStickerPack>,
+        order: List<String>,
     ): List<StickerPackFileRef> = withContext(io) {
         val valid = packs.filter { it.isValidSynced() }.distinctBy { it.id }
         val snapshotIds = valid.map { it.id }.toSet()
-        val tombstones = readTombstones()
+        val tombstones = packsDir().readTombstones()
+        // A tombstone the snapshot no longer lists is confirmed:
+        // the hub applied the removal (or never held the pack).
+        for (id in tombstones - snapshotIds) packsDir().clearTombstone(id)
+        val pendingRenames = packsDir().readPendingRenames()
         val localById = dao.allPacks().associateBy { it.id }
         // A local PHONE pack absent from the snapshot was
         // removed on the phone: rows and files leave too.
@@ -277,75 +347,95 @@ class StickerPackRepositoryImpl @Inject constructor(
             if (local.source == StickerPackSource.PHONE.name && local.id !in snapshotIds) {
                 dao.deletePackById(local.id)
                 runCatching { StickerPackFiles.packDir(context, local.id).deleteRecursively() }
+                packsDir().clearPendingRename(local.id)
             }
         }
+        val conflicts = packsDir().readConflicts().toMutableSet()
         val needs = mutableListOf<StickerPackFileRef>()
-        for (synced in valid) {
+        suspend fun mergeOne(synced: SyncedStickerPack): List<StickerPackFileRef> {
+            if (synced.id in tombstones) return emptyList()
             val existing = localById[synced.id]
-            // A locally imported pack is never touched, even on
-            // an id collision — the local copy stays.
-            val locallyImported = existing != null && existing.source != StickerPackSource.PHONE.name
-            if (synced.id !in tombstones && !locallyImported) {
-                needs += upsertSyncedPack(synced)
+            if (existing != null && existing.source != StickerPackSource.PHONE.name) {
+                // Same id on both sides. Identical sticker
+                // content is the same pack: adopt it as a PHONE
+                // pack (the hub already holds it), keeping a
+                // differing local title as a pending rename.
+                // Different content is a conflict: the local
+                // pack stays untouched and local-only.
+                if (!context.contentIdentical(dao, existing, synced)) {
+                    conflicts += synced.id
+                    return emptyList()
+                }
+                conflicts.remove(synced.id)
+                val localTitle = existing.title.trim()
+                val hubTitle = synced.title.trim()
+                if (localTitle != hubTitle) packsDir().recordPendingRename(synced.id, localTitle)
+                return context.upsertSyncedPack(
+                    dao,
+                    synced,
+                    source = StickerPackSource.PHONE,
+                    titleOverride = localTitle.takeIf { it != hubTitle }
+                        ?: pendingRenames[synced.id]?.takeIf { it != hubTitle },
+                )
             }
+            conflicts.remove(synced.id)
+            val pendingTitle = pendingRenames[synced.id]
+            if (pendingTitle != null && pendingTitle == synced.title.trim()) {
+                // The snapshot carries the renamed title: the
+                // hub confirmed the pending rename.
+                packsDir().clearPendingRename(synced.id)
+            }
+            return context.upsertSyncedPack(
+                dao,
+                synced,
+                source = StickerPackSource.PHONE,
+                titleOverride = pendingTitle?.takeIf { it != synced.title.trim() },
+            )
         }
+        for (synced in valid) {
+            needs += mergeOne(synced)
+        }
+        // A conflict stands only while the hub lists the id and
+        // the local pack is still locally sourced; anything else
+        // (hub removed its copy, pack adopted or removed) frees
+        // the pack to upload again.
+        val localAfter = dao.allPacks().associateBy { it.id }
+        packsDir().writeConflicts(
+            conflicts.filter { id ->
+                id in snapshotIds &&
+                    localAfter[id]?.source != null &&
+                    localAfter[id]?.source != StickerPackSource.PHONE.name
+            }.toSet(),
+        )
+        applySnapshotOrder(order, snapshotIds, localAfter.keys)
         needs
     }
 
     /**
-     * One snapshot pack into the store: metadata rows first
-     * (one transaction), then the manifest, stale-file prune,
-     * and the fetch-need scan. Returns the files still needed.
+     * The hub's display order into the local manual order. A
+     * pending local reorder wins until the snapshot carries
+     * exactly that order (the hub confirmed it); local-only
+     * packs (not yet uploaded, or conflicted) keep their
+     * relative place in the merged order. An empty [order] is
+     * an older hub that sends none: the local order stands.
      */
-    private suspend fun upsertSyncedPack(synced: SyncedStickerPack): List<StickerPackFileRef> {
-        val cover = synced.items.firstOrNull { it.file == synced.coverFile }?.file
-            ?: synced.items.first().file
-        dao.replacePackWithItems(
-            StickerPackEntity(
-                id = synced.id,
-                title = synced.title.trim(),
-                author = synced.author?.trim()?.takeIf { it.isNotEmpty() },
-                coverFile = cover,
-                source = StickerPackSource.PHONE.name,
-                createdAt = synced.createdAt,
-                stickerCount = synced.items.size,
-            ),
-            synced.items.mapIndexed { index, item ->
-                StickerPackItemEntity(
-                    packId = synced.id,
-                    file = item.file,
-                    emoji = item.emoji.trim().ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
-                    sortOrder = index,
-                )
-            },
-        )
-        val dir = StickerPackFiles.packDir(context, synced.id).apply { mkdirs() }
-        runCatching {
-            val manifest = RelayPackManifest(
-                id = synced.id,
-                title = synced.title.trim(),
-                author = synced.author?.trim()?.takeIf { it.isNotEmpty() },
-                cover = cover,
-                stickers = synced.items.map {
-                    RelayPackSticker(
-                        file = it.file,
-                        emoji = it.emoji.trim().ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
-                    )
-                },
-            )
-            StickerPackFiles.manifestFile(context, synced.id).outputStream().use {
-                it.write(manifest.toJsonBytes())
+    private fun applySnapshotOrder(
+        order: List<String>,
+        snapshotIds: Set<String>,
+        localIds: Set<String>,
+    ) {
+        val cleanOrder = order.distinct().filter { it in snapshotIds }
+        if (cleanOrder.isEmpty()) return
+        val pendingOrder = packsDir().readPendingOrder()
+        if (pendingOrder != null) {
+            if (pendingOrder == cleanOrder) {
+                packsDir().clearPendingOrderFile()
+            } else {
+                return
             }
         }
-        // A sticker the hub dropped from the pack leaves the
-        // dir too — the snapshot's item list is the whole set.
-        val keep = synced.items.map { it.file }.toSet() + StickerPackLimits.MANIFEST_FILE_NAME
-        dir.listFiles()?.forEach { file ->
-            if (file.isFile && file.name !in keep) runCatching { file.delete() }
-        }
-        return synced.items
-            .filter { item -> stickerFileNeedsFetch(File(dir, item.file), item) }
-            .map { item -> StickerPackFileRef(synced.id, item.file) }
+        val localOnly = localIds - snapshotIds
+        writePackOrder(mergeSnapshotOrder(readPackOrder(), cleanOrder, localOnly))
     }
 
     override suspend fun storeSyncedStickerFile(
@@ -371,44 +461,119 @@ class StickerPackRepositoryImpl @Inject constructor(
         }.getOrDefault(false)
     }
 
-    // -- Sticker Round B: removed-synced tombstones -------------------
-    // One pack id per line in `sticker_packs/removed-synced.txt`,
-    // beside the pack dirs. Plain text on purpose: the set is
-    // tiny, and a corrupt file degrades to "no tombstones" (the
-    // next snapshot re-mirrors a removed pack — annoying, never
-    // destructive).
+    // -- Tablet pack upload: pending changes + hub-side install -----
 
-    private fun tombstoneFile(): File =
-        File(StickerPackFiles.packsDir(context), REMOVED_SYNCED_FILE_NAME)
+    override suspend fun pendingStickerPackChanges(): PendingStickerPackChanges =
+        withContext(io) {
+            PendingStickerPackChanges(
+                removedPackIds = packsDir().readTombstones().sorted(),
+                renamedPacks = packsDir().readPendingRenames(),
+                packOrder = packsDir().readPendingOrder(),
+                conflictedPackIds = packsDir().readConflicts().sorted(),
+            )
+        }
 
-    private fun readTombstones(): Set<String> = runCatching {
-        tombstoneFile().readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }.getOrDefault(emptySet())
+    override suspend fun clearPendingStickerPackRemoval(id: String) {
+        withContext(io) { packsDir().clearTombstone(id) }
+    }
 
-    private fun addTombstone(id: String) {
-        val updated = readTombstones() + id
-        runCatching {
-            tombstoneFile().parentFile?.mkdirs()
-            tombstoneFile().writeText(updated.sorted().joinToString("\n", postfix = "\n"))
+    override suspend fun clearPendingStickerPackRename(id: String, title: String) {
+        withContext(io) {
+            if (packsDir().readPendingRenames()[id] == title) packsDir().clearPendingRename(id)
         }
     }
 
-    private fun clearTombstone(id: String) {
-        val current = readTombstones()
-        if (id !in current) return
-        runCatching {
-            val updated = current - id
-            if (updated.isEmpty()) {
-                tombstoneFile().delete()
-            } else {
-                tombstoneFile().writeText(updated.sorted().joinToString("\n", postfix = "\n"))
+    override suspend fun clearPendingStickerPackOrder(order: List<String>) {
+        withContext(io) {
+            if (packsDir().readPendingOrder() == order) packsDir().clearPendingOrderFile()
+        }
+    }
+
+    override suspend fun markPackSyncedFromHub(id: String) {
+        withContext(io) {
+            if (dao.findPackById(id) != null) {
+                dao.updatePackSource(id, StickerPackSource.PHONE.name)
+            }
+            packsDir().clearConflict(id)
+        }
+    }
+
+    override suspend fun markPackSyncConflict(id: String) {
+        withContext(io) { packsDir().writeConflicts(packsDir().readConflicts() + id) }
+    }
+
+    override suspend fun readPackFile(packId: String, file: String): ByteArray? =
+        withContext(io) {
+            if (!isSafePackComponent(packId) || !isSafePackComponent(file)) {
+                return@withContext null
+            }
+            val pack = dao.findPackById(packId) ?: return@withContext null
+            if (dao.itemsForPack(pack.id).none { it.file == file }) {
+                return@withContext null
+            }
+            val stickerFile = File(StickerPackFiles.packDir(context, pack.id), file)
+            if (!stickerFile.isFile ||
+                stickerFile.length() == 0L ||
+                stickerFile.length() > StickerPackLimits.MAX_SYNCED_STICKER_BYTES
+            ) {
+                return@withContext null
+            }
+            runCatching { stickerFile.readBytes() }.getOrNull()
+        }
+
+    override suspend fun checkUploadedPack(
+        pack: SyncedStickerPack,
+    ): StickerPackUploadStatus = withContext(io) { uploadStatus(pack) }
+
+    /** [checkUploadedPack]'s body, for callers already on [io]. */
+    private suspend fun uploadStatus(pack: SyncedStickerPack): StickerPackUploadStatus {
+        if (!pack.isValidUploaded()) return StickerPackUploadStatus.INVALID
+        val existing = dao.findPackById(pack.id) ?: return StickerPackUploadStatus.ABSENT
+        return if (context.contentIdentical(dao, existing, pack)) {
+            StickerPackUploadStatus.IDENTICAL
+        } else {
+            StickerPackUploadStatus.CONFLICT
+        }
+    }
+
+    override suspend fun installUploadedPack(
+        pack: SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+    ): Boolean = withContext(io) {
+        uploadMutex.withLock {
+            when (uploadStatus(pack)) {
+                StickerPackUploadStatus.INVALID,
+                StickerPackUploadStatus.CONFLICT,
+                -> false
+                StickerPackUploadStatus.IDENTICAL -> {
+                    // Same content: the announcement's metadata
+                    // (title, author, cover, emoji order) wins,
+                    // the stored source stays.
+                    val existing = dao.findPackById(pack.id)
+                    val source = existing?.source
+                        ?.let { runCatching { StickerPackSource.valueOf(it) }.getOrNull() }
+                        ?: StickerPackSource.RECEIVED
+                    context.upsertSyncedPack(dao, pack, source = source)
+                    packsDir().clearTombstone(pack.id)
+                    packsDir().clearConflict(pack.id)
+                    true
+                }
+                StickerPackUploadStatus.ABSENT -> context.installUploadedAbsent(dao, pack, stickerBytes)
             }
         }
     }
 
-    private companion object {
-        const val REMOVED_SYNCED_FILE_NAME = "removed-synced.txt"
-        const val PACK_ORDER_FILE_NAME = "pack-order.txt"
+    override suspend fun reorderPacksFromSync(order: List<String>) {
+        withContext(io) {
+            val packs = dao.allPacks()
+            val existingIds = packs.map { it.id }.toSet()
+            val named = order.distinct().filter { it in existingIds }
+            val rest = sortPacks(
+                packs.map { it.toDomain(emptyList()) },
+                readPackOrder(),
+            ).map { it.id }.filter { it !in named }
+            writePackOrder(named + rest)
+        }
     }
 
     override suspend fun exportPackZip(id: String): ByteArray? = withContext(io) {
@@ -421,6 +586,312 @@ class StickerPackRepositoryImpl @Inject constructor(
         if (bytes.size != pack.items.size) return@withContext null
         runCatching { StickerPackImporter.buildExportZip(pack, bytes) }.getOrNull()
     }
+}
+
+private const val REMOVED_SYNCED_FILE_NAME = "removed-synced.txt"
+private const val PACK_ORDER_FILE_NAME = "pack-order.txt"
+private const val PENDING_RENAMES_FILE_NAME = "pending-renames.txt"
+private const val PENDING_ORDER_FILE_NAME = "pending-order.txt"
+private const val SYNC_CONFLICTS_FILE_NAME = "sync-conflicts.txt"
+
+// -- Pending pack changes: plain-text records beside the pack dirs --
+// Removed-synced tombstones (pending removals), pending
+// renames, the pending order and sync conflicts: one record
+// per line beside the pack dirs, the manual order's shape.
+// Plain text on purpose: the sets are tiny, and a corrupt
+// file degrades to "nothing pending" (the next snapshot
+// reconciles — annoying, never destructive).
+
+private fun File.tombstoneFile(): File =
+    File(this, REMOVED_SYNCED_FILE_NAME)
+
+private fun File.readTombstones(): Set<String> = runCatching {
+    tombstoneFile().readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+}.getOrDefault(emptySet())
+
+private fun File.addTombstone(id: String) {
+    val updated = readTombstones() + id
+    runCatching {
+        tombstoneFile().parentFile?.mkdirs()
+        tombstoneFile().writeText(updated.sorted().joinToString("\n", postfix = "\n"))
+    }
+}
+
+private fun File.clearTombstone(id: String) {
+    val current = readTombstones()
+    if (id !in current) return
+    runCatching {
+        val updated = current - id
+        if (updated.isEmpty()) {
+            tombstoneFile().delete()
+        } else {
+            tombstoneFile().writeText(updated.sorted().joinToString("\n", postfix = "\n"))
+        }
+    }
+}
+
+private fun File.pendingRenamesFile(): File =
+    File(this, PENDING_RENAMES_FILE_NAME)
+
+/** Pending renames, pack id → title (`id<TAB>title` per line). */
+private fun File.readPendingRenames(): Map<String, String> = runCatching {
+    pendingRenamesFile().readLines().mapNotNull { line ->
+        val tab = line.indexOf('\t')
+        if (tab <= 0) {
+            null
+        } else {
+            line.substring(0, tab) to line.substring(tab + 1)
+        }
+    }.filter { it.second.isNotBlank() }.toMap()
+}.getOrDefault(emptyMap())
+
+private fun File.writePendingRenames(renames: Map<String, String>) {
+    runCatching {
+        if (renames.isEmpty()) {
+            pendingRenamesFile().delete()
+        } else {
+            pendingRenamesFile().parentFile?.mkdirs()
+            pendingRenamesFile().writeText(
+                renames.entries.sortedBy { it.key }
+                    .joinToString("\n", postfix = "\n") { (id, title) ->
+                        "$id\t${title.replace('\t', ' ').replace('\n', ' ')}"
+                    },
+            )
+        }
+    }
+}
+
+private fun File.recordPendingRename(id: String, title: String) {
+    writePendingRenames(readPendingRenames() + (id to title))
+}
+
+private fun File.clearPendingRename(id: String) {
+    val current = readPendingRenames()
+    if (id in current) writePendingRenames(current - id)
+}
+
+private fun File.pendingOrderFile(): File =
+    File(this, PENDING_ORDER_FILE_NAME)
+
+/** The pending pack order, or null when none is recorded. */
+private fun File.readPendingOrder(): List<String>? =
+    readIdList(pendingOrderFile()).takeIf { it.isNotEmpty() }
+
+private fun File.clearPendingOrderFile() {
+    runCatching { pendingOrderFile().delete() }
+}
+
+private fun File.conflictsFile(): File =
+    File(this, SYNC_CONFLICTS_FILE_NAME)
+
+private fun File.readConflicts(): Set<String> = readIdList(conflictsFile()).toSet()
+
+private fun File.writeConflicts(ids: Set<String>) {
+    writeIdList(conflictsFile(), ids.sorted())
+}
+
+private fun File.clearConflict(id: String) {
+    val current = readConflicts()
+    if (id in current) writeConflicts(current - id)
+}
+
+/** One id per line; a missing/corrupt file reads as empty. */
+private fun readIdList(file: File): List<String> = runCatching {
+    file.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+}.getOrDefault(emptyList())
+
+/** Writes one id per line; an empty list deletes the file. */
+private fun writeIdList(file: File, ids: List<String>) {
+    runCatching {
+        if (ids.isEmpty()) {
+            file.delete()
+        } else {
+            file.parentFile?.mkdirs()
+            file.writeText(ids.joinToString("\n", postfix = "\n"))
+        }
+    }
+}
+
+/**
+ * Whether the stored pack and the announced/snapshot pack
+ * are the same content: the same sticker file set, and
+ * every file on disk matching the claimed size + SHA-256.
+ * A missing claim or an unreadable file is not identical —
+ * sameness must be proven, never assumed.
+ */
+private suspend fun Context.contentIdentical(
+    dao: StickerPackDao,
+    existing: StickerPackEntity,
+    synced: SyncedStickerPack,
+): Boolean {
+    val localItems = dao.itemsForPack(existing.id)
+    if (localItems.map { it.file }.toSet() != synced.items.map { it.file }.toSet()) {
+        return false
+    }
+    val dir = StickerPackFiles.packDir(this, existing.id)
+    return synced.items.all { item ->
+        val sha256 = item.sha256?.takeIf { it.isNotBlank() } ?: return@all false
+        val file = File(dir, item.file)
+        file.isFile &&
+            item.sizeBytes > 0L &&
+            file.length() == item.sizeBytes &&
+            sha256Hex(file) == sha256.lowercase()
+    }
+}
+
+/**
+ * One synced pack into the store: metadata rows first
+ * (one transaction), then the manifest, stale-file prune,
+ * and the fetch-need scan. Returns the files still needed.
+ * [source] is PHONE for a snapshot merge; the hub's
+ * metadata refresh of an identical uploaded pack keeps the
+ * stored source. [titleOverride] keeps a pending local
+ * rename over the snapshot's title. A stored Signal pack
+ * key survives the manifest rewrite.
+ */
+private suspend fun Context.upsertSyncedPack(
+    dao: StickerPackDao,
+    synced: SyncedStickerPack,
+    source: StickerPackSource,
+    titleOverride: String? = null,
+): List<StickerPackFileRef> {
+    val cover = synced.items.firstOrNull { it.file == synced.coverFile }?.file
+        ?: synced.items.first().file
+    val title = titleOverride ?: synced.title.trim()
+    val storedSignalKey = runCatching {
+        parseRelayManifest(StickerPackFiles.manifestFile(this, synced.id).readBytes())
+            ?.signalPackKey
+    }.getOrNull()
+    dao.replacePackWithItems(
+        StickerPackEntity(
+            id = synced.id,
+            title = title,
+            author = synced.author?.trim()?.takeIf { it.isNotEmpty() },
+            coverFile = cover,
+            source = source.name,
+            createdAt = synced.createdAt,
+            stickerCount = synced.items.size,
+        ),
+        synced.items.mapIndexed { index, item ->
+            StickerPackItemEntity(
+                packId = synced.id,
+                file = item.file,
+                emoji = item.emoji.trim().ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
+                sortOrder = index,
+            )
+        },
+    )
+    val dir = StickerPackFiles.packDir(this, synced.id).apply { mkdirs() }
+    runCatching {
+        val manifest = RelayPackManifest(
+            id = synced.id,
+            title = title,
+            author = synced.author?.trim()?.takeIf { it.isNotEmpty() },
+            cover = cover,
+            stickers = synced.items.map {
+                RelayPackSticker(
+                    file = it.file,
+                    emoji = it.emoji.trim().ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
+                )
+            },
+            signalPackKey = storedSignalKey,
+        )
+        StickerPackFiles.manifestFile(this, synced.id).outputStream().use {
+            it.write(manifest.toJsonBytes())
+        }
+    }
+    // A sticker the hub dropped from the pack leaves the
+    // dir too — the snapshot's item list is the whole set.
+    val keep = synced.items.map { it.file }.toSet() + StickerPackLimits.MANIFEST_FILE_NAME
+    dir.listFiles()?.forEach { file ->
+        if (file.isFile && file.name !in keep) runCatching { file.delete() }
+    }
+    return synced.items
+        .filter { item -> stickerFileNeedsFetch(File(dir, item.file), item) }
+        .map { item -> StickerPackFileRef(synced.id, item.file) }
+}
+
+/**
+ * Installs a pack the hub does not hold yet, from the
+ * pulled bytes. Every announced sticker must be present
+ * with the claimed size + SHA-256 — the hub never installs
+ * bytes the announcement did not describe.
+ */
+private suspend fun Context.installUploadedAbsent(
+    dao: StickerPackDao,
+    pack: SyncedStickerPack,
+    stickerBytes: Map<String, ByteArray>,
+): Boolean {
+    val verified = pack.items.all { item ->
+        val bytes = stickerBytes[item.file] ?: return@all false
+        bytes.size.toLong() == item.sizeBytes &&
+            sha256Hex(bytes) == item.sha256?.lowercase()
+    }
+    if (!verified || stickerBytes.keys != pack.items.map { it.file }.toSet()) {
+        return false
+    }
+    val cover = pack.items.firstOrNull { it.file == pack.coverFile }?.file
+        ?: pack.items.first().file
+    val dir = StickerPackFiles.packDir(this, pack.id)
+    val wrote = runCatching {
+        dir.mkdirs()
+        for (item in pack.items) {
+            File(dir, item.file).outputStream().use {
+                it.write(stickerBytes.getValue(item.file))
+            }
+        }
+        val manifest = RelayPackManifest(
+            id = pack.id,
+            title = pack.title.trim(),
+            author = pack.author?.trim()?.takeIf { it.isNotEmpty() },
+            cover = cover,
+            stickers = pack.items.map {
+                RelayPackSticker(
+                    file = it.file,
+                    emoji = it.emoji.trim()
+                        .ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
+                )
+            },
+        )
+        StickerPackFiles.manifestFile(this, pack.id).outputStream().use {
+            it.write(manifest.toJsonBytes())
+        }
+        true
+    }.getOrDefault(false)
+    if (!wrote) {
+        runCatching { dir.deleteRecursively() }
+        return false
+    }
+    val inserted = runCatching {
+        dao.insertPackWithItems(
+            StickerPackEntity(
+                id = pack.id,
+                title = pack.title.trim(),
+                author = pack.author?.trim()?.takeIf { it.isNotEmpty() },
+                coverFile = cover,
+                source = StickerPackSource.RECEIVED.name,
+                createdAt = pack.createdAt,
+                stickerCount = pack.items.size,
+            ),
+            pack.items.mapIndexed { index, item ->
+                StickerPackItemEntity(
+                    packId = pack.id,
+                    file = item.file,
+                    emoji = item.emoji.trim()
+                        .ifEmpty { StickerPackImporter.DEFAULT_EMOJI },
+                    sortOrder = index,
+                )
+            },
+        )
+        true
+    }.getOrDefault(false)
+    if (!inserted) {
+        runCatching { dir.deleteRecursively() }
+        return false
+    }
+    StickerPackFiles.packsDir(this).clearTombstone(pack.id)
+    StickerPackFiles.packsDir(this).clearConflict(pack.id)
+    return true
 }
 
 private fun StickerPackEntity.toDomain(items: List<StickerPackItemEntity>): StickerPack =
@@ -534,4 +1005,56 @@ internal fun sortPacks(packs: List<StickerPack>, manualOrder: List<String>): Lis
         compareBy<StickerPack> { rank[it.id] ?: Int.MAX_VALUE }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
     )
+}
+
+/**
+ * Tablet pack upload — whether an announced pack may be pulled
+ * and installed on the hub: the snapshot validity rules, plus a
+ * bounded title and a claimed size + SHA-256 for every sticker
+ * within the per-file and whole-pack caps. The announcement
+ * decides what the hub buffers, so the claims must be complete
+ * before the first file is requested.
+ */
+private fun SyncedStickerPack.isValidUploaded(): Boolean =
+    isValidSynced() &&
+        title.trim().length <= 200 &&
+        isSafePackComponent(coverFile) &&
+        items.all { item ->
+            item.sizeBytes in 1..StickerPackLimits.MAX_SYNCED_STICKER_BYTES &&
+                item.sha256?.let { sha -> isSha256Hex(sha) } == true
+        } &&
+        items.sumOf { it.sizeBytes } <= StickerPackLimits.MAX_SYNCED_PACK_BYTES
+
+/** Whether [value] is a 64-char lowercase hex SHA-256. */
+private fun isSha256Hex(value: String): Boolean =
+    value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+
+/** SHA-256 hex of in-memory bytes (upload verification). */
+private fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+/**
+ * Merges the hub's snapshot order with this device's
+ * local-only packs: the snapshot order stands, and each
+ * local-only pack keeps the place it held in the previous
+ * local order (clamped to the merged list), so a pack that
+ * has not uploaded yet does not jump to the end on the first
+ * snapshot after linking. Pure, unit-tested.
+ */
+internal fun mergeSnapshotOrder(
+    previousOrder: List<String>,
+    snapshotOrder: List<String>,
+    localOnlyIds: Set<String>,
+): List<String> {
+    val merged = snapshotOrder.distinct().toMutableList()
+    for ((index, id) in previousOrder.withIndex()) {
+        if (id in localOnlyIds && id !in merged) {
+            merged.add(minOf(index, merged.size), id)
+        }
+    }
+    for (id in localOnlyIds.sorted()) {
+        if (id !in merged) merged += id
+    }
+    return merged
 }

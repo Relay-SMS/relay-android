@@ -71,6 +71,10 @@ class E2eMediaCaptionRestorer @Inject constructor(
     private val attachmentDao: AttachmentDao,
     private val messageDao: MessageDao,
     private val mirror: ConversationMirror,
+    // Media delete — applies a pending delete the moment the
+    // row gains its UUID. Lazy + nullable default: hand-built
+    // tests keep compiling, Hilt provides the real applier.
+    private val mutationApplier: dagger.Lazy<E2eMessageMutationApplier>? = null,
 ) {
 
     /** A restored caption, with what the caller needs to re-notify. */
@@ -120,10 +124,17 @@ class E2eMediaCaptionRestorer @Inject constructor(
     suspend fun noticeForFileId(fileId: String): RestoredCaption? {
         val attachment = bestEffort {
             attachmentDao.findByFileName(RelayMediaFilename.fileNameFor(fileId))
-        } ?: return null
+        }
+        // Media delete: stamp + pending delete first — a
+        // deleted row posts no notification.
+        if (attachment == null ||
+            stampAndApplyPendingDelete(attachment.messageId)
+        ) {
+            return null
+        }
         val message = bestEffort { messageDao.findById(attachment.messageId) }
-            ?: return null
-        val key = bestEffort { mediaKeys.get(fileId) } ?: return null
+        val key = bestEffort { mediaKeys.get(fileId) }
+        if (message == null || key == null) return null
         val body = captionForFileId(fileId)
             ?: message.body.takeIf { it.isNotBlank() }
             ?: stickerPreviewLabel(key.fileName, key.mime)
@@ -152,42 +163,62 @@ class E2eMediaCaptionRestorer @Inject constructor(
      * reports nothing was written.
      */
     suspend fun restoreForMessage(messageId: Long): RestoredCaption? {
+        // Media delete: stamp the stable UUID from the key and
+        // apply any pending delete before anything notifies,
+        // whatever the caption state.
+        val deleted = stampAndApplyPendingDelete(messageId)
         val message = bestEffort { messageDao.findById(messageId) }
-            ?.takeIf { it.body.isBlank() } ?: return null
+            ?.takeIf { it.body.isBlank() }
+        if (deleted || message == null) return null
+        // No caption: still fix the list preview from the key's
+        // original chunk name, so a received sticker previews
+        // as a sticker — not the ciphertext part's paperclip
+        // (the sender side already does).
         val caption = captionForMessage(messageId)
-        if (caption == null) {
-            // No caption: still fix the list preview from the
-            // key's original chunk name, so a received sticker
-            // previews as a sticker — not the ciphertext
-            // part's paperclip (the sender side already does).
-            val label = previewLabelForMessage(messageId) ?: return null
-            val restoredLabel = bestEffort {
-                mirror.restoreEncryptedPreviewLabel(messageId, label)
-            } ?: false
-            return if (restoredLabel) {
-                RestoredCaption(
-                    messageId = messageId,
-                    conversationId = message.conversationId,
-                    address = message.address,
-                    caption = label,
-                    wasUnread = !message.read,
-                )
+        val text = caption ?: previewLabelForMessage(messageId) ?: return null
+        val restored = bestEffort {
+            if (caption != null) {
+                mirror.restoreEncryptedCaption(messageId, text)
             } else {
-                null
+                mirror.restoreEncryptedPreviewLabel(messageId, text)
             }
-        }
-        val restored = bestEffort { mirror.restoreEncryptedCaption(messageId, caption) } ?: false
+        } ?: false
         return if (restored) {
             RestoredCaption(
                 messageId = messageId,
                 conversationId = message.conversationId,
                 address = message.address,
-                caption = caption,
+                caption = text,
                 wasUnread = !message.read,
             )
         } else {
             null
         }
+    }
+
+    /**
+     * Media delete-for-everyone — stamps the stable UUID a
+     * media key carried (`mid`) onto the MMS row when key and
+     * part have met, then applies a pending delete stored for
+     * it. True when the row was deleted. Best-effort like the
+     * rest of this class: a failure leaves the row unidentified
+     * (not deletable) rather than breaking the receive path.
+     */
+    private suspend fun stampAndApplyPendingDelete(messageId: Long): Boolean {
+        val row = bestEffort { messageDao.findById(messageId) } ?: return false
+        if (row.e2eMessageId == null) {
+            val attachments = bestEffort { attachmentDao.findForMessage(messageId) }.orEmpty()
+            val stamped = attachments.firstNotNullOfOrNull { attachment ->
+                val fileId = RelayMediaFilename.parse(attachment.fileName)
+                fileId?.let { bestEffort { mediaKeys.get(it) }?.messageId }
+            }
+            if (stamped != null) {
+                bestEffort { messageDao.setE2eMessageId(messageId, stamped) }
+            }
+        }
+        val applier = mutationApplier?.let { runCatching { it.get() }.getOrNull() }
+            ?: return false
+        return bestEffort { applier.applyPendingDeleteForRow(messageId) } ?: false
     }
 
     /**

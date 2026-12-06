@@ -13,7 +13,9 @@ import com.relay.sms.sync.calls.EndCallOutcome
 import com.relay.sms.sync.calls.FakeCallDialer
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -395,7 +397,8 @@ class SyncSessionHandlerTest {
             assertThat(harness.handler.isAuthenticated).isTrue()
 
             harness.handler.onText(
-                """{"type":"send_message","client_message_id":"$CLIENT_KEY","conversation_id":"123","body":"See you at 6"}""",
+                """{"type":"send_message","client_message_id":"$CLIENT_KEY",""" +
+                    """"conversation_id":"123","body":"See you at 6"}""",
             )
             advanceUntilIdle()
             assertThat(source.sends).containsExactly(
@@ -1071,6 +1074,164 @@ class SyncSessionHandlerTest {
             assertThat(error["file"]?.jsonPrimitive?.content).isEqualTo("0.webp")
             assertThat(error["code"]?.jsonPrimitive?.content)
                 .isEqualTo("unknown_sticker_file")
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    // -- Tablet pack upload: upload + write-backs ----------------------
+
+    private fun stickerPackUploadJson(): String =
+        """{"type":"sticker_pack_upload","pack":{"id":"pack-1","title":"Cats",""" +
+            """"cover_file":"0.webp","created_at":5,"stickers":[""" +
+            """{"file":"0.webp","emoji":"x","size_bytes":10,""" +
+            """"sha256":"${"a".repeat(64)}"}]}}"""
+
+    @Test fun `unauthenticated pack upload and write-backs fail with protocol and close`() =
+        runTest {
+            val frames = listOf(
+                stickerPackUploadJson(),
+                """{"type":"rename_sticker_pack","pack_id":"pack-1","title":"Dogs"}""",
+                """{"type":"remove_sticker_pack","pack_id":"pack-1"}""",
+                """{"type":"reorder_sticker_packs","order":["pack-1"]}""",
+            )
+            for (frame in frames) {
+                val harness = Harness(mapOf(DEVICE_ID to device))
+                harness.handler.onText(frame)
+                assertThat(harness.lastAuthFailedReason())
+                    .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+                assertThat(harness.closes).hasSize(1)
+                assertThat(harness.handler.isAuthenticated).isFalse()
+            }
+        }
+
+    @Test fun `authenticated pack upload and write-backs dispatch to the pack engine`() =
+        runTest {
+            val packSource = mockk<StickerPackSyncSource>(relaxed = true)
+            every { packSource.observeStickerPacks() } returns flowOf(
+                SyncProtocol.StickerPacks(packs = emptyList()),
+            )
+            coEvery { packSource.planStickerPackUpload(any()) } returns
+                StickerPackSyncSource.UploadPlan.AlreadyPresent
+            coEvery { packSource.renameStickerPack("pack-1", "Dogs") } returns true
+            coEvery { packSource.removeStickerPack("pack-2") } returns true
+            coEvery {
+                packSource.reorderStickerPacks(listOf("pack-2", "pack-1"))
+            } returns true
+            val engineSent = mutableListOf<String>()
+            val engine = SyncEngine(
+                FakeSyncMessageSource(),
+                this,
+                send = { engineSent += it },
+                wakelock = NoOpSyncWakelock,
+                stickerPackSource = packSource,
+            )
+            val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+            try {
+                harness.handler.onText(helloJson())
+                harness.handler.onText(authJson(harness.challengeBytes()))
+                assertThat(harness.handler.isAuthenticated).isTrue()
+                advanceUntilIdle()
+                engineSent.clear()
+
+                harness.handler.onText(stickerPackUploadJson())
+                harness.handler.onText(
+                    """{"type":"rename_sticker_pack","pack_id":"pack-1","title":"Dogs"}""",
+                )
+                harness.handler.onText(
+                    """{"type":"remove_sticker_pack","pack_id":"pack-2"}""",
+                )
+                harness.handler.onText(
+                    """{"type":"reorder_sticker_packs","order":["pack-2","pack-1"]}""",
+                )
+                advanceUntilIdle()
+
+                val frames = engineSent.map {
+                    Json.parseToJsonElement(it).jsonObject
+                }
+                assertThat(frames.map { it["type"]?.jsonPrimitive?.content })
+                    .containsExactly(
+                        "sticker_pack_upload_result",
+                        "action_result",
+                        "action_result",
+                        "action_result",
+                    ).inOrder()
+                assertThat(frames[0]["pack_id"]?.jsonPrimitive?.content)
+                    .isEqualTo("pack-1")
+                assertThat(frames[0]["code"]?.jsonPrimitive?.content)
+                    .isEqualTo("already_present")
+                assertThat(
+                    frames.drop(1).map { it["action"]?.jsonPrimitive?.content },
+                ).containsExactly(
+                    "rename_sticker_pack",
+                    "remove_sticker_pack",
+                    "reorder_sticker_packs",
+                ).inOrder()
+                assertThat(frames[1]["pack_id"]?.jsonPrimitive?.content)
+                    .isEqualTo("pack-1")
+                assertThat(frames[2]["pack_id"]?.jsonPrimitive?.content)
+                    .isEqualTo("pack-2")
+                assertThat(harness.closes).isEmpty()
+                coVerify(exactly = 1) { packSource.planStickerPackUpload(any()) }
+                coVerify(exactly = 1) {
+                    packSource.renameStickerPack("pack-1", "Dogs")
+                }
+                coVerify(exactly = 1) { packSource.removeStickerPack("pack-2") }
+                coVerify(exactly = 1) {
+                    packSource.reorderStickerPacks(listOf("pack-2", "pack-1"))
+                }
+            } finally {
+                engine.stop()
+                advanceUntilIdle()
+            }
+        }
+
+    @Test fun `pack upload and write-backs with no pack source answer refusals`() = runTest {
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(
+            FakeSyncMessageSource(),
+            this,
+            send = { engineSent += it },
+            wakelock = NoOpSyncWakelock,
+        )
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+            assertThat(harness.handler.isAuthenticated).isTrue()
+            advanceUntilIdle()
+            harness.sent.clear()
+            engineSent.clear()
+
+            harness.handler.onText(stickerPackUploadJson())
+            harness.handler.onText(
+                """{"type":"rename_sticker_pack","pack_id":"pack-1","title":"Dogs"}""",
+            )
+            harness.handler.onText(
+                """{"type":"remove_sticker_pack","pack_id":"pack-1"}""",
+            )
+            harness.handler.onText(
+                """{"type":"reorder_sticker_packs","order":["pack-1"]}""",
+            )
+            advanceUntilIdle()
+
+            val frames = harness.sent.map {
+                Json.parseToJsonElement(it).jsonObject
+            }
+            assertThat(frames.map { it["type"]?.jsonPrimitive?.content })
+                .containsExactly(
+                    "sticker_pack_upload_result",
+                    "action_result",
+                    "action_result",
+                    "action_result",
+                ).inOrder()
+            assertThat(frames.all { it["ok"]?.jsonPrimitive?.content == "false" })
+                .isTrue()
+            assertThat(frames.all { it["code"]?.jsonPrimitive?.content == "internal" })
+                .isTrue()
+            assertThat(engineSent).isEmpty()
             assertThat(harness.closes).isEmpty()
         } finally {
             engine.stop()
