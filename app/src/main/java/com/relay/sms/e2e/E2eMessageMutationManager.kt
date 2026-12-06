@@ -29,13 +29,16 @@ import javax.inject.Singleton
  * texts everywhere it went.
  *
  * A message qualifies only when it is ours, encrypted, identified
- * (it carries the stable UUID only an edit/delete-capable peer —
- * or a group whose every member is capable — ever received), a
- * text with no attachments, and SENT or DELIVERED. Media, HD and
- * sticker messages are deliberately held: they carry no
- * identified UUID (their keys travel separately), so there is
- * nothing a mutation could safely name — [deleteForEveryone] on
- * one refuses instead of guessing. There is no edit window.
+ * (it carries the stable UUID only a capable peer — or a group
+ * whose every member is capable — ever received), and SENT or
+ * DELIVERED. An edit requires a text with no attachments. A
+ * delete may name identified media too: since flags bit 5 the
+ * media key message carries the message UUID (`mid`), shared by
+ * every file/chunk of one visible message, so grouped images,
+ * HD transfers and stickers delete as one. Media sent before
+ * both sides updated carries no UUID and refuses instead of
+ * guessing. There is no edit window. Delete is cooperative: it
+ * removes Relay's copies, never screenshots or exports.
  *
  * The mutation is dispatched FIRST — 1:1 over the pairwise
  * session, group as one sender-key fragment set fanned out to
@@ -76,7 +79,7 @@ class E2eMessageMutationManager @Inject constructor(
         return mutate(row, isDelete = false, newBody = newBody)
     }
 
-    /** Deletes our own identified encrypted text [messageId] for everyone. */
+    /** Deletes our own identified encrypted text or media [messageId] for everyone. */
     suspend fun deleteForEveryone(messageId: Long): Outcome<Unit> {
         val row = messageDao.findById(messageId)
             ?: return Outcome.Failure(AppError.NotFound("message"))
@@ -88,7 +91,7 @@ class E2eMessageMutationManager @Inject constructor(
         isDelete: Boolean,
         newBody: String?,
     ): Outcome<Unit> {
-        val e2eId = validate(row) ?: return Outcome.Failure(
+        val e2eId = validate(row, isDelete) ?: return Outcome.Failure(
             AppError.Validation("this message cannot be edited or deleted for everyone"),
         )
         val now = System.currentTimeMillis()
@@ -139,23 +142,32 @@ class E2eMessageMutationManager @Inject constructor(
 
     /**
      * The stable UUID when [row] may be mutated, else null: ours,
-     * encrypted, identified, a text with no attachments (media /
-     * HD / sticker rows are held — see the class KDoc), visible,
-     * and SENT or DELIVERED.
+     * encrypted, identified, visible, SENT or DELIVERED, and the
+     * right shape — a text with no attachments for an edit, a
+     * text or an identified media row for a delete.
      */
-    private fun validate(row: MessageEntity): String? {
+    private fun validate(row: MessageEntity, isDelete: Boolean): String? {
         val e2eId = row.e2eMessageId
             ?.takeIf { E2eMessageMutationCodec.isValidMessageId(it) }
             ?: return null
+        val shapeOk = if (isDelete) {
+            (row.type == MessageType.SMS && row.attachmentsCount == 0) ||
+                (row.type == MessageType.MMS && row.attachmentsCount > 0)
+        } else {
+            row.type == MessageType.SMS && row.attachmentsCount == 0
+        }
         val qualifies = row.direction == MessageDirection.OUTGOING &&
             row.encrypted &&
             !row.decryptFailed &&
             !row.hidden &&
-            row.type == MessageType.SMS &&
-            row.attachmentsCount == 0 &&
+            shapeOk &&
             (row.status == MessageStatus.SENT || row.status == MessageStatus.DELIVERED)
         return if (qualifies) e2eId else null
     }
+
+    /** Whether [row] is identified media (delete needs bit 5, not bit 4). */
+    private fun isMedia(row: MessageEntity): Boolean =
+        row.type == MessageType.MMS && row.attachmentsCount > 0
 
     private suspend fun dispatchOneToOne(
         row: MessageEntity,
@@ -166,11 +178,13 @@ class E2eMessageMutationManager @Inject constructor(
         if (runCatching { blockedRepo.isBlocked(row.address) }.getOrDefault(false)) {
             return Outcome.Failure(AppError.RecipientBlocked)
         }
-        // Re-check the session + capability at mutation time: the
-        // decision carries both (ENCRYPTED and bit 4 declared).
+        // Re-check the session + capability at mutation time:
+        // ENCRYPTED and bit 4 for texts, bit 5 for media. A peer
+        // that no longer declares the bit refuses — the delete
+        // must never claim a removal it cannot cause.
         val decision = sendManager.decideSend(row.address, mutationJson)
         val capable = decision is E2eSendGate.Decision.Encrypted &&
-            decision.editDeleteCapable
+            if (isMedia(row)) decision.mediaDeleteCapable else decision.editDeleteCapable
         if (!capable) {
             return Outcome.Failure(
                 AppError.Validation("this contact cannot receive edits or deletions"),
@@ -199,12 +213,12 @@ class E2eMessageMutationManager @Inject constructor(
         if (members.any { runCatching { blockedRepo.isBlocked(it) }.getOrDefault(false) }) {
             return Outcome.Failure(AppError.RecipientBlocked)
         }
-        // Every member must still be ENCRYPTED + edit/delete
-        // capable: one member without bit 4 refuses the whole
-        // mutation rather than receiving an unknown payload.
+        // Every member must still be ENCRYPTED + capable (bit 4
+        // texts, bit 5 media): one member without the bit
+        // refuses the whole mutation.
         val decision = groupSessions.decideGroupSend(members, mutationJson)
         val capable = decision is E2eGroupSendGate.Decision.Encrypted &&
-            decision.editDeleteCapable
+            if (isMedia(row)) decision.mediaDeleteCapable else decision.editDeleteCapable
         if (!capable) {
             return Outcome.Failure(
                 AppError.Validation("this group cannot receive edits or deletions"),

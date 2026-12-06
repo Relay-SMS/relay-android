@@ -168,9 +168,11 @@ class PeerProfileResolverTest {
                 "file://peer.jpg",
             ),
         ).isEqualTo("file://peer.jpg")
+        // Toggle OFF + no Relay avatar: NO contact photo
+        // (initials instead) — Kristin 2026-12-05.
         assertThat(
             PeerProfileResolver.resolvePhoto(false, "content://contacts/photo", null),
-        ).isEqualTo("content://contacts/photo")
+        ).isNull()
         assertThat(PeerProfileResolver.resolvePhoto(true, null, null)).isNull()
     }
 
@@ -195,7 +197,7 @@ class PeerProfileResolverTest {
     }
 
     @Test
-    fun `address book off still falls back to the contact`() {
+    fun `address book off falls back to contact name but never contact photo`() {
         val resolved = PeerProfileResolver.resolve(
             number,
             contactName = "Robert",
@@ -206,6 +208,6 @@ class PeerProfileResolverTest {
         )
 
         assertThat(resolved.displayName).isEqualTo("Robert")
-        assertThat(resolved.avatarUri).isEqualTo("content://contacts/photo")
+        assertThat(resolved.avatarUri).isNull()
     }
 }

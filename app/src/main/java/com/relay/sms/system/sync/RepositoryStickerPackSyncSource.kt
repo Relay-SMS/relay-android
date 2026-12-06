@@ -11,6 +11,9 @@ import android.content.Context
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackUploadStatus
+import com.relay.sms.domain.stickers.SyncedStickerPack
+import com.relay.sms.domain.stickers.SyncedStickerPackItem
 import com.relay.sms.sync.AttachmentData
 import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.StickerPackSyncSource
@@ -48,10 +51,14 @@ import javax.inject.Singleton
  * Every installed pack syncs, whatever its source: a pack this
  * device itself mirrored from a hub while it was a linked
  * tablet is a real pack on this device, and serving it onward
- * when this device is the hub is the honest set. Removing a
- * pack here is what removes it from the snapshot; a linked
- * device's local removal never reaches back (no desktop→phone
- * pack protocol in this round).
+ * when this device is the hub is the honest set. The snapshot
+ * carries the display order ([StickerPackRepository
+ * .observeAll]'s order) so a reorder on any device lands on
+ * every device. Tablet pack upload is the reverse glue: an
+ * announced pack is planned/installed through the repository
+ * and rename / remove / reorder write-backs apply there —
+ * the collector then re-broadcasts the new set to every
+ * session.
  */
 @Singleton
 class RepositoryStickerPackSyncSource @Inject constructor(
@@ -111,8 +118,67 @@ class RepositoryStickerPackSyncSource @Inject constructor(
      */
     private suspend fun toWire(packs: List<StickerPack>): SyncProtocol.StickerPacks =
         withContext(Dispatchers.IO) {
-            SyncProtocol.StickerPacks(packs.mapNotNull { pack -> pack.toWire() })
+            val wirePacks = packs.mapNotNull { pack -> pack.toWire() }
+            SyncProtocol.StickerPacks(
+                packs = wirePacks,
+                order = wirePacks.map { it.id },
+            )
         }
+
+    override suspend fun planStickerPackUpload(
+        pack: SyncProtocol.SyncedStickerPack,
+    ): StickerPackSyncSource.UploadPlan =
+        when (stickerPackRepository.checkUploadedPack(pack.toDomain())) {
+            StickerPackUploadStatus.ABSENT -> StickerPackSyncSource.UploadPlan.PullFiles
+            StickerPackUploadStatus.IDENTICAL -> {
+                // Identical content: apply the announcement's
+                // metadata now (a rename made on the linked
+                // device before its first upload wins), then
+                // confirm. A failed metadata write still
+                // confirms — the hub holds the pack either way
+                // and the snapshot reconciles the title.
+                runCatching {
+                    stickerPackRepository.installUploadedPack(pack.toDomain(), emptyMap())
+                }
+                StickerPackSyncSource.UploadPlan.AlreadyPresent
+            }
+            StickerPackUploadStatus.CONFLICT -> StickerPackSyncSource.UploadPlan.Conflict
+            StickerPackUploadStatus.INVALID -> StickerPackSyncSource.UploadPlan.Invalid
+        }
+
+    override suspend fun installUploadedStickerPack(
+        pack: SyncProtocol.SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+    ): Boolean = stickerPackRepository.installUploadedPack(pack.toDomain(), stickerBytes)
+
+    override suspend fun renameStickerPack(packId: String, title: String): Boolean =
+        stickerPackRepository.renamePackFromSync(packId, title)
+
+    override suspend fun removeStickerPack(packId: String): Boolean =
+        stickerPackRepository.removePackFromSync(packId)
+
+    override suspend fun reorderStickerPacks(order: List<String>): Boolean {
+        stickerPackRepository.reorderPacksFromSync(order)
+        return true
+    }
+
+    /** Wire pack → domain pack (the upload announcement). */
+    private fun SyncProtocol.SyncedStickerPack.toDomain(): SyncedStickerPack =
+        SyncedStickerPack(
+            id = id,
+            title = title,
+            author = author,
+            coverFile = coverFile,
+            createdAt = createdAt,
+            items = stickers.map { item ->
+                SyncedStickerPackItem(
+                    file = item.file,
+                    emoji = item.emoji,
+                    sizeBytes = item.sizeBytes,
+                    sha256 = item.sha256,
+                )
+            },
+        )
 
     private fun StickerPack.toWire(): SyncProtocol.SyncedStickerPack? {
         val stickers = items.mapNotNull { item ->

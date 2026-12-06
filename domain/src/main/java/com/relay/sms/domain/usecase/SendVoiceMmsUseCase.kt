@@ -180,6 +180,7 @@ class SendVoiceMmsUseCase @Inject constructor(
                         date = now,
                         subId = effectiveSubId,
                         encrypted = prepared.containsKey(r.raw),
+                        e2eMessageId = prepared[r.raw]?.messageId,
                     )
                 },
                 envoi = { localId, r ->
@@ -290,6 +291,7 @@ class SendVoiceMmsUseCase @Inject constructor(
                     date = System.currentTimeMillis(),
                     subId = subId,
                     encrypted = encrypted != null,
+                    e2eMessageId = encrypted?.messageId,
                 )
             },
             envoi = { localId, cibles ->

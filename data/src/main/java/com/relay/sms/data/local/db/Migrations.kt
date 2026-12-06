@@ -1339,6 +1339,27 @@ object Migrations {
         }
     }
 
+    /**
+     * Media delete-for-everyone — two columns on `e2e_peers`
+     * (`media_delete_capable`, `media_delete_announced`, flags
+     * bit 5) and `e2e_message_id` on `e2e_media_keys` (the
+     * stable UUID a media key message may carry). Strictly
+     * additive: existing rows project 0 / NULL (no peer declared
+     * bit 5, no identified media — the next announce re-sends
+     * the combined packet with all six bits).
+     */
+    val MIGRATION_41_42: Migration = object : Migration(41, 42) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `media_delete_capable` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `media_delete_announced` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL("ALTER TABLE `e2e_media_keys` ADD COLUMN `e2e_message_id` TEXT")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1381,5 +1402,6 @@ object Migrations {
         MIGRATION_38_39,
         MIGRATION_39_40,
         MIGRATION_40_41,
+        MIGRATION_41_42,
     )
 }

@@ -363,6 +363,8 @@ class E2ePeerRepository @Inject constructor(
         val chunkRecoveryAnnounced: Boolean,
         val editDeleteCapable: Boolean,
         val editDeleteAnnounced: Boolean,
+        val mediaDeleteCapable: Boolean = false,
+        val mediaDeleteAnnounced: Boolean = false,
     )
 
     suspend fun laterCapabilityFlags(address: String): LaterCapabilityFlags {
@@ -374,6 +376,8 @@ class E2ePeerRepository @Inject constructor(
             chunkRecoveryAnnounced = row?.chunkRecoveryAnnounced == true,
             editDeleteCapable = row?.editDeleteCapable == true,
             editDeleteAnnounced = row?.editDeleteAnnounced == true,
+            mediaDeleteCapable = row?.mediaDeleteCapable == true,
+            mediaDeleteAnnounced = row?.mediaDeleteAnnounced == true,
         )
     }
 
@@ -396,6 +400,8 @@ class E2ePeerRepository @Inject constructor(
         chunkRecoveryAnnounced: Boolean? = null,
         editDeleteCapable: Boolean? = null,
         editDeleteAnnounced: Boolean? = null,
+        mediaDeleteCapable: Boolean? = null,
+        mediaDeleteAnnounced: Boolean? = null,
         now: Long = System.currentTimeMillis(),
     ) {
         val key = address.canonicalPhone()
@@ -406,6 +412,8 @@ class E2ePeerRepository @Inject constructor(
         chunkRecoveryAnnounced?.let { peerDao.setChunkRecoveryAnnounced(key, it, now) }
         editDeleteCapable?.let { peerDao.setEditDeleteCapable(key, it, now) }
         editDeleteAnnounced?.let { peerDao.setEditDeleteAnnounced(key, it, now) }
+        mediaDeleteCapable?.let { peerDao.setMediaDeleteCapable(key, it, now) }
+        mediaDeleteAnnounced?.let { peerDao.setMediaDeleteAnnounced(key, it, now) }
     }
 
     /**

@@ -33,6 +33,23 @@ object StickerPackLimits {
     /** Accepted sticker file extensions (lowercase, without the dot). */
     val SUPPORTED_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs")
 
+    /**
+     * Cap on one synced sticker file (hub snapshot download and
+     * linked-device upload alike). A pack sticker is capped at
+     * 300 KB at import, so this is headroom against a corrupt
+     * pack dir, not a limit anyone should hit. Mirrors the sync
+     * protocol's cap (the data module cannot see it).
+     */
+    const val MAX_SYNCED_STICKER_BYTES = 4L * 1024L * 1024L
+
+    /**
+     * Cap on a whole uploaded pack (200 stickers x 300 KB, with
+     * headroom — the desktop's whole-pack download cap). The hub
+     * refuses an announcement claiming more, so a linked device
+     * cannot make it buffer unbounded bytes.
+     */
+    const val MAX_SYNCED_PACK_BYTES = 64L * 1024L * 1024L
+
     /** Cap on a .tgs sticker's decompressed Lottie JSON (zip-bomb guard). */
     const val MAX_TGS_JSON_BYTES = 2L * 1024L * 1024L
 

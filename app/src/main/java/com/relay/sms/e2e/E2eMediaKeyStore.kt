@@ -117,6 +117,7 @@ class E2eMediaKeyStore @Inject constructor(
                 // re-sent key ([E2eMediaKeyRequester] re-encodes
                 // the stored row) still carries it.
                 captionB64 = key.captionB64,
+                e2eMessageId = key.messageId,
                 receivedAt = now,
             ),
         ) != -1L
@@ -202,6 +203,7 @@ private fun E2eMediaKeyEntity.toMediaKey(): MediaKey? {
             sha256Hex = sha256,
             fileName = name,
             captionB64 = captionB64,
+            messageId = e2eMessageId,
         )
     }.getOrNull()
 }

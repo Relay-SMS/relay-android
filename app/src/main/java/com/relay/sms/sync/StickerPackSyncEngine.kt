@@ -25,9 +25,16 @@ import java.util.Base64
  * Sticker Round B — one session's sticker-pack sync: the live
  * collector that pushes the full pack set on any phone-side
  * pack change, the post-snapshot send, and the pack-file
- * request handler. One engine per WebSocket session, created
- * by [SyncEngine] alongside the note engine and cancelled when
- * the session ends.
+ * request handler. Tablet pack upload adds the reverse
+ * direction to the same engine: an announced pack is planned
+ * against the hub store, its files are pulled with the Round
+ * B request/chunk frames reversed, verified, and installed;
+ * rename / remove / reorder write-backs apply on the hub and
+ * answer `action_result`. Every applied change re-broadcasts
+ * through each session's collector, so all linked devices
+ * converge on the hub's set. One engine per WebSocket
+ * session, created by [SyncEngine] alongside the note engine
+ * and cancelled when the session ends.
  *
  * Its own file, like [NoteSyncEngine]: the pack surface touches
  * no message-sync state beyond the send lambda, and
@@ -52,6 +59,23 @@ class StickerPackSyncEngine(
     private val scope = CoroutineScope(parentScope.coroutineContext + engineJob)
 
     private var started = false
+
+    /**
+     * In-flight uploads by pack id (this session only; a
+     * dropped session abandons them and the device
+     * re-announces on reconnect). Guarded by [uploadLock]:
+     * chunk frames arrive on the session's frame loop while
+     * the install runs in its own job.
+     */
+    private val pendingUploads = mutableMapOf<String, PendingUpload>()
+    private val uploadLock = Any()
+
+    /** One announced pack being pulled: claims, assemblies, verified files. */
+    private class PendingUpload(val pack: SyncProtocol.SyncedStickerPack) {
+        val assemblies = mutableMapOf<String, MutableList<ByteArray>>()
+        val received = mutableMapOf<String, ByteArray>()
+        var installing = false
+    }
 
     /** Starts the live collector. Called once, when the session authenticates. Idempotent. */
     fun start() {
@@ -103,6 +127,347 @@ class StickerPackSyncEngine(
                 Timber.w(t, "StickerPackSyncEngine: pack file request failed")
                 runCatching { send(stickerPackFileErrorInternal(request)) }
             }
+        }
+    }
+
+    /**
+     * Tablet pack upload — one `sticker_pack_upload`
+     * announcement: plan it against the hub store and either
+     * answer the result at once (already present / conflict /
+     * invalid) or pull every sticker file with
+     * `sticker_pack_file_request` frames. A re-announce of a
+     * pack already being pulled restarts its pull (the device
+     * re-sends chunks from offset 0) — idempotent. Runs in
+     * its own job, never on the frame loop.
+     */
+    fun onStickerPackUpload(upload: SyncProtocol.StickerPackUpload) {
+        scope.launch {
+            try {
+                runStickerPackUpload(upload.pack)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Timber.w(t, "StickerPackSyncEngine: pack upload failed")
+                synchronized(uploadLock) { pendingUploads.remove(upload.pack.id) }
+                runCatching {
+                    send(
+                        uploadResult(
+                            upload.pack.id,
+                            ok = false,
+                            code = SyncProtocol.StickerPackUploadResult.INTERNAL,
+                            message = "This pack couldn't be added to the phone.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun runStickerPackUpload(pack: SyncProtocol.SyncedStickerPack) {
+        when (source.planStickerPackUpload(pack)) {
+            StickerPackSyncSource.UploadPlan.AlreadyPresent -> send(
+                uploadResult(
+                    pack.id,
+                    ok = true,
+                    code = SyncProtocol.StickerPackUploadResult.ALREADY_PRESENT,
+                    message = null,
+                ),
+            )
+            StickerPackSyncSource.UploadPlan.Conflict -> send(
+                uploadResult(
+                    pack.id,
+                    ok = false,
+                    code = SyncProtocol.StickerPackUploadResult.CONFLICT,
+                    message = "A different pack with this name is already on the phone.",
+                ),
+            )
+            StickerPackSyncSource.UploadPlan.Invalid -> send(
+                uploadResult(
+                    pack.id,
+                    ok = false,
+                    code = SyncProtocol.StickerPackUploadResult.INVALID,
+                    message = "This pack couldn't be added to the phone.",
+                ),
+            )
+            StickerPackSyncSource.UploadPlan.PullFiles -> {
+                synchronized(uploadLock) {
+                    pendingUploads[pack.id] = PendingUpload(pack)
+                }
+                for (item in pack.stickers) {
+                    send(
+                        SyncProtocol.encodeStickerPackFileRequest(
+                            SyncProtocol.StickerPackFileRequest(
+                                packId = pack.id,
+                                file = item.file,
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Tablet pack upload — one `sticker_pack_file_chunk` from
+     * the announcing device: append in offset order against
+     * the announced claim, verify size + SHA-256 on the final
+     * chunk, and install once every file is verified. A gap,
+     * an oversize assembly, or a digest mismatch aborts the
+     * upload with an `unreadable` result (the device keeps
+     * its local pack and re-announces on reconnect). Chunks
+     * for a pack this session never announced are ignored —
+     * the hub only pulls what was announced to it.
+     */
+    fun onStickerPackUploadChunk(chunk: SyncProtocol.StickerPackFileChunk) {
+        scope.launch {
+            try {
+                runStickerPackUploadChunk(chunk)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Timber.w(t, "StickerPackSyncEngine: pack upload chunk failed")
+                abortUpload(chunk.packId)
+            }
+        }
+    }
+
+    private suspend fun runStickerPackUploadChunk(chunk: SyncProtocol.StickerPackFileChunk) {
+        val completed = synchronized(uploadLock) {
+            val pending = pendingUploads[chunk.packId] ?: return
+            val claim = pending.pack.stickers.firstOrNull { it.file == chunk.file }
+                ?: return
+            if (chunk.file in pending.received) return
+            var parts = pending.assemblies[chunk.file]
+            if (chunk.offset == 0L || parts == null) {
+                parts = mutableListOf()
+                pending.assemblies[chunk.file] = parts
+            }
+            val receivedBytes = parts.sumOf { it.size }
+            val data = decodeBase64Url(chunk.dataBase64Url)
+            val valid = chunk.offset == receivedBytes.toLong() &&
+                data != null &&
+                receivedBytes + data.size <= claim.sizeBytes
+            if (!valid || data == null) {
+                pendingUploads.remove(chunk.packId)
+                return@synchronized PendingUploadOutcome.Aborted(chunk.packId)
+            }
+            parts.add(data)
+            if (!chunk.isFinal) return@synchronized PendingUploadOutcome.Waiting
+            pending.assemblies.remove(chunk.file)
+            val bytes = ByteArray(parts.sumOf { it.size })
+            var at = 0
+            for (part in parts) {
+                part.copyInto(bytes, at)
+                at += part.size
+            }
+            val verified = bytes.size.toLong() == claim.sizeBytes &&
+                (chunk.sizeBytes == null || chunk.sizeBytes == claim.sizeBytes) &&
+                sha256Hex(bytes) == claim.sha256?.lowercase() &&
+                (chunk.sha256 == null || chunk.sha256 == claim.sha256?.lowercase())
+            if (!verified) {
+                pendingUploads.remove(chunk.packId)
+                return@synchronized PendingUploadOutcome.Aborted(chunk.packId)
+            }
+            pending.received[chunk.file] = bytes
+            if (pending.received.size == pending.pack.stickers.size && !pending.installing) {
+                pending.installing = true
+                PendingUploadOutcome.Complete(pending.pack, pending.received.toMap())
+            } else {
+                PendingUploadOutcome.Waiting
+            }
+        }
+        when (completed) {
+            PendingUploadOutcome.Waiting -> Unit
+            is PendingUploadOutcome.Aborted -> sendUnreadableResult(completed.packId)
+            is PendingUploadOutcome.Complete -> installUploaded(completed)
+        }
+    }
+
+    /** What one upload chunk decided, decided under [uploadLock]. */
+    private sealed interface PendingUploadOutcome {
+        data object Waiting : PendingUploadOutcome
+        data class Aborted(val packId: String) : PendingUploadOutcome
+        data class Complete(
+            val pack: SyncProtocol.SyncedStickerPack,
+            val stickerBytes: Map<String, ByteArray>,
+        ) : PendingUploadOutcome
+    }
+
+    private suspend fun installUploaded(completed: PendingUploadOutcome.Complete) {
+        val installed = source.installUploadedStickerPack(
+            completed.pack,
+            completed.stickerBytes,
+        )
+        synchronized(uploadLock) { pendingUploads.remove(completed.pack.id) }
+        if (installed) {
+            send(
+                uploadResult(
+                    completed.pack.id,
+                    ok = true,
+                    code = SyncProtocol.StickerPackUploadResult.INSTALLED,
+                    message = null,
+                ),
+            )
+            return
+        }
+        // A refused install is not automatically a conflict:
+        // re-plan against the hub store so a same-id pack that
+        // landed meanwhile answers already-present/conflict,
+        // while a transient store failure answers internal and
+        // the announcing device retries on the next snapshot
+        // instead of recording a durable conflict.
+        val plan = runCatching { source.planStickerPackUpload(completed.pack) }
+            .getOrNull()
+        send(
+            when (plan) {
+                StickerPackSyncSource.UploadPlan.AlreadyPresent -> uploadResult(
+                    completed.pack.id,
+                    ok = true,
+                    code = SyncProtocol.StickerPackUploadResult.ALREADY_PRESENT,
+                    message = null,
+                )
+                StickerPackSyncSource.UploadPlan.Conflict -> uploadResult(
+                    completed.pack.id,
+                    ok = false,
+                    code = SyncProtocol.StickerPackUploadResult.CONFLICT,
+                    message = "A different pack with this name is already on the phone.",
+                )
+                StickerPackSyncSource.UploadPlan.Invalid -> uploadResult(
+                    completed.pack.id,
+                    ok = false,
+                    code = SyncProtocol.StickerPackUploadResult.INVALID,
+                    message = "This pack couldn't be added to the phone.",
+                )
+                StickerPackSyncSource.UploadPlan.PullFiles,
+                null,
+                -> uploadResult(
+                    completed.pack.id,
+                    ok = false,
+                    code = SyncProtocol.StickerPackUploadResult.INTERNAL,
+                    message = "This pack couldn't be added to the phone.",
+                )
+            },
+        )
+    }
+
+    /**
+     * Tablet pack upload — the announcing device could not
+     * serve a pulled file (`sticker_pack_file_error`): abort
+     * the upload. The device keeps its local pack; the next
+     * reconnect re-announces.
+     */
+    fun onStickerPackUploadError(error: SyncProtocol.StickerPackFileError) {
+        scope.launch {
+            val wasPending = synchronized(uploadLock) {
+                pendingUploads.remove(error.packId) != null
+            }
+            if (wasPending) sendUnreadableResult(error.packId)
+        }
+    }
+
+    private suspend fun abortUpload(packId: String) {
+        val wasPending = synchronized(uploadLock) {
+            pendingUploads.remove(packId) != null
+        }
+        if (wasPending) {
+            runCatching { sendUnreadableResult(packId) }
+        }
+    }
+
+    private suspend fun sendUnreadableResult(packId: String) {
+        send(
+            uploadResult(
+                packId,
+                ok = false,
+                code = SyncProtocol.StickerPackUploadResult.UNREADABLE,
+                message = "This pack couldn't be added to the phone.",
+            ),
+        )
+    }
+
+    private fun uploadResult(
+        packId: String,
+        ok: Boolean,
+        code: String,
+        message: String?,
+    ): String = SyncProtocol.encodeStickerPackUploadResult(
+        SyncProtocol.StickerPackUploadResult(
+            packId = packId,
+            ok = ok,
+            code = code,
+            message = message,
+        ),
+    )
+
+    /**
+     * Tablet pack upload — a linked device's rename, applied
+     * on the hub and answered with `action_result`. The
+     * collector's re-broadcast snapshot confirms it to every
+     * linked device, including the one that asked.
+     */
+    fun onRenameStickerPack(request: SyncProtocol.RenameStickerPack) {
+        scope.launch {
+            val ok = runCatching {
+                source.renameStickerPack(request.packId, request.title)
+            }.getOrDefault(false)
+            send(
+                SyncProtocol.encodeActionResult(
+                    SyncProtocol.ActionResult(
+                        action = "rename_sticker_pack",
+                        ok = ok,
+                        code = if (ok) null else "unknown_pack",
+                        message = if (ok) null else "This pack couldn't be found.",
+                        packId = request.packId,
+                    ),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Tablet pack upload — a linked device's removal, applied
+     * on the hub and answered with `action_result`. Removal
+     * is idempotent: an already-gone pack answers ok.
+     */
+    fun onRemoveStickerPack(request: SyncProtocol.RemoveStickerPack) {
+        scope.launch {
+            val ok = runCatching {
+                source.removeStickerPack(request.packId)
+            }.getOrDefault(false)
+            send(
+                SyncProtocol.encodeActionResult(
+                    SyncProtocol.ActionResult(
+                        action = "remove_sticker_pack",
+                        ok = ok,
+                        code = if (ok) null else "internal",
+                        message = if (ok) null else "This pack couldn't be removed.",
+                        packId = request.packId,
+                    ),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Tablet pack upload — a linked device's pack order,
+     * applied on the hub and answered with `action_result`.
+     * The snapshot's `order` re-broadcasts it to every device.
+     */
+    fun onReorderStickerPacks(request: SyncProtocol.ReorderStickerPacks) {
+        scope.launch {
+            val ok = runCatching {
+                source.reorderStickerPacks(request.order)
+            }.getOrDefault(false)
+            send(
+                SyncProtocol.encodeActionResult(
+                    SyncProtocol.ActionResult(
+                        action = "reorder_sticker_packs",
+                        ok = ok,
+                        code = if (ok) null else "internal",
+                        message = if (ok) null else "The pack order couldn't be saved.",
+                    ),
+                ),
+            )
         }
     }
 
@@ -274,3 +639,11 @@ private fun stickerPackFileErrorInternal(request: SyncProtocol.StickerPackFileRe
         SyncProtocol.StickerPackFileError.INTERNAL,
         "This sticker couldn't be downloaded.",
     )
+
+/** Decodes one chunk's base64url payload; null when malformed. */
+private fun decodeBase64Url(text: String): ByteArray? =
+    runCatching { Base64.getUrlDecoder().decode(text) }.getOrNull()
+
+/** SHA-256 hex of in-memory bytes (upload verification). */
+private fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).toHex()

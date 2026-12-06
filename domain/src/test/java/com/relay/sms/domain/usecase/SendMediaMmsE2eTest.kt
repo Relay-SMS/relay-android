@@ -55,6 +55,7 @@ class SendMediaMmsE2eTest {
             date: Long,
             subId: Int?,
             caption: String?,
+            messageId: String?,
         ): E2eMediaGate.PrepareResult {
             calls += address
             captions += caption
@@ -99,6 +100,7 @@ class SendMediaMmsE2eTest {
             date: Long,
             subId: Int?,
             caption: String?,
+            messageId: String?,
         ): E2eGroupSendGate.GroupMediaPrepareResult {
             mediaCalls += memberAddresses
             mediaCaptions += caption

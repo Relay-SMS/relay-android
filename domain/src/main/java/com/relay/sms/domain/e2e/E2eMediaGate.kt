@@ -68,7 +68,17 @@ interface E2eMediaGate {
          * and mirror the row encrypted. The caller deletes the
          * temp files after dispatch (see the interface KDoc).
          */
-        data class Encrypted(val attachments: List<MmsAttachment>) : PrepareResult
+        data class Encrypted(
+            val attachments: List<MmsAttachment>,
+            /**
+             * Media delete-for-everyone — the stable UUID
+             * carried in every key message of this send, to
+             * stamp on the mirror row. Null when the peer
+             * never declared bit 5: the media went out with
+             * no UUID and cannot be deleted for everyone.
+             */
+            val messageId: String? = null,
+        ) : PrepareResult
 
         /**
          * Plain by decision (peer not ENCRYPTED, or not
@@ -115,6 +125,14 @@ interface E2eMediaGate {
         date: Long,
         subId: Int?,
         caption: String? = null,
+        /**
+         * Media delete-for-everyone — a caller-supplied stable
+         * UUID to reuse (retry of an identified send). Null
+         * mints one when the peer declared bit 5; a chunked
+         * transfer always derives its shared UUID from the
+         * transfer id instead.
+         */
+        messageId: String? = null,
     ): PrepareResult
 
     companion object {
@@ -133,6 +151,7 @@ interface E2eMediaGate {
                 date: Long,
                 subId: Int?,
                 caption: String?,
+                messageId: String?,
             ): PrepareResult = PrepareResult.Plain
         }
     }

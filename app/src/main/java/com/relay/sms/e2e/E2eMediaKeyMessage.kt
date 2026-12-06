@@ -35,7 +35,17 @@ import java.util.Base64
  *      "size":<plaintext bytes>,
  *      "sha256":"<hex SHA-256 of the plaintext>",
  *      "name":"<filename or null>",
- *      "cap":"<base64, encrypted caption or null>"}
+ *      "cap":"<base64, encrypted caption or null>",
+ *      "mid":"<message UUID or null>"}
+ *
+ * Media delete-for-everyone — `mid` is the stable UUID of the
+ * visible media message, shared by every file/chunk key of one
+ * message (a grouped MMS, one chunked transfer). It rides only
+ * to a peer that declared flags bit 5; older receivers ignore
+ * the unknown field and never store it, so media sent before
+ * both sides updated carries no UUID and cannot be deleted for
+ * everyone. A malformed `mid` decodes to null (like `cap`, it
+ * never rejects the key).
  *
  * Round 69 — the caption: the MMS text part is plaintext, so a
  * captioned encrypted MMS still leaked its caption. The sender
@@ -128,6 +138,10 @@ object E2eMediaKeyMessage {
     private val sha256Regex = Regex("[0-9a-f]{$SHA256_HEX_CHARS}")
     private val partNameRegex = Regex("relay-media-([0-9a-f]{$FILE_ID_HEX_CHARS})\\.bin")
 
+    /** Canonical UUID shape for `mid` (the mutation target id). */
+    private val MESSAGE_ID_REGEX =
+        Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
     /**
      * One file's key + metadata. A plain class, not a data class:
      * data-class equality on [key] ([ByteArray]) is referential,
@@ -166,6 +180,14 @@ object E2eMediaKeyMessage {
          * Optional JSON field: old receivers ignore unknown keys.
          */
         val thumbB64: String? = null,
+        /**
+         * Media delete-for-everyone — the stable UUID of the
+         * visible media message this file belongs to (JSON
+         * `mid`), shared across its files/chunks. Null when
+         * the peer never declared bit 5 or the sender predates
+         * it: such media cannot be deleted for everyone.
+         */
+        val messageId: String? = null,
     ) {
 
         init {
@@ -188,7 +210,8 @@ object E2eMediaKeyMessage {
                 sha256Hex == other.sha256Hex &&
                 fileName == other.fileName &&
                 captionB64 == other.captionB64 &&
-                thumbB64 == other.thumbB64
+                thumbB64 == other.thumbB64 &&
+                messageId == other.messageId
         }
 
         override fun hashCode(): Int {
@@ -199,13 +222,14 @@ object E2eMediaKeyMessage {
             result = 31 * result + sha256Hex.hashCode()
             result = 31 * result + (fileName?.hashCode() ?: 0)
             result = 31 * result + (captionB64?.hashCode() ?: 0) * 31 + (thumbB64?.hashCode() ?: 0)
+            result = 31 * result + (messageId?.hashCode() ?: 0)
             return result
         }
 
         override fun toString(): String =
             "MediaKey(id=$id, key=<32-byte key>, mime=$mime, sizeBytes=$sizeBytes, " +
                 "sha256Hex=$sha256Hex, fileName=$fileName, captionPresent=${captionB64 != null}, " +
-                "thumbPresent=${thumbB64 != null})"
+                "thumbPresent=${thumbB64 != null}, messageId=$messageId)"
     }
 
     /** A random file id: 16 lowercase hex chars. */
@@ -262,6 +286,7 @@ object E2eMediaKeyMessage {
                 name = key.fileName,
                 cap = key.captionB64,
                 thumb = key.thumbB64,
+                mid = key.messageId,
             ),
         )
     }
@@ -403,6 +428,10 @@ object E2eMediaKeyMessage {
                 // to nothing on the receive side.
                 captionB64 = parsed.cap,
                 thumbB64 = parsed.thumb,
+                // A malformed `mid` never rejects the key: the
+                // media still decrypts, it just cannot be
+                // deleted for everyone.
+                messageId = parsed.mid?.takeIf { MESSAGE_ID_REGEX.matches(it) },
             )
         } else {
             null
@@ -428,5 +457,6 @@ object E2eMediaKeyMessage {
         val name: String? = null,
         val cap: String? = null,
         val thumb: String? = null,
+        val mid: String? = null,
     )
 }

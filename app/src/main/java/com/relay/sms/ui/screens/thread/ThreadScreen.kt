@@ -1426,14 +1426,37 @@ fun ThreadScreen(
             last != null && last.index >= info.totalItemsCount - 1 - AUTO_LOAD_TOP_THRESHOLD
         }
     }
-    LaunchedEffect(nearTop, state.hasMoreMessages, state.isLoadingOlder) {
+    // Only a genuine user scroll paginates: `nearTop` alone can
+    // become true on a live update (an incoming HD chunk, sticker
+    // or group part re-laying out a short/grouped feed) with no
+    // gesture at all, which used to fire a page load — and flash
+    // the "Loading messages" pill — on every chunk arrival.
+    val isScrollInProgress = listState.isScrollInProgress
+    LaunchedEffect(nearTop, state.hasMoreMessages, state.isLoadingOlder, isScrollInProgress) {
         // The guard lives in a plain `val`, not in the `if` condition,
         // so the condition itself stays simple (Detekt ComplexCondition).
-        val canLoad = nearTop && state.hasMoreMessages && !state.isLoadingOlder
+        val canLoad = shouldAutoLoadOlder(
+            nearTop = nearTop,
+            hasMore = state.hasMoreMessages,
+            isLoadingOlder = state.isLoadingOlder,
+            isScrollInProgress = isScrollInProgress,
+        )
         if (!canLoad) {
             return@LaunchedEffect
         }
         viewModel.loadOlder()
+    }
+    // The pill itself is delayed: a genuine page load that lands
+    // quickly never flashes it; only a load still running after
+    // the delay shows it. Phone and tablet share this screen.
+    var showLoadingOlderPill by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isLoadingOlder) {
+        if (state.isLoadingOlder) {
+            kotlinx.coroutines.delay(LOADING_OLDER_PILL_DELAY_MS)
+            showLoadingOlderPill = true
+        } else {
+            showLoadingOlderPill = false
+        }
     }
 
     // v1.28.3 (F21) — gabarits resolus au niveau COMPOSABLE, et non via `LocalContext` dans le
@@ -2430,7 +2453,7 @@ fun ThreadScreen(
             // later root sibling, would veil it. The loading chip
             // below owns the same top-centre spot while older
             // messages load, and the pill hides then (see there).
-            if (state.isLoadingOlder) {
+            if (showLoadingOlderPill) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -2965,7 +2988,7 @@ fun ThreadScreen(
         // below the header, over the pill's spot, and inside the
         // list Box the header (a later root sibling) veiled it.
         // Same component on phone and tablet, so both get this.
-        if (!state.isLoadingOlder) {
+        if (!showLoadingOlderPill) {
             val bannerHeightPx = if (pinnedMessage != null && pinnedAt != null && !threadSearchOpen) {
                 pinnedBannerHeightPx
             } else {
@@ -3313,8 +3336,16 @@ fun ThreadScreen(
         // eligible message (never a disabled teaser). The dialog
         // is the confirmation, as the old confirm dialog was.
         MessageDeleteDialog(
-            canDeleteForEveryone = pendingDeleteGroup.isEmpty() &&
-                msg.isE2eMutationEligible(),
+            canDeleteForEveryone = if (pendingDeleteGroup.isEmpty()) {
+                msg.isE2eDeleteForEveryoneEligible()
+            } else {
+                // Grouped HD: every member transfer must be
+                // eligible, or the group keeps Delete for me.
+                pendingDeleteGroup.all { (memberId, _) ->
+                    state.messages.firstOrNull { it.id == memberId }
+                        ?.isE2eDeleteForEveryoneEligible() == true
+                }
+            },
             onDeleteForMe = {
                 if (pendingDeleteGroup.isNotEmpty()) {
                     viewModel.deleteChunkedGroup(pendingDeleteGroup)
@@ -3326,7 +3357,13 @@ fun ThreadScreen(
                 pendingDeleteGroup = emptyList()
             },
             onDeleteForEveryone = {
-                viewModel.deleteMessageForEveryone(msg.id)
+                if (pendingDeleteGroup.isNotEmpty()) {
+                    viewModel.deleteChunkedGroupForEveryone(
+                        pendingDeleteGroup.map { it.first },
+                    )
+                } else {
+                    viewModel.deleteMessageForEveryone(msg.id)
+                }
                 pendingDelete = null
                 pendingDeleteTransferIds = emptySet()
                 pendingDeleteGroup = emptyList()
@@ -5405,6 +5442,9 @@ private const val STICKY_DATE_HIDE_DELAY_MS: Long = 1_000L
  */
 private const val AUTO_LOAD_TOP_THRESHOLD: Int = 5
 
+/** How long a genuine older-page load runs before its pill shows. */
+private const val LOADING_OLDER_PILL_DELAY_MS: Long = 250L
+
 /**
  * Phase 1 of a stack expansion: the scroll that slides the
  * top photo under the header, before the members spill out
@@ -6477,7 +6517,7 @@ private fun ThreadMessageItem(
                             onTap = onTapFailed,
                             onDelete = gatedOnDelete,
                             // E2E edit/delete — Edit only on eligible own E2E text.
-                            onEdit = if (msg.isE2eMutationEligible()) ({ actions.onEdit(msg) }) else null,
+                            onEdit = if (msg.isE2eEditEligible()) ({ actions.onEdit(msg) }) else null,
                             onReply = onReply,
                             // v1.7.1 — Translate via ACTION_PROCESS_TEXT system intent. Only wired when
                             // the body is non-blank (nothing to translate on attachment-only messages).

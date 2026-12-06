@@ -186,6 +186,7 @@ internal class NoopMirror : OutgoingMessageMirror {
         date: Long,
         subId: Int?,
         encrypted: Boolean,
+        e2eMessageId: String?,
     ): Long {
         lignesMms += LigneMms(address, 1, encrypted)
         return prochainId++
@@ -200,6 +201,7 @@ internal class NoopMirror : OutgoingMessageMirror {
         clientMessageId: String?,
         encrypted: Boolean,
         replyToMessageId: Long?,
+        e2eMessageId: String?,
     ): Long {
         lignes += LigneEcrite(address, telephonyUri = null, statut = MessageStatus.PENDING, encrypted = encrypted)
         lignesMms += LigneMms(address, attachments.size, encrypted, textBody)
@@ -231,6 +233,7 @@ internal class NoopMirror : OutgoingMessageMirror {
         clientMessageId: String?,
         encrypted: Boolean,
         replyToMessageId: Long?,
+        e2eMessageId: String?,
     ): Long {
         lignes += LigneEcrite(
             addresses.joinToString(";") { it.raw },

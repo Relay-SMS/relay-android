@@ -394,6 +394,11 @@ class ClientSyncEngine @Inject constructor(
         appScope.launch {
             channel.frames.collect { frame -> mutex.withLock { onFrame(frame) } }
         }
+        // Tablet pack upload — watch the local pack store so
+        // an install / rename / remove / reorder while
+        // connected reconciles to the hub at once (offline,
+        // the durable pending records replay on connect).
+        displaySeams.stickerPackMirror?.start(appScope)
         // Pause/resume — the idle monitor drives both triggers and
         // both auto-resumes. Entering idle pauses an active full
         // run only when the app is NOT battery-exempt (the "know"
@@ -648,6 +653,10 @@ class ClientSyncEngine @Inject constructor(
                 // belong to the dead session too.
                 downloader.onSessionEnded()
                 uploader.onSessionEnded()
+                // Tablet pack upload — in-flight uploads belong
+                // to the dead session; pending changes replay
+                // on the next connect.
+                displaySeams.stickerPackMirror?.onDisconnected()
                 updateUi {
                     it.copy(
                         phase = ClientSyncPhase.Idle,
@@ -689,6 +698,9 @@ class ClientSyncEngine @Inject constructor(
                 // send path retries them).
                 downloader.onSessionEnded()
                 uploader.onSessionEnded()
+                // Tablet pack upload — same session-end rule as
+                // the Removed arm above.
+                displaySeams.stickerPackMirror?.onDisconnected()
             }
         }
         // The connection field updates LAST: the service reconnects
@@ -779,6 +791,12 @@ class ClientSyncEngine @Inject constructor(
         // Client mode C5 — connected (again): the interrupted
         // attachment downloads resume.
         downloader.onSessionResumed()
+        // Tablet pack upload — connected (again): replay the
+        // offline pack queue (pending rename / remove /
+        // reorder, locally installed packs to announce). The
+        // snapshot that follows reconciles whatever the hub
+        // already holds.
+        displaySeams.stickerPackMirror?.onConnected { text -> channel.send(text) }
         // Pause/resume — a reconnect while Paused must NOT restart
         // the sync: the pause owns the run until a resume (manual
         // or automatic) restarts it. The service normally
@@ -1228,7 +1246,12 @@ class ClientSyncEngine @Inject constructor(
             // Client mode C3 — send + schedule + write-back acks.
             is ServerFrame.MessageSent -> sendManager.onMessageSent(frame.value)
             is ServerFrame.MessageFailed -> sendManager.onMessageFailed(frame.value)
-            is ServerFrame.ActionResult -> actionSender.onActionResult(frame.value)
+            is ServerFrame.ActionResult -> {
+                actionSender.onActionResult(frame.value)
+                // Tablet pack upload — the mirror clears the
+                // pending pack change this result confirms.
+                displaySeams.stickerPackMirror?.onActionResult(frame.value)
+            }
             is ServerFrame.MessageScheduled -> sendManager.onMessageScheduled(frame.value)
             is ServerFrame.ScheduleCancelled -> sendManager.onScheduleCancelled(frame.value)
 
@@ -1315,6 +1338,8 @@ class ClientSyncEngine @Inject constructor(
             is ServerFrame.StickerPacks,
             is ServerFrame.StickerPackFileChunk,
             is ServerFrame.StickerPackFileError,
+            is ServerFrame.StickerPackFileRequest,
+            is ServerFrame.StickerPackUploadResult,
             -> onStickerPackFrame(frame)
 
             // Gap 3 — E2E parity on linked devices: the hub's full
@@ -2459,6 +2484,11 @@ class ClientSyncEngine @Inject constructor(
             }
             is ServerFrame.StickerPackFileChunk -> mirror.onStickerPackFileChunk(frame.value)
             is ServerFrame.StickerPackFileError -> mirror.onStickerPackFileError(frame.value)
+            is ServerFrame.StickerPackFileRequest -> mirror.onStickerPackFileRequest(
+                frame.value,
+            ) { text -> channel.send(text) }
+            is ServerFrame.StickerPackUploadResult ->
+                mirror.onStickerPackUploadResult(frame.value)
             else -> Unit
         }
     }

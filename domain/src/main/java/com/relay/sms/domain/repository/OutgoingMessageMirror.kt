@@ -39,6 +39,13 @@ interface OutgoingMessageMirror {
      * sends, reactions, group sentinels, and legacy encrypted sends
      * to a peer that never declared edit/delete capability.
      */
+    /**
+     * Media delete-for-everyone — stamps the stable UUID on an
+     * existing outgoing row (a retry whose gate minted one the
+     * first send could not). Default no-op for fakes.
+     */
+    suspend fun stampE2eMessageId(localId: Long, e2eMessageId: String?) = Unit
+
     suspend fun upsertOutgoingSms(
         address: String,
         body: String,
@@ -125,6 +132,8 @@ interface OutgoingMessageMirror {
         date: Long,
         subId: Int? = null,
         encrypted: Boolean = false,
+        /** Media delete-for-everyone — stable UUID, null when peer lacks bit 5. */
+        e2eMessageId: String? = null,
     ): Long
 
     /**
@@ -143,6 +152,8 @@ interface OutgoingMessageMirror {
         clientMessageId: String? = null,
         encrypted: Boolean = false,
         replyToMessageId: Long? = null,
+        /** Media delete-for-everyone — stable UUID, null when peer lacks bit 5. */
+        e2eMessageId: String? = null,
     ): Long
 
     /**
@@ -179,6 +190,8 @@ interface OutgoingMessageMirror {
         encrypted: Boolean = false,
         // Item 7 — the reply target, like [upsertOutgoingMediaMms].
         replyToMessageId: Long? = null,
+        /** Media delete-for-everyone — stable UUID, null unless every member has bit 5. */
+        e2eMessageId: String? = null,
     ): Long
 
     /**

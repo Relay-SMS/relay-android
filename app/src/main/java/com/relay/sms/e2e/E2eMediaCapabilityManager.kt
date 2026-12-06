@@ -143,7 +143,8 @@ class E2eMediaCapabilityManager @Inject constructor(
      * recovery: the same rule with FOUR flags — a peer
      * announced before chunk recovery still needs the new
      * declaration, which carries the chunk-recovery bit.
-     * Edit/delete: the same rule with FIVE flags.
+     * Edit/delete: the same rule with FIVE flags. Media
+     * delete: the same rule with SIX flags (bit 5).
      */
     suspend fun announceIfNeeded(
         address: String,
@@ -209,6 +210,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         groupMediaCapable: Boolean = false,
         chunkRecoveryCapable: Boolean = false,
         editDeleteCapable: Boolean = false,
+        mediaDeleteCapable: Boolean = false,
     ) {
         runCatching {
             peers.setMediaCapable(address, mediaCapable, now)
@@ -218,12 +220,13 @@ class E2eMediaCapabilityManager @Inject constructor(
                 groupMediaCapable = groupMediaCapable,
                 chunkRecoveryCapable = chunkRecoveryCapable,
                 editDeleteCapable = editDeleteCapable,
+                mediaDeleteCapable = mediaDeleteCapable,
                 now = now,
             )
             Timber.i(
                 "E2E: peer declared capabilities (media=$mediaCapable, groups=$groupCapable, " +
                     "groupMedia=$groupMediaCapable, chunkRecovery=$chunkRecoveryCapable, " +
-                    "editDelete=$editDeleteCapable)",
+                    "editDelete=$editDeleteCapable, mediaDelete=$mediaDeleteCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -247,14 +250,14 @@ class E2eMediaCapabilityManager @Inject constructor(
         if (!peers.isMediaAnnounced(address) || !peers.isGroupAnnounced(address)) return false
         val later = peers.laterCapabilityFlags(address)
         return later.groupMediaAnnounced && later.chunkRecoveryAnnounced &&
-            later.editDeleteAnnounced
+            later.editDeleteAnnounced && later.mediaDeleteAnnounced
     }
 
     /**
      * Sends one declaration on the peer's proven channel (or both
      * channels when none is recorded — see the class KDoc) and
-     * marks the peer announced (ALL FIVE capability flags — one
-     * packet announces all five) when at least one send was accepted.
+     * marks the peer announced (ALL SIX capability flags — one
+     * packet announces all six) when at least one send was accepted.
      * Returns `true` when at least one send went out. Blocked
      * peers get nothing.
      */
@@ -299,6 +302,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 groupMediaAnnounced = true,
                 chunkRecoveryAnnounced = true,
                 editDeleteAnnounced = true,
+                mediaDeleteAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")

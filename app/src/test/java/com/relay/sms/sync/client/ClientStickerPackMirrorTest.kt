@@ -9,12 +9,18 @@ package com.relay.sms.sync.client
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.repository.StickerPackRepository
+import com.relay.sms.domain.stickers.PendingStickerPackChanges
+import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackFileRef
+import com.relay.sms.domain.stickers.StickerPackItem
+import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.sync.SyncProtocol
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,6 +40,15 @@ class ClientStickerPackMirrorTest {
 
     private val repository = mockk<StickerPackRepository>()
     private val mirror = ClientStickerPackMirror(repository)
+
+    /** Stubs the reconcile reads: nothing pending, no local packs. */
+    private fun stubReconcile(
+        pending: PendingStickerPackChanges = PendingStickerPackChanges(),
+        packs: List<StickerPack> = emptyList(),
+    ) {
+        coEvery { repository.pendingStickerPackChanges() } returns pending
+        every { repository.observeAll() } returns flowOf(packs)
+    }
 
     private fun snapshot() = SyncProtocol.StickerPacks(
         packs = listOf(
@@ -76,8 +91,9 @@ class ClientStickerPackMirrorTest {
             .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
     @Test fun `snapshot merges and requests each missing file in order`() = runTest {
+        stubReconcile()
         val captured = mutableListOf<List<SyncedStickerPack>>()
-        coEvery { repository.applyPhoneSyncedPacks(capture(captured)) } returns listOf(
+        coEvery { repository.applyPhoneSyncedPacks(capture(captured), any()) } returns listOf(
             StickerPackFileRef("pack-1", "0.webp"),
             StickerPackFileRef("pack-1", "1.webp"),
         )
@@ -104,7 +120,8 @@ class ClientStickerPackMirrorTest {
     }
 
     @Test fun `a failed send stops requesting, the next snapshot re-requests`() = runTest {
-        coEvery { repository.applyPhoneSyncedPacks(any()) } returns listOf(
+        stubReconcile()
+        coEvery { repository.applyPhoneSyncedPacks(any(), any()) } returns listOf(
             StickerPackFileRef("pack-1", "0.webp"),
             StickerPackFileRef("pack-1", "1.webp"),
         )
@@ -218,5 +235,168 @@ class ClientStickerPackMirrorTest {
         coVerify(exactly = 0) {
             repository.storeSyncedStickerFile(any(), any(), any())
         }
+    }
+
+    // -- Tablet pack upload -------------------------------------------
+
+    private fun localPack(
+        source: StickerPackSource = StickerPackSource.IMPORTED,
+    ) = StickerPack(
+        id = "pack-1",
+        title = "Cats",
+        author = null,
+        coverFile = "0.webp",
+        source = source,
+        createdAt = 5L,
+        stickerCount = 1,
+        items = listOf(StickerPackItem("0.webp", "😀", 0)),
+    )
+
+    @Test fun `connect announces a locally installed pack and serves its file`() = runTest {
+        stubReconcile(packs = listOf(localPack()))
+        val bytes = ByteArray(100) { 1 }
+        coEvery { repository.readPackFile("pack-1", "0.webp") } returns bytes
+        val sent = mutableListOf<String>()
+        val send: suspend (String) -> Boolean = { text ->
+            sent += text
+            true
+        }
+
+        mirror.onConnected(send)
+
+        assertThat(sent).hasSize(1)
+        val announce = SyncProtocol.json.parseToJsonElement(sent[0]).jsonObject
+        assertThat(announce["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_pack_upload")
+        // The hub pulls the file; the mirror serves claimed bytes.
+        mirror.onStickerPackFileRequest(
+            SyncProtocol.StickerPackFileRequest("pack-1", "0.webp"),
+            send,
+        )
+        assertThat(sent).hasSize(2)
+        val chunk = SyncProtocol.json.parseToJsonElement(sent[1]).jsonObject
+        assertThat(chunk["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_pack_file_chunk")
+        assertThat(chunk["sha256"]?.jsonPrimitive?.content)
+            .isEqualTo(sha256Hex(bytes))
+        assertThat(chunk["size_bytes"]?.jsonPrimitive?.content).isEqualTo("100")
+
+        // The hub confirms: the pack is marked PHONE.
+        coEvery { repository.markPackSyncedFromHub("pack-1") } returns Unit
+        mirror.onStickerPackUploadResult(
+            SyncProtocol.StickerPackUploadResult(
+                packId = "pack-1",
+                ok = true,
+                code = SyncProtocol.StickerPackUploadResult.INSTALLED,
+            ),
+        )
+        coVerify(exactly = 1) { repository.markPackSyncedFromHub("pack-1") }
+    }
+
+    @Test fun `a file pull for an unannounced pack is refused`() = runTest {
+        val sent = mutableListOf<String>()
+        mirror.onStickerPackFileRequest(
+            SyncProtocol.StickerPackFileRequest("pack-1", "0.webp"),
+        ) { text ->
+            sent += text
+            true
+        }
+        assertThat(sent).hasSize(1)
+        val error = SyncProtocol.json.parseToJsonElement(sent[0]).jsonObject
+        assertThat(error["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_pack_file_error")
+    }
+
+    @Test fun `pending rename remove and reorder replay on connect`() = runTest {
+        stubReconcile(
+            pending = PendingStickerPackChanges(
+                removedPackIds = listOf("pack-9"),
+                renamedPacks = mapOf("pack-1" to "Dogs"),
+                packOrder = listOf("pack-1", "pack-2"),
+            ),
+        )
+        val sent = mutableListOf<String>()
+        mirror.onConnected { text ->
+            sent += text
+            true
+        }
+        val types = sent.map {
+            SyncProtocol.json.parseToJsonElement(it).jsonObject["type"]
+                ?.jsonPrimitive?.content
+        }
+        assertThat(types).containsExactly(
+            "remove_sticker_pack",
+            "rename_sticker_pack",
+            "reorder_sticker_packs",
+        ).inOrder()
+
+        // The hub's answers clear the pending records.
+        coEvery {
+            repository.clearPendingStickerPackRename("pack-1", "Dogs")
+        } returns Unit
+        coEvery { repository.clearPendingStickerPackRemoval("pack-9") } returns Unit
+        coEvery {
+            repository.clearPendingStickerPackOrder(listOf("pack-1", "pack-2"))
+        } returns Unit
+        mirror.onActionResult(
+            SyncProtocol.ActionResult(
+                action = "rename_sticker_pack",
+                ok = true,
+                packId = "pack-1",
+            ),
+        )
+        mirror.onActionResult(
+            SyncProtocol.ActionResult(
+                action = "remove_sticker_pack",
+                ok = true,
+                packId = "pack-9",
+            ),
+        )
+        mirror.onActionResult(
+            SyncProtocol.ActionResult(action = "reorder_sticker_packs", ok = true),
+        )
+        coVerify(exactly = 1) {
+            repository.clearPendingStickerPackRename("pack-1", "Dogs")
+        }
+        coVerify(exactly = 1) { repository.clearPendingStickerPackRemoval("pack-9") }
+        coVerify(exactly = 1) {
+            repository.clearPendingStickerPackOrder(listOf("pack-1", "pack-2"))
+        }
+    }
+
+    @Test fun `a conflicted pack is never announced and a refusal records the conflict`() =
+        runTest {
+            stubReconcile(
+                pending = PendingStickerPackChanges(
+                    conflictedPackIds = listOf("pack-1"),
+                ),
+                packs = listOf(localPack()),
+            )
+            val sent = mutableListOf<String>()
+            mirror.onConnected { text ->
+                sent += text
+                true
+            }
+            assertThat(sent).isEmpty()
+
+            coEvery { repository.markPackSyncConflict("pack-1") } returns Unit
+            mirror.onStickerPackUploadResult(
+                SyncProtocol.StickerPackUploadResult(
+                    packId = "pack-1",
+                    ok = false,
+                    code = SyncProtocol.StickerPackUploadResult.CONFLICT,
+                ),
+            )
+            coVerify(exactly = 1) { repository.markPackSyncConflict("pack-1") }
+        }
+
+    @Test fun `a PHONE pack is not announced`() = runTest {
+        stubReconcile(packs = listOf(localPack(StickerPackSource.PHONE)))
+        val sent = mutableListOf<String>()
+        mirror.onConnected { text ->
+            sent += text
+            true
+        }
+        assertThat(sent).isEmpty()
     }
 }

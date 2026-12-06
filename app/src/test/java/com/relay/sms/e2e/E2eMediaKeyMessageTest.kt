@@ -28,6 +28,7 @@ class E2eMediaKeyMessageTest {
         name: String? = "photo.jpg",
         captionB64: String? = null,
         thumbB64: String? = null,
+        messageId: String? = null,
     ) =
         E2eMediaKeyMessage.MediaKey(
             id = "0123456789abcdef",
@@ -38,6 +39,7 @@ class E2eMediaKeyMessageTest {
             fileName = name,
             captionB64 = captionB64,
             thumbB64 = thumbB64,
+            messageId = messageId,
         )
 
     @Test
@@ -319,5 +321,20 @@ class E2eMediaKeyMessageTest {
             ByteArray(E2eMediaKeyMessage.MAX_THUMB_BYTES + 1),
         )
         assertThat(thumb).isNull()
+    }
+
+    @Test
+    fun `message id round-trips and a malformed one decodes to null`() {
+        val uuid = "123e4567-e89b-12d3-a456-426614174000"
+        val decoded = E2eMediaKeyMessage.decode(
+            E2eMediaKeyMessage.encode(sampleKey(messageId = uuid)),
+        )
+        assertThat(decoded!!.messageId).isEqualTo(uuid)
+
+        val malformed = E2eMediaKeyMessage.encode(sampleKey())
+            .replace("\"name\"", "\"mid\":\"not-a-uuid\",\"name\"")
+        val decodedMalformed = E2eMediaKeyMessage.decode(malformed)
+        assertThat(decodedMalformed).isNotNull()
+        assertThat(decodedMalformed!!.messageId).isNull()
     }
 }

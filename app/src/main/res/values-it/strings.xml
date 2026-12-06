@@ -1715,4 +1715,7 @@
     <string name="e2e_member_not_on_relay">Non è su Relay</string>
     <string name="e2e_member_not_checked">Non verificato</string>
     <string name="note_move_to_category">Sposta in categoria</string>
+    <string name="onboarding_setup_title">Configurazione di Relay</string>
+    <string name="onboarding_not_now">Non ora</string>
+    <string name="onboarding_core_sms_missing">Relay ha bisogno dell\'autorizzazione SMS per inviare e ricevere messaggi.</string>
 </resources>

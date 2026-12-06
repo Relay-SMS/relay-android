@@ -58,6 +58,11 @@ class E2eMessageMutationApplierTest {
             e2eMessageId: String,
         ): E2eMessageMutationEntity? = stored[Triple(scopeKey, senderAddress, e2eMessageId)]
 
+        override suspend fun findByE2eMessageId(
+            e2eMessageId: String,
+        ): List<E2eMessageMutationEntity> =
+            stored.values.filter { it.e2eMessageId == e2eMessageId }
+
         override suspend fun upsert(mutation: E2eMessageMutationEntity) {
             stored[Triple(mutation.scopeKey, mutation.senderAddress, mutation.e2eMessageId)] =
                 mutation
@@ -333,11 +338,10 @@ class E2eMessageMutationApplierTest {
     }
 
     @Test
-    fun `outgoing plain and attachment rows are never mutation targets`() = runTest {
+    fun `outgoing plain and hidden rows are never mutation targets`() = runTest {
         val rows = listOf(
             originalRow(direction = MessageDirection.OUTGOING),
             originalRow(encrypted = false),
-            originalRow(type = MessageType.MMS, attachmentsCount = 1),
             originalRow(hidden = true),
             originalRow(decryptFailed = true),
         )
@@ -356,6 +360,41 @@ class E2eMessageMutationApplierTest {
             assertThat(harness.rows[1L]!!.body).isEqualTo("original text")
             coVerify(exactly = 0) { harness.eraser.eraseMessage(any()) }
         }
+    }
+
+    @Test
+    fun `a delete erases identified media rows sharing the UUID`() = runTest {
+        val harness = Harness()
+        harness.addRow(originalRow(type = MessageType.MMS, attachmentsCount = 1))
+        harness.addRow(
+            originalRow(type = MessageType.MMS, attachmentsCount = 1).copy(id = 2L),
+        )
+        val result = harness.applier.applyReceived(
+            scopeKey = E2eMessageMutationApplier.scopeOneToOne(BOB),
+            senderAddress = BOB,
+            mutation = mutation(rev = 1, body = null),
+            isDelete = true,
+            conversationId = CONVERSATION,
+            now = NOW,
+        )
+        assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.APPLIED)
+        assertThat(harness.rows).isEmpty()
+    }
+
+    @Test
+    fun `an edit never targets media`() = runTest {
+        val harness = Harness()
+        harness.addRow(originalRow(type = MessageType.MMS, attachmentsCount = 1))
+        val result = harness.applier.applyReceived(
+            scopeKey = E2eMessageMutationApplier.scopeOneToOne(BOB),
+            senderAddress = BOB,
+            mutation = mutation(rev = 1, body = "edited caption"),
+            isDelete = false,
+            conversationId = CONVERSATION,
+            now = NOW,
+        )
+        assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.PENDING)
+        assertThat(harness.rows[1L]!!.body).isEqualTo("original text")
     }
 }
 

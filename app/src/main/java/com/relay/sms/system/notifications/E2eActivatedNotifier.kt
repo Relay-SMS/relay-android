@@ -291,7 +291,8 @@ class E2eActivatedNotifier @Inject constructor(
         return if (useAddressBookPhotos) {
             contactPhoto() ?: pushedPhoto()
         } else {
-            pushedPhoto() ?: contactPhoto()
+            // Toggle OFF: Relay only, never the contact photo.
+            pushedPhoto()
         }
     }
 

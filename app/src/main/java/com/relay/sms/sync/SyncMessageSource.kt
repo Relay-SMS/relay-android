@@ -418,6 +418,21 @@ interface SyncMessageSource {
         MessageMutationResult(ActionResult(ok = false, code = "internal", message = "Delete is unavailable."))
 
     /**
+     * HD-send recovery write-back: a linked receiver asks the hub
+     * to request missing chunk pieces. The hub recomputes the
+     * transfer state from its own rows (see
+     * [SyncProtocol.ChunkRecoveryRequest]).
+     */
+    suspend fun requestChunkRecovery(
+        conversationId: Long,
+        transferId: String,
+    ): ActionResult = ActionResult(
+        ok = false,
+        code = "internal",
+        message = "Chunk recovery is unavailable.",
+    )
+
+    /**
      * The hub's recorded message deletions (tombstones), newest
      * bounded — replayed as `message_deleted` frames after a
      * reconnect sync so a device that was offline while a

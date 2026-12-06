@@ -107,7 +107,7 @@ data class CategoryTab(
  * search), and splitting it would scatter one UiState across
  * holders. Pure helpers live at top level below instead.
  */
-@Suppress("LargeClass")
+@Suppress("LargeClass", "TooManyFunctions")
 @HiltViewModel
 class ConversationsViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -431,6 +431,8 @@ class ConversationsViewModel @Inject constructor(
          */
         val duplicateDisplayNames: Set<String> = emptySet(),
         val isImporting: Boolean = false,
+        /** Any telephony sync running (onboarding waits for import/name resolution to settle). */
+        val isSyncRunning: Boolean = false,
         val importedCount: Int = 0,
         /**
          * First-run import total for the CURRENT phase, when the
@@ -820,6 +822,7 @@ class ConversationsViewModel @Inject constructor(
             // Show the "Importing your SMS…" banner only during the very first sync — after that,
             // delta syncs touch a handful of rows and complete in milliseconds, no banner needed.
             isImporting = syncState is TelephonySyncManager.State.Running && syncState.isFirstRun,
+            isSyncRunning = syncState is TelephonySyncManager.State.Running,
             importedCount = (syncState as? TelephonySyncManager.State.Running)?.importedSoFar ?: 0,
             // Round 55 — the total follows the phase: MMS rows while
             // the media phase runs, SMS rows once the text loop
@@ -1052,7 +1055,9 @@ class ConversationsViewModel @Inject constructor(
                                 if (useAddressBookPhotos) {
                                     contactPhoto ?: peerPhoto
                                 } else {
-                                    peerPhoto ?: contactPhoto
+                                    // Toggle OFF: Relay only, never
+                                    // the contact photo fallback.
+                                    peerPhoto
                                 }
                             }
                             if (photos.any { it != null }) id to photos else null
@@ -1330,6 +1335,26 @@ class ConversationsViewModel @Inject constructor(
      * the banner never comes back — a later grant hides it by the
      * permission check instead.
      */
+    /** Onboarding: persist one-shot permission/setup flags (never re-ask after denial). */
+    fun markOnboardingCoreSmsAsked() = updateAdvanced { it.copy(onboardingCoreSmsAsked = true) }
+
+    fun markNotificationsPermissionAsked() =
+        updateAdvanced { it.copy(notificationsPermissionAsked = true) }
+
+    fun completeOnboardingSetup() =
+        updateAdvanced { it.copy(onboardingSetupCompleted = true) }
+
+    private fun updateAdvanced(
+        transform: (com.relay.sms.domain.settings.AdvancedSettings) ->
+        com.relay.sms.domain.settings.AdvancedSettings,
+    ) {
+        appScope.launch {
+            runCatching {
+                settings.update { it.copy(advanced = transform(it.advanced)) }
+            }
+        }
+    }
+
     fun dismissContactsPermissionBanner() {
         appScope.launch {
             runCatching {

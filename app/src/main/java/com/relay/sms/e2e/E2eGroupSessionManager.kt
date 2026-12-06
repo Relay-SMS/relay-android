@@ -19,6 +19,7 @@ import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.e2e.MediaFileInput
 import com.relay.sms.domain.mms.MmsAttachment
+import com.relay.sms.domain.mms.chunkedTransferMessageId
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eGroupSenderKeyMessage.SenderKeyDistribution
@@ -288,6 +289,11 @@ class E2eGroupSessionManager @Inject constructor(
                         peers.laterCapabilityFlags(address).editDeleteCapable
                     }.getOrDefault(false)
                 },
+                mediaDeleteCapable = memberAddresses.all { address ->
+                    runCatching {
+                        peers.laterCapabilityFlags(address).mediaDeleteCapable
+                    }.getOrDefault(false)
+                },
             )
         }
     }
@@ -401,13 +407,18 @@ class E2eGroupSessionManager @Inject constructor(
         if (state != GroupEncryptionState.Encrypted) return E2eGroupSendGate.Decision.Plain
         var allMediaCapable = true
         var allEditDeleteCapable = true
+        var allMediaDeleteCapable = true
         for (address in memberAddresses) {
             val flags = runCatching { peers.laterCapabilityFlags(address) }.getOrNull()
             if (flags?.groupMediaCapable != true) allMediaCapable = false
             if (flags?.editDeleteCapable != true) allEditDeleteCapable = false
+            if (flags?.mediaDeleteCapable != true) allMediaDeleteCapable = false
         }
         return if (allMediaCapable) {
-            E2eGroupSendGate.Decision.Encrypted(editDeleteCapable = allEditDeleteCapable)
+            E2eGroupSendGate.Decision.Encrypted(
+                editDeleteCapable = allEditDeleteCapable,
+                mediaDeleteCapable = allMediaDeleteCapable,
+            )
         } else {
             E2eGroupSendGate.Decision.Plain
         }
@@ -442,6 +453,7 @@ class E2eGroupSessionManager @Inject constructor(
         date: Long,
         subId: Int?,
         caption: String?,
+        messageId: String?,
     ): E2eGroupSendGate.GroupMediaPrepareResult {
         if (files.isEmpty()) return E2eGroupSendGate.GroupMediaPrepareResult.Plain
         if (decideGroupMediaSend(memberAddresses) !is E2eGroupSendGate.Decision.Encrypted) {
@@ -457,6 +469,22 @@ class E2eGroupSessionManager @Inject constructor(
                 "caption too long to encrypt ($captionBytes bytes)",
             )
         }
+        // Media delete-for-everyone — the stable UUID rides
+        // the key messages only when EVERY member declared
+        // bit 5; one older member means no UUID (its copy
+        // could never be named by a delete).
+        val mediaMessageId = if (
+            memberAddresses.all { address ->
+                runCatching { peers.laterCapabilityFlags(address).mediaDeleteCapable }
+                    .getOrDefault(false)
+            }
+        ) {
+            files.firstNotNullOfOrNull {
+                chunkedTransferMessageId(it.file.name)
+            } ?: messageId ?: java.util.UUID.randomUUID().toString()
+        } else {
+            null
+        }
         preparer.pruneStaleCiphertext()
         val dir = preparer.cipherDir()
         val prepared = mutableListOf<PreparedMediaFile>()
@@ -470,13 +498,15 @@ class E2eGroupSessionManager @Inject constructor(
                 date,
                 subId,
                 caption,
+                mediaMessageId,
             )
             if (failure != null) {
                 preparer.deleteAll(prepared)
                 failure
             } else {
                 E2eGroupSendGate.GroupMediaPrepareResult.Encrypted(
-                    prepared.map {
+                    messageId = mediaMessageId,
+                    attachments = prepared.map {
                         MmsAttachment(
                             file = it.file,
                             mimeType = E2eMediaKeyMessage.MEDIA_PART_MIME,
@@ -511,13 +541,14 @@ class E2eGroupSessionManager @Inject constructor(
         date: Long,
         subId: Int?,
         caption: String?,
+        messageId: String?,
     ): E2eGroupSendGate.GroupMediaPrepareResult.Refuse? {
         for ((index, input) in files.withIndex()) {
             // Round 69 — the caption belongs to the message,
             // not to a file: only the first file's key message
             // carries it.
             val fileCaption = if (index == 0) caption else null
-            when (val one = preparer.prepareOne(input, dir, fileCaption)) {
+            when (val one = preparer.prepareOne(input, dir, fileCaption, messageId)) {
                 is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
                 is E2eMediaFilePreparer.PrepareOneResult.Failed -> {
                     return E2eGroupSendGate.GroupMediaPrepareResult.Refuse(

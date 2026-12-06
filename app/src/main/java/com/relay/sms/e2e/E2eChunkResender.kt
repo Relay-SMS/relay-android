@@ -202,14 +202,28 @@ class E2eChunkResender internal constructor(
                 // group-MMS vs echo from them).
                 val conversationId = validated.retained.conversationId
                     ?: repo.findOneToOneConversationId(requester)
-                resendRetainedChunks(
-                    envoyer = envoyer,
-                    cacheDir = cacheDir,
-                    retained = validated.retained,
-                    indices = validated.missing,
-                    conversationId = conversationId,
-                    subId = subId,
-                )
+                if (validated.retained.file.isFile) {
+                    resendRetainedChunks(
+                        envoyer = envoyer,
+                        cacheDir = cacheDir,
+                        retained = validated.retained,
+                        indices = validated.missing,
+                        conversationId = conversationId,
+                        subId = subId,
+                    )
+                } else {
+                    // Linked-device send still assembling on the
+                    // hub: re-send the parts the hub actually
+                    // received; indices that never reached the
+                    // hub stay missing until the linked device
+                    // re-sends them.
+                    resendRetainedParts(
+                        validated.retained,
+                        validated.missing,
+                        conversationId,
+                        subId,
+                    )
+                }
             }
             for (fileId in validated.keyIds) {
                 resendKey(requester, validated.retained, fileId, subId, now)
@@ -222,7 +236,7 @@ class E2eChunkResender internal constructor(
         request: E2eChunkRequest,
         now: Long,
     ): Validated? {
-        val retained = retainedStore.get(request.tid, now) ?: return null
+        val retained = retainedStore.getMeta(request.tid, now) ?: return null
         val missing = request.missing.distinct().sorted()
         val keyIds = request.key.distinct()
         val packWithoutExt = request.ext.isNullOrBlank() &&
@@ -241,6 +255,44 @@ class E2eChunkResender internal constructor(
             missing.isNotEmpty() || keyIds.isNotEmpty(),
         ).all { it }
         return if (valid) Validated(retained, missing, keyIds) else null
+    }
+
+    /** Re-sends individual retained parts (hub-assembling transfer). */
+    private suspend fun resendRetainedParts(
+        retained: RetainedChunkTransfer,
+        indices: List<Int>,
+        conversationId: Long?,
+        subId: Int?,
+    ) {
+        val dir = File(cacheDir, "chunked_resend/${retained.transferId}")
+            .apply { mkdirs() }
+        try {
+            val available = indices.mapNotNull { index ->
+                retainedStore.partBytes(retained.transferId, index)
+                    ?.let { bytes -> index to bytes }
+            }
+            for ((index, bytes) in available) {
+                val name = retainedChunkFileName(retained, index)
+                val file = File(dir, name)
+                file.outputStream().use { it.write(bytes) }
+                val outcome = envoyer.invoke(
+                    recipients = retained.addresses.map { PhoneAddress.of(it) },
+                    body = "",
+                    attachments = listOf(
+                        SendMediaMmsUseCase.AttachmentPayload(
+                            file = file,
+                            mimeType = "application/octet-stream",
+                            displayName = name,
+                        ),
+                    ),
+                    subId = subId,
+                    conversationId = conversationId,
+                )
+                if (outcome is Outcome.Failure) break
+            }
+        } finally {
+            runCatching { dir.deleteRecursively() }
+        }
     }
 
     private suspend fun resendKey(

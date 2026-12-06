@@ -47,6 +47,7 @@ class SendMediaChunkRefusalTest {
             date: Long,
             subId: Int?,
             caption: String?,
+            messageId: String?,
         ): E2eMediaGate.PrepareResult = result
     }
 
@@ -80,6 +81,7 @@ class SendMediaChunkRefusalTest {
             date: Long,
             subId: Int?,
             caption: String?,
+            messageId: String?,
         ): E2eGroupSendGate.GroupMediaPrepareResult = result
     }
 

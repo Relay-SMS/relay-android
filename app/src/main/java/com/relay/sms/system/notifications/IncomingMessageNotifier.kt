@@ -506,8 +506,8 @@ class IncomingMessageNotifier @Inject constructor(
         loadNotificationAvatarBitmap(contacts, address)
             ?: loadPeerAvatarBitmap(address)
     } else {
+        // Toggle OFF: Relay only, never the contact photo.
         loadPeerAvatarBitmap(address)
-            ?: loadNotificationAvatarBitmap(contacts, address)
     }
 
     /**
@@ -535,7 +535,6 @@ class IncomingMessageNotifier @Inject constructor(
                 ?: loadPeerAvatarBitmap(address, record)
         } else {
             loadPeerAvatarBitmap(address, record)
-                ?: loadNotificationAvatarBitmap(contacts, address)
         }
         return photo to label
     }

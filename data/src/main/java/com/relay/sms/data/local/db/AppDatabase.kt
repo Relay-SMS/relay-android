@@ -351,6 +351,11 @@ abstract class AppDatabase : RoomDatabase() {
         //   before — or outlive — their original). Strictly
         //   additive: existing rows project NULL / 0 and the table
         //   is born empty.
-        const val SCHEMA_VERSION = 41
+        // v42 (media delete-for-everyone): two columns on
+        //   `e2e_peers` (`media_delete_capable` /
+        //   `media_delete_announced`, flags bit 5) and
+        //   `e2e_media_keys.e2e_message_id` (the stable UUID a
+        //   media key message carries). Strictly additive.
+        const val SCHEMA_VERSION = 42
     }
 }

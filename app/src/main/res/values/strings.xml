@@ -1707,4 +1707,7 @@
     <string name="e2e_member_not_on_relay">Not on Relay</string>
     <string name="e2e_member_not_checked">Not checked</string>
     <string name="note_move_to_category">Move to category</string>
+    <string name="onboarding_setup_title">Setting up Relay</string>
+    <string name="onboarding_not_now">Not now</string>
+    <string name="onboarding_core_sms_missing">Relay needs SMS permission to send and receive messages.</string>
 </resources>

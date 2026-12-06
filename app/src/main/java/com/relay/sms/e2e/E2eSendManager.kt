@@ -97,10 +97,11 @@ class E2eSendManager @Inject constructor(
             // the caller only builds an identified envelope for a
             // peer that declared bit 4. A read failure reads as
             // not capable: the legacy payload is always safe.
-            val editDeleteCapable = runCatching {
-                peers.laterCapabilityFlags(address).editDeleteCapable
-            }.getOrDefault(false)
-            E2eSendGate.Decision.Encrypted(editDeleteCapable = editDeleteCapable)
+            val flags = runCatching { peers.laterCapabilityFlags(address) }.getOrNull()
+            E2eSendGate.Decision.Encrypted(
+                editDeleteCapable = flags?.editDeleteCapable == true,
+                mediaDeleteCapable = flags?.mediaDeleteCapable == true,
+            )
         }
     }
 

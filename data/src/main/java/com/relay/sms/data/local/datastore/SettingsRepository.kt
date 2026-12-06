@@ -532,6 +532,17 @@ class SettingsRepository(
                 lastSyncedSmsId = p[K.lastSyncedSmsId] ?: 0L,
                 mmsImportCompleted = p[K.mmsImportCompleted] ?: false,
                 splashShown = p[K.splashShown] ?: false,
+                // Onboarding permissions — absent keys on an install
+                // that already saw the splash mean an existing user:
+                // never gate them behind first-start setup and never
+                // re-ask notifications. A fresh install writes all
+                // three false at splash dismissal.
+                onboardingSetupCompleted = p[K.onboardingSetupCompleted]
+                    ?: (p[K.splashShown] ?: false),
+                onboardingCoreSmsAsked = p[K.onboardingCoreSmsAsked]
+                    ?: (p[K.splashShown] ?: false),
+                notificationsPermissionAsked = p[K.notificationsPermissionAsked]
+                    ?: (p[K.splashShown] ?: false),
                 keepAliveService = p[K.keepAliveService] ?: false,
                 unreadResetV180 = p[K.unreadResetV180] ?: false,
                 dedupSameNumberV1230 = p[K.dedupSameNumberV1230] ?: false,
@@ -712,6 +723,9 @@ class SettingsRepository(
         this[K.lastSyncedSmsId] = s.advanced.lastSyncedSmsId
         this[K.mmsImportCompleted] = s.advanced.mmsImportCompleted
         this[K.splashShown] = s.advanced.splashShown
+        this[K.onboardingSetupCompleted] = s.advanced.onboardingSetupCompleted
+        this[K.onboardingCoreSmsAsked] = s.advanced.onboardingCoreSmsAsked
+        this[K.notificationsPermissionAsked] = s.advanced.notificationsPermissionAsked
         this[K.keepAliveService] = s.advanced.keepAliveService
         this[K.unreadResetV180] = s.advanced.unreadResetV180
         this[K.dedupSameNumberV1230] = s.advanced.dedupSameNumberV1230
@@ -991,6 +1005,12 @@ class SettingsRepository(
          */
         val reactionReparseDone = booleanPreferencesKey("advanced.reactionReparseDone")
         val splashShown = booleanPreferencesKey("advanced.splashShown")
+        val onboardingSetupCompleted =
+            booleanPreferencesKey("advanced.onboardingSetupCompleted")
+        val onboardingCoreSmsAsked =
+            booleanPreferencesKey("advanced.onboardingCoreSmsAsked")
+        val notificationsPermissionAsked =
+            booleanPreferencesKey("advanced.notificationsPermissionAsked")
         val keepAliveService = booleanPreferencesKey("advanced.keepAliveService")
 
         // Round 18 fix (2026-11-12) — the temporary Klipy API key

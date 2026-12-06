@@ -51,7 +51,11 @@ interface E2eSendGate {
          * edited/deleted against — otherwise the legacy payload
          * goes out, exactly as before.
          */
-        data class Encrypted(val editDeleteCapable: Boolean = false) : Decision
+        data class Encrypted(
+            val editDeleteCapable: Boolean = false,
+            /** Media delete-for-everyone (flags bit 5). */
+            val mediaDeleteCapable: Boolean = false,
+        ) : Decision
 
         /**
          * Refuse the send: the peer IS encrypted but the body exceeds the

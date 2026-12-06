@@ -18,6 +18,7 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.stickers.StickerPackFiles
+import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Attachment
@@ -48,6 +49,10 @@ import com.relay.sms.domain.usecase.ScheduleMessageUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.UnblockNumberUseCase
+import com.relay.sms.e2e.ChunkRecoveryManager
+import com.relay.sms.e2e.E2eChunkRequest
+import com.relay.sms.e2e.E2eChunkRequestMessage
+import com.relay.sms.e2e.E2eChunkRetainedStore
 import com.relay.sms.e2e.E2eMediaResolver
 import com.relay.sms.e2e.E2eMessageMutationManager
 import com.relay.sms.e2e.E2ePeerRepository
@@ -60,6 +65,7 @@ import com.relay.sms.sync.AttachmentOpenResult
 import com.relay.sms.sync.AvatarOpenResult
 import com.relay.sms.sync.CancelResult
 import com.relay.sms.sync.ChatBackgroundEntry
+import com.relay.sms.sync.ChunkRecoveryEntryPoint
 import com.relay.sms.sync.ContactReadiness
 import com.relay.sms.sync.CreateConversationResult
 import com.relay.sms.sync.DeletedMessageTombstones
@@ -295,6 +301,32 @@ class RepositorySyncMessageSource @Inject constructor(
                 context,
                 MessageMutationEntryPoint::class.java,
             ).mutationManager()
+        }.getOrNull()
+    }
+
+    /**
+     * HD-send recovery — the retained chunk-source store, resolved
+     * via the entry point like [mutationManager]. The hub retains
+     * every linked-device chunk part as it passes through, so a
+     * peer's missing-chunk request can be answered from the hub
+     * even when the send was initiated on tablet/desktop.
+     */
+    private val chunkRetainedStore: E2eChunkRetainedStore? by lazy {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ChunkRecoveryEntryPoint::class.java,
+            ).chunkRetainedStore()
+        }.getOrNull()
+    }
+
+    /** HD-send recovery — the missing-chunk request manager (write-back). */
+    private val chunkRecoveryManager: ChunkRecoveryManager? by lazy {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ChunkRecoveryEntryPoint::class.java,
+            ).chunkRecoveryManager()
         }.getOrNull()
     }
 
@@ -789,6 +821,27 @@ class RepositorySyncMessageSource @Inject constructor(
             } else {
                 emptyList()
             }
+            // Chunked transfers are encrypted-thread only, and HD
+            // media/sticker chunks obey the phone's HD-sending
+            // setting — a linked device must not bypass either by
+            // naming parts itself. Pack chunks keep the pack-send
+            // rule (Relay/encrypted only, no HD toggle).
+            val chunkRefs = payloads.mapNotNull { parseChunkTransfer(it.displayName) }
+            if (chunkRefs.isNotEmpty()) {
+                val hdOff = chunkRefs.any { it.kindKey != "pack" } &&
+                    !(settings.hydratedOrNull() ?: AppSettings()).sending.chunkedHdSending
+                if (!isEncryptedConversation(conversation) || hdOff) {
+                    return@withLock SendResult.Failed(
+                        SyncProtocol.MessageFailed.SEND_FAILED,
+                        "HD sending isn't available for this conversation.",
+                    )
+                }
+            }
+            // HD-send recovery — retain chunk parts on the hub as
+            // they pass through (tablet/desktop-initiated HD): the
+            // peer's missing-chunk request lands here, not on the
+            // linked device. Best-effort; never fails the send.
+            retainChunkParts(payloads, conversation)
             // Non-cancellable: a dropped session mid-send must not
             // strand the message between the mirror write and the
             // radio dispatch. The send completes, the ack is lost,
@@ -815,6 +868,43 @@ class RepositorySyncMessageSource @Inject constructor(
                 )
             }
             mapSendOutcome(outcome)
+        }
+    }
+
+    /**
+     * HD-send recovery — retain any chunk-named payload parts in
+     * the hub's retained store (assembled into the source once
+     * every part has passed through; individual parts serve
+     * resends before that). Non-chunk payloads are ignored.
+     */
+    private fun retainChunkParts(
+        payloads: List<SendMediaMmsUseCase.AttachmentPayload>,
+        conversation: Conversation,
+    ) {
+        val store = chunkRetainedStore ?: return
+        val chunkPayloads = payloads.mapNotNull { payload ->
+            parseChunkTransfer(payload.displayName)?.let { ref -> payload to ref }
+        }
+        for ((payload, ref) in chunkPayloads) {
+            val (kind, extension) = when {
+                ref.kindKey.startsWith("m:") ->
+                    E2eChunkRequest.KIND_MEDIA to ref.kindKey.removePrefix("m:")
+                ref.kindKey.startsWith("s:") ->
+                    E2eChunkRequest.KIND_STICKER to ref.kindKey.removePrefix("s:")
+                else -> E2eChunkRequest.KIND_PACK to "zip"
+            }
+            val bytes = runCatching { payload.file.readBytes() }.getOrNull()
+            if (bytes == null) continue
+            store.retainPart(
+                transferId = ref.transferId,
+                kind = kind,
+                extension = extension,
+                index = ref.index,
+                total = ref.total,
+                bytes = bytes,
+                addresses = conversation.addresses.map { it.raw },
+                conversationId = conversation.id,
+            )
         }
     }
 
@@ -2085,6 +2175,64 @@ class RepositorySyncMessageSource @Inject constructor(
      * still remembered answers success with the same frame — a
      * retry after a lost ack must not strand the client's copy.
      */
+    /**
+     * HD-send recovery write-back: recompute the transfer from
+     * hub rows (sender, present indices, total, last arrival,
+     * encryption) and let [ChunkRecoveryManager] apply its
+     * stall/backoff/capability gates. The linked device names
+     * only conversation + transfer; nothing it claims about the
+     * transfer state is trusted.
+     */
+    override suspend fun requestChunkRecovery(
+        conversationId: Long,
+        transferId: String,
+    ): ActionResult {
+        val manager = chunkRecoveryManager ?: return ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.INTERNAL,
+            message = "Chunk recovery is unavailable.",
+        )
+        val tid = transferId.lowercase()
+        val messages = repository.observeMessages(conversationId).first()
+        val chunkRows = messages.mapNotNull { message ->
+            val ref = message.attachments.firstNotNullOfOrNull {
+                parseChunkTransfer(it.fileName)
+            }?.takeIf { it.transferId == tid } ?: return@mapNotNull null
+            message to ref
+        }.filter { (message, _) ->
+            message.direction == Message.Direction.INCOMING && message.encrypted
+        }
+        if (chunkRows.isEmpty()) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                message = "Transfer not found.",
+            )
+        }
+        val sender = chunkRows.first().first.address
+        val sameSender = chunkRows.filter { it.first.address == sender }
+        val ref = sameSender.first().second
+        val (kind, extension) = when {
+            ref.kindKey.startsWith("m:") ->
+                E2eChunkRequestMessage.KIND_MEDIA to ref.kindKey.removePrefix("m:")
+            else ->
+                E2eChunkRequestMessage.KIND_STICKER to
+                    ref.kindKey.removePrefix("s:").ifEmpty { "zip" }
+        }
+        manager.onTransferRendered(
+            sender = sender,
+            tid = tid,
+            kind = kind,
+            ext = extension,
+            total = ref.total,
+            presentIndices = sameSender.map { it.second.index },
+            lastChunkAtMs = sameSender.maxOf { it.first.date },
+            encrypted = true,
+            subId = sameSender.first().first.subId,
+        )
+        return ActionResult(ok = true)
+    }
+
     override suspend fun deleteMessage(messageId: Long, scope: String): MessageMutationResult {
         val scopeKnown = scope == SyncProtocol.DeleteMessage.SCOPE_ME ||
             scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE

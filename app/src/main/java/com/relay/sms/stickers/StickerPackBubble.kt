@@ -2037,6 +2037,7 @@ private fun ChunkRecoveryTrigger(
                 lastChunkAtMs = ui.lastMessage.date,
                 encrypted = ui.lastMessage.encrypted,
                 subId = message.subId,
+                conversationId = message.conversationId,
             )
         }
     }
@@ -2076,6 +2077,7 @@ private fun ChunkedUndecryptableRecovery(
                 lastChunkAtMs = ui.lastMessage.date,
                 encrypted = ui.lastMessage.encrypted,
                 subId = message.subId,
+                conversationId = message.conversationId,
             )
         }
     }

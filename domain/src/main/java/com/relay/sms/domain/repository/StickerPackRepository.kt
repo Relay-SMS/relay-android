@@ -7,9 +7,11 @@
 
 package com.relay.sms.domain.repository
 
+import com.relay.sms.domain.stickers.PendingStickerPackChanges
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackInstallSource
+import com.relay.sms.domain.stickers.StickerPackUploadStatus
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import kotlinx.coroutines.flow.Flow
 
@@ -25,8 +27,13 @@ import kotlinx.coroutines.flow.Flow
  * Sticker Round B adds the linked-device mirror
  * ([applyPhoneSyncedPacks] / [storeSyncedStickerFile]): the hub
  * phone's pack set merges into the same store as PHONE packs.
+ * Tablet pack upload adds the reverse direction: locally
+ * installed packs upload to the hub ([checkUploadedPack] /
+ * [installUploadedPack] on the hub side), and rename / remove /
+ * reorder on a linked device queue in
+ * [pendingStickerPackChanges] until the hub confirms them.
  */
-interface StickerPackRepository {
+interface StickerPackRepository : StickerPackSyncRepository {
 
     /**
      * Every installed pack with its items, in the user's manual
@@ -41,7 +48,11 @@ interface StickerPackRepository {
      * Persists the manual pack order (pack ids, first first).
      * Ids that are not installed are ignored on read; installed
      * packs missing from the list keep alphabetical order after
-     * the listed ones.
+     * the listed ones. The order is also recorded as pending:
+     * on a linked device it replays to the hub, whose snapshot
+     * then carries it to every device; on the hub itself the
+     * snapshot already carries it and the pending record is
+     * never replayed.
      */
     suspend fun reorderPacks(orderedIds: List<String>)
 
@@ -95,11 +106,14 @@ interface StickerPackRepository {
      * Removes a pack: deletes the Room rows and the whole
      * `filesDir/sticker_packs/<id>/` dir. Already-sent stickers are
      * unaffected — a sent sticker is a copy in the MMS store, never a
-     * reference to the pack dir. Sticker Round B — removing a
-     * PHONE pack on a linked device is local-only: a tombstone
-     * keeps the hub's next snapshot from resurrecting it (the
-     * pack stays on the phone; installing the same pack locally
-     * clears the tombstone).
+     * reference to the pack dir. Removing a PHONE pack on a
+     * linked device records a pending removal (the tombstone):
+     * the hub's next snapshot must not resurrect it before the
+     * removal replays to the hub, after which the pack leaves
+     * the phone and every linked device. Installing the same
+     * pack locally clears the tombstone. Removing a locally
+     * installed pack that never uploaded is local-only — the
+     * hub never held it.
      */
     suspend fun removePack(id: String)
 
@@ -109,8 +123,10 @@ interface StickerPackRepository {
      * A blank title is ignored. On the hub phone the new title
      * rides the next pack snapshot to linked devices like any
      * other pack metadata; renaming a PHONE pack on a linked
-     * device is local until the hub's next snapshot overwrites
-     * it with the hub's title.
+     * device records a pending rename that replays to the hub
+     * (a snapshot in between keeps the local title). Renaming
+     * a locally installed pack needs no queue entry: the new
+     * title rides its upload announcement.
      */
     suspend fun renamePack(id: String, title: String)
 
@@ -119,13 +135,31 @@ interface StickerPackRepository {
      * into this device's store (the linked-tablet mirror; the
      * desktop merge rules, same contract):
      * - a snapshot pack upserts as a PHONE pack, unless the
-     *   user removed it on this device (tombstone — a local
-     *   removal must not resurrect on the next snapshot);
+     *   user removed it on this device (pending removal — a
+     *   local removal must not resurrect on the next snapshot
+     *   before it replays to the hub; once the snapshot no
+     *   longer lists it, the hub has confirmed and the
+     *   tombstone clears);
      * - a local PHONE pack absent from the snapshot was
      *   removed on the phone: its rows and files leave too;
-     * - a locally imported pack is never touched, even on an
-     *   id collision (the same pack imported on both sides
-     *   stays the local copy).
+     * - a locally imported pack whose id the snapshot lists
+     *   with identical sticker content (same files, same
+     *   SHA-256s) is adopted as a PHONE pack — it is the same
+     *   pack, already on the hub; a local title that differs
+     *   becomes a pending rename instead of being overwritten;
+     * - a locally imported pack whose id the snapshot lists
+     *   with different content is a conflict: it stays
+     *   local-only, untouched, and is recorded in
+     *   [PendingStickerPackChanges.conflictedPackIds] so the
+     *   sync layer never announces it;
+     * - a pending local rename keeps its title over the
+     *   snapshot's until the snapshot carries that title;
+     * - [order] is the hub's display order: it becomes the
+     *   local manual order unless a local reorder is pending
+     *   (the pending order wins until the snapshot matches
+     *   it). Local-only packs keep their relative place as
+     *   far as the merge allows. An empty [order] from an
+     *   older hub leaves the local order alone.
      *
      * Metadata lands first; the returned refs are the files
      * this device still needs (missing on disk, or present
@@ -134,7 +168,10 @@ interface StickerPackRepository {
      * invalid snapshot entry (unsafe name, no stickers, a
      * non-sticker extension) is skipped, never stored.
      */
-    suspend fun applyPhoneSyncedPacks(packs: List<SyncedStickerPack>): List<StickerPackFileRef>
+    suspend fun applyPhoneSyncedPacks(
+        packs: List<SyncedStickerPack>,
+        order: List<String> = emptyList(),
+    ): List<StickerPackFileRef>
 
     /**
      * Sticker Round B — stores one fetched pack file's bytes
@@ -153,4 +190,102 @@ interface StickerPackRepository {
      * never gated.
      */
     suspend fun exportPackZip(id: String): ByteArray?
+}
+
+/**
+ * The sync-facing half of [StickerPackRepository]: the durable
+ * offline queue, upload confirmation/conflict records, and the
+ * hub-side upload/write-back application. Split out so each
+ * interface stays a readable contract; the one implementation
+ * implements both through [StickerPackRepository].
+ */
+interface StickerPackSyncRepository {
+
+    /** The durable offline queue of unconfirmed pack changes. */
+    suspend fun pendingStickerPackChanges(): PendingStickerPackChanges
+
+    /** Clears a pending removal (the hub confirmed it). */
+    suspend fun clearPendingStickerPackRemoval(id: String)
+
+    /**
+     * Clears a pending rename, only when it still carries
+     * [title] — a newer rename recorded while the hub's answer
+     * was in flight must survive the older answer.
+     */
+    suspend fun clearPendingStickerPackRename(id: String, title: String)
+
+    /**
+     * Clears the pending order, only when it still equals
+     * [order] — same newer-edit guard as the rename.
+     */
+    suspend fun clearPendingStickerPackOrder(order: List<String>)
+
+    /**
+     * The hub confirmed this device's upload of [id]: the pack
+     * becomes a PHONE pack (the hub owns it now, like a pack
+     * mirrored down) and any conflict record clears. A no-op
+     * for an unknown pack.
+     */
+    suspend fun markPackSyncedFromHub(id: String)
+
+    /** Records that the hub refused [id] as a content conflict. */
+    suspend fun markPackSyncConflict(id: String)
+
+    /**
+     * One pack file's bytes, for a linked device answering the
+     * hub's upload pull. Only a listed sticker file of an
+     * installed pack is served; anything else answers null.
+     */
+    suspend fun readPackFile(packId: String, file: String): ByteArray?
+
+    /**
+     * Hub side of an upload announcement: how the announced
+     * pack relates to this store (see
+     * [StickerPackUploadStatus]). Validation is strict — safe
+     * names, sticker extensions, a claimed size + SHA-256 per
+     * sticker within the caps — because the announcement
+     * decides what the hub will pull and install.
+     */
+    suspend fun checkUploadedPack(pack: SyncedStickerPack): StickerPackUploadStatus
+
+    /**
+     * Hub side: installs an announced pack from the pulled
+     * [stickerBytes] (every sticker, keyed by file name; each
+     * file's size + SHA-256 must match the announcement), or —
+     * when the hub already holds the identical pack — refreshes
+     * its metadata (title, author, cover, emoji order) from
+     * the announcement with [stickerBytes] empty. A conflict
+     * or a malformed announcement answers false and writes
+     * nothing. Idempotent: installing the same pack twice
+     * leaves one pack. The installed pack's source is
+     * RECEIVED (it arrived from a linked device; the install
+     * gate never applies to it).
+     */
+    suspend fun installUploadedPack(
+        pack: SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+    ): Boolean
+
+    /**
+     * Hub side: applies a linked device's rename directly,
+     * without recording a pending rename on the hub. False
+     * when no such pack (or a blank title).
+     */
+    suspend fun renamePackFromSync(id: String, title: String): Boolean
+
+    /**
+     * Hub side: applies a linked device's removal directly,
+     * without a tombstone on the hub. True when the pack is
+     * gone afterwards, including when it was already gone —
+     * removal is idempotent.
+     */
+    suspend fun removePackFromSync(id: String): Boolean
+
+    /**
+     * Hub side: applies a linked device's pack order. Ids the
+     * hub does not hold are dropped; packs the order does not
+     * name keep their current relative order after the named
+     * ones. Never records a pending order on the hub.
+     */
+    suspend fun reorderPacksFromSync(order: List<String>)
 }

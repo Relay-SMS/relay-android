@@ -106,4 +106,52 @@ class E2eChunkRetainedStoreTest {
         assertThat(store.get(TID, NOW + 1_000L)).isNull()
         assertThat(store.get(TID2, NOW + 1_000L)).isNotNull()
     }
+
+    @Test
+    fun `retainPart assembles source once every part arrives`() {
+        val store = store()
+        fun part(index: Int, bytes: ByteArray) = store.retainPart(
+            transferId = TID,
+            kind = E2eChunkRequest.KIND_MEDIA,
+            extension = "jpg",
+            index = index,
+            total = 3,
+            bytes = bytes,
+            addresses = listOf(BOB),
+            conversationId = 42L,
+            now = NOW,
+        )
+        assertThat(part(2, byteArrayOf(2, 2))).isTrue()
+        // Incomplete: metadata readable, assembled source not yet,
+        // individual parts serve resends.
+        assertThat(store.getMeta(TID, NOW)).isNotNull()
+        assertThat(store.get(TID, NOW)).isNull()
+        assertThat(store.partBytes(TID, 2)).isEqualTo(byteArrayOf(2, 2))
+        assertThat(store.partBytes(TID, 1)).isNull()
+
+        assertThat(part(1, byteArrayOf(1))).isTrue()
+        assertThat(part(3, byteArrayOf(3, 3, 3))).isTrue()
+        val retained = store.get(TID, NOW)
+        assertThat(retained).isNotNull()
+        assertThat(retained!!.file.readBytes())
+            .isEqualTo(byteArrayOf(1, 2, 2, 3, 3, 3))
+    }
+
+    @Test
+    fun `retainPart refuses invalid index and kind`() {
+        val store = store()
+        assertThat(
+            store.retainPart(
+                TID, E2eChunkRequest.KIND_MEDIA, "jpg", 4, 3,
+                byteArrayOf(1), listOf(BOB), 42L, NOW,
+            ),
+        ).isFalse()
+        assertThat(
+            store.retainPart(
+                TID, "bogus", "jpg", 1, 3,
+                byteArrayOf(1), listOf(BOB), 42L, NOW,
+            ),
+        ).isFalse()
+        assertThat(store.getMeta(TID, NOW)).isNull()
+    }
 }

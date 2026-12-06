@@ -243,6 +243,22 @@ import kotlinx.serialization.serializer
  * `sticker_emoji` / `sticker_pack_id` / `sticker_file`
  * markers next to its `upload_index` (see [SendAttachment]).
  * The protocol version stays 1.
+ *
+ * Tablet pack upload adds the reverse direction in the same
+ * envelope: a linked device announces a locally installed
+ * pack (`sticker_pack_upload`), the hub pulls the files it
+ * needs with the same `sticker_pack_file_request` frame (now
+ * hub → client) and the device answers with the same
+ * `sticker_pack_file_chunk` / `sticker_pack_file_error`
+ * frames (now client → hub), and the hub confirms with
+ * `sticker_pack_upload_result`. Rename / remove / reorder
+ * write back as `rename_sticker_pack` /
+ * `remove_sticker_pack` / `reorder_sticker_packs`, answered
+ * with `action_result` (the pack id echoed in `pack_id`), and
+ * the snapshot gains the hub's display `order`. The hub stays
+ * the source of truth: every applied change re-broadcasts in
+ * the next `sticker_packs` snapshot to all linked devices.
+ * The protocol version stays 1.
  */
 object SyncProtocol {
 
@@ -347,6 +363,15 @@ object SyncProtocol {
 
     /** Sticker Round B — the longest synced pack title a receiver accepts. */
     const val MAX_SYNCED_STICKER_PACK_TITLE_CHARS = 200
+
+    /**
+     * Tablet pack upload — the largest whole pack a linked
+     * device may announce (200 stickers x 300 KB, with
+     * headroom — the desktop's whole-pack download cap). The
+     * hub refuses an announcement claiming more, so it never
+     * buffers unbounded upload bytes.
+     */
+    const val MAX_SYNCED_STICKER_PACK_BYTES = 64L * 1024 * 1024
 
     /** Sticker Round B — the sticker file extensions a synced pack may carry (the import set). */
     val STICKER_FILE_EXTENSIONS: Set<String> = setOf("webp", "png", "tgs")
@@ -884,6 +909,26 @@ object SyncProtocol {
     }
 
     /**
+     * Client → hub: a linked receiver asks the hub to request the
+     * missing pieces of a stalled chunked transfer (HD-send
+     * recovery write-back). Only the conversation + transfer id
+     * ride the frame: the hub recomputes sender, present indices,
+     * total and last-arrival from its own rows and applies the
+     * usual stall/backoff/capability gates, so a linked device
+     * cannot make the hub ask for anything it does not hold.
+     * Answered with `action_result`.
+     */
+    @Serializable
+    data class ChunkRecoveryRequest(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("transfer_id") val transferId: String,
+    ) {
+        fun isValid(): Boolean =
+            conversationId.toLongOrNull() != null &&
+                transferId.matches(Regex("[0-9a-fA-F]{16,64}"))
+    }
+
+    /**
      * Server → client: the phone accepted and dispatched the send — the
      * ack to `send_message`, matched by [clientMessageId]. [messageId]
      * is the phone's Room id of the row the desktop shows (the sent row
@@ -1085,6 +1130,11 @@ object SyncProtocol {
         // After `category` for the same reason: positional
         // constructors in the client tests must keep working.
         @SerialName("budget_exhausted") val budgetExhausted: Boolean? = null,
+        // After `budget_exhausted` for the same reason. Tablet
+        // pack upload: present on `rename_sticker_pack` /
+        // `remove_sticker_pack` results, echoing the pack the
+        // linked device acted on.
+        @SerialName("pack_id") val packId: String? = null,
     )
 
     // -- Slice 4: attachment bytes (SYNC_PROTOCOL.md, Slice 4) --------
@@ -1285,9 +1335,10 @@ object SyncProtocol {
      * source of truth for the packs it lists: a receiver merges
      * the snapshot into its local store (a phone pack absent
      * from the snapshot was removed on the phone; a pack the
-     * receiver installed itself is never touched, even on an id
-     * collision; removing a phone pack on the receiver is
-     * local-only and does not remove it on the phone). An empty
+     * receiver installed itself is adopted when its content
+     * is identical and stays local-only on a content conflict;
+     * removing a phone pack on the receiver queues a removal
+     * the hub applies and re-broadcasts). An empty
      * list is a real state (no custom packs on the phone), so
      * the frame always goes out. The built-in sticker set is
      * not a pack and never appears here.
@@ -1296,6 +1347,15 @@ object SyncProtocol {
     data class StickerPacks(
         @EncodeDefault(EncodeDefault.Mode.ALWAYS)
         @SerialName("packs") val packs: List<SyncedStickerPack> = emptyList(),
+        /**
+         * Tablet pack upload — the hub's pack display order
+         * (pack ids, first first; the same order [packs] is
+         * listed in). A receiver adopts it as its manual order
+         * unless its own reorder is still pending. Absent
+         * (empty) from an older hub: the receiver keeps its
+         * local order.
+         */
+        @SerialName("order") val order: List<String> = emptyList(),
     ) {
         /**
          * Whether this frame is well-formed: a bounded pack
@@ -1307,7 +1367,12 @@ object SyncProtocol {
          * own parser drops bad entries instead — a desktop-only
          * leniency, documented there.)
          */
-        fun isValid(): Boolean = packs.size <= MAX_SYNCED_STICKER_PACKS && packs.all { it.isValid() }
+        fun isValid(): Boolean =
+            packs.size <= MAX_SYNCED_STICKER_PACKS &&
+                packs.all { it.isValid() } &&
+                order.size <= MAX_SYNCED_STICKER_PACKS &&
+                order.all { isSafePackComponent(it) } &&
+                order.distinct().size == order.size
     }
 
     /** Sticker Round B — one pack of the [StickerPacks] snapshot. */
@@ -1450,6 +1515,147 @@ object SyncProtocol {
             /** Anything else; [StickerPackFileError.message] stays generic, never a stack trace. */
             const val INTERNAL = "internal"
         }
+    }
+
+    /**
+     * Tablet pack upload — client → server: a linked device
+     * announces a locally installed pack it wants on the hub
+     * (and therefore on every linked device). Metadata only,
+     * the [SyncedStickerPack] shape with a claimed size +
+     * SHA-256 per sticker. The hub dedups on the pack id:
+     * identical content already held answers
+     * [StickerPackUploadResult] `already_present` (the
+     * announcement's metadata still wins — a rename made
+     * before the first upload is not lost), the same id with
+     * different content answers `conflict` and is never
+     * overwritten, and a new pack makes the hub pull every
+     * file with [StickerPackFileRequest] frames (hub →
+     * client) answered by [StickerPackFileChunk] frames
+     * (client → hub) — the Round B frames, reversed. Only an
+     * authenticated linked device may announce; the session
+     * handler enforces that like every post-auth frame.
+     */
+    @Serializable
+    data class StickerPackUpload(
+        @SerialName("pack") val pack: SyncedStickerPack,
+    ) {
+        /**
+         * Whether this announcement is well-formed: the pack
+         * passes [SyncedStickerPack.isValid] and every sticker
+         * claims a size in `1..`[MAX_STICKER_PACK_FILE_BYTES]
+         * and a SHA-256, with the claimed total within
+         * [MAX_SYNCED_STICKER_PACK_BYTES] — the hub buffers
+         * what the announcement claims, so the claims must be
+         * complete and bounded before the first pull.
+         */
+        fun isValid(): Boolean =
+            pack.isValid() &&
+                pack.stickers.all { item ->
+                    item.sizeBytes in 1..MAX_STICKER_PACK_FILE_BYTES &&
+                        item.sha256 != null &&
+                        isSha256Hex(item.sha256)
+                } &&
+                pack.stickers.sumOf { it.sizeBytes } <= MAX_SYNCED_STICKER_PACK_BYTES
+    }
+
+    /**
+     * Tablet pack upload — server → client: the hub's answer
+     * to a [StickerPackUpload], sent once the pack is
+     * installed (or refused). [ok] true means the hub holds
+     * the pack ([INSTALLED] or [ALREADY_PRESENT]): the device
+     * marks its copy as a phone pack and stops announcing it.
+     * [ok] false carries a [code]: [CONFLICT] (the id is held
+     * with different content — the local pack stays
+     * local-only), [INVALID] (malformed announcement),
+     * [UNREADABLE] (a pulled file could not be served or did
+     * not match its claim), or [INTERNAL]. A lost result
+     * heals on reconnect: the device re-announces and the hub
+     * answers `already_present`.
+     */
+    @Serializable
+    data class StickerPackUploadResult(
+        @SerialName("pack_id") val packId: String,
+        @SerialName("ok") val ok: Boolean,
+        @SerialName("code") val code: String? = null,
+        @SerialName("message") val message: String? = null,
+    ) {
+        companion object {
+            /** The pack was pulled and installed on the hub. */
+            const val INSTALLED = "installed"
+
+            /** The hub already held this exact pack. */
+            const val ALREADY_PRESENT = "already_present"
+
+            /** The id is held with different sticker content. */
+            const val CONFLICT = "conflict"
+
+            /** The announcement was malformed. */
+            const val INVALID = "invalid"
+
+            /** A sticker file could not be served or verified. */
+            const val UNREADABLE = "unreadable"
+
+            /** Anything else; [message] stays generic. */
+            const val INTERNAL = "internal"
+        }
+    }
+
+    /**
+     * Tablet pack upload — client → server: rename a pack on
+     * the hub. Answered with `action_result`
+     * (`action: "rename_sticker_pack"`, `pack_id` echoed);
+     * the re-broadcast snapshot is the confirmation every
+     * linked device applies. Renaming a pack the hub does
+     * not hold answers `ok: false`, code `unknown_pack`.
+     */
+    @Serializable
+    data class RenameStickerPack(
+        @SerialName("pack_id") val packId: String,
+        @SerialName("title") val title: String,
+    ) {
+        /** Safe pack id, non-blank bounded title. */
+        fun isValid(): Boolean =
+            isSafePackComponent(packId) &&
+                title.isNotBlank() &&
+                title.trim().length <= MAX_SYNCED_STICKER_PACK_TITLE_CHARS
+    }
+
+    /**
+     * Tablet pack upload — client → server: remove a pack
+     * from the hub (and therefore from every linked device,
+     * via the re-broadcast snapshot). Answered with
+     * `action_result` (`action: "remove_sticker_pack"`,
+     * `pack_id` echoed). Idempotent: removing a pack the hub
+     * does not hold answers `ok: true` — it is gone either
+     * way, which is what an offline-queued removal replayed
+     * after another device removed it needs.
+     */
+    @Serializable
+    data class RemoveStickerPack(
+        @SerialName("pack_id") val packId: String,
+    ) {
+        /** Safe pack id. */
+        fun isValid(): Boolean = isSafePackComponent(packId)
+    }
+
+    /**
+     * Tablet pack upload — client → server: the pack display
+     * order (pack ids, first first) the user chose on a
+     * linked device. The hub drops ids it does not hold,
+     * keeps unnamed packs after the named ones in their
+     * current relative order, and re-broadcasts the order in
+     * the snapshot. Answered with `action_result`
+     * (`action: "reorder_sticker_packs"`).
+     */
+    @Serializable
+    data class ReorderStickerPacks(
+        @SerialName("order") val order: List<String> = emptyList(),
+    ) {
+        /** Bounded, safe, duplicate-free ids. */
+        fun isValid(): Boolean =
+            order.size <= MAX_SYNCED_STICKER_PACKS &&
+                order.all { isSafePackComponent(it) } &&
+                order.distinct().size == order.size
     }
 
     // -- Phase 2: scheduled sends (SYNC_PROTOCOL.md, Phase 2) ----------
@@ -3104,6 +3310,26 @@ object SyncProtocol {
         sealed interface MessageCommand : Parsed
         data class EditMessage(val value: SyncProtocol.EditMessage) : MessageCommand
         data class DeleteMessage(val value: SyncProtocol.DeleteMessage) : MessageCommand
+        data class ChunkRecoveryRequest(val value: SyncProtocol.ChunkRecoveryRequest) :
+            MessageCommand
+
+        /** Tablet pack-upload commands share one arm — the sub-interface
+         * keeps this dispatch under the Detekt complexity cap (40). The
+         * chunk / error frames are the Round B download answers reversed:
+         * a linked device serving the hub's upload pull. */
+        sealed interface StickerPackCommand : Parsed
+        data class StickerPackUpload(val value: SyncProtocol.StickerPackUpload) :
+            StickerPackCommand
+        data class StickerPackFileChunk(val value: SyncProtocol.StickerPackFileChunk) :
+            StickerPackCommand
+        data class StickerPackFileError(val value: SyncProtocol.StickerPackFileError) :
+            StickerPackCommand
+        data class RenameStickerPack(val value: SyncProtocol.RenameStickerPack) :
+            StickerPackCommand
+        data class RemoveStickerPack(val value: SyncProtocol.RemoveStickerPack) :
+            StickerPackCommand
+        data class ReorderStickerPacks(val value: SyncProtocol.ReorderStickerPacks) :
+            StickerPackCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -3158,11 +3384,14 @@ object SyncProtocol {
         "set_reaction" -> decode<SetReaction>(obj)?.let(Parsed::SetReaction) ?: Parsed.Malformed
         "set_pinned_message" -> decode<SetPinnedMessage>(obj)?.let(Parsed::SetPinnedMessage) ?: Parsed.Malformed
         "attachment_request" -> decode<AttachmentRequest>(obj)?.let(Parsed::AttachmentRequest) ?: Parsed.Malformed
-        "attachment_upload_start" -> decode<AttachmentUploadStart>(obj)?.let(Parsed::AttachmentUploadStart) ?: Parsed.Malformed
-        "attachment_upload_chunk" -> decode<AttachmentUploadChunk>(obj)?.let(Parsed::AttachmentUploadChunk) ?: Parsed.Malformed
+        "attachment_upload_start" -> decode<AttachmentUploadStart>(obj)
+            ?.let(Parsed::AttachmentUploadStart) ?: Parsed.Malformed
+        "attachment_upload_chunk" -> decode<AttachmentUploadChunk>(obj)
+            ?.let(Parsed::AttachmentUploadChunk) ?: Parsed.Malformed
         "schedule_message" -> decode<ScheduleMessage>(obj)?.let(Parsed::ScheduleMessage) ?: Parsed.Malformed
         "cancel_scheduled" -> decode<CancelScheduled>(obj)?.let(Parsed::CancelScheduled) ?: Parsed.Malformed
-        "cancel_scheduled_by_id" -> decode<CancelScheduledById>(obj)?.let(Parsed::CancelScheduledById) ?: Parsed.Malformed
+        "cancel_scheduled_by_id" -> decode<CancelScheduledById>(obj)
+            ?.let(Parsed::CancelScheduledById) ?: Parsed.Malformed
         "contacts_request" -> decode<ContactsRequest>(obj)?.let(Parsed::ContactsRequest) ?: Parsed.Malformed
         "avatar_request" -> decode<AvatarRequest>(obj)?.let(Parsed::AvatarRequest) ?: Parsed.Malformed
         // No isValid gate here: an unsafe pack/file name is
@@ -3212,7 +3441,8 @@ object SyncProtocol {
         "set_note_archived" -> decode<SetNoteArchived>(obj)?.let(Parsed::SetNoteArchived) ?: Parsed.Malformed
         "set_note_vault" -> decode<SetNoteVault>(obj)?.let(Parsed::SetNoteVault) ?: Parsed.Malformed
         "set_note_category" -> decode<SetNoteCategory>(obj)?.let(Parsed::SetNoteCategory) ?: Parsed.Malformed
-        "note_messages_request" -> decode<NoteMessagesRequest>(obj)?.let(Parsed::NoteMessagesRequest) ?: Parsed.Malformed
+        "note_messages_request" -> decode<NoteMessagesRequest>(obj)
+            ?.let(Parsed::NoteMessagesRequest) ?: Parsed.Malformed
         else -> parseE2eFrames(type, obj)
     }
 
@@ -3243,6 +3473,33 @@ object SyncProtocol {
     private fun parseMessageFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "edit_message" -> decode<EditMessage>(obj)?.let(Parsed::EditMessage) ?: Parsed.Malformed
         "delete_message" -> decode<DeleteMessage>(obj)?.let(Parsed::DeleteMessage) ?: Parsed.Malformed
+        "chunk_recovery_request" -> decode<ChunkRecoveryRequest>(obj)
+            ?.takeIf { it.isValid() }?.let(Parsed::ChunkRecoveryRequest)
+            ?: Parsed.Malformed
+        else -> parseStickerPackFrames(type, obj)
+    }
+
+    /**
+     * The sixth part of [parse]: the tablet pack-upload frames.
+     * Each is gated on its DTO's `isValid()` — a malformed
+     * announcement / rename / removal / reorder / chunk is a
+     * protocol violation, never a pack change to half-apply.
+     * The file-error frame carries no validity gate (it only
+     * aborts an upload the hub started).
+     */
+    private fun parseStickerPackFrames(type: String, obj: JsonObject): Parsed = when (type) {
+        "sticker_pack_upload" -> decode<StickerPackUpload>(obj)?.takeIf { it.isValid() }
+            ?.let(Parsed::StickerPackUpload) ?: Parsed.Malformed
+        "sticker_pack_file_chunk" -> decode<StickerPackFileChunk>(obj)?.takeIf { it.isValid() }
+            ?.let(Parsed::StickerPackFileChunk) ?: Parsed.Malformed
+        "sticker_pack_file_error" -> decode<StickerPackFileError>(obj)
+            ?.let(Parsed::StickerPackFileError) ?: Parsed.Malformed
+        "rename_sticker_pack" -> decode<RenameStickerPack>(obj)?.takeIf { it.isValid() }
+            ?.let(Parsed::RenameStickerPack) ?: Parsed.Malformed
+        "remove_sticker_pack" -> decode<RemoveStickerPack>(obj)?.takeIf { it.isValid() }
+            ?.let(Parsed::RemoveStickerPack) ?: Parsed.Malformed
+        "reorder_sticker_packs" -> decode<ReorderStickerPacks>(obj)?.takeIf { it.isValid() }
+            ?.let(Parsed::ReorderStickerPacks) ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 
@@ -3287,6 +3544,10 @@ object SyncProtocol {
 
     /** E2E edit/delete slice — encodes a `delete_message` frame (client → hub). */
     fun encodeDeleteMessage(value: DeleteMessage): String = withType(value, "delete_message").toString()
+
+    /** HD-send recovery — encodes a `chunk_recovery_request` frame (client → hub). */
+    fun encodeChunkRecoveryRequest(value: ChunkRecoveryRequest): String =
+        withType(value, "chunk_recovery_request").toString()
 
     fun encodeConversationUpdated(value: ConversationUpdated): String =
         withType(value, "conversation_updated").toString()
@@ -3456,6 +3717,18 @@ object SyncProtocol {
     /** Sticker Round B — encodes a `sticker_pack_file_error` frame (hub → client). */
     fun encodeStickerPackFileError(value: StickerPackFileError): String =
         withType(value, "sticker_pack_file_error").toString()
+
+    /**
+     * Tablet pack upload — encodes a `sticker_pack_file_request`
+     * frame (hub → client: the hub pulling an announced pack's
+     * file; the Round B request frame, reversed).
+     */
+    fun encodeStickerPackFileRequest(value: StickerPackFileRequest): String =
+        withType(value, "sticker_pack_file_request").toString()
+
+    /** Tablet pack upload — encodes a `sticker_pack_upload_result` frame (hub → client). */
+    fun encodeStickerPackUploadResult(value: StickerPackUploadResult): String =
+        withType(value, "sticker_pack_upload_result").toString()
 
     /**
      * The `type` field is not part of the data classes (it is routing,

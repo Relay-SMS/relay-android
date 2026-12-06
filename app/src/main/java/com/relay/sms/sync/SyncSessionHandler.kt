@@ -74,7 +74,12 @@ import java.util.Base64
  * [SyncEngine.onSetDisplaySetting]). Sticker Round B adds the
  * pack-file request frame (`sticker_pack_file_request`),
  * dispatched through the session engine's sticker-pack engine
- * the same way.
+ * the same way. Tablet pack upload adds the pack write-back
+ * frames (`sticker_pack_upload`, the reversed chunk/error
+ * answers, `rename_sticker_pack`, `remove_sticker_pack`,
+ * `reorder_sticker_packs`) to the same engine, behind the
+ * same auth gate — only an authenticated linked device may
+ * change the hub's pack set.
  *
  * @param send carries one outbound text frame to the client.
  * @param close closes the socket; [reason] is a short human-readable
@@ -154,6 +159,10 @@ class SyncSessionHandler(
             // one arm — the sub-interface keeps this dispatch
             // under the Detekt complexity cap (40).
             is SyncProtocol.Parsed.MessageCommand -> dispatchMessage(parsed)
+            // Tablet pack-upload commands share one arm — the
+            // sub-interface keeps this dispatch under the
+            // Detekt complexity cap (40).
+            is SyncProtocol.Parsed.StickerPackCommand -> dispatchStickerPack(parsed)
             is SyncProtocol.Parsed.Unknown -> onUnknown(parsed.type)
             SyncProtocol.Parsed.Malformed -> onProtocolViolation()
         }
@@ -172,6 +181,88 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetEncryptionSetting -> onSetEncryptionSetting(parsed.value)
             is SyncProtocol.Parsed.SetDisplaySetting -> onSetDisplaySetting(parsed.value)
             is SyncProtocol.Parsed.SetProfile -> onSetProfile(parsed.value)
+        }
+    }
+
+    /** Tablet pack-upload dispatch: one arm in [onText], split out here. */
+    private suspend fun dispatchStickerPack(parsed: SyncProtocol.Parsed.StickerPackCommand) {
+        if (!isAuthenticated) {
+            onProtocolViolation()
+            return
+        }
+        val syncEngine = engine
+        if (syncEngine == null) {
+            send(SyncProtocol.encodeError("sync unavailable"))
+            return
+        }
+        val packEngine = syncEngine.stickerPackEngine
+        if (packEngine == null) {
+            // No pack source (tests): an upload answers a
+            // refusal result, the write-backs answer
+            // `action_result` refusals — never silence, so the
+            // device keeps its pending change for a hub that
+            // can apply it.
+            when (parsed) {
+                is SyncProtocol.Parsed.StickerPackUpload -> send(
+                    SyncProtocol.encodeStickerPackUploadResult(
+                        SyncProtocol.StickerPackUploadResult(
+                            packId = parsed.value.pack.id,
+                            ok = false,
+                            code = SyncProtocol.StickerPackUploadResult.INTERNAL,
+                            message = "This pack couldn't be added to the phone.",
+                        ),
+                    ),
+                )
+                is SyncProtocol.Parsed.RenameStickerPack -> send(
+                    SyncProtocol.encodeActionResult(
+                        SyncProtocol.ActionResult(
+                            action = "rename_sticker_pack",
+                            ok = false,
+                            code = "internal",
+                            packId = parsed.value.packId,
+                        ),
+                    ),
+                )
+                is SyncProtocol.Parsed.RemoveStickerPack -> send(
+                    SyncProtocol.encodeActionResult(
+                        SyncProtocol.ActionResult(
+                            action = "remove_sticker_pack",
+                            ok = false,
+                            code = "internal",
+                            packId = parsed.value.packId,
+                        ),
+                    ),
+                )
+                is SyncProtocol.Parsed.ReorderStickerPacks -> send(
+                    SyncProtocol.encodeActionResult(
+                        SyncProtocol.ActionResult(
+                            action = "reorder_sticker_packs",
+                            ok = false,
+                            code = "internal",
+                        ),
+                    ),
+                )
+                // Chunk / error answers for a pull that never
+                // started: nothing to abort.
+                is SyncProtocol.Parsed.StickerPackFileChunk,
+                is SyncProtocol.Parsed.StickerPackFileError,
+                -> Unit
+            }
+            return
+        }
+        when (parsed) {
+            is SyncProtocol.Parsed.StickerPackUpload ->
+                packEngine.onStickerPackUpload(parsed.value)
+            is SyncProtocol.Parsed.StickerPackFileChunk ->
+                packEngine.onStickerPackUploadChunk(parsed.value)
+            is SyncProtocol.Parsed.StickerPackFileError ->
+                packEngine.onStickerPackUploadError(parsed.value)
+            is SyncProtocol.Parsed.RenameStickerPack ->
+                packEngine.onRenameStickerPack(parsed.value)
+            is SyncProtocol.Parsed.RemoveStickerPack ->
+                packEngine.onRemoveStickerPack(parsed.value)
+            is SyncProtocol.Parsed.ReorderStickerPacks ->
+                packEngine.onReorderStickerPacks(parsed.value)
         }
     }
 

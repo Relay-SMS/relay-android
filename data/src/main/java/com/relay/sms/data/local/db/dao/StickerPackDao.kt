@@ -89,6 +89,13 @@ interface StickerPackDao {
     @Query("UPDATE sticker_packs SET title = :title WHERE id = :id")
     suspend fun updatePackTitle(id: String, title: String)
 
+    /**
+     * Re-sources a pack (tablet pack upload: a locally installed
+     * pack the hub confirmed becomes a PHONE pack).
+     */
+    @Query("UPDATE sticker_packs SET source = :source WHERE id = :id")
+    suspend fun updatePackSource(id: String, source: String)
+
     /** Deletes the pack row; the items follow via `ForeignKey.CASCADE`. */
     @Query("DELETE FROM sticker_packs WHERE id = :id")
     suspend fun deletePackById(id: String)

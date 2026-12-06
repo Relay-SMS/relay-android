@@ -186,6 +186,7 @@ class SendReactionE2eTest {
             date: Long,
             subId: Int?,
             caption: String?,
+            messageId: String?,
         ): E2eGroupSendGate.GroupMediaPrepareResult =
             E2eGroupSendGate.GroupMediaPrepareResult.Plain
     }
