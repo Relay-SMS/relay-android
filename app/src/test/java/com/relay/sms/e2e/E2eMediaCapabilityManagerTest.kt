@@ -63,6 +63,8 @@ class E2eMediaCapabilityManagerTest {
             chunkRecoveryAnnounced: Boolean = false,
             editDeleteCapable: Boolean = false,
             editDeleteAnnounced: Boolean = false,
+            mediaDeleteCapable: Boolean = false,
+            mediaDeleteAnnounced: Boolean = false,
             handshakeChannel: String? = null,
         ) {
             peerDao.peers[BOB] = E2ePeerEntity(
@@ -78,6 +80,8 @@ class E2eMediaCapabilityManagerTest {
                 chunkRecoveryAnnounced = chunkRecoveryAnnounced,
                 editDeleteCapable = editDeleteCapable,
                 editDeleteAnnounced = editDeleteAnnounced,
+                mediaDeleteCapable = mediaDeleteCapable,
+                mediaDeleteAnnounced = mediaDeleteAnnounced,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -154,6 +158,7 @@ class E2eMediaCapabilityManagerTest {
             groupMediaAnnounced = true,
             chunkRecoveryAnnounced = true,
             editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true,
         )
 
         val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
@@ -350,6 +355,7 @@ class E2eMediaCapabilityManagerTest {
             groupMediaAnnounced = true,
             chunkRecoveryAnnounced = true,
             editDeleteAnnounced = true,
+            mediaDeleteAnnounced = true,
             handshakeChannel = "DATA_SMS",
         )
 
@@ -449,5 +455,46 @@ class E2eMediaCapabilityManagerTest {
 
         assertThat(harness.peerDao.peers[BOB]!!.editDeleteCapable).isTrue()
         assertThat(harness.peerDao.peers[BOB]!!.editDeleteAnnounced).isTrue()
+    }
+
+    @Test
+    fun `announceIfNeeded re-fires for a peer announced before media-delete`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(
+            mediaAnnounced = true,
+            groupAnnounced = true,
+            groupMediaAnnounced = true,
+            chunkRecoveryAnnounced = true,
+            editDeleteAnnounced = true,
+            mediaDeleteAnnounced = false,
+            handshakeChannel = "DATA_SMS",
+        )
+
+        val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
+
+        assertThat(sent).isTrue()
+        assertThat(harness.sender.sent).hasSize(1)
+        assertThat(harness.peerDao.peers[BOB]!!.mediaDeleteAnnounced).isTrue()
+    }
+
+    @Test
+    fun `onDeclarationReceived records a media-delete declaration`() = runTest {
+        val harness = Harness()
+        harness.seedPeer(handshakeChannel = "TEXT_SMS")
+
+        harness.manager.onDeclarationReceived(
+            BOB,
+            SUB_ID,
+            NOW,
+            mediaCapable = true,
+            groupCapable = true,
+            groupMediaCapable = true,
+            chunkRecoveryCapable = true,
+            editDeleteCapable = true,
+            mediaDeleteCapable = true,
+        )
+
+        assertThat(harness.peerDao.peers[BOB]!!.mediaDeleteCapable).isTrue()
+        assertThat(harness.peerDao.peers[BOB]!!.mediaDeleteAnnounced).isTrue()
     }
 }

@@ -156,9 +156,13 @@ class E2eMediaCaptionRestorerTest {
     @Test
     fun `restoreForMessage leaves a plain caption alone`() = runTest {
         coEvery { messageDao.findById(MSG_ID) } returns message(body = "plain caption")
+        coEvery { attachmentDao.findForMessage(MSG_ID) } returns emptyList()
 
         assertThat(restorer.restoreForMessage(MSG_ID)).isNull()
-        coVerify(exactly = 0) { attachmentDao.findForMessage(any()) }
+        // The media-delete stamp still checks attachments for a
+        // stable UUID, whatever the caption state; it must not
+        // restore over the plain caption.
+        coVerify(exactly = 1) { attachmentDao.findForMessage(MSG_ID) }
         coVerify(exactly = 0) { mirror.restoreEncryptedCaption(any(), any()) }
     }
 
