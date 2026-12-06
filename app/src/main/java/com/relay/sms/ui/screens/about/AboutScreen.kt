@@ -34,16 +34,20 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.VolunteerActivism
@@ -76,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import com.relay.sms.BuildConfig
 import com.relay.sms.BuildMarker
 import com.relay.sms.R
+import com.relay.sms.invite.InviteFriends
 import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
@@ -98,6 +103,7 @@ fun AboutScreen(
     onOpenLicense: () -> Unit,
 ) {
     val context = LocalContext.current
+    val inviteChooserTitle = stringResource(R.string.invite_friends_settings)
     var tapCount by remember { mutableStateOf(0) }
 
     Scaffold(
@@ -229,8 +235,8 @@ fun AboutScreen(
                         context,
                         Intent(
                             Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/relay-sms/relay-android/issues/new")
-                        )
+                            Uri.parse("https://github.com/relay-sms/relay-android/issues/new"),
+                        ),
                     )
                 }) {
                     RelaySettingRow(
@@ -244,6 +250,23 @@ fun AboutScreen(
                         icon = Icons.Outlined.Language,
                         title = stringResource(R.string.about_website),
                         subtitle = WEBSITE_URL,
+                        chevron = true,
+                    )
+                }
+                item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL))) }) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.Download,
+                        title = stringResource(R.string.about_download),
+                        subtitle = DOWNLOAD_URL,
+                        chevron = true,
+                    )
+                }
+                item(onClick = {
+                    InviteFriends.share(context, inviteChooserTitle)
+                }) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.Share,
+                        title = stringResource(R.string.invite_friends_settings),
                         chevron = true,
                     )
                 }
@@ -435,6 +458,7 @@ private const val RELEASES_URL = "https://github.com/relay-sms/relay-android/rel
 
 // Round 36 — Relay has its own website now.
 private const val WEBSITE_URL = "https://getrelaysms.com"
+private const val DOWNLOAD_URL = "https://getrelaysms.com/download/"
 
 // Donate row (restored 2026-11-24): no donations page exists yet, so the row
 // points at the website for now — one URL for every language. Update this
@@ -496,6 +520,21 @@ private data class Feature(
 @androidx.compose.runtime.Composable
 private fun features(isPanicDecoy: Boolean): List<Feature> = listOf(
     Feature(Icons.Outlined.ChatBubbleOutline, stringResource(R.string.about_feat_sms_label), stringResource(R.string.about_feat_sms_desc)),
+    Feature(
+        Icons.Outlined.Lock,
+        stringResource(R.string.about_feat_e2e_label),
+        stringResource(R.string.about_feat_e2e_desc),
+    ),
+    Feature(
+        iconPainter = painterResource(R.drawable.ic_sticker),
+        label = stringResource(R.string.about_feat_hd_label),
+        desc = stringResource(R.string.about_feat_hd_desc),
+    ),
+    Feature(
+        Icons.Outlined.Devices,
+        stringResource(R.string.about_feat_linked_label),
+        stringResource(R.string.about_feat_linked_desc),
+    ),
     Feature(Icons.Outlined.Mic, stringResource(R.string.about_feat_voice_label), stringResource(R.string.about_feat_voice_desc)),
     Feature(
         Icons.Outlined.Security,

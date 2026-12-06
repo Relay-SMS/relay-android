@@ -239,4 +239,92 @@ interface AttachmentDao {
         """,
     )
     suspend fun findPendingMediaMessages(before: Long): List<PendingMediaAttachment>
+
+    /**
+     * Automatic chunk recovery — recent incoming encrypted chunk
+     * rows across every non-Vault conversation, so a stalled HD /
+     * sticker transfer can ask for its missing parts even when its
+     * thread is not open. The effective chunk name comes from the
+     * media-key row on the hub (the stored name is only the
+     * relay-media part name) and from the attachment itself on a
+     * linked device. The caller groups rows into transfers and
+     * applies the stall/backoff gates; [since] bounds the scan to
+     * the receiving card's lifetime so ancient incomplete rows are
+     * never resurrected. Vault conversations are excluded: a
+     * background scan must not act inside the locked area.
+     */
+    @Query(
+        """
+        SELECT m.conversation_id AS conversation_id,
+               m.address AS address,
+               m.date AS date,
+               m.sub_id AS sub_id,
+               COALESCE(k.name, a.file_name) AS file_name
+        FROM attachments a
+        JOIN messages m ON m.id = a.message_id
+        JOIN conversations c ON c.id = m.conversation_id
+        LEFT JOIN e2e_media_keys k
+          ON a.file_name LIKE 'relay-media-%.bin'
+         AND k.file_id = substr(a.file_name, 13, 16)
+        WHERE m.direction = 0
+          AND m.encrypted = 1
+          AND m.hidden = 0
+          AND m.date >= :since
+          AND c.in_vault = 0
+          AND (
+            COALESCE(k.name, a.file_name) LIKE 'relay-media-%.part'
+            OR COALESCE(k.name, a.file_name) LIKE 'relay-sticker-%.part'
+            OR COALESCE(k.name, a.file_name) LIKE 'relay-sticker-pack-%.zippart'
+          )
+        ORDER BY m.date ASC, m.id ASC, a.id ASC
+        """,
+    )
+    suspend fun findChunkRecoveryCandidates(since: Long): List<ChunkRecoveryCandidate>
+
+    /**
+     * Preview anchoring — the effective chunk wire name carried by
+     * one message, or null when it carries none. The stored name
+     * is the chunk name itself on the sender / a linked device;
+     * on the hub an incoming encrypted chunk stores only its
+     * relay-media part name, so the original name resolves
+     * through the media-key row (same join as
+     * [findChunkRecoveryCandidates]).
+     */
+    @Query(
+        """
+        SELECT COALESCE(k.name, a.file_name) FROM attachments a
+        LEFT JOIN e2e_media_keys k
+          ON a.file_name LIKE 'relay-media-%.bin'
+         AND k.file_id = substr(a.file_name, 13, 16)
+        WHERE a.message_id = :messageId
+          AND (
+            COALESCE(k.name, a.file_name) LIKE 'relay-media-%.part'
+            OR COALESCE(k.name, a.file_name) LIKE 'relay-sticker-%.part'
+            OR COALESCE(k.name, a.file_name) LIKE 'relay-sticker-pack-%.zippart'
+          )
+        LIMIT 1
+        """,
+    )
+    suspend fun chunkNameForMessage(messageId: Long): String?
+
+    /**
+     * Preview anchoring — the earliest message date among one
+     * chunked transfer's rows in a conversation: the visible
+     * bubble sits at its first chunk, so later chunks (dispatched
+     * or arriving minutes later, after newer texts) must not
+     * re-date the conversation preview. [transferId] is hex, so
+     * the LIKE pattern carries no wildcards of its own.
+     */
+    @Query(
+        """
+        SELECT MIN(m.date) FROM messages m
+        JOIN attachments a ON a.message_id = m.id
+        LEFT JOIN e2e_media_keys k
+          ON a.file_name LIKE 'relay-media-%.bin'
+         AND k.file_id = substr(a.file_name, 13, 16)
+        WHERE m.conversation_id = :conversationId
+          AND COALESCE(k.name, a.file_name) LIKE '%-' || :transferId || '-%'
+        """,
+    )
+    suspend fun earliestChunkTransferDate(conversationId: Long, transferId: String): Long?
 }

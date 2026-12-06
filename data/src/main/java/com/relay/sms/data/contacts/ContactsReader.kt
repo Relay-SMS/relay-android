@@ -69,8 +69,8 @@ class ContactsReader @Inject constructor(
 ) {
 
     private val resolver: ContentResolver get() = context.contentResolver
-    private val cache = LruCache<String, Contact>(CONTACT_CACHE_MAX)
-    private val negativeCache = LruCache<String, Boolean>(NEGATIVE_CACHE_MAX)
+    private val cache = LruCache<String, CachedContact>(CONTACT_CACHE_MAX)
+    private val negativeCache = LruCache<String, Long>(NEGATIVE_CACHE_MAX)
 
     /**
      * Contact-name live refresh — a version counter bumped on
@@ -103,15 +103,23 @@ class ContactsReader @Inject constructor(
      * matched number ([ContactsContract.PhoneLookup.NUMBER], index
      * 4), so the check costs no second query: every returned row
      * is compared against the queried number with
-     * [numbersMatchStrict], and the first row that matches
-     * strictly wins. A row with no number is skipped, never
+     * [numbersMatchStrict]; among the rows that match
+     * strictly, a photo-bearing duplicate wins over a
+     * photo-less one. A row with no number is skipped, never
      * trusted — fail closed, as everywhere a wrong attribution
      * costs more than a missing name.
      */
     fun lookupByPhone(rawPhone: String): Contact? {
         val key = rawPhone.normalizePhone()
-        cache.get(key)?.let { return it }
-        if (negativeCache.get(key) != null) return null
+        val now = System.currentTimeMillis()
+        cache.get(key)?.let { cached ->
+            if (!isStale(cached.contact, cached.cachedAtMs, now)) return cached.contact
+            cache.remove(key)
+        }
+        negativeCache.get(key)?.let { cachedAtMs ->
+            if (now - cachedAtMs < STALE_CACHE_TTL_MS) return null
+            negativeCache.remove(key)
+        }
         val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(rawPhone))
         val proj = arrayOf(
             ContactsContract.PhoneLookup._ID,
@@ -128,32 +136,60 @@ class ContactsReader @Inject constructor(
             // reads it at index 4.
             ContactsContract.PhoneLookup.NUMBER,
         )
-        var contact: Contact? = null
+        // Scan EVERY strict-matching row, not just the first:
+        // duplicate contacts for one number are common (a synced
+        // copy beside the local one), and the first row may be
+        // the photo-less copy while a later row carries the
+        // photo the user sees in their address book. Prefer a
+        // thumbnail-bearing row, then a full-photo-only row,
+        // then the first strict row. A full-photo-only contact
+        // still exposes that photo as [Contact.photoUri] (the
+        // thumbnail slot every avatar surface reads), with
+        // [Contact.photoFullUri] keeping the same URI for the
+        // large surfaces — otherwise initials showed despite an
+        // address-book image.
+        var best: Contact? = null
+        var bestRank = Int.MAX_VALUE
+        var sawRow = false
         resolver.query(uri, proj, null, null, null)?.use { c ->
-            while (contact == null && c.moveToNext()) {
+            while (c.moveToNext()) {
+                sawRow = true
                 val storedNumber = c.getString(4)
-                if (storedNumber != null && numbersMatchStrict(rawPhone, storedNumber)) {
-                    contact = Contact(
+                if (storedNumber == null || !numbersMatchStrict(rawPhone, storedNumber)) {
+                    continue
+                }
+                val thumbnail = c.getString(2)
+                val full = c.getString(3)
+                val rank = when {
+                    thumbnail != null -> 0
+                    full != null -> 1
+                    else -> 2
+                }
+                if (rank < bestRank) {
+                    bestRank = rank
+                    best = Contact(
                         id = c.getLong(0),
                         displayName = c.getString(1),
                         phones = listOf(PhoneAddress.of(rawPhone)),
-                        photoUri = c.getString(2),
-                        photoFullUri = c.getString(3),
+                        photoUri = thumbnail ?: full,
+                        photoFullUri = full,
                     )
                 }
             }
         }
-        // v1.6.1 (audit QUAL-05) — smart-cast post if(contact != null) suffit, pas
-        // besoin du !! qui trompait sur l'intention.
-        val resolved = contact
+        val resolved = best
         if (resolved != null) {
-            cache.put(key, resolved)
-        } else if (hasContactsPermission()) {
+            cache.put(key, CachedContact(resolved, now))
+        } else if (!sawRow && hasContactsPermission()) {
             // Only a miss the provider could actually answer is worth
             // caching — see the class KDoc. With the permission denied
             // the lookup stays uncached, so the first lookup after the
             // grant re-queries instead of replaying a stale miss.
-            negativeCache.put(key, true)
+            // Rows that were all REJECTED by the strict check are
+            // not a provider miss either: the real contact may be
+            // created (or merged) moments later, and a negative
+            // entry would hide it — re-query next time instead.
+            negativeCache.put(key, now)
         }
         return resolved
     }
@@ -165,6 +201,10 @@ class ContactsReader @Inject constructor(
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER,
             ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+            // Full-size photo too, same fallback as the lookup:
+            // a contact with only PHOTO_URI must not read as
+            // photo-less in the picker / contact sync.
+            ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
         )
         val rows = mutableMapOf<Long, Contact>()
         resolver.query(
@@ -178,12 +218,26 @@ class ContactsReader @Inject constructor(
                 val id = c.getLong(0)
                 val name = c.getString(1)
                 val number = c.getString(2) ?: continue
-                val photo = c.getString(3)
+                val thumbnail = c.getString(3)
+                val full = c.getString(4)
+                val photo = thumbnail ?: full
                 val existing = rows[id]
                 if (existing == null) {
-                    rows[id] = Contact(id, name, listOf(PhoneAddress.of(number)), photo)
+                    rows[id] = Contact(
+                        id,
+                        name,
+                        listOf(PhoneAddress.of(number)),
+                        photo,
+                        full,
+                    )
                 } else {
-                    rows[id] = existing.copy(phones = existing.phones + PhoneAddress.of(number))
+                    rows[id] = existing.copy(
+                        phones = existing.phones + PhoneAddress.of(number),
+                        // A later phone row of the same contact may
+                        // carry the photo the first row lacked.
+                        photoUri = existing.photoUri ?: photo,
+                        photoFullUri = existing.photoFullUri ?: full,
+                    )
                 }
             }
         }
@@ -381,11 +435,35 @@ class ContactsReader @Inject constructor(
         context.checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
 
-    private companion object {
+    /** One cached lookup with its write time (the stale-entry TTL reads it). */
+    private class CachedContact(
+        val contact: Contact,
+        val cachedAtMs: Long,
+    )
+
+    internal companion object {
         /** Max positive entries kept in RAM ; ~500 × 250 B = 125 KB ceiling. */
         const val CONTACT_CACHE_MAX = 500
 
         /** Max "no contact" entries kept in RAM ; bornes le pire cas SMS spam / 2FA. */
         const val NEGATIVE_CACHE_MAX = 1000
+
+        /**
+         * How long a negative or photo-less positive entry may
+         * be replayed before the provider is asked again. The
+         * ContentObserver invalidation should catch contact
+         * edits, but a missed observer event (or a photo added
+         * by a sync adapter that does not notify) otherwise
+         * pinned initials for the whole process lifetime.
+         * Photo-bearing entries do not expire here — they stay
+         * until [invalidate], so a working avatar never flickers
+         * back to initials on a TTL boundary.
+         */
+        const val STALE_CACHE_TTL_MS: Long = 5 * 60 * 1000L
+
+        /** Whether a cached [contact] must be revalidated at [nowMs]. Pure. */
+        fun isStale(contact: Contact, cachedAtMs: Long, nowMs: Long): Boolean =
+            contact.photoUri == null && contact.photoFullUri == null &&
+                nowMs - cachedAtMs >= STALE_CACHE_TTL_MS
     }
 }

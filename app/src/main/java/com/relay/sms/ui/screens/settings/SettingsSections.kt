@@ -144,6 +144,10 @@ enum class SettingsItem(
         SettingsSection.APPEARANCE,
     ),
 
+    // Saved app choices — beside Maps app (both choose which app
+    // opens something); moved out of Advanced.
+    APPEARANCE_SAVED_APP_CHOICES("action.clearSavedAppChoices", SettingsSection.APPEARANCE),
+
     // Sending.
     SENDING_DELIVERY_REPORTS("sending.deliveryReports", SettingsSection.SENDING),
     SENDING_CONFIRM_BEFORE_BROADCAST(

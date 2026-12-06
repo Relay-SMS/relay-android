@@ -10,9 +10,13 @@ package com.relay.sms.ui.screens.thread
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
@@ -35,6 +40,8 @@ import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.e2e.withMediaKey
+import com.relay.sms.stickers.IndeterminateTransferProgress
+import com.relay.sms.stickers.TransferShimmerBackground
 import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BubbleTimestamp
@@ -46,6 +53,7 @@ import com.relay.sms.ui.components.MessageTextWithLinks
 import com.relay.sms.ui.components.QuickReactionConfig
 import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.SearchHighlight
+import com.relay.sms.ui.components.groupMessageRowStartPadding
 import com.relay.sms.ui.components.jumpHighlightRing
 import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.screens.notes.extractVideoFrame
@@ -252,9 +260,19 @@ fun EncryptedMediaBubble(
             }
         }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // No "Waiting to decrypt…" pill (Kristin 2026-12-04):
-            // a pending part renders nothing until its key lands
-            // (the caption below still shows when one is known).
+            // A pending part must still occupy the thread: the
+            // conversation preview and notification already say
+            // a photo arrived, so rendering nothing left only a
+            // date pill above an empty thread (Kristin
+            // 2026-12-06). No "Waiting to decrypt…" text pill —
+            // the receiving card itself is the placeholder, and
+            // it flips to the decrypted bubble when the key lands.
+            PendingEncryptedMediaCard(
+                message = displayMessage,
+                showTimestamp = showTimestamp,
+                showStatus = showStatus,
+                isIncomingGroup = isIncomingGroup,
+            )
             // Round 69 — the caption: the EFFECTIVE caption
             // (decrypted from the first landed key, else the
             // plain text part for an old sender) renders below
@@ -288,15 +306,28 @@ fun EncryptedMediaBubble(
     // Chunk guard: a sole attachment whose ORIGINAL name is a
     // chunk wire name belongs to a transfer card, never a
     // generic file bubble. The transfer classification reads
-    // key names through its own async flow, so for a frame
-    // after this bubble's key lands the chunk is unclassified
+    // key names through its own async flow, so after this
+    // bubble's key lands the chunk can still be unclassified
     // here — rendering it flashed a relay-media file bubble
     // and jumped the thread per part (Kristin 2026-12-04).
-    // Render nothing; the leader card owns the transfer.
+    // Render the receiving card instead of nothing: normally
+    // the leader card claims the row a frame later, but if
+    // classification never lands the thread must not show a
+    // Photo preview above an empty space (Kristin 2026-12-06).
     val soleEffectiveName = effective.singleOrNull()?.fileName
-    val isChunkName = soleEffectiveName != null &&
-        com.relay.sms.data.stickers.isChunkWireName(soleEffectiveName)
-    if (isChunkName) return
+    val isChunkName = shouldShowEncryptedMediaReceivingCard(
+        anyKeyPending = false,
+        soleEffectiveName = soleEffectiveName,
+    )
+    if (isChunkName) {
+        PendingEncryptedMediaCard(
+            message = displayMessage,
+            showTimestamp = showTimestamp,
+            showStatus = showStatus,
+            isIncomingGroup = isIncomingGroup,
+        )
+        return
+    }
     val effectiveById = remember(effective) { effective.associateBy { it.id } }
 
     // Decrypted Coil models, keyed by attachment id — a re-render
@@ -506,6 +537,67 @@ fun EncryptedMediaBubble(
                 previewOverrides = overrides,
             )
         }
+    }
+}
+
+/**
+ * Whether an incoming encrypted-media row must show the
+ * receiving placeholder: its key is still pending, or its
+ * effective name is a chunk the transfer card has not claimed
+ * yet. Pure, so the preview/thread agreement rule is testable
+ * without Compose: a row the list previews as Photo is never
+ * an invisible thread item.
+ */
+internal fun shouldShowEncryptedMediaReceivingCard(
+    anyKeyPending: Boolean,
+    soleEffectiveName: String?,
+): Boolean = anyKeyPending ||
+    com.relay.sms.data.stickers.isChunkWireName(soleEffectiveName)
+
+/** Receiving placeholder for pending/unclassified encrypted media. */
+@Composable
+private fun PendingEncryptedMediaCard(
+    message: Message,
+    showTimestamp: Boolean,
+    showStatus: Boolean,
+    isIncomingGroup: Boolean,
+) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .padding(
+                start = groupMessageRowStartPadding(isIncomingGroup),
+                end = 12.dp,
+                top = 3.dp,
+                bottom = 3.dp,
+            )
+            .width(MEDIA_IMAGE_WIDTH)
+            .height(325.dp)
+            .clip(RoundedCornerShape(24.dp)),
+    ) {
+        // Same grey shimmer + centred loader as an incoming HD
+        // transfer until the key/classification lands: no centre
+        // icon, no spinner, no visible receiving text. The type
+        // and size are unknown here, so the time stays until the
+        // transfer card can show its MB pill.
+        TransferShimmerBackground(modifier = Modifier.fillMaxSize())
+        Box(modifier = Modifier.align(Alignment.Center)) {
+            IndeterminateTransferProgress(
+                contentDescription = stringResource(
+                    R.string.e2e_media_decrypt_pending,
+                ),
+                barWidth = 160.dp,
+            )
+        }
+        BubbleTimestamp(
+            message = message,
+            showTimestamp = showTimestamp,
+            showStatus = showStatus,
+            textColor = cs.onSurfaceVariant,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 8.dp),
+        )
     }
 }
 

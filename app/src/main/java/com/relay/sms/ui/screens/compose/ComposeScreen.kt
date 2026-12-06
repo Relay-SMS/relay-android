@@ -570,8 +570,13 @@ private fun GroupNameContent(
         }
         LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             items(recipients, key = { it.normalized }) { addr ->
+                // Canonical, not exact-normalized: the picked
+                // recipient may carry the +1 spelling while the
+                // contact row carries the national one (or the
+                // reverse) — exact matching lost the contact
+                // name/photo on the group-name step.
                 val contact = contacts.firstOrNull { c ->
-                    c.phones.any { it.normalized == addr.normalized }
+                    c.phones.any { it.raw.canonicalPhone() == addr.raw.canonicalPhone() }
                 }
                 val peer = peerDisplays[addr.raw.canonicalPhone()]
                 GroupMemberRow(

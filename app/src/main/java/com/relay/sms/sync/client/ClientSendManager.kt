@@ -20,7 +20,9 @@ import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.mms.durableAttachmentFileName
 import com.relay.sms.data.mms.resolveDurableTarget
+import com.relay.sms.data.stickers.gifPreviewLabel
 import com.relay.sms.data.stickers.hideSignalPackLink
+import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.ApplicationScope
@@ -1139,7 +1141,17 @@ class ClientSendManager @Inject constructor(
                 )
             },
         )
-        touchForOptimistic(conv, now, mediaPreviewLabel(body, items))
+        // Preview anchoring (hub twin in ConversationMirror): a
+        // later chunk of a transfer whose bubble sits earlier
+        // must not re-date the preview past newer texts.
+        val transferId = items.firstNotNullOfOrNull {
+            parseChunkTransfer(it.fileName)?.transferId
+        }
+        val previewDate = transferId
+            ?.let { attachmentDao.earliestChunkTransferDate(conv.id, it) }
+            ?.let { minOf(now, it) }
+            ?: now
+        touchForOptimistic(conv, previewDate, mediaPreviewLabel(body, items))
         localId
     }
 
@@ -1159,7 +1171,10 @@ class ClientSendManager @Inject constructor(
                 } else {
                     current.lastMessagePreview
                 },
-                unreadCount = 0,
+                // Only a newest send clears the unread a newer
+                // incoming message earned (a later chunk of an
+                // older transfer is not a new send).
+                unreadCount = if (isNewest) 0 else current.unreadCount,
             ),
         )
     }
@@ -1179,6 +1194,8 @@ class ClientSendManager @Inject constructor(
             first == null -> ""
             stickerPreviewLabel(first.fileName, first.mimeType) != null ->
                 stickerPreviewLabel(first.fileName, first.mimeType)!!
+            gifPreviewLabel(first.fileName, first.mimeType) != null ->
+                gifPreviewLabel(first.fileName, first.mimeType)!!
             mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
             else -> {
                 val label = when {

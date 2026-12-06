@@ -187,6 +187,7 @@ import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BurstPosition
 import com.relay.sms.ui.components.ComposerReplyChip
 import com.relay.sms.ui.components.ContactIntents
+import com.relay.sms.ui.components.DepartingCaptionsSlot
 import com.relay.sms.ui.components.E2eDecryptFailedRow
 import com.relay.sms.ui.components.E2eNoticeRow
 import com.relay.sms.ui.components.E2eVerificationSheet
@@ -799,6 +800,12 @@ fun ThreadScreen(
             group.key to ChunkedGroupProgress(
                 parts = transfers.sumOf { it.parts.size },
                 total = transfers.sumOf { it.total },
+                transferBytes = com.relay.sms.stickers.HdTransferBytes(
+                    transferredBytes = memberUis.sumOf {
+                        it.transferBytes.transferredBytes
+                    },
+                    totalBytes = memberUis.sumOf { it.transferBytes.totalBytes },
+                ),
                 incoming = transfers.any { it.incoming },
                 frontPreview = front?.let {
                     java.io.File(
@@ -882,7 +889,12 @@ fun ThreadScreen(
         ScheduledInline.scheduledFeedOrder(state.pendingScheduled)
     }
     val scheduledItemCount = scheduledItems.size
-    val leadingItemCount = trailingNoticeCount + typingItemCount + scheduledItemCount
+    // An oversized video compressing for HD sending leads too:
+    // its tile sits below the newest message (above the typing
+    // row, which stays bottom-most) until the HD card takes over.
+    val compressingItemCount = if (state.compressingVideo != null) 1 else 0
+    val leadingItemCount = trailingNoticeCount + typingItemCount +
+        scheduledItemCount + compressingItemCount
     val messageCount = state.messages.size
     val expansionDensity = LocalDensity.current
     fun expandImageGroup(key: Long) {
@@ -1372,6 +1384,14 @@ fun ThreadScreen(
     // never yanked down.
     LaunchedEffect(typingItemCount) {
         if (typingItemCount > 0 && wasAtBottom) {
+            listState.scrollToItem(0)
+        }
+    }
+    // The compressing tile is a leading item like the typing
+    // row: scroll it into view when compression starts, only
+    // for a reader already at the bottom.
+    LaunchedEffect(compressingItemCount) {
+        if (compressingItemCount > 0 && wasAtBottom) {
             listState.scrollToItem(0)
         }
     }
@@ -2098,6 +2118,24 @@ fun ThreadScreen(
                 ThreadTypingRow(
                     isPeerTyping = state.isPeerTyping,
                     typingAvatars = typingAvatars,
+                )
+            }
+        }
+        // Oversized-video compression: the tile with the
+        // transfer loader + "Compressing" pill, below the
+        // newest message and above the typing row in screen
+        // order (after it in this reversed feed). It leaves
+        // when the HD sending card's first chunk row lands.
+        state.compressingVideo?.let { compressing ->
+            item(
+                key = "compressing-video",
+                contentType = "compressing-video",
+            ) {
+                com.relay.sms.stickers.CompressingVideoTile(
+                    file = compressing.file,
+                    progress = compressing.progress,
+                    videoImageLoader =
+                        com.relay.sms.stickers.rememberVideoImageLoader(),
                 )
             }
         }
@@ -5750,6 +5788,7 @@ private const val CHUNKED_RECEIVING_EXPIRY_MS = 24L * 60 * 60 * 1000
 private data class ChunkedGroupProgress(
     val parts: Int,
     val total: Int,
+    val transferBytes: com.relay.sms.stickers.HdTransferBytes,
     val incoming: Boolean,
     val frontPreview: java.io.File?,
     val frontThumb: java.io.File? = null,
@@ -5871,15 +5910,7 @@ private fun CollapsedImageGroupBranch(
                 frontPreview = chunkedGroupProgress.frontPreview,
                 frontThumb = chunkedGroupProgress.frontThumb,
                 isIncomingGroup = isIncomingGroup,
-                timestampMessage = chunkedGroupProgress.lastMessage,
-                showTimestamp = imageGroupShowTimestamp(
-                    imageGroup,
-                    nextAfterImageGroup,
-                ),
-                showStatus = imageGroupShowStatus(
-                    imageGroup,
-                    nextAfterImageGroup,
-                ),
+                transferBytes = chunkedGroupProgress.transferBytes,
                 onExpand = { onExpandImageGroup(imageGroup.key) },
                 reactionEmoji = msg.reactionEmoji,
                 reactionIsOwn = msg.reactionIsOwn,
@@ -6093,34 +6124,10 @@ private fun ThreadMessageItem(
         // member's staggered share of the spring, or null when
         // no unfold is running (the first member — the stack
         // itself — never folds).
-        val expandFraction =
-            imageGroupItemExpandFraction(imageGroupExpandProgress, imageGroup, msg)
+        val expandFraction = imageGroupItemExpandFraction(imageGroupExpandProgress, imageGroup, msg)
         val attachmentExpandFractions =
             imageGroupAttachmentExpandFractions(imageGroupExpandProgress, imageGroup, msg)
-        // Arrival slide: a newly arrived photo joining this
-        // lone photo/stack slides the deepest peek up into the
-        // deck (ImageGroupStackBubble's arrivalKey); a stack
-        // scrolling into view never animates.
-        val stackImageCount = stackImageCountOf(imageGroup, msg)
-        var previousStackImageCount by remember(msg.id) {
-            mutableStateOf<Int?>(null)
-        }
-        var stackArrivalKey by remember(msg.id) { mutableStateOf(0) }
-        LaunchedEffect(stackImageCount) {
-            val previous = previousStackImageCount
-            if (
-                isStackArrival(
-                    previous,
-                    stackImageCount,
-                    msg.isIncoming,
-                    imageGroup != null,
-                    imageGroupExpanded,
-                )
-            ) {
-                stackArrivalKey++
-            }
-            previousStackImageCount = stackImageCount
-        }
+        val stackArrivalKey = rememberStackArrivalKey(msg, imageGroup, imageGroupExpanded)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -6549,6 +6556,16 @@ private fun ThreadMessageItem(
                     }
                 }
             }
+            DepartingCaptionsSlot(
+                msg,
+                imageGroup,
+                imageGroupExpanded,
+                imageGroupExpandProgress,
+                derived.isIncomingGroup,
+                bubbleColorArgb,
+                actions.onPhoneClick,
+                menuToggles,
+            )
         }
     }
 }

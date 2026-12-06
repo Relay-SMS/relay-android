@@ -106,38 +106,54 @@ class ProfileSender @Inject constructor(
         snapshot: OwnProfileRepository.Snapshot,
         includeChunks: Boolean = true,
     ): Boolean {
-        val packet = runCatching {
-            ProfilePacket.encode(snapshot.displayName, snapshot.updatedAtMs, snapshot.avatarHashHex)
-        }.getOrNull() ?: return false
+        val packet = encodePacket(snapshot) ?: return false
         // Off the main thread: SmsManager.sendDataMessage can
         // block, and the avatar chunks multiply that by ~30.
         return withContext(Dispatchers.IO) {
-            val sent = dataSmsSender.sendDataMessage(
-                address = address,
-                subId = subId,
-                port = E2eHandshake.E2E_DATA_SMS_PORT,
-                data = packet,
-                kind = DataSmsKind.PROFILE,
-            )
-            if (!sent) return@withContext false
-            val thumbnail = snapshot.thumbnailBytes
-            if (shouldSendAvatarChunks(includeChunks, snapshot) && thumbnail != null) {
-                sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail)
-                // The profile packet again AFTER the chunks:
-                // if the first packet was lost, the completed
-                // thumbnail sits in the receiver's orphan
-                // buffer and this repeat is what lets it land
-                // instead of expiring. One extra segment.
-                dataSmsSender.sendDataMessage(
-                    address = address,
-                    subId = subId,
-                    port = E2eHandshake.E2E_DATA_SMS_PORT,
-                    data = packet,
-                    kind = DataSmsKind.PROFILE,
-                )
+            if (!sendPacket(address, subId, packet)) return@withContext false
+            if (shouldSendAvatarChunks(includeChunks, snapshot)) {
+                sendChunksAndRepeat(address, subId, snapshot, packet)
             }
             true
         }
+    }
+
+    /** The profile packet bytes for [snapshot], or null when it cannot encode. */
+    private fun encodePacket(snapshot: OwnProfileRepository.Snapshot): ByteArray? =
+        runCatching {
+            ProfilePacket.encode(
+                snapshot.displayName,
+                snapshot.updatedAtMs,
+                snapshot.avatarHashHex,
+            )
+        }.getOrNull()
+
+    /** One profile packet data SMS; true when the radio accepted it. */
+    private fun sendPacket(address: String, subId: Int?, packet: ByteArray): Boolean =
+        dataSmsSender.sendDataMessage(
+            address = address,
+            subId = subId,
+            port = E2eHandshake.E2E_DATA_SMS_PORT,
+            data = packet,
+            kind = DataSmsKind.PROFILE,
+        )
+
+    /**
+     * The avatar chunk burst for [address], then the profile
+     * packet again: if the first packet was lost, the
+     * completed thumbnail sits in the receiver's orphan
+     * buffer and this repeat is what lets it land instead of
+     * expiring. One extra segment.
+     */
+    private fun sendChunksAndRepeat(
+        address: String,
+        subId: Int?,
+        snapshot: OwnProfileRepository.Snapshot,
+        packet: ByteArray,
+    ) {
+        val thumbnail = snapshot.thumbnailBytes ?: return
+        sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail)
+        sendPacket(address, subId, packet)
     }
 
     /**
@@ -145,6 +161,16 @@ class ProfileSender @Inject constructor(
      * effort per peer: one peer's failure never blocks the
      * rest. Returns `true` when at least one peer's name
      * packet was accepted. The profile-change trigger.
+     *
+     * Two phases: the small profile packet goes to EVERY
+     * peer first, then the avatar chunk bursts. The old
+     * per-peer packet+burst sequence meant a slow/refused
+     * burst to the first peer (up to ~30 data SMS) delayed
+     * — or, when the sending scope was cancelled, entirely
+     * starved — the announcement to every later peer, who
+     * kept the old avatar with no repair trigger. Now every
+     * peer learns the new name/hash (and can ask for the
+     * thumbnail) before any burst starts.
      */
     suspend fun sendToAllEncrypted(
         subId: Int?,
@@ -152,11 +178,20 @@ class ProfileSender @Inject constructor(
     ): Boolean {
         val addresses = runCatching { peerRepository.encryptedAddresses() }.getOrNull()
             ?: return false
-        var anySent = false
-        for (address in addresses) {
-            if (sendProfile(address, subId, snapshot)) anySent = true
+        val packet = encodePacket(snapshot) ?: return false
+        return withContext(Dispatchers.IO) {
+            val announced = addresses.filter { address ->
+                runCatching { sendPacket(address, subId, packet) }.getOrDefault(false)
+            }
+            if (shouldSendAvatarChunks(includeChunks = true, snapshot)) {
+                for (address in announced) {
+                    runCatching {
+                        sendChunksAndRepeat(address, subId, snapshot, packet)
+                    }
+                }
+            }
+            announced.isNotEmpty()
         }
-        return anySent
     }
 
     /**

@@ -692,6 +692,13 @@ class ThreadViewModel @Inject constructor(
          * État vide = `emptyList()`. Le composer reste fonctionnel pour les SMS texte purs.
          */
         val pendingAttachments: List<PendingAttachment> = emptyList(),
+        /**
+         * An oversized video being compressed for HD sending:
+         * the thread shows its tile with the transfer loader and
+         * a "Compressing" pill until the HD sending card takes
+         * over. Null when nothing is compressing.
+         */
+        val compressingVideo: CompressingVideo? = null,
         /** Voice MMS staged for confirmation (toggle "Confirmer avant envoi" ON). */
         val pendingVoiceConfirm: Boolean = false,
         /**
@@ -907,6 +914,12 @@ class ThreadViewModel @Inject constructor(
      * then; a failure keeps the session open with the text
      * intact).
      */
+    /** See [UiState.compressingVideo]: source file + encoded fraction. */
+    data class CompressingVideo(
+        val file: java.io.File,
+        val progress: Float? = null,
+    )
+
     data class EditingMessage(
         val messageId: Long,
         val originalBody: String,
@@ -5325,6 +5338,20 @@ class ThreadViewModel @Inject constructor(
             // the session is live — the conversation and peer-state
             // observers retry it when their gates open).
             startPresence()
+            // Avatar self-heal — every visibility episode
+            // re-asks for the peer profile(s), throttled per
+            // peer in the probe manager. The open trigger ran
+            // once per ViewModel, so returning to a thread
+            // already in the back stack never repaired a
+            // changed/lost profile. Hub mode only, like the
+            // open probe: a linked device holds no identity.
+            if (settings.state.value.mode != DeviceMode.CLIENT) {
+                runCatching {
+                    e2eEntryPoint().probeManager().onThreadVisible(conversationId)
+                }.onFailure {
+                    timber.log.Timber.w(it, "ThreadViewModel: profile refresh failed")
+                }
+            }
             // Round 62 (item 16) — re-arm the one-shot mark-read for
             // this visibility episode. A notification posted while the
             // thread was stopped (screen off, another app,
@@ -5636,8 +5663,24 @@ class ThreadViewModel @Inject constructor(
                         context.cacheDir,
                         "media_chunk_send/transcoded-${System.currentTimeMillis()}.mp4",
                     ).apply { parentFile?.mkdirs() }
+                    _state.update {
+                        it.copy(compressingVideo = CompressingVideo(pending.file))
+                    }
                     val done = com.relay.sms.media.VideoTranscoder
-                        .transcode(pending.file, transcoded, capBytes)
+                        .transcode(pending.file, transcoded, capBytes) { progress ->
+                            _state.update { state ->
+                                val current = state.compressingVideo
+                                if (current?.file == pending.file) {
+                                    state.copy(
+                                        compressingVideo = current.copy(
+                                            progress = progress,
+                                        ),
+                                    )
+                                } else {
+                                    state
+                                }
+                            }
+                        }
                     if (done == null) {
                         lowerQualityFailed = true
                         return@withContext false
@@ -5680,6 +5723,16 @@ class ThreadViewModel @Inject constructor(
                 )
                 val dir = File(context.cacheDir, "media_chunk_send/$transferId")
                     .apply { mkdirs() }
+                // Compression is done: the first chunk row (and
+                // its HD sending card with the MB pill) takes
+                // over from the compressing tile.
+                _state.update { state ->
+                    if (state.compressingVideo?.file == pending.file) {
+                        state.copy(compressingVideo = null)
+                    } else {
+                        state
+                    }
+                }
                 try {
                     for ((index, chunk) in chunks.withIndex()) {
                         val name = com.relay.sms.data.stickers.mediaChunkFileName(
@@ -5713,7 +5766,13 @@ class ThreadViewModel @Inject constructor(
                 }
             }
         } finally {
-            _state.update { it.copy(isSending = false) }
+            _state.update { state ->
+                state.copy(
+                    isSending = false,
+                    compressingVideo = state.compressingVideo
+                        ?.takeIf { it.file != pending.file },
+                )
+            }
         }
         if (ok) {
             _state.update {

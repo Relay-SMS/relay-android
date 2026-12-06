@@ -9,6 +9,7 @@ package com.relay.sms.data.local.datastore
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import java.io.File
 
 /**
  * Round 74 — the peer-profile store's codec and merge: the
@@ -145,5 +146,54 @@ class DataStorePeerProfileStoreTest {
         // SHA-256("abc") = ba7816bf8f01cfea414140de...
         assertThat(DataStorePeerProfileStore.avatarHashHex("abc".toByteArray()))
             .isEqualTo("ba7816bf8f01cfea")
+    }
+
+    @Test fun `without removes only that peer, canonicalised`() {
+        val us = mapOf(
+            "5551234567" to PeerProfileStore.Record("Alice", 1_000L, null),
+            bob to PeerProfileStore.Record("Bob", 2_000L, null),
+        )
+        val remaining = DataStorePeerProfileStore.without(us, "+1 (555) 123-4567")
+        assertThat(remaining.keys).containsExactly(bob)
+    }
+
+    @Test fun `a corrupt hash-named avatar file is deleted and reads as missing`() {
+        val bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val file = File.createTempFile("peer-avatar", ".jpg")
+        file.writeBytes(bytes)
+        val wrongHash = "0123456789abcdef"
+        assertThat(DataStorePeerProfileStore.avatarHashHex(bytes)).isNotEqualTo(wrongHash)
+
+        val resolved = DataStorePeerProfileStore.verifiedAvatarFile(
+            file,
+            wrongHash,
+            deleteOnMismatch = true,
+        )
+
+        assertThat(resolved).isNull()
+        assertThat(file.exists()).isFalse()
+    }
+
+    @Test fun `a matching avatar file verifies and an oversize one does not`() {
+        val bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val file = File.createTempFile("peer-avatar", ".jpg")
+        file.writeBytes(bytes)
+        val hash = DataStorePeerProfileStore.avatarHashHex(bytes)
+        assertThat(
+            DataStorePeerProfileStore.verifiedAvatarFile(file, hash, deleteOnMismatch = true),
+        ).isEqualTo(file)
+        assertThat(file.exists()).isTrue()
+
+        val oversize = File.createTempFile("peer-avatar-big", ".jpg")
+        oversize.writeBytes(ByteArray(DataStorePeerProfileStore.MAX_AVATAR_BYTES + 1))
+        assertThat(
+            DataStorePeerProfileStore.verifiedAvatarFile(
+                oversize,
+                hash,
+                deleteOnMismatch = true,
+            ),
+        ).isNull()
+        assertThat(oversize.exists()).isFalse()
+        file.delete()
     }
 }

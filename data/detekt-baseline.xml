@@ -113,6 +113,11 @@
     <ID>SwallowedException:BackupService.kt$BackupService$t: Throwable</ID>
     <ID>ThrowsCount:DatabaseKeyManager.kt$DatabaseKeyManager$private fun generateAndWrap(): ByteArray</ID>
     <ID>ThrowsCount:DatabaseKeyManager.kt$DatabaseKeyManager$private fun unwrap(): ByteArray</ID>
+    <!-- Automatic chunk recovery — the recent-chunk scan query
+         takes AttachmentDao to exactly 20 methods, the interface
+         threshold. The DAO is the attachment row's single access
+         path; splitting it would scatter attachment queries. -->
+    <ID>TooManyFunctions:AttachmentDao.kt$AttachmentDao</ID>
     <ID>TooManyFunctions:ConversationDao.kt$ConversationDao</ID>
     <!-- Client mode C2 — the client mirror adds upsertSyncedConversation /
          upsertSyncedMessage (+ 2 private helpers) to ConversationMirror,

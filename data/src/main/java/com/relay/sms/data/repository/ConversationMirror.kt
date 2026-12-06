@@ -24,10 +24,15 @@ import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.media.probePngDimensions
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.sms.PhoneIdentity
+import com.relay.sms.data.stickers.gifPreviewLabel
 import com.relay.sms.data.stickers.hideSignalPackLink
+import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.e2e.FirstTextMarker
+import com.relay.sms.domain.e2e.RelayEvidenceSink
+import com.relay.sms.domain.e2e.RelayInviteEvidence
 import com.relay.sms.domain.mms.MediaAttachmentSpec
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.model.MessageStatus
@@ -75,6 +80,11 @@ class ConversationMirror @Inject constructor(
     // built from the mirror's own DAO, so existing tests keep
     // compiling untouched.
     private val replyResolver: ReplyTargetResolver = ReplyTargetResolver(messageDao),
+    // Invite/marker evidence spotted on import is reported to the
+    // app side for the delayed auto-connect (see RelayEvidenceSink).
+    // Default no-op keeps existing tests constructing the mirror
+    // without it; Hilt provides the real sink.
+    private val evidenceSink: RelayEvidenceSink = RelayEvidenceSink.NoOp,
 ) : OutgoingMessageMirror {
 
     /**
@@ -1256,7 +1266,13 @@ class ConversationMirror @Inject constructor(
                     ),
                 )
             }
-            touchConversation(convId, date, preview, deltaUnread = 0, resetUnread = true)
+            touchConversation(
+                convId,
+                previewDateForMessage(msgId, convId, date),
+                preview,
+                deltaUnread = 0,
+                resetUnread = true,
+            )
             msgId
         }
     }
@@ -1316,7 +1332,13 @@ class ConversationMirror @Inject constructor(
                     ),
                 )
             }
-            touchConversation(convId, date, preview, deltaUnread = 0, resetUnread = true)
+            touchConversation(
+                convId,
+                previewDateForMessage(msgId, convId, date),
+                preview,
+                deltaUnread = 0,
+                resetUnread = true,
+            )
             msgId
         }
     }
@@ -1375,7 +1397,15 @@ class ConversationMirror @Inject constructor(
                     ),
                 )
             }
-            if (preview.isNotEmpty()) touchConversation(convId, date, preview, deltaUnread = 0, resetUnread = true)
+            if (preview.isNotEmpty()) {
+                touchConversation(
+                    convId,
+                    previewDateForMessage(msgId, convId, date),
+                    preview,
+                    deltaUnread = 0,
+                    resetUnread = true,
+                )
+            }
             msgId
         }
     }
@@ -1383,6 +1413,8 @@ class ConversationMirror @Inject constructor(
     private fun mediaPreviewLabel(a: MediaAttachmentSpec): String = when {
         stickerPreviewLabel(a.file.name, a.mimeType) != null ->
             stickerPreviewLabel(a.file.name, a.mimeType)!!
+        gifPreviewLabel(a.file.name, a.mimeType) != null ->
+            gifPreviewLabel(a.file.name, a.mimeType)!!
         parseMediaChunk(a.file.name)?.isVideo == true -> "🎞️ Video"
         parseMediaChunk(a.file.name) != null -> "🖼️ Photo"
         a.mimeType.startsWith("image/") -> "🖼️ " + a.file.name
@@ -1558,7 +1590,13 @@ class ConversationMirror @Inject constructor(
             stickyCategories.onIncomingMessage(convId, reply.body, PhoneAddress.of(address), date)
             // Round 62 — a new incoming MMS un-archives the thread,
             // like an incoming SMS (see [upsertIncomingSms]).
-            touchConversation(convId, date, previewLabel, deltaUnread = +1, unarchive = true)
+            touchConversation(
+                convId,
+                previewDateForMessage(msgId, convId, date),
+                previewLabel,
+                deltaUnread = +1,
+                unarchive = true,
+            )
             InscriptionMmsRecu(msgId, nouveau = true)
         }
     }
@@ -1590,7 +1628,12 @@ class ConversationMirror @Inject constructor(
             if (message.body.isNotBlank() || !message.encrypted) return@withTransaction false
             if (caption.isBlank()) return@withTransaction false
             messageDao.update(message.copy(body = caption))
-            touchConversation(message.conversationId, message.date, caption, deltaUnread = 0)
+            touchConversation(
+                message.conversationId,
+                previewDateForMessage(messageId, message.conversationId, message.date),
+                caption,
+                deltaUnread = 0,
+            )
             true
         }
     }
@@ -1611,7 +1654,12 @@ class ConversationMirror @Inject constructor(
             if (message.body.isNotBlank() || label.isBlank()) {
                 return@withTransaction false
             }
-            touchConversation(message.conversationId, message.date, label, deltaUnread = 0)
+            touchConversation(
+                message.conversationId,
+                previewDateForMessage(messageId, message.conversationId, message.date),
+                label,
+                deltaUnread = 0,
+            )
             true
         }
     }
@@ -1922,6 +1970,8 @@ class ConversationMirror @Inject constructor(
         return when {
             stickerPreviewLabel(first.filename, first.contentType) != null ->
                 stickerPreviewLabel(first.filename, first.contentType)!!
+            gifPreviewLabel(first.filename, first.contentType) != null ->
+                gifPreviewLabel(first.filename, first.contentType)!!
             parseMediaChunk(first.filename)?.isVideo == true -> "🎞️ Video"
             parseMediaChunk(first.filename) != null -> "🖼️ Photo"
             first.contentType.startsWith("audio/") -> "🎤 " + (first.filename ?: "Audio")
@@ -1966,6 +2016,11 @@ class ConversationMirror @Inject constructor(
         // tapback that fails to fold falls back to a plain bubble, like the
         // live receiver — nothing is silently lost.
         //
+        // Invite/marker evidence from rows this import actually
+        // inserts (see below), reported to the app side once the
+        // whole batch lands.
+        val importedEvidence = ArrayList<String>()
+
         // A local function (not a member): the importer is the only caller,
         // and this class is at its Detekt function-count limit.
         suspend fun importSmsThreadGroup(systemThreadId: Long, group: List<MessageEntity>) {
@@ -1983,10 +2038,32 @@ class ConversationMirror @Inject constructor(
             // all. The literals mirror `E2eWireFormat.MAGIC` /
             // `E2eHandshakeSms.MAGIC`, which live in `:app` and are
             // unreachable from `:data`.
-            val rows = group.filterNot {
+            val unmarked = group.filterNot {
                 it.body.startsWith(E2E_FRAGMENT_PREFIX) || it.body.startsWith(E2E_HANDSHAKE_PREFIX)
             }
-            if (rows.isEmpty()) return
+            if (unmarked.isEmpty()) return
+            // First-text marker / invite evidence: an incoming row
+            // carrying the marker or the invite link proves its
+            // sender runs Relay. The candidates are keyed by
+            // telephony URI and only reported when the row below
+            // actually inserts — a re-sync of an old invite must
+            // not re-trigger the auto-connect. The stored body is
+            // the NORMALIZED text (marker letter restored), so the
+            // thread, preview, and search never show the lookalike.
+            // An imported thread alone is never evidence.
+            val evidenceUris = unmarked
+                .filter { row ->
+                    val evidenceBody = FirstTextMarker.isMarked(row.body) ||
+                        RelayInviteEvidence.isInviteEvidence(row.body)
+                    row.direction == MessageDirection.INCOMING && evidenceBody
+                }
+                .mapNotNull { it.telephonyUri }
+                .toSet()
+            val rows = unmarked.map { row ->
+                FirstTextMarker.normalize(row.body)
+                    ?.let { row.copy(body = it) }
+                    ?: row
+            }
             val first = rows.first()
             // Round 50 — SMS group threads exist: with group-MMS off, a
             // sent group SMS lands one row per recipient in the SHARED
@@ -2042,6 +2119,15 @@ class ConversationMirror @Inject constructor(
                     m.direction == MessageDirection.INCOMING &&
                     !m.read
             }
+            // Evidence counts only when its row newly inserted (see
+            // evidenceUris above): the sender address is reported
+            // after the batch, never for a conflicted re-import.
+            plainRows.withIndex()
+                .filter { (idx, m) ->
+                    insertedIds.getOrElse(idx) { -1L } > 0L &&
+                        m.telephonyUri in evidenceUris
+                }
+                .forEach { (_, m) -> importedEvidence += m.address }
             val foldedUris = HashSet<String>()
             for (row in tapbackRows) {
                 // Shared fold (file scope below): decodes the body, and
@@ -2118,6 +2204,17 @@ class ConversationMirror @Inject constructor(
             for ((systemThreadId, group) in byThread) {
                 importSmsThreadGroup(systemThreadId, group)
             }
+        }
+        // The import batch has landed: hand the evidence senders to
+        // the app side, which auto-connects a few minutes later
+        // (never mid-import). Best-effort — a sink failure must not
+        // fail an import that already committed.
+        if (importedEvidence.isNotEmpty()) {
+            runCatching {
+                evidenceSink.onImportedRelayEvidence(
+                    importedEvidence.distinctBy { it.canonicalPhone() },
+                )
+            }.onFailure { Timber.w(it, "Relay evidence report failed") }
         }
     }
 
@@ -2591,6 +2688,27 @@ class ConversationMirror @Inject constructor(
      * years of deliberately archived history, and the hub owns
      * the flag for synced rows.
      */
+    /**
+     * Preview anchoring for chunked transfers: the date a chunk
+     * row's preview touch must carry. A transfer's visible bubble
+     * sits at its FIRST chunk, but every chunk is its own MMS row
+     * dated when dispatched/arrived — chunks still moving minutes
+     * later (after newer texts) used to re-date the conversation
+     * preview to "Photo" at the last chunk's time while the
+     * thread showed the text last. Anchoring the touch to the
+     * transfer's earliest row lets [touchConversation]'s
+     * newest-wins guard keep the newer text's preview; a transfer
+     * that IS the newest still previews its label, at its first
+     * chunk's time. Non-chunk messages keep their own date.
+     */
+    private suspend fun previewDateForMessage(messageId: Long, convId: Long, date: Long): Long {
+        val transferId = parseChunkTransfer(attachmentDao.chunkNameForMessage(messageId))
+            ?.transferId ?: return date
+        val earliest = attachmentDao.earliestChunkTransferDate(convId, transferId)
+            ?: return date
+        return minOf(date, earliest)
+    }
+
     private suspend fun touchConversation(
         convId: Long,
         date: Long,
@@ -2619,8 +2737,16 @@ class ConversationMirror @Inject constructor(
                 lastMessageAt = maxOf(date, current.lastMessageAt),
                 lastMessagePreview =
                 if (isNewest) hideSignalPackLink(preview).take(MAX_PREVIEW) else current.lastMessagePreview,
-                unreadCount = if (resetUnread) 0 else (current.unreadCount + deltaUnread).coerceAtLeast(0),
-                stickyCategory = if (resetUnread) null else current.stickyCategory,
+                // A touch that is not the newest (a later chunk of
+                // an older transfer, an old import) must not clear
+                // the unread a newer message earned, nor un-stick
+                // its category: only a genuinely newest send does.
+                unreadCount = if (resetUnread && isNewest) {
+                    0
+                } else {
+                    (current.unreadCount + deltaUnread).coerceAtLeast(0)
+                },
+                stickyCategory = if (resetUnread && isNewest) null else current.stickyCategory,
                 archived = if (unarchive) false else current.archived,
             ),
         )
@@ -3335,6 +3461,8 @@ private fun syncedMessagePreview(data: SyncedMessageData): String {
         first == null -> ""
         stickerPreviewLabel(first.fileName, first.mimeType) != null ->
             stickerPreviewLabel(first.fileName, first.mimeType)!!
+        gifPreviewLabel(first.fileName, first.mimeType) != null ->
+            gifPreviewLabel(first.fileName, first.mimeType)!!
         mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
         else -> {
             val label = when {

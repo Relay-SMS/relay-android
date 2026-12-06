@@ -79,6 +79,48 @@ fun RelayPrimaryButton(
 }
 
 /**
+ * Destructive pill button: full-width, error-red fill with
+ * on-error text, fully rounded — the delete-scope choices in
+ * the E2E delete dialog (Kristin 2026-12-06). Same press
+ * treatment as [RelayPrimaryButton]; Cancel stays the standard
+ * [RelayTextButton] every other mobile dialog uses.
+ */
+@Composable
+fun RelayDestructivePillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.99f else 1f,
+        label = "relayDestructivePillPressScale",
+    )
+    val cs = MaterialTheme.colorScheme
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .scale(pressScale),
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = cs.error,
+            contentColor = cs.onError,
+            disabledContainerColor = cs.error.copy(alpha = 0.38f),
+            disabledContentColor = cs.onError.copy(alpha = 0.6f),
+        ),
+        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
+    ) {
+        Text(text = text, style = RelayText.ButtonText)
+    }
+}
+
+/**
  * Text action button: blue 16sp text with no background and a 44dp minimum hit area.
  * Pass [confirm] = true for the confirming action of a dialog, which renders 600 weight
  * instead of 400.

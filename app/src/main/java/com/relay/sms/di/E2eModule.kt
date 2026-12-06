@@ -25,6 +25,7 @@ import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMediaGate
 import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.e2e.GroupNameSyncGateway
+import com.relay.sms.domain.e2e.RelayEvidenceSink
 import com.relay.sms.e2e.E2eChunkRequestHandler
 import com.relay.sms.e2e.E2eChunkResender
 import com.relay.sms.e2e.E2eCrypto
@@ -35,6 +36,7 @@ import com.relay.sms.e2e.E2eGroupSessionManager
 import com.relay.sms.e2e.E2eMediaGateImpl
 import com.relay.sms.e2e.E2eSendManager
 import com.relay.sms.e2e.GroupNameSyncGatewayImpl
+import com.relay.sms.e2e.ImportedRelayEvidenceConnector
 import com.relay.sms.e2e.PresenceSyncSink
 import com.relay.sms.e2e.UnavailableE2eCrypto
 import com.relay.sms.e2e.VodozemacCrypto
@@ -213,6 +215,17 @@ abstract class E2eModule {
     @Binds
     @Singleton
     abstract fun bindPresenceSyncSink(impl: PresenceSyncForwarder): PresenceSyncSink
+
+    /**
+     * Invite/marker evidence spotted on SMS import: the importer
+     * (`:data`) reports sender addresses through this port and the
+     * connector schedules the delayed auto-connect.
+     */
+    @Binds
+    @Singleton
+    abstract fun bindRelayEvidenceSink(
+        impl: ImportedRelayEvidenceConnector,
+    ): RelayEvidenceSink
 
     companion object {
 

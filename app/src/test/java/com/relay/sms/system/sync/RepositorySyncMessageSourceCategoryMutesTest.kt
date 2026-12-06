@@ -9,9 +9,11 @@ package com.relay.sms.system.sync
 
 import android.content.Context
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AppSettings
@@ -25,12 +27,14 @@ import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.UnblockNumberUseCase
 import com.relay.sms.sync.SyncMessageSource
 import com.relay.sms.sync.SyncProtocol
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runCurrent
@@ -63,6 +67,11 @@ class RepositorySyncMessageSourceCategoryMutesTest {
         contactsRepository = mockk<ContactRepository>(),
         blockNumber = mockk<BlockNumberUseCase>(),
         unblockNumber = mockk<UnblockNumberUseCase>(),
+        customCategoryRepo = mockk<CustomCategoryRepository>().also { repo ->
+            every { repo.observeAll() } returns flowOf(
+                listOf(CustomCategory(id = 7L, name = "Family", sortOrder = 0)),
+            )
+        },
     )
 
     @Test fun `observeMutedCategories maps the settings set to wire strings`() = runTest {
@@ -131,6 +140,21 @@ class RepositorySyncMessageSourceCategoryMutesTest {
         assertThat(result.ok).isFalse()
         assertThat(result.code).isEqualTo(SyncProtocol.MessageFailed.INVALID_REQUEST)
         assertThat(settings.backing.value.conversations.mutedCategories).isEmpty()
+    }
+
+    @Test fun `custom category mutes round-trip on the wire`() = runTest {
+        assertThat(source.setCategoryMuted("custom:7", true).ok).isTrue()
+        assertThat(settings.backing.value.conversations.mutedCustomCategoryIds)
+            .isEqualTo(setOf(7L))
+        assertThat(source.observeMutedCategories().first()).isEqualTo(setOf("custom:7"))
+        assertThat(source.setCategoryMuted("custom:7", false).ok).isTrue()
+        assertThat(settings.backing.value.conversations.mutedCustomCategoryIds).isEmpty()
+    }
+
+    @Test fun `setCategoryMuted refuses an unknown custom category`() = runTest {
+        val result = source.setCategoryMuted("custom:99", true)
+        assertThat(result.ok).isFalse()
+        assertThat(settings.backing.value.conversations.mutedCustomCategoryIds).isEmpty()
     }
 
     @Test fun `setCategoryMuted maps every wire name`() = runTest {

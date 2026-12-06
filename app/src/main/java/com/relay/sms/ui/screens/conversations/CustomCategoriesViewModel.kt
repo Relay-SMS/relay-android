@@ -230,6 +230,9 @@ class CustomCategoriesViewModel @Inject constructor(
             it.copy(
                 conversations = it.conversations.copy(
                     categoryOrder = it.conversations.categoryOrder - key,
+                    mutedCustomCategoryIds = it.conversations.mutedCustomCategoryIds - categoryId,
+                    autoDelete24hCustomCategoryIds =
+                    it.conversations.autoDelete24hCustomCategoryIds - categoryId,
                 ),
             )
         }

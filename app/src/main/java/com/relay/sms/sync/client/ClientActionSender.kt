@@ -476,6 +476,9 @@ class ClientActionSender @Inject constructor(
     suspend fun setDisplaySetting(value: SyncProtocol.SetDisplaySetting): Outcome<Unit> =
         writebackSender.setDisplaySetting(value)
 
+    suspend fun setCategoryMuted(value: SyncProtocol.SetCategoryMuted): Outcome<Unit> =
+        writebackSender.setCategoryMuted(value)
+
     suspend fun setProfile(value: SyncProtocol.SetProfile): Outcome<Unit> =
         writebackSender.setProfile(value)
 

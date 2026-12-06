@@ -134,7 +134,16 @@ private fun AttachmentChip(
                 isImage -> AsyncImage(
                     model = ImageRequest.Builder(context).data(chip.file).crossfade(true).build(),
                     contentDescription = chip.displayName,
-                    contentScale = ContentScale.Crop,
+                    // A staged GIF shows its whole frame; photos
+                    // keep the square crop.
+                    contentScale = if (
+                        chip.mimeType.equals("image/gif", ignoreCase = true) ||
+                        chip.displayName.endsWith(".gif", ignoreCase = true)
+                    ) {
+                        ContentScale.Fit
+                    } else {
+                        ContentScale.Crop
+                    },
                     modifier = Modifier.fillMaxSize().clip(shape),
                 )
                 isVideo -> Icon(

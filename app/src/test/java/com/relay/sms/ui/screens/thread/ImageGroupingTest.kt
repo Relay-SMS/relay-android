@@ -307,6 +307,45 @@ class ImageGroupingTest {
     }
 
     @Test
+    fun `departing captions are the non-leader captions only`() {
+        // Collapsed, every caption renders below the stack inside
+        // the leader item; expanded, each rejoins its own photo.
+        // Only the non-leader captions leave the leader item, so
+        // only they need the shrink-away continuity slot — the
+        // leader's own caption stays put either way.
+        val leader = msg(1, at(10), body = "first")
+        val second = msg(2, at(10), body = "second")
+        val third = msg(3, at(10))
+        val fourth = msg(4, at(10), body = "fourth")
+        val group = computeImageGroups(
+            listOf(leader, second, third, fourth),
+        ).getValue(1L)
+        assertThat(imageGroupDepartingCaptions(group, leader).map { it.id })
+            .containsExactly(2L, 4L)
+            .inOrder()
+        // A non-leader member never carries departing captions.
+        assertThat(imageGroupDepartingCaptions(group, second)).isEmpty()
+        // A captionless group departs nothing.
+        val plain = computeImageGroups(
+            listOf(msg(5, at(10)), msg(6, at(10))),
+        ).getValue(5L)
+        assertThat(imageGroupDepartingCaptions(plain, plain.first)).isEmpty()
+    }
+
+    @Test
+    fun `departing caption fraction shrinks across the spill`() {
+        // Full height in the first expanded frame (the leader
+        // item matches its collapsed height exactly), gone when
+        // the spill lands, linear between — never a one-frame
+        // drop of the whole caption block.
+        assertThat(imageGroupDepartingCaptionFraction(0f)).isEqualTo(1f)
+        assertThat(imageGroupDepartingCaptionFraction(0.5f)).isEqualTo(0.5f)
+        assertThat(imageGroupDepartingCaptionFraction(1f)).isEqualTo(0f)
+        assertThat(imageGroupDepartingCaptionFraction(1.05f)).isEqualTo(0f)
+        assertThat(imageGroupDepartingCaptionFraction(-0.1f)).isEqualTo(1f)
+    }
+
+    @Test
     fun `chunked images stack while sending and receiving`() {
         // Two chunked HD images: leaders 1 and 4, hidden parts
         // between. Both carry the effective photo form (sender

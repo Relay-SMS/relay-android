@@ -178,6 +178,56 @@ private fun helpRecipes(isPanicDecoy: Boolean): List<HelpRecipe> = listOf(
         ),
     ),
     HelpRecipe(
+        title = stringResource(R.string.about_help_encryption_title),
+        steps = listOf(
+            stringResource(R.string.about_help_encryption_step1),
+            stringResource(R.string.about_help_encryption_step2),
+            stringResource(R.string.about_help_encryption_step3),
+            stringResource(R.string.about_help_encryption_step4),
+        ),
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.about_help_stickers_title),
+        steps = listOf(
+            stringResource(R.string.about_help_stickers_step1),
+            stringResource(R.string.about_help_stickers_step2),
+            stringResource(R.string.about_help_stickers_step3),
+            stringResource(R.string.about_help_stickers_step4),
+        ),
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.about_help_hd_title),
+        steps = listOf(
+            stringResource(R.string.about_help_hd_step1),
+            stringResource(R.string.about_help_hd_step2),
+            stringResource(R.string.about_help_hd_step3),
+        ),
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.about_help_edit_delete_title),
+        steps = listOf(
+            stringResource(R.string.about_help_edit_delete_step1),
+            stringResource(R.string.about_help_edit_delete_step2),
+            stringResource(R.string.about_help_edit_delete_step3),
+        ),
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.about_help_presence_title),
+        steps = listOf(
+            stringResource(R.string.about_help_presence_step1),
+            stringResource(R.string.about_help_presence_step2),
+            stringResource(R.string.about_help_presence_step3),
+        ),
+    ),
+    HelpRecipe(
+        title = stringResource(R.string.about_help_linked_title),
+        steps = listOf(
+            stringResource(R.string.about_help_linked_step1),
+            stringResource(R.string.about_help_linked_step2),
+            stringResource(R.string.about_help_linked_step3),
+        ),
+    ),
+    HelpRecipe(
         title = stringResource(R.string.about_help_voice_title),
         steps = listOf(
             stringResource(R.string.about_help_voice_step1),

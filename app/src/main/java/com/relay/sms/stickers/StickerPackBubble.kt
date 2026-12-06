@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,7 +54,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.ImageLoader
 import coil.request.ImageRequest
 import com.relay.sms.R
@@ -95,6 +97,7 @@ import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.resolveBubbleColors
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -114,6 +117,15 @@ private const val RECEIVING_CARD_EXPIRY_MS = 24L * 60 * 60 * 1000
 /** Sending card flips to failure + retry after this long without a new chunk. */
 private const val SENDING_STALL_MS = 10L * 60 * 1000
 
+/**
+ * How often a rendered receiving card re-checks chunk recovery.
+ * The manager's stall/backoff gates decide whether a request
+ * actually goes out, so this only bounds how long a card that
+ * was rendered before the stall threshold waits — recovery must
+ * never depend on a tap or a re-render.
+ */
+private const val CHUNK_RECOVERY_RECHECK_MS = 60_000L
+
 data class StickerPackTransferUi(
     val transfer: StickerPackTransfer,
     /** The present chunks' attachments, in chunk order. */
@@ -132,6 +144,8 @@ data class StickerPackTransferUi(
      * hide an earlier chunk's failure.
      */
     val failedChunkCount: Int = 0,
+    /** Transferred/total bytes for the HD status pill (see [hdTransferBytes]). */
+    val transferBytes: HdTransferBytes = HdTransferBytes(0L, 0L),
 )
 
 /**
@@ -225,11 +239,30 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
         val uiByTransfer = transfers.associateWith { transfer ->
             val lastMessage = messagesById.getValue(transfer.lastMessageId)
             val nextAfterLast = messages.getOrNull(messages.indexOf(lastMessage) + 1)
+            val chunkAttachments = transfer.parts.map {
+                attachmentsById.getValue(it.attachmentId)
+            }
+            val senderPreviewBytes = if (!transfer.incoming) {
+                val ext = transfer.mediaExtension ?: transfer.singleStickerExtension
+                ext?.let {
+                    File(
+                        context.cacheDir,
+                        "chunked_media/${transfer.transferId}.$it",
+                    ).takeIf { file -> file.exists() && file.length() > 0L }
+                        ?.length()
+                }
+            } else {
+                null
+            }
             StickerPackTransferUi(
                 transfer = transfer,
-                chunkAttachments = transfer.parts.map {
-                    attachmentsById.getValue(it.attachmentId)
-                },
+                chunkAttachments = chunkAttachments,
+                transferBytes = hdTransferBytes(
+                    presentBytes = chunkAttachments.sumOf { it.sizeBytes },
+                    presentParts = transfer.parts.size,
+                    totalParts = transfer.total,
+                    exactTotalBytes = senderPreviewBytes,
+                ),
                 isLeader = false,
                 lastMessage = lastMessage,
                 showTimestamp = isLastOfSenderRun(lastMessage, nextAfterLast),
@@ -930,23 +963,22 @@ private fun SingleStickerChunkBubble(
                                         .alpha(0.5f),
                                 )
                             } else {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_sticker),
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
+                                TransferShimmerBackground(
                                     modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(48.dp),
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(24.dp)),
                                 )
                             }
                             // Kristin's loader mockup: smaller bar
                             // across the middle of the dimmed
                             // sticker, white fill on black track.
                             Box(modifier = Modifier.align(Alignment.Center)) {
-                                ChunkProgress(
-                                    transfer.parts.size,
-                                    transfer.total,
-                                    fillColor = Color.White,
+                                ChunkTransferProgress(
+                                    parts = transfer.parts.size,
+                                    total = transfer.total,
+                                    contentDescription = stringResource(
+                                        R.string.sending_sticker,
+                                    ),
                                     barWidth = 120.dp,
                                 )
                             }
@@ -976,36 +1008,26 @@ private fun SingleStickerChunkBubble(
                     } else {
                         // Smaller sibling of the HD media card:
                         // sticker-sized (180dp, its render size),
-                        // centred icon + label, bar near the bottom.
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                        // grey shimmer and the centred bar only —
+                        // no centre icon or receiving text.
+                        Box(
                             modifier = Modifier
                                 .size(180.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(cs.surfaceContainerHigh)
-                                .padding(16.dp),
+                                .clip(RoundedCornerShape(24.dp)),
                         ) {
-                            Spacer(Modifier.weight(1f))
-                            Icon(
-                                painter = painterResource(R.drawable.ic_sticker),
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(48.dp),
+                            TransferShimmerBackground(
+                                modifier = Modifier.fillMaxSize(),
                             )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = stringResource(R.string.receiving_sticker),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = cs.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            ChunkProgress(
-                                transfer.parts.size,
-                                transfer.total,
-                                fillColor = Color.White,
-                                barWidth = 120.dp,
-                            )
-                            Spacer(Modifier.weight(1f))
+                            Box(modifier = Modifier.align(Alignment.Center)) {
+                                ChunkTransferProgress(
+                                    parts = transfer.parts.size,
+                                    total = transfer.total,
+                                    contentDescription = stringResource(
+                                        R.string.receiving_sticker,
+                                    ),
+                                    barWidth = 120.dp,
+                                )
+                            }
                         }
                     }
                     BubbleTimestamp(
@@ -1028,41 +1050,6 @@ private fun SingleStickerChunkBubble(
                 currentReaction = message.reactionEmoji.takeIf { message.reactionIsOwn },
                 toggles = toggles,
                 onDelete = onDelete,
-            )
-        }
-    }
-}
-
-/**
- * Parts-present progress for a chunk transfer (sending or
- * receiving): the mockup's thick rounded bar — light fill on a
- * black track. Bar only — no parts/total count text
- * (Kristin 2026-12-03).
- */
-@Composable
-private fun ChunkProgress(
-    parts: Int,
-    total: Int,
-    fillColor: Color? = null,
-    barWidth: androidx.compose.ui.unit.Dp? = null,
-) {
-    val cs = MaterialTheme.colorScheme
-    Column(modifier = Modifier.padding(top = 6.dp)) {
-        Box(
-            modifier = Modifier
-                .then(if (barWidth != null) Modifier.width(barWidth) else Modifier.fillMaxWidth())
-                .height(12.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.Black.copy(alpha = 0.55f)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(
-                        if (total == 0) 0f else parts.toFloat() / total,
-                    )
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(fillColor ?: cs.onSurface),
             )
         }
     }
@@ -1134,8 +1121,8 @@ private fun PendingSaveDisc() {
  * A collapsed stack of chunked HD images still in flight:
  * aggregate progress over every member transfer. Tap expands
  * to the individual cards (per-image progress, failure, retry).
- * Receiving shows the plural label; sending is bar-only over
- * the front image at 50%, like the single sending card.
+ * The centred bar and bottom-right aggregate MB pill replace
+ * the time until every member lands.
  */
 @Suppress("LongParameterList")
 @Composable
@@ -1147,10 +1134,8 @@ fun ChunkedGroupCard(
     frontPreview: File?,
     frontThumb: File? = null,
     isIncomingGroup: Boolean,
-    /** Last chunk of the last member: time/status pill inside. */
-    timestampMessage: Message? = null,
-    showTimestamp: Boolean = false,
-    showStatus: Boolean = false,
+    /** Aggregate transferred/total bytes for the status pill. */
+    transferBytes: HdTransferBytes = HdTransferBytes(0L, 0L),
     onExpand: () -> Unit,
     /** Long-press delete for the WHOLE group; null in client mode. */
     onDeleteGroup: (() -> Unit)? = null,
@@ -1230,25 +1215,9 @@ fun ChunkedGroupCard(
                                 .alpha(if (incoming && !frontIsThumb) 1f else 0.5f),
                         )
                     } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.align(Alignment.Center),
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_image_outline_hd),
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(70.dp),
-                            )
-                            if (incoming) {
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = stringResource(R.string.receiving_hd_images),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        TransferShimmerBackground(
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
                     Text(
                         text = imageCount.toString(),
@@ -1261,47 +1230,33 @@ fun ChunkedGroupCard(
                             .background(Color.Black.copy(alpha = 0.5f))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
-                    // Sending: loader centred on the image like a
-                    // sticker; receiving keeps it near the bottom
-                    // (above the time/status pill).
-                    Box(
-                        modifier = if (incoming && frontImage == null) {
-                            Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(start = 16.dp, end = 16.dp, bottom = 40.dp)
-                        } else {
-                            Modifier.align(Alignment.Center)
-                        },
-                    ) {
-                        ChunkProgress(
-                            parts,
-                            total,
-                            fillColor = if (incoming && frontImage == null) {
-                                cs.onSurface
-                            } else {
-                                Color.White
-                            },
-                            barWidth = if (incoming && frontImage == null) null else 160.dp,
+                    // Loader centred on the stack, sending and
+                    // receiving alike.
+                    Box(modifier = Modifier.align(Alignment.Center)) {
+                        ChunkTransferProgress(
+                            parts = parts,
+                            total = total,
+                            contentDescription = stringResource(
+                                if (incoming) {
+                                    R.string.receiving_hd_images
+                                } else {
+                                    R.string.sending_hd_image
+                                },
+                            ),
+                            barWidth = 160.dp,
                         )
                     }
-                    // Time/status pill bottom-right inside the card,
-                    // like the single sending card and the complete
-                    // stack — a sent group showed neither (Kristin
-                    // 2026-12-04).
-                    if (timestampMessage != null) {
-                        BubbleTimestamp(
-                            message = timestampMessage,
-                            showTimestamp = showTimestamp,
-                            showStatus = showStatus,
-                            textColor = Color.White,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 8.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.5f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                    // Aggregate MB pill bottom-right inside the
+                    // card, replacing the time during transfer.
+                    HdTransferStatusPill(
+                        isVideo = false,
+                        incoming = incoming,
+                        bytes = transferBytes,
+                        grouped = true,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 8.dp),
+                    )
                 }
                 if (incoming) {
                     Spacer(Modifier.width(23.dp))
@@ -1371,24 +1326,28 @@ private fun ChunkedCompletePlaceholder(
                     .width(240.dp)
                     .height(325.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(cs.surfaceContainerHigh)
                     .combinedClickable(
                         onClick = { menuExpanded = true },
                         onLongClick = { menuExpanded = true },
                     ),
             ) {
-                Icon(
-                    painter = painterResource(
-                        if (ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS) {
-                            R.drawable.ic_videocam_outline_hd
-                        } else {
-                            R.drawable.ic_image_outline_hd
-                        },
-                    ),
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.Center).size(70.dp),
-                )
+                TransferShimmerBackground(modifier = Modifier.fillMaxSize())
+                Box(modifier = Modifier.align(Alignment.Center)) {
+                    IndeterminateTransferProgress(
+                        contentDescription = stringResource(
+                            when {
+                                message.isOutgoing &&
+                                    ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS ->
+                                    R.string.sending_hd_video
+                                message.isOutgoing -> R.string.sending_hd_image
+                                ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS ->
+                                    R.string.receiving_hd_video
+                                else -> R.string.receiving_hd_image
+                            },
+                        ),
+                        barWidth = 160.dp,
+                    )
+                }
             }
         }
         BubbleMenu(
@@ -1439,25 +1398,29 @@ private fun ChunkedReceivingThumbBox(
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier.fillMaxSize().alpha(0.5f),
         )
+        val isVideo = transfer.mediaExtension in
+            com.relay.sms.data.stickers.VIDEO_EXTENSIONS
         Box(modifier = Modifier.align(Alignment.Center)) {
-            ChunkProgress(
-                transfer.parts.size,
-                transfer.total,
-                fillColor = Color.White,
+            ChunkTransferProgress(
+                parts = transfer.parts.size,
+                total = transfer.total,
+                contentDescription = stringResource(
+                    if (isVideo) {
+                        R.string.receiving_hd_video
+                    } else {
+                        R.string.receiving_hd_image
+                    },
+                ),
                 barWidth = 160.dp,
             )
         }
-        BubbleTimestamp(
-            message = ui.lastMessage,
-            showTimestamp = ui.showTimestamp,
-            showStatus = ui.showStatus,
-            textColor = Color.White,
+        HdTransferStatusPill(
+            isVideo = isVideo,
+            incoming = true,
+            bytes = ui.transferBytes,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 8.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.Black.copy(alpha = 0.5f))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(end = 16.dp, bottom = 8.dp),
         )
     }
 }
@@ -1486,7 +1449,7 @@ private fun ChunkedSendingCard(
             .takeIf { it.exists() && it.length() > 0L }
     // First frame for a sending video via
     // [videoImageLoader]; a frame that will
-    // not decode leaves the grey card + icon.
+    // not decode leaves the grey shimmer card.
     Box(
         modifier = Modifier
             .width(240.dp)
@@ -1508,20 +1471,7 @@ private fun ChunkedSendingCard(
                     .alpha(0.5f),
             )
         } else {
-            Icon(
-                painter = painterResource(
-                    if (isVideo) {
-                        R.drawable.ic_videocam_outline_hd
-                    } else {
-                        R.drawable.ic_image_outline_hd
-                    },
-                ),
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(if (isVideo) 85.dp else 70.dp),
-            )
+            TransferShimmerBackground(modifier = Modifier.fillMaxSize())
         }
         // Loader centred on the image, like
         // a sending sticker (Kristin
@@ -1529,26 +1479,28 @@ private fun ChunkedSendingCard(
         Box(
             modifier = Modifier.align(Alignment.Center),
         ) {
-            ChunkProgress(
-                transfer.parts.size,
-                transfer.total,
-                fillColor = Color.White,
+            ChunkTransferProgress(
+                parts = transfer.parts.size,
+                total = transfer.total,
+                contentDescription = stringResource(
+                    if (isVideo) {
+                        R.string.sending_hd_video
+                    } else {
+                        R.string.sending_hd_image
+                    },
+                ),
                 barWidth = 160.dp,
             )
         }
-        // Status/date/lock pill bottom-right
-        // INSIDE the image, not text outside.
-        BubbleTimestamp(
-            message = ui.lastMessage,
-            showTimestamp = ui.showTimestamp,
-            showStatus = ui.showStatus,
-            textColor = Color.White,
+        // MB pill bottom-right INSIDE the image, replacing
+        // the time until the transfer completes.
+        HdTransferStatusPill(
+            isVideo = isVideo,
+            incoming = false,
+            bytes = ui.transferBytes,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 8.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.Black.copy(alpha = 0.5f))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(end = 16.dp, bottom = 8.dp),
         )
         if (ui.failedChunkCount > 0 ||
             System.currentTimeMillis() - ui.lastMessage.date >
@@ -1646,10 +1598,11 @@ private fun ChunkedMediaProgressCard(
                     ),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Kristin's mockups: receiving is a 240x325 grey
-                        // card (the normal media tile size), centred
-                        // outline icon + label, thick progress bar near
-                        // the bottom, save disc at 50% to the right.
+                        // Receiving is a 240x325 grey shimmer card
+                        // (the normal media tile size) until the
+                        // blurry preview lands: centred progress
+                        // bar, MB pill bottom-right, save disc at
+                        // 50% to the right. No centre icon/text.
                         // Sending shows the actual image — or the
                         // video's first frame — at 50% opacity with
                         // the bar only, no text (cleaner, her call).
@@ -1678,52 +1631,36 @@ private fun ChunkedMediaProgressCard(
                             Spacer(Modifier.width(23.dp))
                             PendingSaveDisc()
                         } else {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                            Box(
                                 modifier = Modifier
                                     .width(240.dp)
                                     .height(325.dp)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(cs.surfaceContainerHigh)
-                                    .padding(16.dp),
+                                    .clip(RoundedCornerShape(24.dp)),
                             ) {
-                                Spacer(Modifier.weight(1f))
-                                Icon(
-                                    painter = painterResource(
-                                        if (isVideo) {
-                                            R.drawable.ic_videocam_outline_hd
-                                        } else {
-                                            R.drawable.ic_image_outline_hd
-                                        },
-                                    ),
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(if (isVideo) 85.dp else 70.dp),
+                                TransferShimmerBackground(
+                                    modifier = Modifier.fillMaxSize(),
                                 )
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = stringResource(
-                                        if (isVideo) {
-                                            R.string.receiving_hd_video
-                                        } else {
-                                            R.string.receiving_hd_image
-                                        },
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurfaceVariant,
-                                )
-                                Spacer(Modifier.weight(1.2f))
-                                ChunkProgress(transfer.parts.size, transfer.total)
-                                // Date/lock pill inside the card,
-                                // bottom-right (receiver parity).
-                                BubbleTimestamp(
-                                    message = ui.lastMessage,
-                                    showTimestamp = ui.showTimestamp,
-                                    showStatus = ui.showStatus,
-                                    textColor = cs.onSurfaceVariant,
+                                Box(modifier = Modifier.align(Alignment.Center)) {
+                                    ChunkTransferProgress(
+                                        parts = transfer.parts.size,
+                                        total = transfer.total,
+                                        contentDescription = stringResource(
+                                            if (isVideo) {
+                                                R.string.receiving_hd_video
+                                            } else {
+                                                R.string.receiving_hd_image
+                                            },
+                                        ),
+                                        barWidth = 160.dp,
+                                    )
+                                }
+                                HdTransferStatusPill(
+                                    isVideo = isVideo,
+                                    incoming = true,
+                                    bytes = ui.transferBytes,
                                     modifier = Modifier
-                                        .align(Alignment.End)
-                                        .padding(top = 8.dp),
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 16.dp, bottom = 8.dp),
                                 )
                             }
                             Spacer(Modifier.width(23.dp))
@@ -1999,8 +1936,11 @@ private fun AddStickersPill(
  * Chunk recovery trigger: an incomplete incoming transfer with
  * no recent chunk asks its sender to re-send the missing parts
  * (the manager gates on stall time, encryption and the peer's
- * declared capability, and backs off per transfer — this
- * render trigger is all it needs). Groups included: the
+ * declared capability, and backs off per transfer). The check
+ * repeats every minute while the card is on screen — a card
+ * rendered before the stall threshold must recover on its own,
+ * never wait for a tap or re-render; the background scan covers
+ * threads that are not open. Groups included: the
  * request travels over the pairwise session with the sender —
  * an incoming group message's address is its individual
  * sender, never the member list — so each member asks the
@@ -2021,24 +1961,31 @@ private fun ChunkRecoveryTrigger(
     val kind = transfer.mediaExtension?.let { E2eChunkRequestMessage.KIND_MEDIA }
         ?: E2eChunkRequestMessage.KIND_STICKER
     val ext = transfer.mediaExtension ?: transfer.singleStickerExtension ?: "zip"
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(
         transfer.transferId,
         transfer.parts.map { it.index },
         ui.lastMessage.date,
+        lifecycle,
     ) {
         if (transfer.incoming && !transfer.complete) {
-            chunkRecovery.onTransferRendered(
-                sender = message.address,
-                tid = transfer.transferId,
-                kind = kind,
-                ext = ext,
-                total = transfer.total,
-                presentIndices = transfer.parts.map { it.index },
-                lastChunkAtMs = ui.lastMessage.date,
-                encrypted = ui.lastMessage.encrypted,
-                subId = message.subId,
-                conversationId = message.conversationId,
-            )
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    chunkRecovery.onTransferRendered(
+                        sender = message.address,
+                        tid = transfer.transferId,
+                        kind = kind,
+                        ext = ext,
+                        total = transfer.total,
+                        presentIndices = transfer.parts.map { it.index },
+                        lastChunkAtMs = ui.lastMessage.date,
+                        encrypted = ui.lastMessage.encrypted,
+                        subId = message.subId,
+                        conversationId = message.conversationId,
+                    )
+                    delay(CHUNK_RECOVERY_RECHECK_MS)
+                }
+            }
         }
     }
 }
@@ -2064,21 +2011,27 @@ private fun ChunkedUndecryptableRecovery(
     val chunkRecovery = rememberChunkRecoveryManager(context)
     val transfer = ui.transfer
     val bytesPending = ui.chunkAttachments.any { it.localUri.isBlank() }
-    LaunchedEffect(transfer.transferId, unreadableIndices, ui.lastMessage.date) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(transfer.transferId, unreadableIndices, ui.lastMessage.date, lifecycle) {
         if (transfer.incoming && !bytesPending) {
-            chunkRecovery.onTransferRendered(
-                sender = message.address,
-                tid = transfer.transferId,
-                kind = E2eChunkRequestMessage.KIND_MEDIA,
-                ext = ext,
-                total = transfer.total,
-                presentIndices = transfer.parts.map { it.index }
-                    .filter { it !in unreadableIndices },
-                lastChunkAtMs = ui.lastMessage.date,
-                encrypted = ui.lastMessage.encrypted,
-                subId = message.subId,
-                conversationId = message.conversationId,
-            )
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    chunkRecovery.onTransferRendered(
+                        sender = message.address,
+                        tid = transfer.transferId,
+                        kind = E2eChunkRequestMessage.KIND_MEDIA,
+                        ext = ext,
+                        total = transfer.total,
+                        presentIndices = transfer.parts.map { it.index }
+                            .filter { it !in unreadableIndices },
+                        lastChunkAtMs = ui.lastMessage.date,
+                        encrypted = ui.lastMessage.encrypted,
+                        subId = message.subId,
+                        conversationId = message.conversationId,
+                    )
+                    delay(CHUNK_RECOVERY_RECHECK_MS)
+                }
+            }
         }
     }
 }

@@ -45,6 +45,8 @@ import com.relay.sms.sync.SyncServer
 import com.relay.sms.sync.SyncService
 import com.relay.sms.sync.client.ClientSyncService
 import com.relay.sms.system.notifications.NotificationChannelInitializer
+import com.relay.sms.system.scheduler.AutoProbeSweepWorker
+import com.relay.sms.system.scheduler.ChunkRecoveryWorker
 import com.relay.sms.system.scheduler.SafetyCallAlarmScheduler
 import com.relay.sms.system.scheduler.SafetyCallWorker
 import com.relay.sms.system.scheduler.TelephonySyncWorker
@@ -345,6 +347,23 @@ class MainApplication : Application(), Configuration.Provider {
         // enable ultérieur via Settings n'a pas besoin de cold-start pour
         // commencer à fonctionner — le tick suivant arme déjà le timer.
         SafetyCallWorker.schedulePeriodic(this)
+
+        // Automatic chunk recovery: one check shortly after cold
+        // start, then a five-minute check chain only while an
+        // incomplete incoming HD/sticker transfer exists — it
+        // stops when none remain, so recovery does not depend on
+        // the receiving card being rendered and nothing scans
+        // forever. Runs in both modes — the hub asks the sender
+        // directly, a linked device writes back to the hub (the
+        // manager gates).
+        ChunkRecoveryWorker.scheduleInitial(this)
+
+        // Saved-contacts auto-probe sweep: one check shortly after
+        // cold start, then a staggered chain only while discovery
+        // is on and recent saved contacts remain unchecked. The
+        // sweep checks the toggle/mode itself, so this kick is a
+        // no-op while discovery is off or on a linked device.
+        AutoProbeSweepWorker.scheduleInitial(this)
 
         // v1.27.2 — RÉVEIL À L'ÉCHÉANCE, en plus du tick horaire.
         //

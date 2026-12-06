@@ -35,6 +35,10 @@ import com.relay.sms.core.result.Outcome
  * - [probeForSend] is fire-and-forget: it kicks off a probe for a peer
  *   that is not ENCRYPTED yet (the send-path probe trigger, design
  *   §2.4) and returns immediately, so the plain send is never delayed.
+ * - [claimFirstTextMarker] / [releaseFirstTextMarker] gate the
+ *   first-text marker ([FirstTextMarker]): one marked text per peer
+ *   per install, claimed atomically before the send and released
+ *   when the send never dispatched.
  */
 interface E2eSendGate {
 
@@ -106,6 +110,24 @@ interface E2eSendGate {
      * eligibility- and budget-gated inside the manager.
      */
     fun probeForSend(address: String, subId: Int?)
+
+    /**
+     * Atomically claims the one first-text marker for [address]:
+     * `true` exactly once per peer per install (and only while the
+     * peer is not ENCRYPTED and the address could belong to a Relay
+     * user), so the caller may mark this send's wire body with
+     * [FirstTextMarker.mark]. Every later claim answers `false` —
+     * the marker never repeats. Default `false`: gates without
+     * marker support (tests, [NoOp]) send plain, unmarked.
+     */
+    suspend fun claimFirstTextMarker(address: String): Boolean = false
+
+    /**
+     * Gives back a claim from [claimFirstTextMarker] whose send
+     * never dispatched (blocked recipient, radio refusal), so the
+     * retry can carry the marker instead. Default no-op.
+     */
+    suspend fun releaseFirstTextMarker(address: String) = Unit
 
     companion object {
         /**

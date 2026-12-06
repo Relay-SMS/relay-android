@@ -13,6 +13,12 @@
 
 package com.relay.sms.ui.screens.thread
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
@@ -350,6 +356,42 @@ internal fun imageGroupLeaderExpandFraction(
 }
 
 /**
+ * The captions that LEAVE the leader item when a stack expands:
+ * collapsed, every captioned member's caption renders below the
+ * stack inside the leader item; expanded, each caption rejoins
+ * its own photo's item. The leader's own caption stays in the
+ * leader item either way, so only the other members' captions
+ * depart. They must not vanish in the first expanded frame —
+ * that shrank the leader item by their full height at once and
+ * the preceding bubble dropped down beside the first photo
+ * before the per-frame anchor could re-pin (Kristin
+ * 2026-12-05, SMS group with two captions; the leader-photo
+ * slot interpolation alone could not cover this delta). The
+ * leader item keeps rendering them during the spill, shrinking
+ * with [imageGroupDepartingCaptionFraction], so its height is
+ * continuous across the swap.
+ */
+internal fun imageGroupDepartingCaptions(
+    group: ImageGroup,
+    msg: Message,
+): List<Message> = if (msg.id != group.key) {
+    emptyList()
+} else {
+    group.captionedMembers.filter { it.id != group.key }
+}
+
+/**
+ * A departing caption block's share of its collapsed height
+ * during the spill: full at progress 0 (the first expanded
+ * frame matches the collapsed leader item exactly), zero at
+ * progress 1 (each caption now sits with its own photo), linear
+ * in between so the anchor's one-frame measurement lag only
+ * ever misses a frame's worth of shrink, never the whole block.
+ */
+internal fun imageGroupDepartingCaptionFraction(progress: Float): Float =
+    1f - progress.coerceIn(0f, 1f)
+
+/**
  * Whether a collapsed photo stack carries the run timestamp: the
  * stack stands for its LAST photo, so the unified run rule is
  * judged from that photo against the first message AFTER the
@@ -382,3 +424,38 @@ internal fun expansionAnchorLeaderSizePx(
     measuredSizePx: Int?,
     lastKnownSizePx: Int,
 ): Int = measuredSizePx?.takeIf { it > 0 } ?: lastKnownSizePx
+
+/**
+ * Arrival slide key: a newly arrived photo joining this lone
+ * photo/stack slides the deepest peek up into the deck
+ * (ImageGroupStackBubble's arrivalKey); a stack scrolling into
+ * view never animates.
+ */
+@Composable
+internal fun rememberStackArrivalKey(
+    msg: Message,
+    imageGroup: ImageGroup?,
+    imageGroupExpanded: Boolean,
+): Int {
+    val stackImageCount = stackImageCountOf(imageGroup, msg)
+    var previousStackImageCount by remember(msg.id) {
+        mutableStateOf<Int?>(null)
+    }
+    var stackArrivalKey by remember(msg.id) { mutableStateOf(0) }
+    LaunchedEffect(stackImageCount) {
+        val previous = previousStackImageCount
+        if (
+            isStackArrival(
+                previous,
+                stackImageCount,
+                msg.isIncoming,
+                imageGroup != null,
+                imageGroupExpanded,
+            )
+        ) {
+            stackArrivalKey++
+        }
+        previousStackImageCount = stackImageCount
+    }
+    return stackArrivalKey
+}

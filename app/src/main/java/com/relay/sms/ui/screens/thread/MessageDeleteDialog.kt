@@ -7,14 +7,17 @@
 
 package com.relay.sms.ui.screens.thread
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.relay.sms.R
-import com.relay.sms.ui.components.RelayDestructiveButton
+import com.relay.sms.ui.components.RelayDestructivePillButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
 
@@ -26,7 +29,8 @@ import com.relay.sms.ui.components.RelayTextButton
  * media, and legacy messages get the clean single choice, never
  * a disabled teaser. The dialog itself is the confirmation:
  * picking a scope deletes, Cancel (or dismiss) keeps the
- * message.
+ * message. The delete choices are red rounded pills; Cancel
+ * matches every other mobile dialog.
  */
 @Composable
 internal fun MessageDeleteDialog(
@@ -48,13 +52,18 @@ internal fun MessageDeleteDialog(
                     },
                 ),
             )
-            Column(modifier = Modifier.fillMaxWidth()) {
-                RelayDestructiveButton(
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RelayDestructivePillButton(
                     text = stringResource(R.string.thread_delete_for_me),
                     onClick = onDeleteForMe,
                 )
                 if (canDeleteForEveryone) {
-                    RelayDestructiveButton(
+                    RelayDestructivePillButton(
                         text = stringResource(R.string.thread_delete_for_everyone),
                         onClick = onDeleteForEveryone,
                     )

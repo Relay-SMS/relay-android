@@ -10,6 +10,7 @@ package com.relay.sms.data.mms
 
 import com.relay.sms.core.ext.stripInvisibleChars
 import com.relay.sms.core.ext.stripMmsAddressSuffix
+import com.relay.sms.data.stickers.gifPreviewLabel
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.pdu.CharacterSets
@@ -43,7 +44,10 @@ data class ContenuMmsRecu(
      * sinon un libellé tiré du type de la première partie — l'utilisateur voit toujours quelque chose.
      */
     val libelleApercu: String
-        get() = legende ?: sujet ?: LecteurRetrieveConf.libelleParDefaut(parties.firstOrNull()?.mime, parties.firstOrNull()?.name)
+        get() = legende ?: sujet ?: LecteurRetrieveConf.libelleParDefaut(
+            parties.firstOrNull()?.mime,
+            parties.firstOrNull()?.name,
+        )
 }
 
 /** Une partie média d'un MMS reçu. Pas une `data class` : l'égalité d'un tableau d'octets est l'identité. */
@@ -163,18 +167,28 @@ object LecteurRetrieveConf {
         return String(octets, 0, fin, Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
     }
 
-    /** Le libellé d'aperçu quand il n'y a ni légende ni sujet, sur le modèle des messageries courantes. */
+    /**
+     * Le libellé d'aperçu quand il n'y a ni légende ni sujet,
+     * sur le modèle des messageries courantes : icône + nom de
+     * fichier, comme l'aperçu côté expéditeur. Une partie
+     * chiffrée (`relay-media-…`) garde le trombone seul — son
+     * vrai nom arrive avec la clé, qui réécrit l'aperçu.
+     */
     fun libelleParDefaut(mime: String?, name: String? = null): String {
         val mediaChunk = parseMediaChunk(name)
         val m = mime?.lowercase()
+        val fileName = name?.takeIf {
+            it.isNotBlank() && !RelayMediaFilename.isEncryptedPart(mime, it)
+        }
         return when {
             stickerPreviewLabel(name, mime) != null -> stickerPreviewLabel(name, mime)!!
+            gifPreviewLabel(name, mime) != null -> gifPreviewLabel(name, mime)!!
             mediaChunk != null -> if (mediaChunk.isVideo) "🎞️ Video" else "🖼️ Photo"
             m == null -> "[MMS]"
-            m.startsWith("audio/") -> "🎤"
-            m.startsWith("image/") -> "🖼️"
-            m.startsWith("video/") -> "🎞️"
-            else -> "📎"
+            m.startsWith("audio/") -> "🎤" + (fileName?.let { " $it" } ?: "")
+            m.startsWith("image/") -> "🖼️" + (fileName?.let { " $it" } ?: "")
+            m.startsWith("video/") -> "🎞️" + (fileName?.let { " $it" } ?: "")
+            else -> "📎" + (fileName?.let { " $it" } ?: "")
         }
     }
 

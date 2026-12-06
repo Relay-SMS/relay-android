@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.settings
 
+import android.content.Context
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -22,7 +23,9 @@ import com.relay.sms.e2e.E2eDisplayFormat
 import com.relay.sms.e2e.E2eFailureRecorder
 import com.relay.sms.e2e.E2ePeerRepository
 import com.relay.sms.e2e.PeerProfileResolver
+import com.relay.sms.system.scheduler.AutoProbeSweepWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +81,12 @@ class EncryptionSettingsViewModel @Inject constructor(
      * compiling; Hilt provides the real store.
      */
     private val peerProfileStore: PeerProfileStore? = null,
+    /**
+     * Kicks the saved-contacts auto-probe sweep when discovery
+     * turns on. Nullable with a null default so existing tests
+     * keep compiling; Hilt provides the application context.
+     */
+    @ApplicationContext private val appContext: Context? = null,
 ) : ViewModel() {
 
     /** One verified contact: the peer address plus its display name. */
@@ -219,6 +228,11 @@ class EncryptionSettingsViewModel @Inject constructor(
                 it.copy(
                     encryption = it.encryption.copy(autoDiscoverRelayContacts = enabled),
                 )
+            }
+            // Turning discovery on starts the saved-contacts sweep
+            // right away instead of waiting for the next cold start.
+            if (enabled) {
+                appContext?.let { AutoProbeSweepWorker.scheduleInitial(it) }
             }
         }
     }

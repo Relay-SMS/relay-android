@@ -233,14 +233,14 @@
     <string name="e2e_verify_verified">Verified</string>
     <string name="e2e_verify_copy">Copy</string>
     <string name="e2e_verify_load_failed">Couldn\'t load the safety number.</string>
-    <string name="e2e_settings_explainer">Relay to Relay auto-encrypts. When both people use Relay, your 1:1 texts are end-to-end encrypted automatically — no setup needed. Messages to anyone without Relay are sent as plain SMS/MMS. A group encrypts only when every member uses Relay. Encrypted messages use a few more text segments than plain messages.</string>
+    <string name="e2e_settings_explainer">Relay automatically discovers other Relay users and sets up end-to-end encryption — no setup needed. Once connected, 1:1 messages, photos and videos are encrypted; a group encrypts only when every member uses Relay. The first message may be plain while Relay connects, and messages to people without Relay stay plain SMS/MMS. There is no central messaging server, and encrypted texts need no internet. MMS uses your carrier’s data service. If someone you know uses Relay but a 1:1 chat is not encrypted, open Details and tap “Retry encryption”.</string>
     <string name="e2e_settings_status_subtitle">Automatic when both people use Relay</string>
     <string name="e2e_settings_fingerprint">Your fingerprint</string>
     <string name="e2e_settings_unavailable">Encryption unavailable</string>
     <string name="e2e_settings_fingerprint_hint">Share this with a contact so they can check it\'s really you.</string>
     <string name="e2e_settings_verified_contacts">Verified contacts</string>
     <string name="e2e_settings_auto_discover_title">Find Relay contacts automatically</string>
-    <string name="e2e_settings_auto_discover_subtitle">Checks if a contact uses Relay by sending SMS probes. On an iPhone these may show up as garbled texts. Only turn this on if you have no internet.</string>
+    <string name="e2e_settings_auto_discover_subtitle">Gradually checks saved contacts you have messaged in the last 30 days. On an iPhone these checks may show up as garbled texts.</string>
     <string name="e2e_settings_typing_title">Typing indicators</string>
     <string name="e2e_settings_typing_subtitle">Let others see when you are typing.</string>
     <string name="e2e_settings_presence_title">Presence and last seen</string>
@@ -575,8 +575,8 @@
 
     <string name="settings_section_conversations">Conversations</string>
     <string name="settings_show_avatars">Show avatars</string>
-    <string name="settings_use_address_book_photos">Use address book photos</string>
-    <string name="settings_use_address_book_photos_subtitle">Display contact photos from your address book if available</string>
+    <string name="settings_use_address_book_photos">Use address book photos and names</string>
+    <string name="settings_use_address_book_photos_subtitle">Display contact photos and names from your address book if available</string>
     <string name="settings_show_duplicate_number">Show number under duplicate names</string>
     <string name="settings_show_duplicate_number_subtitle">When two conversations share a name, show the number underneath.</string>
     <string name="settings_show_categories">Show categories</string>
@@ -1005,7 +1005,7 @@
 
     <!-- About -->
     <string name="about_title">About</string>
-    <string name="about_tagline_short">Modern, private SMS &amp; MMS for Android.</string>
+    <string name="about_tagline_short">Private SMS &amp; MMS, with automatic encryption between Relay users.</string>
     <!-- v1.25.3 (audit C7) — section titles were hardcoded in French in AboutScreen.kt. -->
     <string name="about_section_privacy">Privacy</string>
     <string name="about_section_features">Features</string>
@@ -1029,7 +1029,7 @@
     <string name="about_perm_call_phone">Emergency call tiles: call directly. Refused, they open the dialer instead.</string>
     <string name="about_permissions_title">Permissions we use</string>
     <string name="about_security_title">Security &amp; limits</string>
-    <string name="about_security_body">SMS and MMS travel unencrypted across the carrier network — this is a protocol limitation, not a choice. Relay only protects what is stored on your device. For end-to-end encrypted messaging, use Matrix.</string>
+    <string name="about_security_body">Between Relay users, messages, photos and videos are end-to-end encrypted with vodozemac, the open-source encryption library from Matrix, independently audited by Least Authority in 2022. There is no central messaging server, and encrypted texts need no internet; MMS uses your carrier’s data service. The first message may be plain while Relay connects. Plain SMS/MMS to people without Relay can be read by carriers.</string>
     <string name="about_credits_body">Based on SMS Tech by %1$s. Built with Kotlin, Compose, Hilt, Room and SQLCipher.</string>
     <string name="about_ui_copyright">Relay UI © 2026 Relay Messaging</string>
     <string name="about_legal_body">© %1$s %2$s. Released under the Apache License 2.0.</string>
@@ -1228,7 +1228,7 @@
     <string name="about_feat_sms_label">SMS &amp; MMS</string>
     <string name="about_feat_sms_desc">Default SMS app for Android 8 → 15+. Full history import, no duplicates.</string>
     <string name="about_feat_voice_label">Voice messages</string>
-    <string name="about_feat_voice_desc">Push-to-talk over MMS. Capped at 120 s / 280 KB for compatibility with all French carriers.</string>
+    <string name="about_feat_voice_desc">Record and send voice messages over MMS. Recording runs until you stop it unless you turn on the optional 2-minute limit; MMS size limits still apply.</string>
     <string name="about_feat_vault_label">Encrypted vault</string>
     <string name="about_feat_vault_desc">Sensitive conversations in a SQLCipher vault, key wrapped in the Android Keystore.</string>
     <string name="about_feat_panic_label">Decoy PIN</string>
@@ -1267,7 +1267,7 @@
     <string name="about_help_voice_title">Send a voice message</string>
     <string name="about_help_voice_step1">Long-press the mic to the right of the composer</string>
     <string name="about_help_voice_step2">Speak, then release to send (slide left = cancel)</string>
-    <string name="about_help_voice_step3">Cap 120 s — recording stops automatically beyond that</string>
+    <string name="about_help_voice_step3">Recording runs until you stop it, unless the optional 2-minute limit is on in Settings → Sending</string>
     <string name="about_help_vault_title">Move a conversation to the vault</string>
     <string name="about_help_vault_step1">Long-press the conversation in the list → \"Vault\"</string>
     <string name="about_help_vault_step2">Unlock: PIN, passphrase or biometrics depending on your setting</string>
@@ -1294,11 +1294,11 @@
     <string name="about_help_schedule_step1">In a conversation, type your message, then long-press the send button</string>
     <string name="about_help_schedule_step2">Pick a preset time, or choose your own date and time</string>
     <string name="about_help_schedule_step3">The message is sent automatically at that time, even if the app is closed</string>
-    <string name="about_help_schedule_step4">Main screen menu ⋮ → \"Scheduled messages\" to see or cancel a scheduled send</string>
+    <string name="about_help_schedule_step4">Use the Scheduled tab at the bottom to see or cancel a scheduled send</string>
     <string name="about_help_categories_title">Use the category tabs</string>
     <string name="about_help_categories_step1">Conversations are sorted into tabs: All, Personal, OTP, Promotional, Transactions, Other</string>
     <string name="about_help_categories_step2">Long-press a tab (or use Settings) to turn off notifications for that category</string>
-    <string name="about_help_categories_step3">Settings → Appearance → \"Show categories\" hides the tabs entirely</string>
+    <string name="about_help_categories_step3">Settings → Appearance → “Show categories” hides the tabs; Messages, Vault and Scheduled stay at the bottom</string>
     <string name="about_help_pin_title">Pin a message</string>
     <string name="about_help_pin_step1">Tap a bubble → \"Pin\" (long-press works too)</string>
     <string name="about_help_pin_step2">The pinned message shows in a banner under the thread header</string>
@@ -1696,6 +1696,8 @@
     <string name="sending_hd_image">Sending HD image…</string>
     <string name="sending_hd_video">Sending HD video…</string>
     <string name="sending_sticker">Sending sticker…</string>
+    <string name="video_compressing">Compressing</string>
+    <string name="hd_transfer_status_description">%1$s %2$s</string>
     <string name="transfer_send_failed">Couldn\'t send</string>
     <string name="transfer_retry">Retry</string>
     <string name="sticker_invite_action">Invite to Relay</string>
@@ -1710,4 +1712,39 @@
     <string name="onboarding_setup_title">Setting up Relay</string>
     <string name="onboarding_not_now">Not now</string>
     <string name="onboarding_core_sms_missing">Relay needs SMS permission to send and receive messages.</string>
+
+    <!-- Help/About/Encryption copy refresh -->
+    <string name="about_download">Download Relay</string>
+    <string name="about_feat_e2e_label">Automatic end-to-end encryption</string>
+    <string name="about_feat_e2e_desc">Relay discovers other Relay users and encrypts messages, photos and videos over SMS/MMS, with no central messaging server.</string>
+    <string name="about_feat_hd_label">HD media &amp; stickers</string>
+    <string name="about_feat_hd_desc">Large photos, videos and stickers can arrive in full quality Relay-to-Relay, plus custom and imported sticker packs.</string>
+    <string name="about_feat_linked_label">Linked devices</string>
+    <string name="about_feat_linked_desc">Text from a tablet or computer while your phone stays the messaging device.</string>
+    <string name="about_help_encryption_title">How encryption connects</string>
+    <string name="about_help_encryption_step1">Relay automatically discovers other Relay users and sets up encryption; an invite link or first text can start the connection</string>
+    <string name="about_help_encryption_step2">Once connected, 1:1 messages, photos and videos are encrypted. A group encrypts only when every member uses Relay</string>
+    <string name="about_help_encryption_step3">The first message may be plain while Relay connects. Messages to people without Relay stay plain SMS/MMS</string>
+    <string name="about_help_encryption_step4">If you know someone uses Relay but a 1:1 chat is not encrypted, open Details and tap “Retry encryption”</string>
+    <string name="about_help_stickers_title">Use and add stickers</string>
+    <string name="about_help_stickers_step1">Open the sticker tab beside emoji and GIF, then tap a sticker to send it</string>
+    <string name="about_help_stickers_step2">Tap + to add a pack from a link or ZIP, or choose images to make your own pack</string>
+    <string name="about_help_stickers_step3">When someone sends you a pack, tap “Add Stickers” to install it</string>
+    <string name="about_help_stickers_step4">Open a pack’s menu to rename, share, send or remove it</string>
+    <string name="about_help_hd_title">Send HD photos and videos</string>
+    <string name="about_help_hd_step1">To another Relay user, large photos, videos and stickers can be split across MMS messages and reassembled in full quality</string>
+    <string name="about_help_hd_step2">Progress shows while the parts arrive; Relay automatically asks again for missing parts</string>
+    <string name="about_help_hd_step3">Settings → Sending → “HD sending to Relay contacts” can turn this off if your plan has limited MMS</string>
+    <string name="about_help_edit_delete_title">Edit or delete a message</string>
+    <string name="about_help_edit_delete_step1">Long-press one of your encrypted messages to edit its text</string>
+    <string name="about_help_edit_delete_step2">“Delete for everyone” removes eligible new encrypted messages and media from Relay on both sides</string>
+    <string name="about_help_edit_delete_step3">“Delete for me” removes only your copy. Screenshots and copies outside Relay cannot be removed</string>
+    <string name="about_help_presence_title">Presence and read receipts</string>
+    <string name="about_help_presence_step1">In Relay-to-Relay chats, the header can show Active now or Last seen</string>
+    <string name="about_help_presence_step2">Read receipts show Sent, Delivered, or Read with the time</string>
+    <string name="about_help_presence_step3">Settings → Encryption controls typing indicators, presence and read receipts separately</string>
+    <string name="about_help_linked_title">Use Relay on another device</string>
+    <string name="about_help_linked_step1">Settings → Linked devices links a tablet or computer to this phone</string>
+    <string name="about_help_linked_step2">Your phone remains the messaging device and sends the SMS/MMS</string>
+    <string name="about_help_linked_step3">Linked devices show the same conversations, categories, Vault and Scheduled screens</string>
 </resources>

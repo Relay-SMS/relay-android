@@ -68,6 +68,19 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * refuse the rescue bundle (the same justification as the automatic
  * fallback's manual-flagged probe).
  *
+ * The evidence probe ([probeForEvidence], 2026-12-05) is the same
+ * shape for invite-link / first-text-marker proof: the incoming
+ * text proves the sender runs Relay, so discovery and budget do
+ * not gate it and it carries the manual wire flag — but it never
+ * probes an ENCRYPTED peer (that session already works; a marked
+ * plain text from a reinstalled peer reaches it only after the
+ * peer-left downgrade), and a one-per-day throttle
+ * ([EVIDENCE_MIN_INTERVAL_MS]) bounds repeated or spoofed markers.
+ * The saved-contacts sweep ([probeForSweep]) is the opposite: an
+ * ordinary automatic probe, toggle- and budget-gated, data SMS
+ * only — no visible `RLYH:` text ever goes to a contact who may
+ * not run Relay.
+ *
  * Round 40 — the discovery toggle (Encryption settings, default
  * OFF since round 63, opt-in): when OFF, this phone stops SENDING
  * probes ([gateFor] refuses); inbound handshakes stay fully active
@@ -126,7 +139,9 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * reset timing first. Both retry buttons mark their probes
  * ([manual] flows through the shared detailed core, so the data
  * and text retries and the desktop retry command all mark theirs);
- * automatic probes are never marked manual.
+ * ordinary automatic probes are never marked manual (the rescue
+ * and evidence probes above are the exceptions — proof, not
+ * discovery).
  *
  * Round 48 — the same funnel carries the media-capability
  * declaration for ALREADY-ENCRYPTED peers: a probe to one is
@@ -273,6 +288,12 @@ enum class ProbeTrigger(val label: String) {
 
     /** A plain SMS from an ENCRYPTED peer ([E2eProbeManager.reprobeAfterPeerLeft]). */
     PEER_LEFT("peer-left re-probe"),
+
+    /** Invite-link / first-text-marker evidence ([E2eProbeManager.probeForEvidence]). */
+    RELAY_EVIDENCE("relay-evidence"),
+
+    /** The saved-contacts auto-probe sweep ([E2eProbeManager.probeForSweep]). */
+    AUTO_PROBE_SWEEP("auto-probe sweep"),
 }
 
 @Singleton
@@ -331,6 +352,14 @@ class E2eProbeManager @Inject constructor(
          */
         const val RESCUE_MIN_INTERVAL_MS: Long = 60_000L
 
+        /**
+         * Minimum spacing between evidence probes to one peer: an
+         * invite link or first-text marker proves Relay, but a
+         * repeated (or spoofed) marker must not become a probe
+         * fountain — one evidence probe per peer per day.
+         */
+        const val EVIDENCE_MIN_INTERVAL_MS: Long = 24 * 60 * 60 * 1000L
+
         /** Minimum spacing between profile-refresh requests to one peer. */
         const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L
     }
@@ -362,12 +391,15 @@ class E2eProbeManager @Inject constructor(
             val now = System.currentTimeMillis()
             val due = synchronized(profileRequestedAtMs) {
                 val last = profileRequestedAtMs[canonical] ?: 0L
-                (now - last >= PROFILE_REQUEST_MIN_INTERVAL_MS).also { ok ->
-                    if (ok) profileRequestedAtMs[canonical] = now
-                }
+                now - last >= PROFILE_REQUEST_MIN_INTERVAL_MS
             }
             if (due) {
-                runCatching {
+                // Stamp the throttle ONLY on an accepted send:
+                // a refused request (radio off, no service)
+                // previously still consumed the 5-minute
+                // window, so the next thread open could not
+                // retry the repair.
+                val accepted = runCatching {
                     bootStatusRequester.get().requestProfile(
                         address = address,
                         conversationId = conversationId,
@@ -375,6 +407,11 @@ class E2eProbeManager @Inject constructor(
                         knownAvatarHashHex = hash,
                         hasAvatarFile = hasAvatarFile,
                     )
+                }.getOrDefault(false)
+                if (accepted) {
+                    synchronized(profileRequestedAtMs) {
+                        profileRequestedAtMs[canonical] = now
+                    }
                 }
             }
         }
@@ -432,6 +469,35 @@ class E2eProbeManager @Inject constructor(
                     runCatching { requestMissingProfile(conversationId, address) }
                         .onFailure { Timber.w(it, "E2E: profile request on thread open failed") }
                 }
+            }
+        }
+    }
+
+    /**
+     * Thread-visibility re-fire of the profile self-heal:
+     * returning to an already-open thread (resume, back from
+     * another screen) asks again for each member's profile,
+     * throttled per peer inside [requestMissingProfile].
+     * The thread-open trigger alone ran once per ViewModel,
+     * so a profile that changed (or whose repair send was
+     * refused) while the thread sat open in the back stack
+     * never re-asked until the thread was recreated.
+     * Profile only — no probe, no fallback evaluation: a
+     * resume is not a new intent to talk. Hub-only gating
+     * is the caller's, like [onThreadOpened].
+     */
+    fun onThreadVisible(conversationId: Long) {
+        scope.launch {
+            val conversation =
+                runCatching { conversationDao.findById(conversationId) }.getOrNull()
+            val addresses = conversation?.let {
+                PhoneAddress.list(it.addressesCsv).map { address -> address.raw }
+            }.orEmpty()
+            addresses.forEach { address ->
+                runCatching { requestMissingProfile(conversationId, address) }
+                    .onFailure {
+                        Timber.w(it, "E2E: profile request on thread visible failed")
+                    }
             }
         }
     }
@@ -561,6 +627,40 @@ class E2eProbeManager @Inject constructor(
                 .onFailure { Timber.w(it, "E2E: re-probe after peer left failed") }
         }
     }
+
+    /**
+     * Evidence probe (invite link / first-text marker): the
+     * incoming text itself proves the sender runs Relay, so — like
+     * the decrypt-failure rescue — neither the discovery toggle nor
+     * the probe budget gates it, and it carries the manual wire
+     * flag so the receiver's one-bundle-per-day limit cannot block
+     * the connection. The address, blocked, and already-ENCRYPTED
+     * gates still apply, plus a one-per-day evidence throttle.
+     * Data SMS only: evidence never sends a visible `RLYH:` text.
+     * Suspend (the import worker and the live receiver both call
+     * it in a coroutine); returns `true` when a probe went out.
+     */
+    suspend fun probeForEvidence(address: String, subId: Int?): Boolean =
+        probeAddress(
+            address,
+            subId,
+            trigger = ProbeTrigger.RELAY_EVIDENCE,
+            evidence = true,
+        )
+
+    /**
+     * One auto-probe-sweep probe: an ordinary automatic probe (the
+     * discovery toggle and the 3-per-30-days budget gate it, data
+     * SMS only), tagged with the sweep trigger for the error log.
+     * Returns the detailed outcome so the sweep can stop on
+     * [ProbeGate.DiscoveryOff] and move past per-peer refusals.
+     */
+    suspend fun probeForSweep(address: String, subId: Int?): ProbeResult =
+        probeAddressDetailed(
+            address,
+            subId,
+            trigger = ProbeTrigger.AUTO_PROBE_SWEEP,
+        )
 
     /**
      * Manual retry (round 41, Details panel encryption-row tap): the
@@ -772,6 +872,7 @@ class E2eProbeManager @Inject constructor(
         now: Long = System.currentTimeMillis(),
         trigger: ProbeTrigger? = null,
         rescue: Boolean = false,
+        evidence: Boolean = false,
     ): Boolean = probeAddressDetailed(
         address,
         subId,
@@ -780,6 +881,7 @@ class E2eProbeManager @Inject constructor(
         now,
         trigger = trigger,
         rescue = rescue,
+        evidence = evidence,
     ) is ProbeResult.Sent
 
     /**
@@ -803,9 +905,10 @@ class E2eProbeManager @Inject constructor(
         channel: HandshakeChannel = HandshakeChannel.DATA_SMS,
         trigger: ProbeTrigger? = null,
         rescue: Boolean = false,
+        evidence: Boolean = false,
     ): ProbeResult = probeMutex.withLock {
         val state = peers.state(address)
-        val gate = gateFor(address, state, allowEncrypted, manual, rescue, now)
+        val gate = gateFor(address, state, allowEncrypted, manual, rescue, evidence, now)
         if (gate != null) {
             // Round 48 — an ENCRYPTED peer refuses the probe, but
             // the trigger is still a contact point: send our
@@ -836,7 +939,7 @@ class E2eProbeManager @Inject constructor(
         val probe = E2eHandshake.encodeProbe(
             keys.curve25519,
             keys.ed25519,
-            manual = manual || rescue,
+            manual = manual || rescue || evidence,
         )
         val sent = when (channel) {
             HandshakeChannel.DATA_SMS -> dataSmsSender.sendDataMessage(
@@ -880,7 +983,11 @@ class E2eProbeManager @Inject constructor(
         // A rescue probe never flips the peer to NOT_RELAY: the peer
         // provably runs Relay (it sent the undecryptable message),
         // and the ENCRYPTED state is preserved while rescue flies.
-        if (!manual && !rescue && budgetExhausted) {
+        // An evidence probe likewise: the invite/marker proved
+        // Relay, so exhausting the budget must not conclude
+        // NOT_RELAY.
+        val provenRelay = manual || rescue || evidence
+        if (!provenRelay && budgetExhausted) {
             peers.setState(address, StoredPeerState.NOT_RELAY, now)
         }
         // Round 60 — arm the automatic fallback's 10-second check
@@ -921,12 +1028,17 @@ class E2eProbeManager @Inject constructor(
         allowEncrypted: Boolean,
         manual: Boolean,
         rescue: Boolean,
+        evidence: Boolean,
         now: Long,
     ): ProbeGate? {
         // The settings read happens only after the address, blocked
         // and ENCRYPTED gates pass (and never for a manual retry):
         // a settings read must not precede a cheap refusal.
-        val lastProbeAt = if (rescue) peers.getPeer(address)?.lastProbeAt else null
+        val lastProbeAt = if (rescue || evidence) {
+            peers.getPeer(address)?.lastProbeAt
+        } else {
+            null
+        }
         return when {
             !E2eProbePolicy.isProbeableAddress(address) -> ProbeGate.InvalidAddress
             blockedRepo.isBlocked(address) -> ProbeGate.Blocked
@@ -936,6 +1048,13 @@ class E2eProbeManager @Inject constructor(
             rescue && lastProbeAt != null && now - lastProbeAt < RESCUE_MIN_INTERVAL_MS ->
                 ProbeGate.ProbeTooSoon
             rescue -> null
+            // Evidence (invite link / first-text marker) proves
+            // Relay like the rescue does: discovery and budget do
+            // not gate it, only the one-per-day evidence throttle.
+            evidence && lastProbeAt != null &&
+                now - lastProbeAt < EVIDENCE_MIN_INTERVAL_MS ->
+                ProbeGate.ProbeTooSoon
+            evidence -> null
             !(settings.hydratedOrNull()?.encryption?.autoDiscoverRelayContacts ?: false) ->
                 ProbeGate.DiscoveryOff
             else -> peers.canProbeReason(address, now)

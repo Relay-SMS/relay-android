@@ -7,11 +7,14 @@
 
 package com.relay.sms.system.notifications
 
+import android.content.Context
 import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.stickers.ChunkTransferRef
 import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.e2e.E2eMediaKeyStore
+import com.relay.sms.system.scheduler.ChunkRecoveryWorker
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,11 +45,22 @@ import javax.inject.Singleton
  * key-arrival hook re-decides and posts the one notification
  * then: completion for a chunk transfer, the media label for a
  * plain encrypted photo/video.
+ *
+ * This gate is also where an incomplete transfer is first
+ * known, so it kicks the background chunk-recovery check chain
+ * ([ChunkRecoveryWorker.scheduleCheck]): five-minute checks
+ * while the transfer stays incomplete, stopping when it
+ * completes. The kick is deduped by unique-work KEEP, so a
+ * burst of chunk arrivals queues at most one pending check.
  */
 @Singleton
 class ChunkNotificationGate @Inject constructor(
     private val attachmentDao: AttachmentDao,
     private val mediaKeys: E2eMediaKeyStore,
+    // Nullable with a null default so hand-built tests keep
+    // compiling; Hilt always provides the real context. Null =
+    // no recovery kick (tests only).
+    @ApplicationContext private val context: Context? = null,
 ) {
 
     sealed interface Decision {
@@ -76,6 +90,11 @@ class ChunkNotificationGate @Inject constructor(
             if (pendingFileIds.isNotEmpty()) {
                 val known = mediaKeys.namesFor(pendingFileIds.distinct())
                 if (pendingFileIds.any { it !in known }) {
+                    // May be a chunk whose key is still in flight:
+                    // kick the recovery checks; if it turns out to
+                    // be a plain photo, the first check finds no
+                    // incomplete transfer and the chain stops.
+                    kickRecoveryCheck()
                     return Decision.Suppress
                 }
             }
@@ -102,8 +121,14 @@ class ChunkNotificationGate @Inject constructor(
         return if (present.size >= ref.total) {
             Decision.Complete(ref.label)
         } else {
+            kickRecoveryCheck()
             Decision.Suppress
         }
+    }
+
+    /** Starts (or no-ops into) the five-minute recovery check chain. */
+    private fun kickRecoveryCheck() {
+        context?.let { ChunkRecoveryWorker.scheduleCheck(it) }
     }
 
     /** Chunk refs for stored names, resolving encrypted part names via their keys. */

@@ -393,6 +393,22 @@ fun isStickerSend(fileName: String?, mimeType: String? = null): Boolean =
         fileName?.endsWith(".tgs", ignoreCase = true) == true ||
         mimeType.equals("application/x-tgsticker", ignoreCase = true)
 
+/**
+ * The GIF preview/notification label, or null when not a GIF:
+ * icon + "GIF", never the long file name (Kristin 2026-12-05).
+ * The list rows swap the emoji for the real GIF glyph, like
+ * the sticker label's tag.
+ */
+fun gifPreviewLabel(fileName: String?, mimeType: String? = null): String? =
+    if (
+        mimeType.equals("image/gif", ignoreCase = true) ||
+        fileName?.endsWith(".gif", ignoreCase = true) == true
+    ) {
+        "🖼️ GIF"
+    } else {
+        null
+    }
+
 /** The sticker preview/notification label, or null when not a sticker. */
 fun stickerPreviewLabel(fileName: String?, mimeType: String? = null): String? =
     when {

@@ -2703,11 +2703,65 @@ class ClientSyncEngineTest {
         val wire = sampleMessage(50, 7)
         val resultSlot = slot<SyncedMessageResult>()
 
+        // The run's baseline (42) is established first: only a
+        // genuinely new message past it notifies.
+        h.channel.emit(
+            ServerFrame.SyncStarted(
+                SyncProtocol.SyncStarted(
+                    mode = "full",
+                    totalConversations = 1,
+                    totalMessages = 1,
+                    cursorMessageId = "42",
+                    hubIsDefaultSms = true,
+                ),
+            ),
+        )
+        advanceUntilIdle()
         h.channel.emit(ServerFrame.MessageNew(SyncProtocol.MessageNew(wire)))
         advanceUntilIdle()
 
         coVerify { h.notificationRelay.onLiveMessage(wire, capture(resultSlot)) }
         assertThat(resultSlot.captured.inserted).isTrue()
+    }
+
+    @Test fun `replayed message_new never calls the notification relay`() = runTest {
+        val h = harness()
+        runCurrent()
+
+        // Before sync_started the baseline is unknown: no notify.
+        h.channel.emit(ServerFrame.MessageNew(SyncProtocol.MessageNew(sampleMessage(50, 7))))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { h.notificationRelay.onLiveMessage(any(), any()) }
+
+        // The hub already held ids up to 60 when this run started:
+        // history re-delivered as message_new mid-run stays silent,
+        // a genuinely new message past the baseline notifies, and
+        // its replay (already stored, not inserted) does not.
+        h.channel.emit(
+            ServerFrame.SyncStarted(
+                SyncProtocol.SyncStarted(
+                    mode = "full",
+                    totalConversations = 1,
+                    totalMessages = 1,
+                    cursorMessageId = "60",
+                    hubIsDefaultSms = true,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        h.channel.emit(ServerFrame.MessageNew(SyncProtocol.MessageNew(sampleMessage(55, 7))))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { h.notificationRelay.onLiveMessage(any(), any()) }
+
+        val fresh = sampleMessage(61, 7)
+        h.channel.emit(ServerFrame.MessageNew(SyncProtocol.MessageNew(fresh)))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { h.notificationRelay.onLiveMessage(fresh, any()) }
+
+        h.mirror.messageResult = { SyncedMessageResult(99L, inserted = false) }
+        h.channel.emit(ServerFrame.MessageNew(SyncProtocol.MessageNew(fresh)))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { h.notificationRelay.onLiveMessage(any(), any()) }
     }
 
     @Test fun `messages_batch never calls the notification relay`() = runTest {

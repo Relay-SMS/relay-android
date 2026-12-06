@@ -1107,7 +1107,7 @@ private const val STACK_PEEK_TILT_DEGREES = 3.5f
  */
 @Suppress("LongParameterList")
 @Composable
-private fun StackCaptionBubble(
+internal fun StackCaptionBubble(
     message: Message,
     isOutgoing: Boolean,
     customBubbleColorArgb: Int?,
@@ -1379,7 +1379,14 @@ private fun DownloadTile(
     }
     Box(
         modifier = Modifier
-            .size(width = MEDIA_IMAGE_WIDTH, height = MEDIA_IMAGE_HEIGHT)
+            .size(
+                width = MEDIA_IMAGE_WIDTH,
+                height = if (attachment.isGifAttachment()) {
+                    gifTileHeight(attachment.width, attachment.height)
+                } else {
+                    MEDIA_IMAGE_HEIGHT
+                },
+            )
             .clip(shape)
             .background(bgColor)
             .combinedClickable(
@@ -1401,7 +1408,7 @@ private fun DownloadTile(
             AsyncImage(
                 model = thumb,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = imagePreviewContentScale(attachment.isGifAttachment()),
                 modifier = Modifier.fillMaxSize().alpha(0.5f),
             )
         }
@@ -1829,10 +1836,21 @@ private fun ImagePreview(
     // AND notes, since both render here.
     val showPlaceholderBackground =
         imagePreviewShowsPlaceholderBackground(hasOverride, modelOverride)
-    val tileHeight = if (uniformTile) {
-        uniformTileHeight
-    } else {
-        naturalAspectTileHeight(
+    val isGif = attachment.isGifAttachment()
+    // A GIF's stored dimensions are often missing (incoming MMS,
+    // encrypted media whose key carries no size): the decoded
+    // intrinsic size, reported by Coil on success, sizes the
+    // tile instead so the whole frame shows at its real aspect.
+    var loadedGifSize by remember(attachment.id, attachment.localUri) {
+        mutableStateOf<Pair<Int, Int>?>(null)
+    }
+    val tileHeight = when {
+        uniformTile -> uniformTileHeight
+        isGif -> gifTileHeight(
+            widthPx = attachment.width ?: loadedGifSize?.first,
+            heightPx = attachment.height ?: loadedGifSize?.second,
+        )
+        else -> naturalAspectTileHeight(
             naturalAspect = naturalAspect,
             widthPx = attachment.width,
             heightPx = attachment.height,
@@ -1929,8 +1947,19 @@ private fun ImagePreview(
                     .build(),
                 imageLoader = gifImageLoader,
                 contentDescription = attachment.fileName ?: stringResource(R.string.attachment_image_label),
-                contentScale = ContentScale.Crop,
+                contentScale = imagePreviewContentScale(isGif),
                 modifier = Modifier.size(width = MEDIA_IMAGE_WIDTH, height = tileHeight),
+                onSuccess = { state ->
+                    if (isGif) {
+                        val intrinsic = state.painter.intrinsicSize
+                        val finite = intrinsic.width.isFinite() && intrinsic.height.isFinite()
+                        val positive = intrinsic.width > 0f && intrinsic.height > 0f
+                        if (finite && positive) {
+                            loadedGifSize =
+                                intrinsic.width.roundToInt() to intrinsic.height.roundToInt()
+                        }
+                    }
+                },
                 // F-11 — les MMS importés du système stockent `content://mms/part/N` sans copie
                 // locale (contrairement aux MMS temps réel copiés dans filesDir). Si le provider
                 // Telephony est purgé (réinstallation, changement temporaire d'app SMS par défaut,

@@ -177,6 +177,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val customCategories by viewModel.customCategories.collectAsStateWithLifecycle()
     // v1.10.0 perf P2 — recomputé toutes les 60s (ou à chaque changement de
     // state), évite l'appel à System.currentTimeMillis() à chaque recomposition.
     val safetyCallRemainingMs by viewModel.safetyCallRemainingMs.collectAsStateWithLifecycle()
@@ -557,7 +558,7 @@ fun SettingsScreen(
                         // (paid-gate hook point 3: the row only navigates
                         // while the gate is open).
                         onOpenCustomCategories = {
-                            if (viewModel.isCustomCategoriesAllowed()) onOpenCustomCategories()
+                            if (viewModel.isCustomCategoriesAllowed) onOpenCustomCategories()
                         },
                         // Round 67 — Smart actions lives here now (it
                         // was a first-level section; the maps-provider
@@ -565,6 +566,7 @@ fun SettingsScreen(
                         // map opens — not a section of its own).
                         smartActions = state.smartActions,
                         onOpenMapsProviderPicker = { mapsProviderPickerOpen = true },
+                        snackbarHost = snackbarHost,
                     )
                 }
                 SettingsSection.SENDING -> SettingsPageColumn(padding) {
@@ -580,6 +582,9 @@ fun SettingsScreen(
                     NotificationsSection(
                         notifications = state.notifications,
                         mutedCategories = state.conversations.mutedCategories,
+                        customCategories = customCategories,
+                        mutedCustomCategoryIds = state.conversations.mutedCustomCategoryIds,
+                        onSetCategoryMuted = viewModel::setCategoryMuted,
                         onUpdate = viewModel::update,
                         onOpenPreviewPicker = { previewModePickerOpen = true },
                         onOpenStylePicker = { notifStylePickerOpen = true },
@@ -1162,7 +1167,9 @@ private fun AppearanceSectionContent(
     // Appearance now, not as a first-level section.
     smartActions: com.relay.sms.domain.settings.SmartActionSettings,
     onOpenMapsProviderPicker: () -> Unit = {},
+    snackbarHost: androidx.compose.material3.SnackbarHostState,
 ) {
+    val viewerState = rememberViewerChoicesState(snackbarHost)
     RelaySettingsGroup {
         item {
             ThemeSwatchPicker(
@@ -1274,6 +1281,21 @@ private fun AppearanceSectionContent(
                 },
             )
         }
+        // Round 64 — the custom categories management screen (create
+        // / rename / reorder / delete), right under the category
+        // visibility toggle — the same feature, one screen down.
+        // Round 69 — hidden while "Show categories" is off: with
+        // the tabs hidden the filtering is off too, so there is
+        // nothing to manage until the toggle comes back on.
+        if (conversations.showCategories) {
+            item(onClick = { onOpenCustomCategories() }) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Label,
+                    title = stringResource(R.string.custom_categories_title),
+                    chevron = true,
+                )
+            }
+        }
         // Display-settings sync — the conversation-list preview
         // line count (1 or 2): the only one of the three synced
         // display values with no row until now, so the phone
@@ -1294,21 +1316,6 @@ private fun AppearanceSectionContent(
                 ),
                 chevron = true,
             )
-        }
-        // Round 64 — the custom categories management screen (create
-        // / rename / reorder / delete), right under the category
-        // visibility toggle — the same feature, one screen down.
-        // Round 69 — hidden while "Show categories" is off: with
-        // the tabs hidden the filtering is off too, so there is
-        // nothing to manage until the toggle comes back on.
-        if (conversations.showCategories) {
-            item(onClick = { onOpenCustomCategories() }) {
-                RelaySettingRow(
-                    icon = Icons.Outlined.Label,
-                    title = stringResource(R.string.custom_categories_title),
-                    chevron = true,
-                )
-            }
         }
         // v1.26.1 (audit F3) — la signature était consommée à chaque SMS sortant sans
         // qu'aucun écran ne permette de la définir. Voir [SignatureRow].
@@ -1342,6 +1349,9 @@ private fun AppearanceSectionContent(
                 chevron = true,
             )
         }
+        // Saved app choices — beside Maps app: both choose which
+        // app opens something, so neither belongs in Advanced.
+        savedAppChoicesRow(viewerState)
     }
 }
 
@@ -3360,6 +3370,9 @@ private fun VaultPinSetupDialog(
 private fun NotificationsSection(
     notifications: com.relay.sms.domain.settings.NotificationSettings,
     mutedCategories: Set<MessageCategory>,
+    customCategories: List<com.relay.sms.domain.categories.CustomCategory>,
+    mutedCustomCategoryIds: Set<Long>,
+    onSetCategoryMuted: (category: String, muted: Boolean) -> Unit,
     onUpdate: (transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings) -> Unit,
     onOpenPreviewPicker: () -> Unit,
     onOpenStylePicker: () -> Unit,
@@ -3437,15 +3450,22 @@ private fun NotificationsSection(
                     subtitle = muteSubtitle,
                     checked = isMuted,
                     onCheckedChange = { v ->
-                        onUpdate {
-                            val muted = if (v) {
-                                it.conversations.mutedCategories + category
-                            } else {
-                                it.conversations.mutedCategories - category
-                            }
-                            it.copy(conversations = it.conversations.copy(mutedCategories = muted))
-                        }
+                        onSetCategoryMuted(category.name.lowercase(java.util.Locale.ROOT), v)
                     },
+                )
+            }
+        }
+        // Custom categories get the same mute row automatically;
+        // a new one starts unmuted (notifications on).
+        for (custom in customCategories) {
+            val isMuted = custom.id in mutedCustomCategoryIds
+            item {
+                RelaySwitchRow(
+                    icon = if (isMuted) Icons.Outlined.NotificationsOff else Icons.Outlined.Notifications,
+                    title = custom.name,
+                    subtitle = muteSubtitle,
+                    checked = isMuted,
+                    onCheckedChange = { v -> onSetCategoryMuted("custom:${custom.id}", v) },
                 )
             }
         }

@@ -37,6 +37,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.notification.ConversationNotificationCanceller
 import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.domain.repository.ContactRepository
+import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.settings.MapsProvider
 import com.relay.sms.domain.settings.NotificationSettings
 import com.relay.sms.domain.settings.NotificationStyle
@@ -69,6 +70,7 @@ class IncomingMessageNotifier @Inject constructor(
     // pouvait forger `ACTION_OPEN_CONVERSATION` et forcer l'affichage d'un fil arbitraire.
     private val intentToken: NotificationIntentToken,
     @IoDispatcher private val io: CoroutineDispatcher,
+    private val customCategoryRepo: CustomCategoryRepository? = null,
 ) : ConversationNotificationCanceller {
 
     suspend fun notifyIncoming(
@@ -183,6 +185,13 @@ class IncomingMessageNotifier @Inject constructor(
         // than a muted one misfiring once — and unlike the vault, nothing
         // private leaks by notifying: the sender name and preview still
         // follow the user's preview settings either way.
+        val mutedCustomIds = appSettings?.conversations?.mutedCustomCategoryIds.orEmpty()
+        if (mutedCustomIds.isNotEmpty()) {
+            val assigned = runCatching {
+                customCategoryRepo?.observeCategoryIdsForConversation(conversationId)?.first()
+            }.getOrNull().orEmpty()
+            if (assigned.any { it in mutedCustomIds }) return@withContext
+        }
         val mutedCategories = appSettings?.conversations?.mutedCategories.orEmpty()
         if (mutedCategories.isNotEmpty()) {
             val freshCategory = MessageClassifier.classify(

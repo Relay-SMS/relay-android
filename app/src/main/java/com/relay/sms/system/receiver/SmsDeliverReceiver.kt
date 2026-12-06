@@ -17,6 +17,8 @@ import com.relay.sms.core.ext.stripInvisibleChars
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.domain.e2e.FirstTextMarker
+import com.relay.sms.domain.e2e.RelayInviteEvidence
 import com.relay.sms.domain.otp.OtpCodeDetector
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.reply.PlainSmsReplyCodec
@@ -25,6 +27,7 @@ import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eFailureRecorder
 import com.relay.sms.e2e.E2eHandshakeHandler
 import com.relay.sms.e2e.E2eHandshakeSmsGate
+import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.E2eReceiveManager
 import com.relay.sms.e2e.E2eWireFormat
 import com.relay.sms.system.notifications.IncomingMessageNotifier
@@ -104,6 +107,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
      */
     @Inject lateinit var failureRecorderLazy: dagger.Lazy<E2eFailureRecorder>
 
+    /**
+     * Invite/marker evidence — the auto-connect probe. Resolved
+     * lazily like the rest; it reaches the peer store.
+     */
+    @Inject lateinit var probeManagerLazy: dagger.Lazy<E2eProbeManager>
+
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
     @Inject
@@ -154,7 +163,17 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                         append(sm.displayMessageBody.orEmpty())
                     }
                 }
-                val body = rawBody.stripInvisibleChars()
+                val strippedBody = rawBody.stripInvisibleChars()
+                // First-text marker: restore the ordinary first
+                // letter before ANYTHING stores or shows the text
+                // (system inbox, mirror, preview, notification all
+                // carry the normalized body), and remember the
+                // evidence for the auto-connect probe below. An
+                // invite link in a live text is the same evidence.
+                val normalizedMarker = FirstTextMarker.normalize(strippedBody)
+                val body = normalizedMarker ?: strippedBody
+                val hasRelayEvidence = normalizedMarker != null ||
+                    RelayInviteEvidence.isInviteEvidence(body)
                 salvageAddress = address
                 salvageBody = body
                 salvageTs = ts
@@ -175,6 +194,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                         handshakeHandler = handshakeHandlerLazy.get(),
                         settings = settingsLazy.get(),
                         failureRecorder = failureRecorderLazy.get(),
+                        probeManager = probeManagerLazy.get(),
                     )
                 }
                 val telephonyReader = deps.telephonyReader
@@ -323,6 +343,18 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             messageDateMs = ts,
                         )
                     }.onFailure { Timber.w(it, "E2E: peer-left fallback failed") }
+                    // Invite/marker evidence: auto-connect. AFTER
+                    // the peer-left handling above — a marked text
+                    // from a reinstalled peer first downgrades the
+                    // stale ENCRYPTED state, and only then can the
+                    // evidence probe go out (it refuses an
+                    // already-ENCRYPTED peer). Never throws into
+                    // the receiver: the message is already stored.
+                    if (hasRelayEvidence) {
+                        runCatching {
+                            deps.probeManager.probeForEvidence(address, subId)
+                        }.onFailure { Timber.w(it, "E2E: evidence probe failed") }
+                    }
                 } else {
                     // Garde théorique : si la row vient d'être insérée elle DOIT exister.
                     // Si on tombe ici, c'est un bug de cohérence — on logue et on skip.
@@ -562,4 +594,6 @@ private class Collaborators(
     // E2E diagnostics — the handshake-SMS receipt / client-mode
     // swallow log lines (see E2eHandshakeSmsGate).
     val failureRecorder: E2eFailureRecorder,
+    // Invite/marker evidence auto-connect probe.
+    val probeManager: E2eProbeManager,
 )

@@ -45,9 +45,19 @@ object VideoTranscoder {
      * Transcodes [source] into [output] (MP4) aiming under
      * [capBytes]. Returns [output] on success, null on any failure
      * (including an output that still exceeds the cap).
+     * [onProgress] receives the encoded fraction (frame timestamp
+     * over duration, whole-percent steps) for the compressing
+     * tile's loader; null when the duration is unknown.
      */
-    fun transcode(source: File, output: File, capBytes: Long): File? {
-        val result = runCatching { transcodeOrThrow(source, output, capBytes) }
+    fun transcode(
+        source: File,
+        output: File,
+        capBytes: Long,
+        onProgress: (Float?) -> Unit = {},
+    ): File? {
+        val result = runCatching {
+            transcodeOrThrow(source, output, capBytes, onProgress)
+        }
         result.exceptionOrNull()?.let {
             timber.log.Timber.w(it, "video transcode failed")
         }
@@ -59,7 +69,12 @@ object VideoTranscoder {
         return file
     }
 
-    private fun transcodeOrThrow(source: File, output: File, capBytes: Long): File {
+    private fun transcodeOrThrow(
+        source: File,
+        output: File,
+        capBytes: Long,
+        onProgress: (Float?) -> Unit,
+    ): File {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var encoder: MediaCodec? = null
@@ -106,12 +121,23 @@ object VideoTranscoder {
             val audioTrackIndex = audio?.let { muxer.addTrack(it.format) } ?: -1
 
             extractor.selectTrack(videoTrack)
-            val pump = FramePump(extractor, decoder, encoder, reader, muxer, outWidth, outHeight)
+            val pump = FramePump(
+                extractor = extractor,
+                decoder = decoder,
+                encoder = encoder,
+                reader = reader,
+                muxer = muxer,
+                outWidth = outWidth,
+                outHeight = outHeight,
+                durationUs = durationMs * 1000,
+                onProgress = onProgress,
+            )
             pump.run()
             if (audio != null && audioTrackIndex >= 0) {
                 copyAudio(source, audio.track, muxer, audioTrackIndex)
             }
             muxer.stop()
+            onProgress(1f)
             return output
         } finally {
             runCatching { encoder?.stop() }
@@ -211,6 +237,8 @@ object VideoTranscoder {
         private val muxer: MediaMuxer,
         private val outWidth: Int,
         private val outHeight: Int,
+        private val durationUs: Long,
+        private val onProgress: (Float?) -> Unit,
     ) {
         private var muxerStarted = false
         private var muxerVideoTrack = -1
@@ -218,6 +246,7 @@ object VideoTranscoder {
         private var decoderDone = false
         private var encoderDone = false
         private var lastQueuedPtsUs = Long.MIN_VALUE
+        private var lastReportedPercent = -1
 
         fun run() {
             var stalls = 0
@@ -286,8 +315,25 @@ object VideoTranscoder {
                 copyScaled(image, input, outWidth, outHeight)
                 encoder.queueInputBuffer(index, 0, outWidth * outHeight * 3 / 2, ptsUs, 0)
                 lastQueuedPtsUs = ptsUs
+                reportProgress(ptsUs)
             } finally {
                 image.close()
+            }
+        }
+
+        /** Whole-percent steps only: the tile state must not churn per frame. */
+        private fun reportProgress(ptsUs: Long) {
+            if (durationUs <= 0L) {
+                if (lastReportedPercent < 0) {
+                    lastReportedPercent = 0
+                    onProgress(null)
+                }
+                return
+            }
+            val percent = (ptsUs * 100 / durationUs).toInt().coerceIn(0, 99)
+            if (percent != lastReportedPercent) {
+                lastReportedPercent = percent
+                onProgress(percent / 100f)
             }
         }
 

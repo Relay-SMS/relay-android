@@ -21,6 +21,8 @@ import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.datastore.SplashShownStore
 import com.relay.sms.data.sms.DefaultSmsAppManager
 import com.relay.sms.data.sms.readSimMsisdn
+import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.settings.AppSettings
@@ -38,6 +40,7 @@ import com.relay.sms.system.scheduler.TelephonySyncWorker
 import com.relay.sms.system.scheduler.VerificationCodePurgeWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -46,10 +49,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -232,6 +237,11 @@ class SettingsViewModel @Inject constructor(
         AppSettings(),
     )
 
+    /** Custom categories for the Notifications mute rows (new ones appear automatically). */
+    val customCategories: StateFlow<List<CustomCategory>> =
+        (customCategoryRepo?.observeAll() ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     /**
      * Round 74 — the own profile (Settings → Profile / My
      * Avatar): the display name, its write time, and the
@@ -263,10 +273,15 @@ class SettingsViewModel @Inject constructor(
      * (tests) is a no-op.
      */
     fun setProfileName(name: String?) = viewModelScope.launch {
-        val repository = ownProfileRepository ?: return@launch
-        val before = runCatching { repository.snapshot() }.getOrNull()
-        repository.setDisplayName(name)
-        pushProfileAfterEdit(before?.displayName)
+        // NonCancellable: leaving Settings right after the
+        // edit must not cancel the announce — the peer kept
+        // the old profile with no repair trigger.
+        withContext(NonCancellable) {
+            val repository = ownProfileRepository ?: return@withContext
+            val before = runCatching { repository.snapshot() }.getOrNull()
+            repository.setDisplayName(name)
+            pushProfileAfterEdit(before?.displayName)
+        }
     }
 
     /**
@@ -278,27 +293,30 @@ class SettingsViewModel @Inject constructor(
      * A saved avatar is pushed like a name change (see
      * [setProfileName]). A null repository is an invalid pick.
      */
-    suspend fun setProfileAvatar(uri: Uri): OwnProfileRepository.AvatarSaveResult {
-        val repository = ownProfileRepository
-            ?: return OwnProfileRepository.AvatarSaveResult.InvalidImage
-        val before = runCatching { repository.snapshot() }.getOrNull()
-        val result = repository.setAvatarFromUri(uri)
-        if (result is OwnProfileRepository.AvatarSaveResult.Saved) {
-            pushProfileAfterEdit(before?.displayName)
+    suspend fun setProfileAvatar(uri: Uri): OwnProfileRepository.AvatarSaveResult =
+        withContext(NonCancellable) {
+            val repository = ownProfileRepository
+                ?: return@withContext OwnProfileRepository.AvatarSaveResult.InvalidImage
+            val before = runCatching { repository.snapshot() }.getOrNull()
+            val result = repository.setAvatarFromUri(uri)
+            if (result is OwnProfileRepository.AvatarSaveResult.Saved) {
+                pushProfileAfterEdit(before?.displayName)
+            }
+            result
         }
-        return result
-    }
 
     /** Round 74 — the camera half of [setProfileAvatar] (a `TakePicturePreview` bitmap). */
-    suspend fun setProfileAvatarBitmap(bitmap: android.graphics.Bitmap?): OwnProfileRepository.AvatarSaveResult {
+    suspend fun setProfileAvatarBitmap(
+        bitmap: android.graphics.Bitmap?,
+    ): OwnProfileRepository.AvatarSaveResult = withContext(NonCancellable) {
         val repository = ownProfileRepository
-            ?: return OwnProfileRepository.AvatarSaveResult.InvalidImage
+            ?: return@withContext OwnProfileRepository.AvatarSaveResult.InvalidImage
         val before = runCatching { repository.snapshot() }.getOrNull()
         val result = repository.setAvatarFromBitmap(bitmap)
         if (result is OwnProfileRepository.AvatarSaveResult.Saved) {
             pushProfileAfterEdit(before?.displayName)
         }
-        return result
+        result
     }
 
     /**
@@ -309,10 +327,12 @@ class SettingsViewModel @Inject constructor(
      * hub (and every peer) kept the removed avatar.
      */
     fun removeProfileAvatar() = viewModelScope.launch {
-        val repository = ownProfileRepository ?: return@launch
-        val before = runCatching { repository.snapshot() }.getOrNull()
-        repository.removeAvatar()
-        pushProfileAfterEdit(before?.displayName, clearAvatar = true)
+        withContext(NonCancellable) {
+            val repository = ownProfileRepository ?: return@withContext
+            val before = runCatching { repository.snapshot() }.getOrNull()
+            repository.removeAvatar()
+            pushProfileAfterEdit(before?.displayName, clearAvatar = true)
+        }
     }
 
     /**
@@ -450,6 +470,26 @@ class SettingsViewModel @Inject constructor(
     }
 
     /**
+     * Category notification mute (built-in wire name or
+     * `custom:<id>`): optimistic local write; in client mode the
+     * hub is the source of truth, so the flip writes back and a
+     * refusal reverts. New custom categories are unmuted (their
+     * notifications are on) until the user mutes them here.
+     */
+    fun setCategoryMuted(category: String, muted: Boolean) = viewModelScope.launch {
+        val transform = categoryMuteTransform(category, muted) ?: return@launch
+        val before = settings.hydratedOrNull() ?: return@launch
+        settings.update(transform)
+        if (before.mode != DeviceMode.CLIENT) return@launch
+        val sender = actionSender ?: return@launch
+        val outcome = sender.setCategoryMuted(SyncProtocol.SetCategoryMuted(category, muted))
+        if (outcome is Outcome.Failure) {
+            val previous = before.conversations
+            settings.update { it.copy(conversations = previous) }
+        }
+    }
+
+    /**
      * Display-settings sync — the DataStore write for one
      * display value: a boolean for the two toggles, 1 or 2 for
      * `preview_lines`. Null for an unknown key or a value of
@@ -521,8 +561,8 @@ class SettingsViewModel @Inject constructor(
      * Appearance "Categories" row (hook point 3). A null repo (tests)
      * reads as allowed.
      */
-    fun isCustomCategoriesAllowed(): Boolean =
-        customCategoryRepo?.isCustomCategoriesAllowed() ?: true
+    val isCustomCategoriesAllowed: Boolean
+        get() = customCategoryRepo?.isCustomCategoriesAllowed() ?: true
 
     /**
      * v1.27.11 (revue externe GitLab !38458, constat 1) — la reinitialisation des preferences
@@ -925,5 +965,41 @@ class SettingsViewModel @Inject constructor(
      */
     private suspend fun oublierLEchecPasse() {
         settings.update { it.copy(security = it.security.copy(vaultPurgeFailedOnce = false)) }
+    }
+}
+
+private fun categoryMuteTransform(
+    category: String,
+    muted: Boolean,
+): ((AppSettings) -> AppSettings)? {
+    val builtin = when (category) {
+        "personal" -> MessageCategory.PERSONAL
+        "otp" -> MessageCategory.OTP
+        "promotional" -> MessageCategory.PROMOTIONAL
+        "transactions" -> MessageCategory.TRANSACTIONS
+        "other" -> MessageCategory.OTHER
+        else -> null
+    }
+    if (builtin != null) {
+        return { current ->
+            val set = if (muted) {
+                current.conversations.mutedCategories + builtin
+            } else {
+                current.conversations.mutedCategories - builtin
+            }
+            current.copy(conversations = current.conversations.copy(mutedCategories = set))
+        }
+    }
+    val customId = category.removePrefix("custom:").toLongOrNull()
+        ?.takeIf { category.startsWith("custom:") } ?: return null
+    return { current ->
+        val set = if (muted) {
+            current.conversations.mutedCustomCategoryIds + customId
+        } else {
+            current.conversations.mutedCustomCategoryIds - customId
+        }
+        current.copy(
+            conversations = current.conversations.copy(mutedCustomCategoryIds = set),
+        )
     }
 }

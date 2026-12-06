@@ -14,6 +14,7 @@ import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.e2e.E2eSendGate
+import com.relay.sms.domain.e2e.FirstTextMarker
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
@@ -289,6 +290,34 @@ class SendSmsUseCase @Inject constructor(
             }
         }
 
+        // First-text marker (Kristin, 2026-12-05) — the first plain
+        // 1:1 text this install sends to a not-yet-connected peer
+        // carries the lookalike first letter ([FirstTextMarker]) so
+        // a receiving Relay auto-connects without blind probing.
+        // Ordinary texts only: no groups (single recipient, no group
+        // echo), no encrypted sends (Plain decision), no reactions
+        // or replies, and `appendSignature` separates ordinary sends
+        // from the safety-call / emergency / "I'm OK" texts, which
+        // pass false and must go out byte-identical. Every ordinary
+        // path funnels through here — thread, scheduled, notification
+        // reply, and desktop/tablet sends via the hub — so the claim
+        // is once per peer across all of them. Only the WIRE body is
+        // marked: the mirror row and the system sent box keep the
+        // user's own text. An unsuitable body (URL, code, quote)
+        // marks nothing and consumes no claim.
+        val markerClaim = firstTextMarkerClaim(
+            recipient = singleRecipient,
+            decision = e2eDecision,
+            localMirrorBody = localMirrorBody,
+            payloadType = effectivePayloadType,
+            replyQuote = replyQuote,
+            appendSignature = appendSignature,
+            echoInGroup = echoInGroup,
+            finalBody = finalBody,
+        )
+        val markedWireBody = markerClaim?.second
+        val dispatchedPlainBody = markedWireBody ?: plainWireBody
+
         // v1.28.3 (F21) — un destinataire bloqué laisse une TRACE, dans le miroir local
         // UNIQUEMENT : rien n'est parti, et écrire chez le fournisseur système une ligne
         // « envoyée » qui ne l'est pas mentirait aux autres applications SMS de l'appareil. Le
@@ -453,7 +482,7 @@ class SendSmsUseCase @Inject constructor(
                         payloadType = wirePayloadType,
                     )
                 } else {
-                    sender.send(localId, r.raw, plainWireBody, effectiveSubId, deliveryReports)
+                    sender.send(localId, r.raw, dispatchedPlainBody, effectiveSubId, deliveryReports)
                 }
             },
             // v1.28.3 (groupes) — la copie dans le fil du groupe. Pas pour une réaction (corps
@@ -493,11 +522,68 @@ class SendSmsUseCase @Inject constructor(
         // records nothing, and the next successful send records it.
         // Best-effort: a failure here must never fail a send that
         // already dispatched.
+        recordGroupActivation(groupEncrypted, outcome, recipients, now)
+        // First-text marker: a send that never dispatched (blocked
+        // recipient, radio refusal) gives the claim back, so the
+        // retry — not some later text — carries the marker.
+        releaseMarkerClaim(markerClaim, outcome)
+        return outcome
+    }
+
+    /** Records the group activation notice after a dispatched encrypted group send. */
+    private suspend fun recordGroupActivation(
+        groupEncrypted: Boolean,
+        outcome: Outcome<SendReport>,
+        recipients: List<PhoneAddress>,
+        now: Long,
+    ) {
         if (groupEncrypted && outcome is Outcome.Success) {
             runCatching { groupGate.recordGroupActivated(recipients.map { it.raw }, now) }
                 .onFailure { Timber.w(it, "E2E: group activation notice failed") }
         }
-        return outcome
+    }
+
+    /** Gives back a first-text marker claim whose send never dispatched. */
+    private suspend fun releaseMarkerClaim(
+        markerClaim: Pair<PhoneAddress, String>?,
+        outcome: Outcome<SendReport>,
+    ) {
+        if (markerClaim != null && outcome is Outcome.Failure) {
+            e2eGate.releaseFirstTextMarker(markerClaim.first.raw)
+        }
+    }
+
+    /**
+     * The first-text marker claim for one send (see the call site):
+     * the recipient plus the marked wire body when this send is an
+     * ordinary plain 1:1 text, the body is suitable to mark, and
+     * the one-time claim succeeds — `null` otherwise, with no claim
+     * consumed.
+     */
+    private suspend fun firstTextMarkerClaim(
+        recipient: PhoneAddress?,
+        decision: E2eSendGate.Decision?,
+        localMirrorBody: String?,
+        payloadType: E2ePayloadType,
+        replyQuote: ReplyQuote?,
+        appendSignature: Boolean,
+        echoInGroup: Boolean,
+        finalBody: String,
+    ): Pair<PhoneAddress, String>? {
+        val ordinaryPlainText = recipient != null &&
+            decision == E2eSendGate.Decision.Plain &&
+            localMirrorBody == null &&
+            payloadType == E2ePayloadType.TEXT &&
+            replyQuote == null &&
+            appendSignature &&
+            !echoInGroup
+        if (!ordinaryPlainText || recipient == null) return null
+        val marked = FirstTextMarker.mark(finalBody) ?: return null
+        return if (e2eGate.claimFirstTextMarker(recipient.raw)) {
+            recipient to marked
+        } else {
+            null
+        }
     }
 
     /** The wire form of one encrypted text: legacy, or identified when capable. */

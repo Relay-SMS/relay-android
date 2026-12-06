@@ -325,15 +325,47 @@ fun ConversationRow(
                                         it.startsWith("🏷️") ||
                                             it.contains("relay-sticker")
                                     }
+                            // GIF preview: our GIF glyph + "GIF",
+                            // never the long file name
+                            // (Kristin 2026-12-05).
+                            val gifPreview = draftText.isNullOrBlank() &&
+                                isGifPreview(
+                                    hideSignalPackLink(
+                                        conversation.lastMessagePreview.orEmpty(),
+                                    ),
+                                )
+                            if (gifPreview) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_gif),
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.Top)
+                                        .padding(top = 1.dp)
+                                        .size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                            }
                             if (stickerPreview) {
+                                // Inline with the first preview line,
+                                // like the Photo/Video emoji: align
+                                // to the top of the reserved preview
+                                // area (centering dropped it below a
+                                // one-line preview), and keep the gap
+                                // outside the icon size — padding
+                                // inside size(16.dp) squeezed the
+                                // glyph to 12dp wide (Kristin
+                                // 2026-12-05, clipped-looking icon).
                                 Icon(
                                     painter = painterResource(R.drawable.ic_sticker),
                                     contentDescription = null,
                                     tint = cs.onSurfaceVariant,
                                     modifier = Modifier
-                                        .size(16.dp)
-                                        .padding(end = 4.dp),
+                                        .align(Alignment.Top)
+                                        .padding(top = 1.dp)
+                                        .size(16.dp),
                                 )
+                                Spacer(Modifier.size(4.dp))
                             }
                             Text(
                                 text = if (!draftText.isNullOrBlank()) {
@@ -376,6 +408,8 @@ fun ConversationRow(
                                         androidx.compose.ui.res.stringResource(
                                             id = com.relay.sms.R.string.conversations_preview_attachment,
                                         )
+                                    } else if (gifPreview) {
+                                        "GIF"
                                     } else if (stickerPreview) {
                                         preview.removePrefix("🏷️ ")
                                             .let {
@@ -422,6 +456,17 @@ fun ConversationRow(
 /** Preview lines reserved by a conversation row, clamped to the supported setting range. */
 internal fun conversationPreviewReservedLines(previewLines: Int): Int =
     previewLines.coerceIn(1, 2)
+
+/**
+ * Whether a stored preview is the GIF label: the current
+ * "🖼️ GIF" sentinel, or a legacy icon + file-name preview
+ * ("🖼️ name.gif") from before the label change.
+ */
+internal fun isGifPreview(preview: String): Boolean {
+    val legacyName = preview.startsWith("🖼️ ") || preview.startsWith("📎 ")
+    return preview == "🖼️ GIF" ||
+        (legacyName && preview.endsWith(".gif", ignoreCase = true))
+}
 
 /**
  * The leading avatar of a list row: two overlapping member avatars for a

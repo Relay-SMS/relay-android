@@ -7,6 +7,7 @@
 
 package com.relay.sms.data.contacts
 
+import android.Manifest
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -264,6 +265,125 @@ class ContactsReaderDeniedPermissionTest {
         ): Int = 0
     }
 
+    /** One strict row with ONLY a full-size photo (no thumbnail). */
+    class FullOnlyContacts : ContentProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            val curseur = MatrixCursor(LOOKUP_COLUMNS)
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, FULL_PHOTO_URI, PHONE))
+            return curseur
+        }
+
+        override fun getType(uri: Uri): String = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+    }
+
+    /**
+     * Duplicate contacts for one number: photo-less first,
+     * full-only second, thumbnail third. The lookup must scan
+     * them all and prefer the thumbnail-bearing row.
+     */
+    class DuplicateContacts : ContentProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            val curseur = MatrixCursor(LOOKUP_COLUMNS)
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, PHONE))
+            curseur.addRow(arrayOf<Any?>(2L, "Alice", null, FULL_PHOTO_URI, PHONE))
+            curseur.addRow(arrayOf<Any?>(3L, "Alice", THUMB_PHOTO_URI, null, PHONE))
+            return curseur
+        }
+
+        override fun getType(uri: Uri): String = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+    }
+
+    /** One rejected (7-digit-only) row, counting queries. */
+    class RejectedCountingContacts : ContentProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            queries++
+            val curseur = MatrixCursor(LOOKUP_COLUMNS)
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, "(215) 842-3232"))
+            return curseur
+        }
+
+        override fun getType(uri: Uri): String = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        companion object {
+            var queries = 0
+        }
+    }
+
+    /** The Phone-table shape for listAll: one full-photo-only contact. */
+    class ListFullOnlyContacts : ContentProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            val curseur = MatrixCursor(projection)
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", PHONE, null, FULL_PHOTO_URI))
+            return curseur
+        }
+
+        override fun getType(uri: Uri): String = ContactsContract.Contacts.CONTENT_ITEM_TYPE
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+    }
+
     @Test
     fun `openPhotoStream returns null when the provider refuses the lookup`() {
         val reader = readerWith(RefusingContacts::class.java)
@@ -319,6 +439,52 @@ class ContactsReaderDeniedPermissionTest {
 
         assertThat(contact?.displayName).isEqualTo("Bob")
         assertThat(contact?.id).isEqualTo(2L)
+    }
+
+    @Test
+    fun `a full-photo-only contact exposes the full photo as photoUri`() {
+        val reader = readerWith(FullOnlyContacts::class.java)
+
+        val contact = reader.lookupByPhone(PHONE)
+
+        assertThat(contact?.photoUri).isEqualTo(FULL_PHOTO_URI)
+        assertThat(contact?.photoFullUri).isEqualTo(FULL_PHOTO_URI)
+    }
+
+    @Test
+    fun `duplicate rows prefer the thumbnail-bearing contact`() {
+        val reader = readerWith(DuplicateContacts::class.java)
+
+        val contact = reader.lookupByPhone(PHONE)
+
+        assertThat(contact?.id).isEqualTo(3L)
+        assertThat(contact?.photoUri).isEqualTo(THUMB_PHOTO_URI)
+    }
+
+    @Test
+    fun `rejected rows are not negative-cached`() {
+        RejectedCountingContacts.queries = 0
+        val reader = readerWith(RejectedCountingContacts::class.java)
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app)
+            .grantPermissions(Manifest.permission.READ_CONTACTS)
+
+        assertThat(reader.lookupByPhone("+16108423232")).isNull()
+        assertThat(reader.lookupByPhone("+16108423232")).isNull()
+
+        // Both lookups reached the provider: rows returned but
+        // all rejected is not a cacheable miss.
+        assertThat(RejectedCountingContacts.queries).isEqualTo(2)
+    }
+
+    @Test
+    fun `listAll falls back to the full photo when there is no thumbnail`() {
+        val reader = readerWith(ListFullOnlyContacts::class.java)
+
+        val contact = reader.listAll().single()
+
+        assertThat(contact.photoUri).isEqualTo(FULL_PHOTO_URI)
+        assertThat(contact.photoFullUri).isEqualTo(FULL_PHOTO_URI)
     }
 
     private fun <T : ContentProvider> readerWith(provider: Class<T>): ContactsReader {

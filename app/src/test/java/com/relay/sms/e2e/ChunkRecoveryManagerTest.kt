@@ -14,6 +14,7 @@ import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.sync.client.ClientActionSender
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -62,6 +63,7 @@ class ChunkRecoveryManagerTest {
         val peerDao = FakeE2ePeerDao()
         val sendManager: E2eSendManager = mockk()
         val mediaKeyRequester: E2eMediaKeyRequester = mockk(relaxed = true)
+        val clientActionSender: ClientActionSender = mockk(relaxed = true)
         val sentJson = slot<String>()
         val manager: ChunkRecoveryManager
 
@@ -80,6 +82,7 @@ class ChunkRecoveryManagerTest {
                 sendManager = sendManager,
                 mediaKeyRequester = mediaKeyRequester,
                 settings = FakeSettings(mode),
+                clientActionSender = dagger.Lazy { clientActionSender },
             )
         }
 
@@ -90,6 +93,7 @@ class ChunkRecoveryManagerTest {
             encrypted: Boolean = true,
             now: Long = NOW,
             total: Int = 20,
+            conversationId: Long? = null,
         ): Boolean = manager.onTransferRendered(
             sender = BOB,
             tid = TID,
@@ -102,6 +106,7 @@ class ChunkRecoveryManagerTest {
             encrypted = encrypted,
             subId = SUB_ID,
             now = now,
+            conversationId = conversationId,
         )
     }
 
@@ -152,7 +157,7 @@ class ChunkRecoveryManagerTest {
     }
 
     @Test
-    fun `client mode never asks, even for a stalled transfer`() = runTest {
+    fun `client mode never asks directly, even for a stalled transfer`() = runTest {
         val harness = Harness(mode = DeviceMode.CLIENT)
 
         val sent = harness.render()
@@ -162,6 +167,31 @@ class ChunkRecoveryManagerTest {
         coVerify(exactly = 0) {
             harness.mediaKeyRequester.requestMediaKey(any(), any(), any(), any())
         }
+        coVerify(exactly = 0) {
+            harness.clientActionSender.requestChunkRecovery(any(), any())
+        }
+    }
+
+    @Test
+    fun `client mode write-back is throttled by the backoff clock`() = runTest {
+        val harness = Harness(mode = DeviceMode.CLIENT)
+        val stall = NOW - 10 * MINUTE
+
+        assertThat(
+            harness.render(lastChunkAtMs = stall, now = NOW, conversationId = 7L),
+        ).isTrue()
+        // The card's minute re-check must not spam the hub.
+        assertThat(
+            harness.render(lastChunkAtMs = stall, now = NOW + MINUTE, conversationId = 7L),
+        ).isFalse()
+        assertThat(
+            harness.render(lastChunkAtMs = stall, now = NOW + 3 * MINUTE, conversationId = 7L),
+        ).isTrue()
+
+        coVerify(exactly = 2) {
+            harness.clientActionSender.requestChunkRecovery(7L, TID)
+        }
+        coVerify(exactly = 0) { harness.sendManager.sendChunkRequest(any(), any(), any(), any()) }
     }
 
     @Test

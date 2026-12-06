@@ -221,7 +221,10 @@ private fun GifTile(gif: GifItem, enabled: Boolean, onClick: () -> Unit) {
                 .build(),
             imageLoader = gifImageLoader,
             contentDescription = gif.title.ifBlank { null },
-            contentScale = ContentScale.Crop,
+            // Fit, never Crop: with missing dimensions the tile
+            // falls back to square, and Crop would cut the sides
+            // off a landscape GIF there.
+            contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
         )
     }

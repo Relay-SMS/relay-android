@@ -24,4 +24,12 @@ class ConversationRowPreviewTest {
         assertThat(conversationPreviewReservedLines(0)).isEqualTo(1)
         assertThat(conversationPreviewReservedLines(3)).isEqualTo(2)
     }
+
+    @Test fun `gif preview label and legacy filename preview read as gif`() {
+        assertThat(isGifPreview("🖼️ GIF")).isTrue()
+        assertThat(isGifPreview("🖼️ hanukkah.gif")).isTrue()
+        assertThat(isGifPreview("📎 hanukkah.GIF")).isTrue()
+        assertThat(isGifPreview("🖼️ photo.jpg")).isFalse()
+        assertThat(isGifPreview("GIF")).isFalse()
+    }
 }

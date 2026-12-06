@@ -55,16 +55,20 @@ class E2eMediaCaptionRestorerTest {
 
     private val restorer = E2eMediaCaptionRestorer(mediaKeys, resolver, attachmentDao, messageDao, mirror)
 
-    private fun key(fileId: String, captionB64: String? = "cap-envelope") =
-        E2eMediaKeyMessage.MediaKey(
-            id = fileId,
-            key = ByteArray(32) { it.toByte() },
-            mime = "image/jpeg",
-            sizeBytes = 100L,
-            sha256Hex = "ab".repeat(32),
-            fileName = "photo.jpg",
-            captionB64 = captionB64,
-        )
+    private fun key(
+        fileId: String,
+        captionB64: String? = "cap-envelope",
+        mime: String = "image/jpeg",
+        fileName: String = "photo.jpg",
+    ) = E2eMediaKeyMessage.MediaKey(
+        id = fileId,
+        key = ByteArray(32) { it.toByte() },
+        mime = mime,
+        sizeBytes = 100L,
+        sha256Hex = "ab".repeat(32),
+        fileName = fileName,
+        captionB64 = captionB64,
+    )
 
     private fun message(body: String = "", read: Boolean = false) = MessageEntity(
         id = MSG_ID,
@@ -140,17 +144,73 @@ class E2eMediaCaptionRestorerTest {
     }
 
     @Test
-    fun `restoreForFileId does nothing when the key carries no caption`() = runTest {
-        storeKey(FILE_ID, captionB64 = null)
+    fun `restoreForFileId restores the preview label when the key carries no caption`() =
+        runTest {
+            storeKey(FILE_ID, captionB64 = null)
+            every { resolver.decryptCaption(any()) } returns null
+            coEvery { attachmentDao.findByFileName("relay-media-$FILE_ID.bin") } returns
+                attachment(MSG_ID, "relay-media-$FILE_ID.bin")
+            coEvery { messageDao.findById(MSG_ID) } returns message()
+            coEvery { attachmentDao.findForMessage(MSG_ID) } returns
+                listOf(attachment(MSG_ID, "relay-media-$FILE_ID.bin"))
+            coEvery {
+                mirror.restoreEncryptedPreviewLabel(MSG_ID, "🖼️ photo.jpg")
+            } returns true
+
+            val restored = restorer.restoreForFileId(FILE_ID)
+
+            assertThat(restored?.caption).isEqualTo("🖼️ photo.jpg")
+            coVerify(exactly = 0) { mirror.restoreEncryptedCaption(any(), any()) }
+            coVerify(exactly = 1) {
+                mirror.restoreEncryptedPreviewLabel(MSG_ID, "🖼️ photo.jpg")
+            }
+        }
+
+    /**
+     * Kristin 2026-12-05 — a received encrypted GIF previewed
+     * as a bare paperclip while the sender's preview showed
+     * the image icon and file name. The key's original
+     * mime/name now drive the receiver's preview label too.
+     */
+    @Test
+    fun `restoreForMessage labels a received gif like the sender preview`() = runTest {
+        assertThat(
+            mediaKeys.store(
+                key(
+                    FILE_ID,
+                    captionB64 = null,
+                    mime = "image/gif",
+                    fileName = "hanukkah.gif",
+                ),
+                NOW,
+            ),
+        ).isTrue()
         every { resolver.decryptCaption(any()) } returns null
-        coEvery { attachmentDao.findByFileName("relay-media-$FILE_ID.bin") } returns
-            attachment(MSG_ID, "relay-media-$FILE_ID.bin")
         coEvery { messageDao.findById(MSG_ID) } returns message()
         coEvery { attachmentDao.findForMessage(MSG_ID) } returns
             listOf(attachment(MSG_ID, "relay-media-$FILE_ID.bin"))
+        coEvery {
+            mirror.restoreEncryptedPreviewLabel(MSG_ID, "🖼️ GIF")
+        } returns true
 
-        assertThat(restorer.restoreForFileId(FILE_ID)).isNull()
-        coVerify(exactly = 0) { mirror.restoreEncryptedCaption(any(), any()) }
+        val restored = restorer.restoreForMessage(MSG_ID)
+
+        assertThat(restored?.caption).isEqualTo("🖼️ GIF")
+        coVerify(exactly = 1) {
+            mirror.restoreEncryptedPreviewLabel(MSG_ID, "🖼️ GIF")
+        }
+    }
+
+    @Test
+    fun `encrypted preview label matches sender shapes`() {
+        assertThat(encryptedMediaPreviewLabel("x.gif", "image/gif"))
+            .isEqualTo("🖼️ GIF")
+        assertThat(encryptedMediaPreviewLabel("clip.mp4", "video/mp4"))
+            .isEqualTo("🎞️ clip.mp4")
+        assertThat(encryptedMediaPreviewLabel(null, "image/png"))
+            .isEqualTo("🖼️ Photo")
+        assertThat(encryptedMediaPreviewLabel("doc.pdf", "application/pdf"))
+            .isEqualTo("📎 doc.pdf")
     }
 
     @Test
@@ -234,8 +294,14 @@ class E2eMediaCaptionRestorerTest {
         coEvery { messageDao.findById(MSG_ID) } returns message()
         coEvery { attachmentDao.findForMessage(MSG_ID) } returns
             listOf(attachment(MSG_ID, "relay-media-$FILE_ID.bin"))
+        coEvery {
+            mirror.restoreEncryptedPreviewLabel(MSG_ID, "🖼️ photo.jpg")
+        } returns true
 
-        assertThat(restorer.restoreForMessage(MSG_ID)).isNull()
+        // The blank caption never lands in the body; the
+        // preview label stands in instead.
+        assertThat(restorer.restoreForMessage(MSG_ID)?.caption)
+            .isEqualTo("🖼️ photo.jpg")
         coVerify(exactly = 0) { mirror.restoreEncryptedCaption(any(), any()) }
     }
 }

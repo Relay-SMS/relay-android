@@ -34,6 +34,9 @@ internal class FakeSyncMessageSource : SyncMessageSource {
     val statesFlow = MutableStateFlow<Map<Long, MessageState>>(emptyMap())
     var maxId: Long = 0L
 
+    /** [maxMessageId] throws this many times before answering. */
+    var maxIdFailuresRemaining: Int = 0
+
     /** When set, [conversations] suspends on this gate until the test completes it. */
     var conversationsGate: CompletableDeferred<Unit>? = null
 
@@ -72,7 +75,13 @@ internal class FakeSyncMessageSource : SyncMessageSource {
     override suspend fun messageCountsByConversation(): Map<Long, Int> =
         messagesByConversation.mapValues { it.value.size }
 
-    override suspend fun maxMessageId(): Long = maxId
+    override suspend fun maxMessageId(): Long {
+        if (maxIdFailuresRemaining > 0) {
+            maxIdFailuresRemaining--
+            error("max id read failed")
+        }
+        return maxId
+    }
 
     override fun observeMessageStates(ids: List<Long>): Flow<List<MessageState>> =
         statesFlow.map { states -> ids.mapNotNull { states[it] } }

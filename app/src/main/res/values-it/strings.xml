@@ -235,14 +235,14 @@
     <string name="e2e_verify_verified">Verificato</string>
     <string name="e2e_verify_copy">Copia</string>
     <string name="e2e_verify_load_failed">Impossibile caricare il numero di sicurezza.</string>
-    <string name="e2e_settings_explainer">Da Relay a Relay la crittografia è automatica. Quando entrambe le persone usano Relay, i messaggi 1:1 sono crittografati end-to-end automaticamente, senza configurare nulla. I messaggi a chi non ha Relay vengono inviati come normali SMS/MMS. Un gruppo si crittografa solo quando tutti i suoi membri usano Relay. I messaggi crittografati usano qualche segmento di testo in più rispetto ai messaggi normali.</string>
+    <string name="e2e_settings_explainer">Relay rileva automaticamente gli altri utenti Relay e configura la crittografia end-to-end, senza impostazioni. Una volta connessi, messaggi 1:1, foto e video sono crittografati; un gruppo si crittografa solo quando tutti i membri usano Relay. Il primo messaggio può essere normale mentre Relay si connette e i messaggi a chi non ha Relay restano SMS/MMS normali. Non c’è un server centrale di messaggistica e i testi crittografati non richiedono internet. Gli MMS usano il servizio dati del tuo operatore. Se qualcuno usa Relay ma una chat 1:1 non è crittografata, apri Dettagli e tocca «Riprova crittografia».</string>
     <string name="e2e_settings_status_subtitle">Automatico quando entrambe le persone usano Relay</string>
     <string name="e2e_settings_fingerprint">La tua impronta</string>
     <string name="e2e_settings_unavailable">Crittografia non disponibile</string>
     <string name="e2e_settings_fingerprint_hint">Condividila con un contatto così può verificare che sei davvero tu.</string>
     <string name="e2e_settings_verified_contacts">Contatti verificati</string>
     <string name="e2e_settings_auto_discover_title">Trova automaticamente i contatti Relay</string>
-    <string name="e2e_settings_auto_discover_subtitle">Invia un breve messaggio invisibile quando apri una conversazione per vedere se l’altra persona usa Relay, al massimo 3 per contatto al mese.</string>
+    <string name="e2e_settings_auto_discover_subtitle">Controlla gradualmente i contatti salvati con cui hai parlato negli ultimi 30 giorni. Su un iPhone questi controlli possono apparire come messaggi illeggibili.</string>
     <string name="e2e_settings_typing_title">Indicatori di digitazione</string>
     <string name="e2e_settings_typing_subtitle">Fai vedere agli altri quando stai scrivendo.</string>
     <string name="e2e_settings_presence_title">Presenza e ultimo accesso</string>
@@ -569,8 +569,8 @@
 
     <string name="settings_section_conversations">Conversazioni</string>
     <string name="settings_show_avatars">Mostra gli avatar</string>
-    <string name="settings_use_address_book_photos">Usa le foto della rubrica</string>
-    <string name="settings_use_address_book_photos_subtitle">Mostra le foto dei contatti della rubrica se disponibili</string>
+    <string name="settings_use_address_book_photos">Usa le foto e i nomi della rubrica</string>
+    <string name="settings_use_address_book_photos_subtitle">Mostra le foto e i nomi dei contatti della rubrica se disponibili</string>
     <string name="settings_show_duplicate_number">Mostra il numero sotto i nomi duplicati</string>
     <string name="settings_show_duplicate_number_subtitle">Quando due conversazioni hanno lo stesso nome, mostra il numero sotto.</string>
     <string name="settings_show_categories">Mostra categorie</string>
@@ -1004,7 +1004,7 @@
 
     <!-- About -->
     <string name="about_title">Informazioni</string>
-    <string name="about_tagline_short">SMS e MMS moderni e riservati per Android.</string>
+    <string name="about_tagline_short">SMS e MMS privati, con crittografia automatica tra utenti Relay.</string>
     <!-- v1.25.3 (audit C7) — section titles were hardcoded in French in AboutScreen.kt. -->
     <string name="about_section_privacy">Privacy</string>
     <string name="about_section_features">Funzioni</string>
@@ -1028,7 +1028,7 @@
     <string name="about_perm_call_phone">Riquadri di chiamata d\'emergenza: chiamata diretta. Se negata, aprono l\'app Telefono.</string>
     <string name="about_permissions_title">Autorizzazioni che usiamo</string>
     <string name="about_security_title">Sicurezza e limiti</string>
-    <string name="about_security_body">SMS e MMS viaggiano in chiaro sulla rete dell\'operatore: è un limite del protocollo, non una scelta. Relay protegge soltanto ciò che è conservato sul suo dispositivo. Per una messaggistica cifrata da un capo all\'altro, usi Matrix.</string>
+    <string name="about_security_body">Tra utenti Relay, messaggi, foto e video sono crittografati end-to-end con vodozemac, la libreria di crittografia open source di Matrix, verificata in modo indipendente da Least Authority nel 2022. Non c’è un server centrale di messaggistica e i testi crittografati non richiedono internet; gli MMS usano il servizio dati del tuo operatore. Il primo messaggio può essere normale mentre Relay si connette. Gli operatori possono leggere SMS/MMS normali a chi non ha Relay.</string>
     <string name="about_credits_body">Basata su SMS Tech di %1$s. Realizzata con Kotlin, Compose, Hilt, Room e SQLCipher.</string>
     <string name="about_ui_copyright">Relay UI © 2026 Relay Messaging</string>
     <string name="about_legal_body">© %1$s %2$s. Distribuita con licenza Apache 2.0.</string>
@@ -1273,6 +1273,8 @@
     <string name="sending_hd_image">Invio immagine HD…</string>
     <string name="sending_hd_video">Invio video HD…</string>
     <string name="sending_sticker">Invio adesivo…</string>
+    <string name="video_compressing">Compressione in corso</string>
+    <string name="hd_transfer_status_description">%1$s %2$s</string>
     <string name="transfer_send_failed">Invio non riuscito</string>
     <string name="transfer_retry">Riprova</string>
     <string name="sticker_invite_action">Invita su Relay</string>
@@ -1315,7 +1317,7 @@
     <string name="about_feat_sms_label">SMS e MMS</string>
     <string name="about_feat_sms_desc">App SMS predefinita per Android 8 → 15+. Importazione completa della cronologia, senza duplicati.</string>
     <string name="about_feat_voice_label">Messaggi vocali</string>
-    <string name="about_feat_voice_desc">Premi e parla, via MMS. Limitato a 120 s / 280 KB per compatibilità con tutti gli operatori francesi.</string>
+    <string name="about_feat_voice_desc">Registra e invia messaggi vocali via MMS. La registrazione continua finché non la fermi, salvo il limite facoltativo di 2 minuti; restano i limiti di dimensione MMS.</string>
     <string name="about_feat_vault_label">Cassaforte cifrata</string>
     <string name="about_feat_vault_desc">Conversazioni sensibili in una cassaforte SQLCipher, con la chiave protetta dal Keystore di Android.</string>
     <string name="about_feat_panic_label">PIN esca</string>
@@ -1354,7 +1356,7 @@
     <string name="about_help_voice_title">Inviare un messaggio vocale</string>
     <string name="about_help_voice_step1">Tenga premuto il microfono a destra della finestra di scrittura</string>
     <string name="about_help_voice_step2">Parli, poi rilasci per inviare (trascini a sinistra per annullare)</string>
-    <string name="about_help_voice_step3">Limite 120 s — oltre, la registrazione si ferma da sola</string>
+    <string name="about_help_voice_step3">La registrazione continua finché non la fermi, salvo il limite facoltativo di 2 minuti in Impostazioni → Invio</string>
     <string name="about_help_vault_title">Spostare una conversazione nella cassaforte</string>
     <string name="about_help_vault_step1">Tenga premuta la conversazione nell\'elenco → «Cassaforte»</string>
     <string name="about_help_vault_step2">Sblocco: PIN, passphrase o biometria secondo la sua impostazione</string>
@@ -1381,11 +1383,11 @@
     <string name="about_help_schedule_step1">In una conversazione, scriva il messaggio e tenga premuto il pulsante di invio</string>
     <string name="about_help_schedule_step2">Scelga un orario predefinito, oppure la data e l\'ora</string>
     <string name="about_help_schedule_step3">Il messaggio viene inviato automaticamente a quell\'ora, anche se l\'app è chiusa</string>
-    <string name="about_help_schedule_step4">Menu ⋮ della schermata principale → «Messaggi programmati» per vedere o annullare un invio programmato</string>
+    <string name="about_help_schedule_step4">Usa la scheda Programmati in basso per vedere o annullare un invio programmato</string>
     <string name="about_help_categories_title">Usare le schede delle categorie</string>
     <string name="about_help_categories_step1">Le conversazioni sono ordinate in schede: Tutti, Personale, OTP, Promozioni, Transazioni, Altri</string>
     <string name="about_help_categories_step2">Tenga premuta una scheda (o usi Impostazioni) per disattivare le notifiche per quella categoria</string>
-    <string name="about_help_categories_step3">Impostazioni → Aspetto → «Mostra categorie» nasconde completamente le schede</string>
+    <string name="about_help_categories_step3">Impostazioni → Aspetto → «Mostra categorie» nasconde le schede; Messaggi, Cassaforte e Programmati restano in basso</string>
     <string name="about_help_pin_title">Fissare un messaggio</string>
     <string name="about_help_pin_step1">Tocchi una bolla → «Fissa in alto» (anche la pressione prolungata funziona)</string>
     <string name="about_help_pin_step2">Il messaggio fissato appare in un banner sotto l\'intestazione della conversazione</string>
@@ -1718,4 +1720,39 @@
     <string name="onboarding_setup_title">Configurazione di Relay</string>
     <string name="onboarding_not_now">Non ora</string>
     <string name="onboarding_core_sms_missing">Relay ha bisogno dell\'autorizzazione SMS per inviare e ricevere messaggi.</string>
+
+    <!-- Help/About/Encryption copy refresh -->
+    <string name="about_download">Scarica Relay</string>
+    <string name="about_feat_e2e_label">Crittografia automatica end-to-end</string>
+    <string name="about_feat_e2e_desc">Relay rileva gli altri utenti Relay e crittografa messaggi, foto e video via SMS/MMS, senza server centrale di messaggistica.</string>
+    <string name="about_feat_hd_label">Media HD e sticker</string>
+    <string name="about_feat_hd_desc">Foto, video e sticker grandi possono arrivare a piena qualità da Relay a Relay, oltre a pacchetti personali e importati.</string>
+    <string name="about_feat_linked_label">Dispositivi collegati</string>
+    <string name="about_feat_linked_desc">Scrivi da tablet o computer mentre il telefono resta il dispositivo di messaggistica.</string>
+    <string name="about_help_encryption_title">Come si collega la crittografia</string>
+    <string name="about_help_encryption_step1">Relay rileva automaticamente gli altri utenti Relay e configura la crittografia; un link di invito o il primo messaggio può avviare la connessione</string>
+    <string name="about_help_encryption_step2">Una volta connessi, messaggi 1:1, foto e video sono crittografati. Un gruppo si crittografa solo quando tutti i membri usano Relay</string>
+    <string name="about_help_encryption_step3">Il primo messaggio può essere normale mentre Relay si connette. I messaggi a chi non ha Relay restano SMS/MMS normali</string>
+    <string name="about_help_encryption_step4">Se qualcuno usa Relay ma una chat 1:1 non è crittografata, apri Dettagli e tocca «Riprova crittografia»</string>
+    <string name="about_help_stickers_title">Usare e aggiungere sticker</string>
+    <string name="about_help_stickers_step1">Apri la scheda sticker accanto a emoji e GIF, poi tocca uno sticker per inviarlo</string>
+    <string name="about_help_stickers_step2">Tocca + per aggiungere un pacchetto da link o ZIP, oppure scegli immagini per crearne uno tuo</string>
+    <string name="about_help_stickers_step3">Quando qualcuno ti invia un pacchetto, tocca «Aggiungi sticker» per installarlo</string>
+    <string name="about_help_stickers_step4">Apri il menu di un pacchetto per rinominarlo, condividerlo, inviarlo o rimuoverlo</string>
+    <string name="about_help_hd_title">Inviare foto e video HD</string>
+    <string name="about_help_hd_step1">A un altro utente Relay, foto, video e sticker grandi possono essere divisi tra MMS e ricostruiti a piena qualità</string>
+    <string name="about_help_hd_step2">L’avanzamento mostra le parti in arrivo; Relay richiede automaticamente quelle mancanti</string>
+    <string name="about_help_hd_step3">Impostazioni → Invio → «Invio HD ai contatti Relay» può disattivarlo se il piano limita gli MMS</string>
+    <string name="about_help_edit_delete_title">Modificare o eliminare un messaggio</string>
+    <string name="about_help_edit_delete_step1">Tieni premuto un tuo messaggio crittografato per modificarne il testo</string>
+    <string name="about_help_edit_delete_step2">«Elimina per tutti» rimuove da Relay su entrambi i lati nuovi messaggi e media crittografati idonei</string>
+    <string name="about_help_edit_delete_step3">«Elimina per me» rimuove solo la tua copia. Screenshot e copie fuori da Relay non possono essere rimossi</string>
+    <string name="about_help_presence_title">Presenza e conferme di lettura</string>
+    <string name="about_help_presence_step1">Nelle chat Relay-Relay, l’intestazione può mostrare Attivo ora o Ultimo accesso</string>
+    <string name="about_help_presence_step2">Le conferme mostrano Inviato, Consegnato o Letto con l’ora</string>
+    <string name="about_help_presence_step3">Impostazioni → Crittografia controlla separatamente digitazione, presenza e conferme di lettura</string>
+    <string name="about_help_linked_title">Usare Relay su un altro dispositivo</string>
+    <string name="about_help_linked_step1">Impostazioni → Dispositivi collegati collega tablet o computer a questo telefono</string>
+    <string name="about_help_linked_step2">Il telefono resta il dispositivo di messaggistica e invia SMS/MMS</string>
+    <string name="about_help_linked_step3">I dispositivi collegati mostrano le stesse conversazioni, categorie, Cassaforte e Programmati</string>
 </resources>

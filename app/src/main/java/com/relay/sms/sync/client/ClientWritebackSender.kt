@@ -55,6 +55,9 @@ class ClientWritebackSender @Inject constructor(
     private val profileMutex = Mutex()
     private var pendingProfile: CompletableDeferred<Outcome<Unit>>? = null
 
+    private val categoryMutedMutex = Mutex()
+    private var pendingCategoryMuted: CompletableDeferred<Outcome<Unit>>? = null
+
     /** Gap 8 — one `retry_e2e_probe` at a time (the frame carries no request id). */
     private val retryProbeMutex = Mutex()
     private var pendingRetryProbe: CompletableDeferred<Outcome<ProbeResult>>? = null
@@ -152,6 +155,24 @@ class ClientWritebackSender @Inject constructor(
             val outcome = withTimeoutOrNull(ClientActionSender.DISPLAY_SETTING_TIMEOUT_MS) { deferred.await() }
                 ?: Outcome.Failure(AppError.Network())
             mutex.withLock { if (pendingProfile === deferred) pendingProfile = null }
+            outcome
+        }
+    }
+
+    /** Category mute write-back (built-in or `custom:<id>`), awaited like [setDisplaySetting]. */
+    suspend fun setCategoryMuted(value: SyncProtocol.SetCategoryMuted): Outcome<Unit> {
+        return categoryMutedMutex.withLock {
+            val deferred = CompletableDeferred<Outcome<Unit>>()
+            mutex.withLock { pendingCategoryMuted = deferred }
+            val sent = channel.send(ClientFrames.encodeSetCategoryMuted(value))
+            if (!sent) {
+                mutex.withLock { if (pendingCategoryMuted === deferred) pendingCategoryMuted = null }
+                return@withLock Outcome.Failure(AppError.ClientOffline)
+            }
+            val outcome = withTimeoutOrNull(ClientActionSender.DISPLAY_SETTING_TIMEOUT_MS) {
+                deferred.await()
+            } ?: Outcome.Failure(AppError.Network())
+            mutex.withLock { if (pendingCategoryMuted === deferred) pendingCategoryMuted = null }
             outcome
         }
     }
@@ -257,6 +278,18 @@ class ClientWritebackSender @Inject constructor(
             // the hub's message / code as the failure — the
             // caller reverts its optimistic change on refusal
             // and the user can tap again).
+            ACTION_SET_CATEGORY_MUTED -> {
+                completePending(
+                    { pendingCategoryMuted?.also { pendingCategoryMuted = null } },
+                    if (result.ok) {
+                        Outcome.Success(Unit)
+                    } else {
+                        Outcome.Failure(
+                            AppError.Validation(result.message ?: result.code ?: "set failed"),
+                        )
+                    },
+                )
+            }
             ACTION_SET_PROFILE -> {
                 completePending(
                     { pendingProfile?.also { pendingProfile = null } },
@@ -330,6 +363,10 @@ class ClientWritebackSender @Inject constructor(
             Outcome.Failure(AppError.ClientOffline),
         )
         completePending(
+            { pendingCategoryMuted?.also { pendingCategoryMuted = null } },
+            Outcome.Failure(AppError.ClientOffline),
+        )
+        completePending(
             { pendingRetryProbe?.also { pendingRetryProbe = null } },
             Outcome.Failure(AppError.ClientOffline),
         )
@@ -356,6 +393,7 @@ class ClientWritebackSender @Inject constructor(
         private const val ACTION_SET_E2E_VERIFIED = "set_e2e_verified"
         private const val ACTION_SET_DISPLAY_SETTING = "set_display_setting"
         private const val ACTION_SET_PROFILE = "set_profile"
+        private const val ACTION_SET_CATEGORY_MUTED = "set_category_muted"
         private const val ACTION_RETRY_E2E_PROBE = "retry_e2e_probe"
     }
 }

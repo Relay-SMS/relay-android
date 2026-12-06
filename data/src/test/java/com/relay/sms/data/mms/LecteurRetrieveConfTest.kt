@@ -212,6 +212,22 @@ class LecteurRetrieveConfTest {
         assertThat(contenu.parties[0].name).isEqualTo("relay-media-0123456789abcdef.bin")
     }
 
+    @Test
+    fun `le libelle par defaut porte le nom de fichier comme cote expediteur`() {
+        assertThat(LecteurRetrieveConf.libelleParDefaut("image/gif", "hanukkah.gif"))
+            .isEqualTo("🖼️ GIF")
+        assertThat(LecteurRetrieveConf.libelleParDefaut("image/gif", null))
+            .isEqualTo("🖼️ GIF")
+        // Une partie chiffrée garde le trombone seul : son vrai
+        // nom arrive avec la clé, qui réécrit l'aperçu.
+        assertThat(
+            LecteurRetrieveConf.libelleParDefaut(
+                "application/octet-stream",
+                "relay-media-0123456789abcdef.bin",
+            ),
+        ).isEqualTo("📎")
+    }
+
     private companion object {
         /** MIBenum d'UTF-8. */
         const val UTF8_MIB = 106

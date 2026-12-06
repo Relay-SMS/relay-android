@@ -56,6 +56,7 @@ class ConversationMirrorUnarchiveTest {
     private val database = mockk<AppDatabase>()
     private val conversationDao = mockk<ConversationDao>()
     private val messageDao = mockk<MessageDao>()
+    private val attachmentDao = mockk<AttachmentDao>()
     private val contacts = mockk<ContactRepository>()
     private val phoneIdentity = mockk<PhoneIdentity>()
 
@@ -64,7 +65,7 @@ class ConversationMirrorUnarchiveTest {
         conversationDao = conversationDao,
         messageDao = messageDao,
         scheduledMessageDao = mockk<ScheduledMessageDao>(),
-        attachmentDao = mockk<AttachmentDao>(),
+        attachmentDao = attachmentDao,
         contacts = contacts,
         phoneIdentity = phoneIdentity,
         notifications = mockk<ConversationNotificationCanceller>(),
@@ -97,6 +98,7 @@ class ConversationMirrorUnarchiveTest {
         coEvery { conversationDao.findById(CONV_ID) } returns archivedConv()
         coEvery { conversationDao.update(any()) } just Runs
         coEvery { messageDao.insert(any<MessageEntity>()) } returns 1L
+        coEvery { attachmentDao.chunkNameForMessage(any()) } returns null
     }
 
     @Test

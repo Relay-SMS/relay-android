@@ -115,4 +115,16 @@ interface PeerProfileStore {
 
     /** Deletes the stored thumbnail for [peerAddress], if any. Fail-soft: never throws. */
     suspend fun deleteAvatar(peerAddress: String)
+
+    /**
+     * Deletes this peer's whole record AND thumbnail. The
+     * tablet wholesale apply: a peer absent from the hub's
+     * `peer_profiles` frame must not keep showing a stale
+     * pushed name/avatar the hub no longer holds. Fail-soft:
+     * never throws. The default only drops the thumbnail —
+     * the real store overrides it to drop the record too.
+     */
+    suspend fun deleteProfile(peerAddress: String) {
+        deleteAvatar(peerAddress)
+    }
 }

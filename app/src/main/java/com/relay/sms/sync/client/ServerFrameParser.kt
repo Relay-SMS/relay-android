@@ -73,6 +73,7 @@ sealed interface ServerFrame {
     data class Presence(val value: SyncProtocol.Presence) : ServerFrame
     data class PresenceSnapshot(val value: SyncProtocol.PresenceSnapshot) : ServerFrame
     data class CustomCategories(val value: SyncProtocol.CustomCategories) : ServerFrame
+    data class CategoryMutes(val value: SyncProtocol.CategoryMutes) : ServerFrame
 
     /** Round 72 — one chat background, live or from the snapshot (the hub just set it). */
     data class SetChatBackground(val value: SyncProtocol.SetChatBackground) : ServerFrame
@@ -360,6 +361,8 @@ object ServerFrameParser {
         "presence_snapshot" -> decodePresenceSnapshot(obj) ?: ServerFrame.Malformed
         "custom_categories" -> decode<SyncProtocol.CustomCategories>(obj)
             ?.let(ServerFrame::CustomCategories) ?: ServerFrame.Malformed
+        "category_mutes" -> decode<SyncProtocol.CategoryMutes>(obj)
+            ?.let(ServerFrame::CategoryMutes) ?: ServerFrame.Malformed
         "scheduled_messages" -> decode<SyncProtocol.ScheduledMessages>(obj)
             ?.let(ServerFrame::ScheduledMessages) ?: ServerFrame.Malformed
         "scheduled_message_new" -> decode<SyncProtocol.ScheduledMessageNew>(obj)
@@ -670,6 +673,10 @@ object ClientFrames {
      */
     fun encodeSetDisplaySetting(value: SyncProtocol.SetDisplaySetting): String =
         withType(value, "set_display_setting").toString()
+
+    /** Encodes a `set_category_muted` (built-in wire name or `custom:<id>`). */
+    fun encodeSetCategoryMuted(value: SyncProtocol.SetCategoryMuted): String =
+        withType(value, "set_category_muted").toString()
 
     /**
      * Round 74 — profile sync: encodes a `set_profile` (a

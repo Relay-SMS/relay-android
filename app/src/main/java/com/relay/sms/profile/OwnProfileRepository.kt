@@ -22,6 +22,7 @@ import timber.log.Timber
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -60,6 +61,56 @@ class OwnProfileRepository @Inject constructor(
     /** The own profile as last written (display name, write time, avatar hash). */
     val profile: Flow<OwnProfileStore.OwnProfile> = store.flow
 
+    /**
+     * The last stamp this process issued. Own writes stamp
+     * MONOTONICALLY — max(now, last + 1) — never the raw wall
+     * clock alone: two edits in one millisecond, or an edit
+     * after the clock stepped backwards, otherwise produced a
+     * stamp a peer's last-writer-wins merge could reject (or
+     * tie-break by hash against), leaving the OLD avatar
+     * showing on the peer with no later trigger to repair it.
+     */
+    private val lastIssuedStampMs = AtomicLong(0L)
+
+    /**
+     * The next own-write stamp: strictly greater than the
+     * stored stamp, than every stamp issued this process, and
+     * at least now. The stored read covers restarts and hub
+     * snapshots applied with a future timestamp.
+     */
+    private suspend fun nextStamp(): Long {
+        val stored = runCatching { store.flow.first().updatedAtMs }.getOrDefault(0L)
+        return issueStamp(stored, System.currentTimeMillis())
+    }
+
+    /** Allocates one monotonic stamp above [storedMs] and [nowMs]. */
+    private fun issueStamp(storedMs: Long, nowMs: Long): Long {
+        while (true) {
+            val last = lastIssuedStampMs.get()
+            val next = monotonicStamp(nowMs, maxOf(storedMs, last))
+            if (lastIssuedStampMs.compareAndSet(last, next)) return next
+        }
+    }
+
+    /**
+     * Re-stamps the current profile to [targetMs] without
+     * changing its content, persisting the new stamp (the
+     * avatar hash is rewritten at the target; the name is
+     * untouched). The profile-request repair: a peer holding
+     * a record stamped at/after ours with different content
+     * would reject every resend last-writer-wins forever —
+     * moving our stamp past theirs is what lets the resend
+     * land. A target at/below the snapshot's stamp is a
+     * no-op. Returns the snapshot to send.
+     */
+    suspend fun restamp(snapshot: Snapshot, targetMs: Long): Snapshot {
+        if (targetMs <= snapshot.updatedAtMs) return snapshot
+        runCatching { store.setAvatarHash(snapshot.avatarHashHex, targetMs) }
+            .onFailure { t -> Timber.w(t, "OwnProfile: restamp write failed") }
+        lastIssuedStampMs.accumulateAndGet(targetMs) { a, b -> maxOf(a, b) }
+        return snapshot.copy(updatedAtMs = targetMs)
+    }
+
     /** The stored avatar file, or null when no avatar is set. */
     fun avatarFile(): File? =
         File(context.filesDir, AVATAR_FILE_NAME).takeIf { it.exists() }
@@ -90,9 +141,9 @@ class OwnProfileRepository @Inject constructor(
         if (thumbnail != null) {
             val actual = ProfileAvatarCodec.avatarHashHex(thumbnail)
             if (current.avatarHashHex != actual) {
-                val now = System.currentTimeMillis()
-                runCatching { store.setAvatarHash(actual, now) }
-                return Snapshot(current.displayName, now, actual, thumbnail)
+                val stamp = issueStamp(current.updatedAtMs, System.currentTimeMillis())
+                runCatching { store.setAvatarHash(actual, stamp) }
+                return Snapshot(current.displayName, stamp, actual, thumbnail)
             }
         }
         // Hash without a thumbnail: rebuild from the stored
@@ -127,10 +178,10 @@ class OwnProfileRepository @Inject constructor(
             if (thumbBytes == null) return@runCatching null
             File(context.filesDir, THUMBNAIL_FILE_NAME).writeBytes(thumbBytes)
             val hash = ProfileAvatarCodec.avatarHashHex(thumbBytes)
-            val now = System.currentTimeMillis()
-            store.setAvatarHash(hash, now)
             val current = store.flow.first()
-            Snapshot(current.displayName, now, hash, thumbBytes)
+            val stamp = issueStamp(current.updatedAtMs, System.currentTimeMillis())
+            store.setAvatarHash(hash, stamp)
+            Snapshot(current.displayName, stamp, hash, thumbBytes)
         }.onFailure { t ->
             Timber.w(t, "OwnProfile: legacy thumbnail regeneration failed")
         }.getOrNull()
@@ -148,7 +199,7 @@ class OwnProfileRepository @Inject constructor(
     suspend fun setDisplayName(name: String?): OwnProfileStore.OwnProfile {
         val normalized = ProfileAvatarCodec.normalizeDisplayName(name)
         return runCatching {
-            store.setDisplayName(normalized, System.currentTimeMillis())
+            store.setDisplayName(normalized, nextStamp())
         }.getOrElse { t ->
             Timber.w(t, "OwnProfile: display-name write failed")
             store.flow.first()
@@ -271,7 +322,7 @@ class OwnProfileRepository @Inject constructor(
             }
             writeFiles(storedBytes, thumbBytes)
             val hash = ProfileAvatarCodec.avatarHashHex(thumbBytes)
-            store.setAvatarHash(hash, System.currentTimeMillis())
+            store.setAvatarHash(hash, nextStamp())
             AvatarSaveResult.Saved(hash)
         }.onFailure { t ->
             Timber.w(t, "OwnProfile: avatar save failed")
@@ -283,7 +334,7 @@ class OwnProfileRepository @Inject constructor(
         runCatching {
             avatarFile()?.delete()
             thumbnailFile()?.delete()
-            store.setAvatarHash(null, System.currentTimeMillis())
+            store.setAvatarHash(null, nextStamp())
         }.onFailure { t ->
             Timber.w(t, "OwnProfile: avatar remove failed")
         }
@@ -328,7 +379,7 @@ class OwnProfileRepository @Inject constructor(
             File(context.filesDir, AVATAR_FILE_NAME).writeBytes(avatarBytes)
             File(context.filesDir, THUMBNAIL_FILE_NAME).writeBytes(avatarBytes)
             val hash = ProfileAvatarCodec.avatarHashHex(avatarBytes)
-            store.setAvatarHash(hash, System.currentTimeMillis())
+            store.setAvatarHash(hash, nextStamp())
             true
         }.onFailure { t ->
             Timber.w(t, "OwnProfile: linked-device avatar apply failed")
@@ -426,6 +477,16 @@ class OwnProfileRepository @Inject constructor(
     }
 
     companion object {
+        /**
+         * One monotonic stamp: at least [nowMs], and strictly
+         * greater than [lastMs] — unless [lastMs] is already
+         * the largest representable stamp, where it stays
+         * (never wraps to a negative, instantly-stale stamp).
+         * Pure.
+         */
+        internal fun monotonicStamp(nowMs: Long, lastMs: Long): Long =
+            if (lastMs == Long.MAX_VALUE) lastMs else maxOf(nowMs, lastMs + 1)
+
         /** The stored avatar file in filesDir. */
         const val AVATAR_FILE_NAME = "profile_avatar.jpg"
 

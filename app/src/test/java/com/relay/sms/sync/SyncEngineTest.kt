@@ -382,6 +382,27 @@ class SyncEngineTest {
         }
     }
 
+    @Test fun `a failed baseline read never re-pushes old messages`() = runTest {
+        val source = FakeSyncMessageSource()
+        // The baseline read fails twice before answering. It must
+        // retry — a 0 default would make the first diff re-push
+        // every old message as message_new (the resync
+        // notification flood).
+        source.maxIdFailuresRemaining = 2
+        source.store(sampleMessage(id = 11, conversationId = 2, body = "old"))
+        assertThat(source.conversationsFlow.tryEmit(emptyList())).isTrue()
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            assertThat(sent).isEmpty()
+
+            val conv = sampleConversation(id = 2, lastMessageAt = 1000, messageCount = 1)
+            assertThat(source.conversationsFlow.tryEmit(listOf(conv))).isTrue()
+            advanceUntilIdle()
+            assertThat(sent.map { it.frameType() }).containsExactly("conversation_updated").inOrder()
+        }
+    }
+
     @Test fun `live push sends conversation_deleted when a conversation disappears`() = runTest {
         val source = FakeSyncMessageSource()
         val convA = sampleConversation(id = 1, lastMessageAt = 2000)

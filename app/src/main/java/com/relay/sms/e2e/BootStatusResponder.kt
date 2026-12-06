@@ -193,8 +193,28 @@ class BootStatusResponder @Inject constructor(
         if (peers.state(address) != E2ePeerState.ENCRYPTED) return@runCatching false
         val sender = profileSender ?: return@runCatching false
         val repository = ownProfileRepository ?: return@runCatching false
-        val snapshot = repository.snapshot()
-        val unchanged = snapshot.updatedAtMs == request.knownUpdatedAtMs &&
+        val current = repository.snapshot()
+        // Last-writer-wins deadlock repair: the requester
+        // holds a record stamped at/after ours whose content
+        // differs (or simply stamped after ours) — every
+        // resend at our stamp would be rejected forever and
+        // the OLD avatar would keep showing there. Re-stamp
+        // our profile past theirs, persist it, and send in
+        // full so the resend actually lands.
+        val target = restampTarget(
+            nowMs = System.currentTimeMillis(),
+            oursMs = current.updatedAtMs,
+            knownMs = request.knownUpdatedAtMs,
+            ourHashHex = current.avatarHashHex,
+            knownHashHex = request.knownAvatarHashHex,
+        )
+        val snapshot = if (target != null) {
+            repository.restamp(current, target)
+        } else {
+            current
+        }
+        val unchanged = target == null &&
+            snapshot.updatedAtMs == request.knownUpdatedAtMs &&
             snapshot.avatarHashHex == request.knownAvatarHashHex
         val chunksNeeded = !unchanged ||
             (snapshot.avatarHashHex != null && !request.hasAvatarFile)
@@ -374,4 +394,37 @@ class BootStatusResponder @Inject constructor(
         /** The thread's member addresses (the receipt's fan-out list). */
         val members: List<String>,
     )
+
+    internal companion object {
+        /** Furthest future a peer stamp may pull our own stamp: one week. */
+        const val MAX_RESTAMP_FUTURE_MS: Long = 7L * 24 * 60 * 60 * 1000
+
+        /**
+         * The stamp our profile must move to so a resend wins
+         * against the requester's record, or null when no
+         * restamp is needed / sane. Needed when the known
+         * stamp is after ours, or equal with a different
+         * avatar hash (the tie would be hash-broken against
+         * us, possibly forever). The target is
+         * max(now, known + 1). A known stamp more than
+         * [MAX_RESTAMP_FUTURE_MS] ahead of now is ignored for
+         * restamping — a wildly wrong peer clock must not
+         * poison our stamp years into the future; the plain
+         * resend still goes out. Pure.
+         */
+        fun restampTarget(
+            nowMs: Long,
+            oursMs: Long,
+            knownMs: Long,
+            ourHashHex: String?,
+            knownHashHex: String?,
+        ): Long? {
+            val deadlocked = knownMs > oursMs ||
+                (knownMs == oursMs && knownHashHex != ourHashHex)
+            if (!deadlocked) return null
+            if (knownMs > nowMs + MAX_RESTAMP_FUTURE_MS) return null
+            if (knownMs == Long.MAX_VALUE) return null
+            return maxOf(nowMs, knownMs + 1)
+        }
+    }
 }

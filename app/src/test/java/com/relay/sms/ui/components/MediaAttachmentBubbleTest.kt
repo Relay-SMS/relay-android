@@ -305,6 +305,43 @@ class MediaAttachmentBubbleTest {
             .isNotEqualTo(videoFrameCacheKey(video(100L)))
     }
 
+    /**
+     * Kristin 2026-12-05 — a landscape GIF was cover-cropped
+     * into the portrait photo tile, cutting its sides and text
+     * off. A GIF fits its whole frame at its real aspect
+     * (height capped to the photo tile); unknown dimensions
+     * start at a 4:3 tile and re-size from the decoded size.
+     */
+    @Test
+    fun `gif fits whole frame at real aspect, photos keep cover tile`() {
+        fun attachment(mime: String, name: String?) = Attachment(
+            id = 1L,
+            messageId = 1L,
+            mimeType = mime,
+            fileName = name,
+            sizeBytes = 0L,
+            localUri = "file",
+            width = null,
+            height = null,
+            durationMs = null,
+        )
+        assertThat(attachment("image/gif", "x.gif").isGifAttachment()).isTrue()
+        assertThat(attachment("application/octet-stream", "x.GIF").isGifAttachment())
+            .isTrue()
+        assertThat(attachment("image/jpeg", "x.jpg").isGifAttachment()).isFalse()
+        assertThat(imagePreviewContentScale(isGif = true)).isEqualTo(ContentScale.Fit)
+        assertThat(imagePreviewContentScale(isGif = false)).isEqualTo(ContentScale.Crop)
+        // Landscape 480×270 at 240dp wide: 135dp tall, no crop.
+        assertThat(gifTileHeight(480, 270)).isEqualTo(135.dp)
+        // Square and portrait cap at the photo tile height.
+        assertThat(gifTileHeight(480, 480)).isEqualTo(240.dp)
+        assertThat(gifTileHeight(270, 480)).isEqualTo(MEDIA_IMAGE_HEIGHT)
+        // Extreme panorama keeps a usable tile; unknown dims 4:3.
+        assertThat(gifTileHeight(1920, 240)).isEqualTo(80.dp)
+        assertThat(gifTileHeight(null, null)).isEqualTo(180.dp)
+        assertThat(gifTileHeight(0, 270)).isEqualTo(180.dp)
+    }
+
     @Test
     fun `joined shapes round only the outer corners`() {
         val media = joinedMediaShape()

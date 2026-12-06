@@ -529,14 +529,17 @@ internal class E2eHandshakeSignalHandler(
             // stored record): a stale packet must never
             // overwrite a newer avatar, and an expired
             // buffer entry is dropped, not applied.
-            val pending = pendingAvatars.remove(sender)
-            val now = System.currentTimeMillis()
-            val pendingMatches = pending != null &&
-                pending.updatedAtMs == packet.updatedAtMs &&
-                pending.hash == packet.avatarHashHex &&
-                now - pending.receivedAtMs <= PENDING_AVATAR_TTL_MS
-            if (won && pendingMatches) {
-                runCatching { store.saveAvatar(sender, pending!!.bytes) }
+            // Only the packet this thumbnail belongs to (or
+            // expiry) removes it: an older delayed packet must
+            // not evict a newer buffered thumbnail.
+            val pending = pendingAvatars.takeMatching(
+                sender,
+                packet.updatedAtMs,
+                packet.avatarHashHex,
+                System.currentTimeMillis(),
+            )
+            if (won && pending != null) {
+                runCatching { store.saveAvatar(sender, pending.bytes) }
             }
         }
         return true
@@ -598,42 +601,32 @@ internal class E2eHandshakeSignalHandler(
             ) {
                 // The profile packet may simply not have
                 // landed yet — buffer briefly (see
-                // [handleProfile]). Bounded + TTL-swept.
-                pendingAvatars.entries.removeIf {
-                    now - it.value.receivedAtMs > PENDING_AVATAR_TTL_MS
-                }
-                if (pendingAvatars.size < MAX_PENDING_AVATARS ||
-                    pendingAvatars.containsKey(sender)
-                ) {
-                    pendingAvatars[sender] =
-                        PendingAvatar(chunk.updatedAtMs, hash, reassembled, now)
-                }
+                // [handleProfile]), unless this thumbnail is
+                // already superseded by the stored record or
+                // by a newer buffered one: a late-finishing
+                // old burst must never evict the new face.
+                pendingAvatars.offer(
+                    sender,
+                    ProfilePendingAvatarBuffer.Entry(
+                        chunk.updatedAtMs,
+                        hash,
+                        reassembled,
+                        now,
+                    ),
+                    storedUpdatedAtMs = current?.updatedAtMs,
+                    nowMs = now,
+                )
                 return
             }
             runCatching { store.saveAvatar(sender, reassembled) }
         }
     }
 
-    /** A completed thumbnail awaiting its profile packet. */
-    private class PendingAvatar(
-        val updatedAtMs: Long,
-        val hash: String,
-        val bytes: ByteArray,
-        val receivedAtMs: Long,
-    )
-
-    private val pendingAvatars = mutableMapOf<String, PendingAvatar>()
+    /** Completed thumbnails awaiting their profile packet (see its ordering rules). */
+    private val pendingAvatars = ProfilePendingAvatarBuffer()
 
     /** Serializes profile packets against chunk completion. */
     private val profileMutex = Mutex()
-
-    private companion object {
-        /** How long a completed thumbnail waits for its profile packet. */
-        const val PENDING_AVATAR_TTL_MS: Long = 10 * 60 * 1000L
-
-        /** Most orphaned thumbnails buffered at once. */
-        const val MAX_PENDING_AVATARS: Int = 20
-    }
 
     /** The chunk reassembler for in-flight avatar thumbnails (one instance per handler). */
     private val avatarReassembler = ProfileAvatarReassembler()

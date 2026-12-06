@@ -51,8 +51,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 59 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(59)
+    fun `total item count is 60 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(60)
     }
 
     @Test
@@ -64,7 +64,7 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `appearance holds exactly its ten rows`() {
+    fun `appearance holds exactly its rows`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.APPEARANCE))
             .containsExactly(
                 SettingsItem.APPEARANCE_THEME_MODE,
@@ -83,6 +83,7 @@ class SettingsSectionsTest {
                 // Round 67 — Smart actions moved here from its own
                 // first-level section.
                 SettingsItem.APPEARANCE_SMART_ACTIONS_MAPS_PROVIDER,
+                SettingsItem.APPEARANCE_SAVED_APP_CHOICES,
             ).inOrder()
     }
 

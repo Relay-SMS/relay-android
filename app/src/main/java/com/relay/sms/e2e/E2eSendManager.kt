@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.datastore.FirstTextMarkerStore
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.e2e.E2eSendGate
@@ -84,6 +85,10 @@ class E2eSendManager @Inject constructor(
     private val messageDao: MessageDao,
     private val probeManager: E2eProbeManager,
     private val dataSmsSender: E2eDataSmsSender,
+    // First-text marker claims (one per peer per install).
+    // Nullable with a null default so the hand-constructed manager
+    // tests keep compiling; Hilt always provides the real store.
+    private val markerStore: FirstTextMarkerStore? = null,
 ) : E2eSendGate {
 
     override suspend fun decideSend(address: String, body: String): E2eSendGate.Decision {
@@ -162,6 +167,33 @@ class E2eSendManager @Inject constructor(
 
     override fun probeForSend(address: String, subId: Int?) {
         probeManager.probeForSend(address, subId)
+    }
+
+    /**
+     * First-text marker claim: only for a peer that is not
+     * ENCRYPTED yet (an encrypted peer needs no marker — the
+     * session already proves Relay) and an address that could
+     * belong to a Relay user (never a short code or alphanumeric
+     * sender). The store's check-and-add makes it once per peer
+     * per install; a state-read failure answers `false` (send
+     * unmarked) rather than risk marking an encrypted peer.
+     */
+    override suspend fun claimFirstTextMarker(address: String): Boolean {
+        val store = markerStore
+        val state = if (store != null && E2eProbePolicy.isProbeableAddress(address)) {
+            runCatching { peers.state(address) }.getOrNull()
+        } else {
+            null
+        }
+        return if (store != null && state != null && state != StoredPeerState.ENCRYPTED) {
+            store.claim(address)
+        } else {
+            false
+        }
+    }
+
+    override suspend fun releaseFirstTextMarker(address: String) {
+        markerStore?.release(address)
     }
 
     /**

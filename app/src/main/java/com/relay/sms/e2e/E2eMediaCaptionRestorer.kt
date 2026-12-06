@@ -12,6 +12,7 @@ import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.repository.ConversationMirror
+import com.relay.sms.data.stickers.gifPreviewLabel
 import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import timber.log.Timber
@@ -137,15 +138,7 @@ class E2eMediaCaptionRestorer @Inject constructor(
         if (message == null || key == null) return null
         val body = captionForFileId(fileId)
             ?: message.body.takeIf { it.isNotBlank() }
-            ?: stickerPreviewLabel(key.fileName, key.mime)
-            ?: parseChunkTransfer(key.fileName)?.label
-            ?: when {
-                key.mime.startsWith("image/") ->
-                    "\uD83D\uDDBC\uFE0F " + (key.fileName ?: "Photo")
-                key.mime.startsWith("video/") ->
-                    "\uD83C\uDF9E\uFE0F " + (key.fileName ?: "Video")
-                else -> "\uD83D\uDCCE " + (key.fileName ?: "Attachment")
-            }
+            ?: encryptedMediaPreviewLabel(key.fileName, key.mime)
         return RestoredCaption(
             messageId = message.id,
             conversationId = message.conversationId,
@@ -236,21 +229,24 @@ class E2eMediaCaptionRestorer @Inject constructor(
         return null
     }
 
-    /** Chunk-kind label from the key's original name, or null. */
+    /**
+     * Preview label from the first key that has arrived, or
+     * null. The stored part is octet-stream under a
+     * relay-media name, so without the key's original
+     * mime/name the list preview stayed a bare paperclip —
+     * while the sender's preview showed the image icon and
+     * file name (Kristin 2026-12-05, a received GIF).
+     */
     private suspend fun previewLabelForMessage(messageId: Long): String? {
         val attachments = bestEffort { attachmentDao.findForMessage(messageId) }.orEmpty()
-        val fileIds = attachments.mapNotNull {
-            RelayMediaFilename.parse(it.fileName)
-        }
-        val names = bestEffort { mediaKeys.namesFor(fileIds) }.orEmpty()
-        for (name in names.values) {
-            // Chunk names AND ordinary sticker send names: an
-            // ordinary encrypted sticker's part is octet-stream,
-            // so without this its preview/notification stayed
-            // the paperclip while a chunked sticker's was right.
-            val label = stickerPreviewLabel(name)
-                ?: parseChunkTransfer(name)?.label ?: continue
-            return label
+        for (attachment in attachments) {
+            val fileId = RelayMediaFilename.parse(attachment.fileName)
+            if (fileId != null) {
+                val key = bestEffort { mediaKeys.get(fileId) }
+                if (key != null) {
+                    return encryptedMediaPreviewLabel(key.fileName, key.mime)
+                }
+            }
         }
         return null
     }
@@ -272,3 +268,28 @@ class E2eMediaCaptionRestorer @Inject constructor(
             .onFailure { Timber.w(it, "E2E media: caption restore read failed") }
             .getOrNull()
 }
+
+/**
+ * The conversation-list / notification label for an encrypted
+ * media part, from its key's original file name and MIME type
+ * — the same emoji + file-name shape the sender's preview
+ * carries (`ConversationMirror.mediaPreviewLabel`), so both
+ * sides read alike. Stickers and chunk transfers keep their
+ * own labels.
+ */
+internal fun encryptedMediaPreviewLabel(fileName: String?, mime: String): String =
+    stickerPreviewLabel(fileName, mime)
+        ?: gifPreviewLabel(fileName, mime)
+        ?: parseChunkTransfer(fileName)?.label
+        ?: when {
+            mime.startsWith("image/", ignoreCase = true) ->
+                "🖼️ " + (fileName ?: "Photo")
+            mime.startsWith("video/", ignoreCase = true) ->
+                "🎞️ " + (fileName ?: "Video")
+            mime.startsWith("audio/", ignoreCase = true) ->
+                "🎤 " + (fileName ?: "Audio")
+            mime.equals("text/x-vcard", ignoreCase = true) ||
+                mime.equals("text/vcard", ignoreCase = true) ->
+                "👤 " + (fileName ?: "Contact")
+            else -> "📎 " + (fileName ?: "Attachment")
+        }

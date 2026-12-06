@@ -39,7 +39,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -277,6 +276,22 @@ class ClientSyncEngine @Inject constructor(
 
     /** The cursor: max hub message id durably stored (in-memory; see the class doc). */
     private var maxStoredId: Long = 0
+
+    /**
+     * Notification baseline for the current sync run: the hub's
+     * max message id at `sync_started`. A `message_new` at or
+     * below it arriving mid-run is history the run is
+     * (re)delivering — a resync / reconnect replay — and must
+     * never notify. Null between a sync request and its
+     * `sync_started`: nothing notifies until the baseline is
+     * known. It stays set while live, so later live messages
+     * notify as before; a never-stored message delivered while
+     * already live also notifies below the baseline (a withheld
+     * encrypted-media message whose key just arrived — a genuine
+     * first delivery; a replay of a stored row is caught by the
+     * mirror's inserted flag).
+     */
+    private var notifyBaselineId: Long? = null
 
     /** Round 36 phase 2 — the note cursor: max hub note message id durably stored. */
     private var maxStoredNoteMessageId: Long = 0
@@ -1170,6 +1185,9 @@ class ClientSyncEngine @Inject constructor(
         runToken++
         runMode = null
         runIsDelta = false
+        // A new run has no notification baseline until its
+        // `sync_started` lands (see [notifyBaselineId]).
+        notifyBaselineId = null
         imported = 0
         total = null
         maxStoredId = syncState?.globalLastMessageId?.toLongOrNull() ?: 0L
@@ -1289,7 +1307,9 @@ class ClientSyncEngine @Inject constructor(
             // tablet mirrors it into its local category tables,
             // so its list renders the same tabs + assignments as
             // the phone's.
-            is ServerFrame.CustomCategories -> onCustomCategories(frame.value)
+            is ServerFrame.CustomCategories,
+            is ServerFrame.CategoryMutes,
+            -> onCategoryFrame(frame)
 
             // Round 72 — scheduled messages on linked devices:
             // the hub's pending-schedule snapshot
@@ -1600,6 +1620,10 @@ class ClientSyncEngine @Inject constructor(
         // discovery still knows the tunnel. A null report is a no-op
         // in the store (never forgets the stored address).
         linkStore.noteTunnelIp(value.hubTunnelIp)
+        // The notification baseline: everything the hub already
+        // held when this run started is history, however it is
+        // delivered (see [notifyBaselineId]).
+        notifyBaselineId = value.cursorMessageId.toLongOrNull() ?: maxStoredId
         if (mode == SyncProtocol.SyncRequest.NEW_ONLY) {
             // The "now" baseline: save the cursor immediately —
             // there are no batches to advance it, and everything
@@ -1863,8 +1887,17 @@ class ClientSyncEngine @Inject constructor(
         persistCursor()
         // Client mode C4 — a live message notifies (bulk batches
         // never do); the relay applies its own gates, the notifier
-        // the rest (mute / category / preview).
-        notificationRelay.onLiveMessage(wire, result)
+        // the rest (mute / category / preview). A replay never
+        // does: an already-stored row (not inserted), anything
+        // before the run's baseline is known, and history at or
+        // below the baseline arriving mid-run all land silently
+        // (see [notifyBaselineId]).
+        val baseline = notifyBaselineId
+        val notifyEligible = result.inserted && baseline != null &&
+            (hubMsgId > baseline || ui.value.phase == ClientSyncPhase.Live)
+        if (notifyEligible) {
+            notificationRelay.onLiveMessage(wire, result)
+        }
     }
 
     /**
@@ -2306,6 +2339,43 @@ class ClientSyncEngine @Inject constructor(
      * must never take the client down; the next snapshot
      * re-sends the full state.
      */
+    private suspend fun onCategoryFrame(frame: ServerFrame) {
+        when (frame) {
+            is ServerFrame.CustomCategories -> onCustomCategories(frame.value)
+            is ServerFrame.CategoryMutes -> onCategoryMutes(frame.value)
+            else -> Unit
+        }
+    }
+
+    /** Hub category mutes (built-ins + `custom:<id>`), applied wholesale. */
+    private suspend fun onCategoryMutes(value: SyncProtocol.CategoryMutes) {
+        val settings = displaySeams.settingsSource ?: return
+        val builtins = value.mutedCategories.mapNotNull { wire ->
+            when (wire) {
+                "personal" -> com.relay.sms.domain.categories.MessageCategory.PERSONAL
+                "otp" -> com.relay.sms.domain.categories.MessageCategory.OTP
+                "promotional" -> com.relay.sms.domain.categories.MessageCategory.PROMOTIONAL
+                "transactions" -> com.relay.sms.domain.categories.MessageCategory.TRANSACTIONS
+                "other" -> com.relay.sms.domain.categories.MessageCategory.OTHER
+                else -> null
+            }
+        }.toSet()
+        val customs = value.mutedCategories.mapNotNull { wire ->
+            wire.removePrefix("custom:").toLongOrNull()
+                ?.takeIf { wire.startsWith("custom:") }
+        }.toSet()
+        runCatching {
+            settings.update {
+                it.copy(
+                    conversations = it.conversations.copy(
+                        mutedCategories = builtins,
+                        mutedCustomCategoryIds = customs,
+                    ),
+                )
+            }
+        }
+    }
+
     private suspend fun onDisplaySettings(value: SyncProtocol.DisplaySettings) {
         val settings = displaySeams.settingsSource ?: return
         runCatching {
@@ -2405,63 +2475,17 @@ class ClientSyncEngine @Inject constructor(
 
     /**
      * Round 74 — profile sync: applies the hub's `peer_profiles`
-     * frame wholesale — each record through the peer profile
-     * store's LWW merge ([PeerProfileStore.applyIfNewer]) with
-     * its inline thumbnail saved beside it, so a tablet that
-     * never receives the 0x10 data-SMS chunks still shows the
-     * face. A record whose thumbnail fails validation is
-     * skipped for the avatar only (the name still applies —
-     * the store's own rule). A missing seam drops the frame;
-     * a throwing write is swallowed — the next snapshot
-     * re-sends the full set.
+     * frame wholesale ([applyPeerProfilesWholesale]): each
+     * record through the peer profile store's LWW merge with
+     * its inline thumbnail saved beside it, and every local
+     * record absent from the frame deleted — the hub is the
+     * source of truth, matching the desktop. A missing seam
+     * drops the frame; a throwing write is swallowed — the
+     * next snapshot re-sends the full set.
      */
     private suspend fun onPeerProfiles(value: SyncProtocol.PeerProfiles) {
         val store = displaySeams.peerProfileStore ?: return
-        runCatching {
-            for (peer in value.profiles) {
-                val applied = store.applyIfNewer(
-                    peerAddress = peer.address,
-                    displayName = peer.displayName,
-                    updatedAtMs = peer.updatedAtMs,
-                    avatarHashHex = peer.avatarHashHex,
-                )
-                val avatarBytes = peer.avatarBase64?.let { b64 ->
-                    runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull()
-                }
-                // Bytes arriving after the record (the normal
-                // sequence) must still save: applyIfNewer
-                // returns false for the identical record, and
-                // skipping here discarded the avatar forever.
-                if (!applied && avatarBytes == null) continue
-                if (avatarBytes != null) {
-                    // Never store bytes that do not hash to the
-                    // frame's avatar hash, and never store a
-                    // frame older than the stored record — a
-                    // stale frame must not overwrite (or, via
-                    // saveAvatar's superseded cleanup, delete)
-                    // the current thumbnail. The identical
-                    // record still saves: its bytes may be
-                    // arriving after the record landed.
-                    val current = runCatching {
-                        store.flow.first()[peer.address.canonicalPhone()]
-                    }.getOrNull()
-                    val isCurrent = current != null &&
-                        current.updatedAtMs == peer.updatedAtMs &&
-                        current.avatarHashHex == peer.avatarHashHex
-                    val hashMatches = peer.avatarHashHex != null &&
-                        com.relay.sms.e2e.ProfileAvatarCodec
-                            .avatarHashHex(avatarBytes) == peer.avatarHashHex
-                    if (isCurrent && hashMatches) {
-                        store.saveAvatar(peer.address, avatarBytes)
-                    }
-                } else if (peer.avatarHashHex == null && applied) {
-                    store.deleteAvatar(peer.address)
-                }
-                // Hash present but no bytes: the name won, the
-                // old thumbnail stays — same rule as the hub's
-                // own snapshot apply.
-            }
-        }
+        runCatching { applyPeerProfilesWholesale(store, value) }
     }
 
     /**

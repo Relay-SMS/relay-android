@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -281,8 +282,15 @@ class SyncEngine(
     /** Per-conversation max message id pushed this session (live path). */
     private val maxSentByConversation = ConcurrentHashMap<Long, Long>()
 
-    /** Baseline max id at collector start — live push only covers newer messages. */
-    private var liveBaselineId: Long = 0L
+    /**
+     * Baseline max id at collector start — live push only covers
+     * newer messages. Null until the read succeeds: a failed read
+     * must NEVER default to 0, or the first conversation diff
+     * would re-push every old message as `message_new` and flood
+     * the linked device with notifications for history.
+     */
+    @Volatile
+    private var liveBaselineId: Long? = null
 
     /** Ids of the most recent messages pushed this session (states watch). */
     private val watchedIds = MutableStateFlow<List<Long>>(emptyList())
@@ -1702,7 +1710,7 @@ class SyncEngine(
         val ids = messages.mapNotNull { it.id.toLongOrNull() }
         val maxId = ids.maxOrNull() ?: return
         maxSentByConversation.compute(conversationId) { _, previous ->
-            maxOf(previous ?: liveBaselineId, maxId)
+            maxOf(previous ?: liveBaselineId ?: maxId, maxId)
         }
         for (message in messages) {
             val id = message.id.toLongOrNull() ?: continue
@@ -1738,7 +1746,19 @@ class SyncEngine(
      * sync-relevant changed and nothing is pushed.
      */
     private suspend fun collectConversations() {
-        liveBaselineId = runCatching { source.maxMessageId() }.getOrDefault(0L)
+        // The baseline read retries until it succeeds — never a
+        // 0 default (see [liveBaselineId]). Live push stays silent
+        // meanwhile; the sync stream still delivers everything.
+        while (liveBaselineId == null) {
+            try {
+                liveBaselineId = source.maxMessageId()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Timber.w(t, "SyncEngine: live baseline read failed, retrying")
+                delay(BASELINE_RETRY_MS)
+            }
+        }
         var firstEmission = true
         source.observeConversations().collect { list ->
             val snapshot = list.associateBy { it.id }
@@ -1754,9 +1774,10 @@ class SyncEngine(
 
     /** Seeds the live path's per-conversation max ids at the session baseline. */
     private fun baselineMaxSent(list: List<SyncedConversation>) {
+        val baseline = liveBaselineId ?: return
         for (conversation in list) {
             conversation.id.toLongOrNull()?.let { id ->
-                maxSentByConversation.putIfAbsent(id, liveBaselineId)
+                maxSentByConversation.putIfAbsent(id, baseline)
             }
         }
     }
@@ -1779,8 +1800,9 @@ class SyncEngine(
             val conversationId = conversation.id.toLongOrNull()
             when {
                 old == null -> {
-                    if (conversationId != null) {
-                        maxSentByConversation.putIfAbsent(conversationId, liveBaselineId)
+                    val baseline = liveBaselineId
+                    if (conversationId != null && baseline != null) {
+                        maxSentByConversation.putIfAbsent(conversationId, baseline)
                     }
                     send(
                         SyncProtocol.encodeConversationUpdated(
@@ -1812,7 +1834,9 @@ class SyncEngine(
 
     /** Pushes the messages that arrived in [conversationId] since the last push, oldest first. */
     private suspend fun pushNewMessages(conversationId: Long) {
-        val afterId = maxSentByConversation[conversationId] ?: liveBaselineId
+        // No baseline yet (its read is still retrying): push
+        // nothing rather than everything (see [liveBaselineId]).
+        val afterId = maxSentByConversation[conversationId] ?: liveBaselineId ?: return
         val fresh = source.messagesAfter(conversationId, afterId)
         if (fresh.isEmpty()) return
         for (message in fresh) {
@@ -2112,6 +2136,9 @@ class SyncEngine(
 
         /** How many recent message ids the states watch follows. */
         const val WATCHED_STATES_LIMIT = 200
+
+        /** Retry pause for the live-baseline read (see [liveBaselineId]). */
+        const val BASELINE_RETRY_MS = 1_000L
     }
 }
 

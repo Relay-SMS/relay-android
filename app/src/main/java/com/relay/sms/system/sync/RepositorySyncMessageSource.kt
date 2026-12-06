@@ -1819,25 +1819,57 @@ class RepositorySyncMessageSource @Inject constructor(
     // -- Category mutes ----------------------------------------------
 
     override fun observeMutedCategories(): Flow<Set<String>> =
-        settings.flow.map { it.conversations.mutedCategories.mapToWire() }
+        settings.flow.map { current ->
+            current.conversations.mutedCategories.mapToWire() +
+                current.conversations.mutedCustomCategoryIds.map { id -> "custom:$id" }
+        }
 
     override suspend fun mutedCategories(): Set<String>? =
-        settings.hydratedOrNull()?.conversations?.mutedCategories?.mapToWire()
+        settings.hydratedOrNull()?.conversations?.let { conversations ->
+            conversations.mutedCategories.mapToWire() +
+                conversations.mutedCustomCategoryIds.map { id -> "custom:$id" }
+        }
 
     override suspend fun setCategoryMuted(category: String, muted: Boolean): ActionResult {
         val parsed = category.toMessageCategory()
-            ?: return ActionResult(
+        val customId = category.removePrefix("custom:").toLongOrNull()
+            ?.takeIf { category.startsWith("custom:") }
+        if (parsed == null && customId == null) {
+            return ActionResult(
                 ok = false,
                 code = SyncProtocol.MessageFailed.INVALID_REQUEST,
                 message = "Unknown category.",
             )
-        settings.update { current ->
-            val mutedSet = if (muted) {
-                current.conversations.mutedCategories + parsed
-            } else {
-                current.conversations.mutedCategories - parsed
+        }
+        if (customId != null) {
+            val exists = customCategoryRepo?.observeAll()?.first()
+                ?.any { it.id == customId } ?: false
+            if (!exists) {
+                return ActionResult(
+                    ok = false,
+                    code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                    message = "Unknown category.",
+                )
             }
-            current.copy(conversations = current.conversations.copy(mutedCategories = mutedSet))
+        }
+        settings.update { current ->
+            if (parsed != null) {
+                val mutedSet = if (muted) {
+                    current.conversations.mutedCategories + parsed
+                } else {
+                    current.conversations.mutedCategories - parsed
+                }
+                current.copy(conversations = current.conversations.copy(mutedCategories = mutedSet))
+            } else {
+                val mutedSet = if (muted) {
+                    current.conversations.mutedCustomCategoryIds + customId!!
+                } else {
+                    current.conversations.mutedCustomCategoryIds - customId!!
+                }
+                current.copy(
+                    conversations = current.conversations.copy(mutedCustomCategoryIds = mutedSet),
+                )
+            }
         }
         return ActionResult(ok = true)
     }
@@ -2672,7 +2704,7 @@ private fun Contact.toSynced(): SyncedContact? {
     val name = displayName?.takeIf { it.isNotBlank() } ?: return null
     val phones = phones.map { it.normalized }.filter { it.isNotEmpty() }.distinct()
     if (phones.isEmpty()) return null
-    val hasPhoto = photoUri != null
+    val hasPhoto = photoUri != null || photoFullUri != null
     return SyncedContact(
         displayName = name,
         phones = phones,

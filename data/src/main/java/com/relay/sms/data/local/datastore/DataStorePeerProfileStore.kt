@@ -161,19 +161,29 @@ class DataStorePeerProfileStore @Inject constructor(
         val canonical = peerAddress.canonicalPhone()
         val dir = File(context.filesDir, AVATAR_DIR)
         if (avatarHashHex != null) {
+            // The hash-named file is verified, not trusted by
+            // name: a corrupt/partial file (or one written by
+            // a crashed save under the new name) otherwise
+            // showed a broken/old face forever, and its mere
+            // existence told the repair request nothing was
+            // missing. Size-cap first, then hash; a mismatch
+            // deletes the file and reads as missing, which is
+            // what triggers the repair.
             val hashed = File(dir, "$canonical-$avatarHashHex.jpg")
-            if (hashed.exists()) return hashed
+            if (hashed.exists()) {
+                return verifiedAvatarFile(hashed, avatarHashHex, deleteOnMismatch = true)
+            }
             // Legacy fallback ONLY when the unhashed file's
             // bytes actually hash to the requested avatar.
             // Returning it unverified showed the OLD face
             // indefinitely after a change (and made the
             // missing-avatar repair think nothing was missing).
             val legacy = File(dir, "$canonical.jpg")
-            val legacyMatches = legacy.exists() && runCatching {
-                legacy.length() in 1..MAX_AVATAR_BYTES.toLong() &&
-                    avatarHashHex(legacy.readBytes()) == avatarHashHex
-            }.getOrDefault(false)
-            return legacy.takeIf { legacyMatches }
+            return if (legacy.exists()) {
+                verifiedAvatarFile(legacy, avatarHashHex, deleteOnMismatch = false)
+            } else {
+                null
+            }
         }
         return File(dir, "$canonical.jpg").takeIf { it.exists() }
     }
@@ -196,6 +206,18 @@ class DataStorePeerProfileStore @Inject constructor(
             deleteSupersededAvatars(peerAddress.canonicalPhone(), keepHashHex = null)
         }.onFailure { t ->
             Timber.w(t, "PeerProfileStore: avatar delete failed")
+        }
+    }
+
+    override suspend fun deleteProfile(peerAddress: String) {
+        val canonical = peerAddress.canonicalPhone()
+        runCatching {
+            dataStore.edit { prefs ->
+                prefs[KEY_PROFILES] = encode(without(decode(prefs[KEY_PROFILES]), canonical))
+            }
+            deleteSupersededAvatars(canonical, keepHashHex = null)
+        }.onFailure { t ->
+            Timber.w(t, "PeerProfileStore: profile delete failed")
         }
     }
 
@@ -262,6 +284,35 @@ class DataStorePeerProfileStore @Inject constructor(
                 .sortedByDescending { it.value.updatedAtMs }
                 .take(MAX_ENTRIES)
             return kept.associate { it.key to it.value }
+        }
+
+        /** [current] without [peerAddress]'s record (canonicalised). Pure. */
+        fun without(
+            current: Map<String, PeerProfileStore.Record>,
+            peerAddress: String,
+        ): Map<String, PeerProfileStore.Record> =
+            current - peerAddress.canonicalPhone()
+
+        /**
+         * [file] when its bytes actually hash to
+         * [avatarHashHex] (size-capped before reading), else
+         * null — deleting the file first when
+         * [deleteOnMismatch], so a corrupt hash-named file
+         * cannot keep posing as the current avatar. Pure
+         * file IO, no store state.
+         */
+        fun verifiedAvatarFile(
+            file: File,
+            avatarHashHex: String,
+            deleteOnMismatch: Boolean,
+        ): File? {
+            val matches = runCatching {
+                file.length() in 1..MAX_AVATAR_BYTES.toLong() &&
+                    avatarHashHex(file.readBytes()) == avatarHashHex
+            }.getOrDefault(false)
+            if (matches) return file
+            if (deleteOnMismatch) runCatching { file.delete() }
+            return null
         }
 
         /** Encodes the map as the stored comma-joined string. Pure. */

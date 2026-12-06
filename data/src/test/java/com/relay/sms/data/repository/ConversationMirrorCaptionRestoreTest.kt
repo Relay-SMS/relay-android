@@ -58,6 +58,7 @@ class ConversationMirrorCaptionRestoreTest {
     private val database = mockk<AppDatabase>()
     private val conversationDao = mockk<ConversationDao>()
     private val messageDao = mockk<MessageDao>()
+    private val attachmentDao = mockk<AttachmentDao>()
     private val contacts = mockk<ContactRepository>()
 
     private fun mirror() = ConversationMirror(
@@ -65,7 +66,7 @@ class ConversationMirrorCaptionRestoreTest {
         conversationDao = conversationDao,
         messageDao = messageDao,
         scheduledMessageDao = mockk<ScheduledMessageDao>(),
-        attachmentDao = mockk<AttachmentDao>(),
+        attachmentDao = attachmentDao,
         contacts = contacts,
         phoneIdentity = mockk<PhoneIdentity>(),
         notifications = mockk<ConversationNotificationCanceller>(),
@@ -111,6 +112,7 @@ class ConversationMirrorCaptionRestoreTest {
     )
 
     private fun stubRowAndConv(body: String, lastMessageAt: Long, preview: String?) {
+        coEvery { attachmentDao.chunkNameForMessage(MSG_ID) } returns null
         coEvery { messageDao.findById(MSG_ID) } returns row(body)
         coEvery { conversationDao.findById(CONV_ID) } returns conv(lastMessageAt, preview)
         coEvery { messageDao.update(any()) } just Runs
@@ -187,5 +189,24 @@ class ConversationMirrorCaptionRestoreTest {
 
         coVerify(exactly = 0) { messageDao.update(any()) }
         coVerify(exactly = 0) { conversationDao.update(any()) }
+    }
+
+    @Test
+    fun `a late chunk label anchors to the transfer start and leaves a newer text preview`() = runTest {
+        // The chunk row is dated NOW (its arrival), the transfer
+        // started before the newer text that owns the preview.
+        stubRowAndConv(body = "", lastMessageAt = NOW - 1_000L, preview = "ahh nice")
+        coEvery { attachmentDao.chunkNameForMessage(MSG_ID) } returns
+            "relay-media-0123456789abcdef-2-of-3.jpg.part"
+        coEvery {
+            attachmentDao.earliestChunkTransferDate(CONV_ID, "0123456789abcdef")
+        } returns NOW - 120_000L
+        val convSlot = slot<ConversationEntity>()
+        coEvery { conversationDao.update(capture(convSlot)) } just Runs
+
+        assertThat(mirror().restoreEncryptedPreviewLabel(MSG_ID, "🖼️ Photo")).isTrue()
+
+        assertThat(convSlot.captured.lastMessagePreview).isEqualTo("ahh nice")
+        assertThat(convSlot.captured.lastMessageAt).isEqualTo(NOW - 1_000L)
     }
 }
