@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -125,10 +126,12 @@ internal data class ImageGroupRevealTransform(
 
 /**
  * The deck grow/slide at [fraction] (0 = still in the stack,
- * 1 = settled in its slot), mirroring the desktop keyframes:
- * the photo starts up at the stack's position, fanned at the
- * peek layers' tilt and slightly small, then slides down and
- * grows into place. A sent stack mirrors the tilt.
+ * 1 = settled in its slot): the photo is fanned at the peek
+ * layers' tilt and slightly small, then grows into place as
+ * its slot opens below the first photo. It never translates
+ * upward — Kristin 2026-12-07: members appeared above/past
+ * the first image and then came down behind it; they must
+ * only emerge below it. A sent stack mirrors the tilt.
  */
 internal fun imageGroupRevealTransform(
     fraction: Float,
@@ -140,7 +143,7 @@ internal fun imageGroupRevealTransform(
         val t = f / 0.6f
         ImageGroupRevealTransform(
             alpha = 0.55f + 0.37f * t,
-            translationYFraction = -0.72f + 0.54f * t,
+            translationYFraction = 0f,
             rotationDegrees = 2.2f - 1.4f * t,
             scale = 0.96f + 0.025f * t,
         )
@@ -148,7 +151,7 @@ internal fun imageGroupRevealTransform(
         val t = (f - 0.6f) / 0.4f
         ImageGroupRevealTransform(
             alpha = 0.92f + 0.08f * t,
-            translationYFraction = -0.18f + 0.18f * t,
+            translationYFraction = 0f,
             rotationDegrees = 0.8f - 0.8f * t,
             scale = 0.985f + 0.015f * t,
         )
@@ -180,7 +183,10 @@ internal fun imageGroupRevealTransform(
  * leader anchor in the thread screen keeps the first photo
  * at the top while the rest spill below it, pushing the
  * thread down. The photo is bottom-anchored in its growing
- * slot and clipped, so it emerges from behind the deck.
+ * slot and clipped TO THE SLOT (clipToBounds outermost), so
+ * it only ever emerges below the first photo — the old
+ * negative translation moved the clipped slice up over the
+ * leader (Kristin 2026-12-07).
  */
 internal fun Modifier.imageGroupReveal(
     fraction: Float?,
@@ -189,6 +195,7 @@ internal fun Modifier.imageGroupReveal(
     val transform = imageGroupRevealTransform(fraction, outgoing)
     val heightFraction = fraction.coerceIn(0f, 1f)
     this
+        .clipToBounds()
         .layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
             val slotHeight = (placeable.height * heightFraction).roundToInt()

@@ -197,6 +197,8 @@ class ContactsReader @Inject constructor(
             }
         } else {
             photoLess
+        }?.let { contact ->
+            contact.id?.let { contact.copy(emails = emailsForContact(it)) } ?: contact
         }
         // PII-free diagnostic: found/photo shape only, never
         // the number, name, or URI.
@@ -237,6 +239,66 @@ class ContactsReader @Inject constructor(
      *
      * Never throws: a provider refusal reads as no photo.
      */
+    /** Emails for one contact, primary first; a provider failure reads as none. */
+    private fun emailsForContact(contactId: Long): List<String> = runCatching {
+        val rows = mutableListOf<Pair<Boolean, String?>>()
+        resolver.query(
+            ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Email.ADDRESS,
+                ContactsContract.CommonDataKinds.Email.IS_PRIMARY,
+            ),
+            "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?",
+            arrayOf(contactId.toString()),
+            "${ContactsContract.CommonDataKinds.Email.IS_PRIMARY} DESC, " +
+                "${ContactsContract.CommonDataKinds.Email._ID} ASC",
+        )?.use { cursor ->
+            val addressIndex = cursor.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Email.ADDRESS,
+            )
+            val primaryIndex = cursor.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Email.IS_PRIMARY,
+            )
+            while (cursor.moveToNext()) {
+                rows += (cursor.getInt(primaryIndex) != 0) to cursor.getString(addressIndex)
+            }
+        }
+        normalizeContactEmails(rows)
+    }.getOrDefault(emptyList())
+
+    /** Every contact's emails grouped by contact id, primary first. */
+    private fun emailsByContactId(): Map<Long, List<String>> = runCatching {
+        val rowsByContactId = mutableMapOf<Long, MutableList<Pair<Boolean, String?>>>()
+        resolver.query(
+            ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Email.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Email.ADDRESS,
+                ContactsContract.CommonDataKinds.Email.IS_PRIMARY,
+            ),
+            null,
+            null,
+            "${ContactsContract.CommonDataKinds.Email.IS_PRIMARY} DESC, " +
+                "${ContactsContract.CommonDataKinds.Email._ID} ASC",
+        )?.use { cursor ->
+            val contactIndex = cursor.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Email.CONTACT_ID,
+            )
+            val addressIndex = cursor.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Email.ADDRESS,
+            )
+            val primaryIndex = cursor.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Email.IS_PRIMARY,
+            )
+            while (cursor.moveToNext()) {
+                val contactId = cursor.getLong(contactIndex)
+                rowsByContactId.getOrPut(contactId) { mutableListOf() } +=
+                    (cursor.getInt(primaryIndex) != 0) to cursor.getString(addressIndex)
+            }
+        }
+        rowsByContactId.mapValues { (_, rows) -> normalizeContactEmails(rows) }
+    }.getOrDefault(emptyMap())
+
     private fun fallbackPhotoUri(contactId: Long): String? {
         val displayUri = Uri.withAppendedPath(
             ContentUris.withAppendedId(
@@ -373,6 +435,7 @@ class ContactsReader @Inject constructor(
                 timestamps[c.getLong(0)] = c.getLong(1)
             }
         }
+        val emailsByContactId = emailsByContactId()
         return listAll().map { contact ->
             // Same display-photo / blob fallback as the
             // lookup: the snapshot's hasPhoto drives the
@@ -390,10 +453,13 @@ class ContactsReader @Inject constructor(
                 contact
             }
             val updatedAt = withPhoto.id?.let { timestamps[it] }
+            val withEmails = withPhoto.copy(
+                emails = withPhoto.id?.let { emailsByContactId[it] }.orEmpty(),
+            )
             if (updatedAt == null) {
-                withPhoto
+                withEmails
             } else {
-                withPhoto.copy(photoUpdatedAt = updatedAt)
+                withEmails.copy(photoUpdatedAt = updatedAt)
             }
         }
     }
@@ -590,5 +656,22 @@ class ContactsReader @Inject constructor(
         fun isStale(contact: Contact, cachedAtMs: Long, nowMs: Long): Boolean =
             contact.photoUri == null && contact.photoFullUri == null &&
                 nowMs - cachedAtMs >= STALE_CACHE_TTL_MS
+    }
+}
+
+/**
+ * Normalize address-book email rows for display, sync and sharing:
+ * primary addresses first (stable within each group), trimmed,
+ * blank/malformed rows dropped, duplicates removed case-insensitively
+ * while preserving the first spelling.
+ */
+internal fun normalizeContactEmails(rows: List<Pair<Boolean, String?>>): List<String> {
+    val seen = mutableSetOf<String>()
+    return rows.sortedByDescending { it.first }.mapNotNull { (_, raw) ->
+        val email = raw?.trim().orEmpty()
+        val at = email.indexOf('@')
+        val valid = at > 0 && at < email.lastIndex &&
+            email.none { it.isWhitespace() || it.isISOControl() }
+        if (!valid || !seen.add(email.lowercase())) null else email
     }
 }

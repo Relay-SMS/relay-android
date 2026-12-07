@@ -13,7 +13,14 @@ import kotlinx.serialization.Serializable
 @Serializable sealed interface Route
 
 @Serializable data class Conversations(val archived: Boolean = false) : Route
-@Serializable data object Vault : Route
+
+/**
+ * Vault tab. [reopenConversationId] is set only when a Vault thread
+ * was hidden by the background relock (e.g. returning from an
+ * external Photos viewer): the gate runs first, then that same
+ * thread reopens instead of the user landing on Messages.
+ */
+@Serializable data class Vault(val reopenConversationId: Long? = null) : Route
 @Serializable data object Blocked : Route
 @Serializable data object Settings : Route
 @Serializable data object Backup : Route
@@ -62,6 +69,12 @@ import kotlinx.serialization.Serializable
 @Serializable data class Compose(
     val initialAddress: String? = null,
     val groupe: Boolean = false,
+    /**
+     * Details Add — the current thread's participant(s) to
+     * preselect in group mode, newline-joined (addresses never
+     * contain a newline; a list argument has no default NavType).
+     */
+    val initialAddresses: String? = null,
     /** Morning bundle — open straight on the "Name your note" step (3-dot menu "New note"). */
     val note: Boolean = false,
 ) : Route

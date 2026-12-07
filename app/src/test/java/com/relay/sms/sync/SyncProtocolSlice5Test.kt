@@ -181,4 +181,31 @@ class SyncProtocolSlice5Test {
         // the frame stays byte-identical to the pre-Slice-5 shape.
         assertThat(Json.parseToJsonElement(encoded).jsonObject.containsKey("total_contacts")).isFalse()
     }
+
+    @Test fun `contacts encodes emails and an older hub payload parses without them`() {
+        val encoded = SyncProtocol.encodeContacts(
+            SyncProtocol.Contacts(
+                contacts = listOf(
+                    SyncedContact(
+                        displayName = "Marie",
+                        phones = listOf("+15551234567"),
+                        emails = listOf("marie@example.com"),
+                        hasPhoto = false,
+                    ),
+                ),
+                hasMore = false,
+            ),
+        )
+        val contact = Json.parseToJsonElement(encoded).jsonObject["contacts"]
+            ?.jsonArray?.get(0)?.jsonObject
+        assertThat(contact?.get("emails")?.jsonArray?.map { it.jsonPrimitive.content })
+            .containsExactly("marie@example.com")
+        val parsed = Json { ignoreUnknownKeys = true }.decodeFromString(
+            SyncProtocol.Contacts.serializer(),
+            """{"type":"contacts","contacts":[{"display_name":"Marie",""" +
+                """"phones":["+15551234567"],"has_photo":false}],"has_more":false}""",
+        )
+        val contacts = parsed.contacts
+        assertThat(contacts.single().emails).isEmpty()
+    }
 }

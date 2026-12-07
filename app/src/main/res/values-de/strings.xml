@@ -147,6 +147,10 @@
     <string name="details_empty_photos">Fotos, die in dieser Unterhaltung geteilt werden, werden hier angezeigt.</string>
     <string name="details_empty_videos">Videos, die in dieser Unterhaltung geteilt werden, werden hier angezeigt.</string>
     <string name="details_empty_files">Dateien, die in dieser Unterhaltung geteilt werden, werden hier angezeigt.</string>
+    <string name="details_action_email">E-Mail</string>
+    <string name="details_action_share">Teilen</string>
+    <string name="details_action_add">Hinzufügen</string>
+    <string name="details_share_failed">Kontakt konnte nicht geteilt werden</string>
     <string name="details_file_saved">Gespeichert</string>
     <string name="details_file_save_failed">Datei konnte nicht gespeichert werden</string>
     <string name="details_save_copy">Kopie speichern</string>
@@ -958,6 +962,9 @@
     <string name="settings_section_security">Sicherheit &amp; Privatsphäre</string>
     <string name="settings_flag_secure">Privater Bildschirm</string>
     <string name="settings_flag_secure_desc">Verbirgt das Vorschaubild der Unterhaltung in der Systemübersicht und verhindert Bildschirmfotos und Bildschirmaufnahmen, solange die App geöffnet ist.</string>
+    <string name="settings_link_previews">Linkvorschauen</string>
+    <string name="settings_link_previews_subtitle">Vorschau-Karten für Links in Unterhaltungen anzeigen</string>
+    <string name="settings_link_previews_desc">Wenn diese Option aktiviert ist, kontaktiert Relay die verlinkte Website, um Titel und Bild für eine Vorschau-Karte abzurufen. Die Website kann sehen, dass eine Vorschau angefordert wurde. Deaktivieren Sie die Option, um das Abrufen zu stoppen und Vorschau-Karten auszublenden; Links öffnen sich weiterhin beim Antippen.</string>
     <string name="settings_lock_vault_on_leave">Tresor beim Verlassen sperren</string>
     <string name="settings_lock_vault_on_leave_desc">Sperrt den verschlüsselten Tresor automatisch, sobald die App in den Hintergrund geht. Bei der Rückkehr müssen Sie erneut entsperren.</string>
     <string name="settings_panic_code">Tarn-PIN (Panikmodus)</string>

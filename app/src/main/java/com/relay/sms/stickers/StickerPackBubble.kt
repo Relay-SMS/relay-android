@@ -112,9 +112,9 @@ import java.util.zip.ZipInputStream
 /**
  * One chunk message's place in its pack transfer, for the thread
  * list: the leader renders the one pack bubble, every other chunk
- * message renders nothing. [lastMessage] carries the bubble's
- * time/status (the run rules judge it against the message after
- * the transfer, not the next chunk).
+ * message renders nothing. The bubble date is the leader's
+ * (first chunk, original received date); [lastMessage] carries
+ * status and the expiry/recovery clocks only.
  */
 /** Receiving card hides after this long without a new chunk. */
 private const val RECEIVING_CARD_EXPIRY_MS = 24L * 60 * 60 * 1000
@@ -207,6 +207,17 @@ internal fun pendingChunkActiveTransfer(
         null
     }
 }
+
+/**
+ * Identity of one completed transfer's materialization inputs:
+ * the transfer plus where its chunk bytes currently live. The
+ * thread-open pass runs once per signature — a tablet download
+ * landing changes a chunk localUri and re-runs that transfer,
+ * an unrelated chunk arrival re-runs nothing.
+ */
+internal fun hdMaterializationSignature(ui: StickerPackTransferUi): String =
+    ui.transfer.transferId + "|" +
+        ui.chunkAttachments.joinToString(",") { it.localUri }
 
 data class StickerPackTransferUi(
     val transfer: StickerPackTransfer,
@@ -376,8 +387,17 @@ fun rememberStickerPackTransferState(
         val attachmentsById = messages.flatMap { it.attachments }.associateBy { it.id }
         val uiByTransfer = transfers.associateWith { transfer ->
             val lastMessage = messagesById.getValue(transfer.lastMessageId)
-            val nextAfterLast = indexById[transfer.lastMessageId]
-                ?.let { messages.getOrNull(it + 1) }
+            val leaderMessage = messagesById.getValue(transfer.leaderMessageId)
+            // Run rules judge the bubble at its leader position
+            // against the next VISIBLE message after the leader
+            // (skipping this transfer's hidden chunks) — judging
+            // at the last chunk re-dated a late completion.
+            val ownChunkIds = transfer.parts.map { it.messageId }.toSet()
+            val nextAfterLeader = indexById[transfer.leaderMessageId]
+                ?.let { start ->
+                    messages.subList(start + 1, messages.size)
+                        .firstOrNull { it.id !in ownChunkIds }
+                }
             val chunkAttachments = transfer.parts.map {
                 attachmentsById.getValue(it.attachmentId)
             }
@@ -387,8 +407,10 @@ fun rememberStickerPackTransferState(
                     File(
                         context.cacheDir,
                         "chunked_media/${transfer.transferId}.$it",
-                    ).takeIf { file -> file.exists() && file.length() > 0L }
-                        ?.length()
+                        // length() alone: 0 for a missing file, one
+                        // stat instead of exists()+length()+length()
+                        // per outgoing transfer per classification.
+                    ).length().takeIf { it > 0L }
                 }
             } else {
                 null
@@ -403,11 +425,11 @@ fun rememberStickerPackTransferState(
                     exactTotalBytes = senderPreviewBytes,
                 ),
                 isAnchor = false,
-                leaderMessage = messagesById.getValue(transfer.leaderMessageId),
+                leaderMessage = leaderMessage,
                 lastMessage = lastMessage,
-                showTimestamp = isLastOfSenderRun(lastMessage, nextAfterLast),
-                showStatus = isLastOutgoingOfRun(lastMessage, nextAfterLast),
-                showSenderAvatar = isLastOfGroupSenderRun(lastMessage, nextAfterLast),
+                showTimestamp = isLastOfSenderRun(leaderMessage, nextAfterLeader),
+                showStatus = isLastOutgoingOfRun(leaderMessage, nextAfterLeader),
+                showSenderAvatar = isLastOfGroupSenderRun(leaderMessage, nextAfterLeader),
                 // Parts are latest-copy-per-index, so a re-sent
                 // chunk's fresh row clears its failure here. A
                 // window-sliced transfer (first part not loaded)
@@ -509,10 +531,18 @@ fun rememberStickerPackTransferState(
     // change it keeps the grey placeholder that covered the
     // front photo while reassembly was still running.
     var reassembledIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    // Keyed on chunk localUris too: on tablet the bytes land by
-    // download after the transfer is already complete, and a
-    // transferId-only key never re-ran reassembly (grey stack
-    // until scroll, Kristin 2026-12-04).
+    // Signatures already materialized in this composition. The
+    // effect below re-runs whenever ANY transfer's chunk
+    // localUris change; without this it re-validated every
+    // completed HD file in the window each time, and the
+    // reassembledIds bump then invalidated the caller's whole
+    // image-group computation — on every thread open, even
+    // when every file was already on disk (Kristin 2026-12-07,
+    // E2E HD thread-open lag). A signature carries the chunk
+    // localUris, so tablet bytes landing by download still
+    // re-run exactly that transfer (grey stack until scroll,
+    // Kristin 2026-12-04).
+    val materializedSignatures = remember { mutableSetOf<String>() }
     LaunchedEffect(
         completeMedia.map { ui ->
             ui.transfer.transferId to ui.chunkAttachments.map { it.localUri }
@@ -523,19 +553,35 @@ fun rememberStickerPackTransferState(
         // front transfer's reassembly mid-flight and restart it
         // — the Dec-04 grey-front fix (reassembledIds bump)
         // never got its landing to bump for.
+        // Newest first: the transfers on the first screen
+        // materialize before the ones far up the window.
+        val pending = completeMedia
+            .sortedByDescending { it.lastMessage.date }
+            .filter { ui ->
+                hdMaterializationSignature(ui) !in materializedSignatures
+            }
+        if (pending.isEmpty()) return@LaunchedEffect
         val landed = withContext(Dispatchers.IO + NonCancellable) {
             val ids = mutableSetOf<String>()
-            for (ui in completeMedia) {
+            for (ui in pending) {
                 val ext = ui.transfer.mediaExtension ?: continue
                 val dir = File(context.cacheDir, "chunked_media").apply { mkdirs() }
                 val out = File(dir, "${ui.transfer.transferId}.$ext")
+                // Only a file that was NOT already valid needs
+                // the reassembledIds bump: bumping for files
+                // that were sitting on disk forced a full
+                // regroup/recompose on every open for nothing.
+                val alreadyValid = chunkedCacheFileValid(out, ext)
                 // Repair, don't just trust non-empty: a bad cache
                 // file stranded the stack front grey across
                 // leave/re-enter (Kristin 2026-12-06).
                 val materialized = materializeChunkedMediaFile(out, ext) {
                     reassemblePackZip(context, resolver, ui)
                 }
-                if (materialized) ids += ui.transfer.transferId
+                if (materialized) {
+                    materializedSignatures += hdMaterializationSignature(ui)
+                    if (!alreadyValid) ids += ui.transfer.transferId
+                }
             }
             ids
         }
@@ -809,7 +855,10 @@ fun StickerPackBubble(
                         }
                     }
                     BubbleTimestamp(
-                        message = ui.lastMessage,
+                        message = chunkedMediaDisplayMessage(
+                            ui.leaderMessage,
+                            ui.lastMessage,
+                        ),
                         showTimestamp = ui.showTimestamp,
                         showStatus = ui.showStatus,
                         textColor = textColor,
@@ -1220,7 +1269,10 @@ private fun SingleStickerChunkBubble(
                         }
                     }
                     BubbleTimestamp(
-                        message = ui.lastMessage,
+                        message = chunkedMediaDisplayMessage(
+                            ui.leaderMessage,
+                            ui.lastMessage,
+                        ),
                         showTimestamp = ui.showTimestamp,
                         showStatus = ui.showStatus,
                         textColor = cs.onSurfaceVariant,
@@ -1593,7 +1645,10 @@ private fun ChunkedCompletePlaceholder(
                     )
                 }
                 BubbleTimestamp(
-                    message = ui.lastMessage,
+                    message = chunkedMediaDisplayMessage(
+                        ui.leaderMessage,
+                        ui.lastMessage,
+                    ),
                     showTimestamp = ui.showTimestamp,
                     showStatus = ui.showStatus,
                     textColor = Color.White,
@@ -1978,18 +2033,20 @@ private fun ChunkedMediaProgressCard(
 }
 
 /**
- * Display copy for a completed chunked HD bubble: time/status ride
- * the LAST chunk, but caption and reaction ride the LEADER — the
- * message every menu/reaction callback targets. Reading the
- * reaction off the last chunk made reacting to an HD video look
- * like nothing happened (Kristin 2026-12-04).
+ * Display copy for a completed chunked HD bubble: date, caption
+ * and reaction ride the LEADER (first chunk — the original
+ * received date; a late completion must not re-date the bubble
+ * to Today, Kristin 2026-12-07), status/read ride the LAST
+ * chunk. Reading the reaction off the last chunk made reacting
+ * to an HD video look like nothing happened (Kristin
+ * 2026-12-04).
  */
 internal fun chunkedMediaDisplayMessage(leader: Message, last: Message): Message =
-    last.copy(
-        body = leader.body,
-        reactionEmoji = leader.reactionEmoji,
-        reactionByAddress = leader.reactionByAddress,
-        reactionIsOwn = leader.reactionIsOwn,
+    leader.copy(
+        status = last.status,
+        read = last.read,
+        readAt = last.readAt,
+        encrypted = last.encrypted,
     )
 
 /**

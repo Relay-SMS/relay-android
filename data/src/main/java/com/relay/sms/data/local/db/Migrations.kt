@@ -1360,6 +1360,17 @@ object Migrations {
         }
     }
 
+    /**
+     * Details Email/Share on linked devices — synced contact
+     * email addresses in the client cache. Additive: existing
+     * rows read as no email until the next contacts snapshot.
+     */
+    val MIGRATION_42_43: Migration = object : Migration(42, 43) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `synced_contacts` ADD COLUMN `emails` TEXT")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1403,5 +1414,6 @@ object Migrations {
         MIGRATION_39_40,
         MIGRATION_40_41,
         MIGRATION_41_42,
+        MIGRATION_42_43,
     )
 }

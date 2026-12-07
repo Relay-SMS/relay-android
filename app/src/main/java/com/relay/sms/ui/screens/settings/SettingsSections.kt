@@ -183,6 +183,7 @@ enum class SettingsItem(
     SECURITY_AUTO_LOCK_DELAY("security.autoLockDelay", SettingsSection.SECURITY_PRIVACY),
     SECURITY_PANIC_CODE("security.panicCode", SettingsSection.SECURITY_PRIVACY),
     SECURITY_FLAG_SECURE("security.flagSecure", SettingsSection.SECURITY_PRIVACY),
+    SECURITY_LINK_PREVIEWS("privacy.linkPreviewsEnabled", SettingsSection.SECURITY_PRIVACY),
     SECURITY_LOCK_VAULT_ON_LEAVE("security.lockVaultOnLeave", SettingsSection.SECURITY_PRIVACY),
     SECURITY_SMISHING_DETECTION(
         "security.smishingDetectionEnabled",

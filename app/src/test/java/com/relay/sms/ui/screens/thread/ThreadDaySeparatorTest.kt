@@ -112,6 +112,24 @@ class ThreadDaySeparatorTest {
     }
 
     @Test
+    fun `hidden late chunk emits no separator of its own`() {
+        // Kozo grouped HD photos (Kristin 2026-12-07): first
+        // chunk two days ago, completion chunk today hidden
+        // behind the bubble at the first chunk — no "Today"
+        // pill may attach to the hidden row.
+        val (evening, morning) = eveningThenMorning()
+        val messages = listOf(
+            msg(1, date = evening, outgoing = false),
+            msg(2, date = morning, outgoing = false),
+        )
+        val labels = computeDaySeparatorLabels(
+            messages,
+            hiddenIds = setOf(2L),
+        ) { timestampMillis -> "LABEL@$timestampMillis" }
+        assertThat(labels).containsExactly("LABEL@$evening", null).inOrder()
+    }
+
+    @Test
     fun `first message of the thread always gets a separator`() {
         val (evening, _) = eveningThenMorning()
         val labels = computeDaySeparatorLabels(

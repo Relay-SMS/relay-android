@@ -227,6 +227,7 @@ import com.relay.sms.ui.components.toPlaybackUri
 import com.relay.sms.ui.components.toggleReaction
 import com.relay.sms.ui.screens.clientcall.ClientCallStatusRow
 import com.relay.sms.ui.screens.clientcall.ClientCallViewModel
+import com.relay.sms.ui.screens.vault.shouldLeaveForVaultGate
 import com.relay.sms.ui.security.copyToClipboardSensitive
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.BubbleGradient
@@ -257,6 +258,7 @@ import kotlin.math.max
 // deux conventions décimales pour la même taille, sur deux écrans voisins. Les deux passent
 // désormais par le formateur de la plateforme, qui suit la langue de l'application.
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun ThreadScreen(
@@ -275,6 +277,19 @@ fun ThreadScreen(
      * .ComposeScreen] which then funnels back into a thread once a contact is picked.
      */
     onForwardToNewContact: () -> Unit = {},
+    /**
+     * Details Add — start a new group with this thread's
+     * participant(s) preselected. The caller (`AppRoot`) routes
+     * to the compose screen in group mode above this thread, so
+     * Back returns here.
+     */
+    onAddToGroup: (List<String>) -> Unit = {},
+    /**
+     * Vault relock while this thread was open (external viewer,
+     * app switch): route through the Vault gate and reopen this
+     * thread after unlock, instead of popping through to Messages.
+     */
+    onVaultLocked: () -> Unit = onBack,
     viewModel: ThreadViewModel = hiltViewModel(),
 ) {
     // Client mode — tablet calls: the dial + call-state ViewModel,
@@ -316,7 +331,20 @@ fun ThreadScreen(
     val threadNavOwner = LocalLifecycleOwner.current
     LaunchedEffect(vaultHidden) {
         if (vaultHidden) {
-            threadNavOwner.lifecycle.withResumed { onBack() }
+            threadNavOwner.lifecycle.withResumed { }
+            // Fresh read at resume: a retained `true` replayed
+            // after an external-viewer trip must not pop this
+            // thread to the Vault list while the session is
+            // still open. Only an actual relock leaves, and only
+            // while still resumed after the re-read.
+            if (
+                shouldLeaveForVaultGate(viewModel.isVaultStillHidden()) &&
+                threadNavOwner.lifecycle.currentState.isAtLeast(
+                    androidx.lifecycle.Lifecycle.State.RESUMED,
+                )
+            ) {
+                onVaultLocked()
+            }
         }
     }
     // v1.29.1 (issue #60) — « active » pour les notifications seulement quand l'écran est visible :
@@ -792,13 +820,14 @@ fun ThreadScreen(
                 ) ?: reassembled
                 anchor.id to anchor.copy(
                     // Caption/reaction ride the leader chunk;
-                    // position and pill time ride the anchor /
-                    // last chunk (incoming completion).
+                    // position and pill time ride the first
+                    // chunk (original received date — a late
+                    // completion must not re-date to Today).
                     body = ui.leaderMessage.body,
                     reactionEmoji = ui.leaderMessage.reactionEmoji,
                     reactionByAddress = ui.leaderMessage.reactionByAddress,
                     reactionIsOwn = ui.leaderMessage.reactionIsOwn,
-                    date = ui.lastMessage.date,
+                    date = ui.leaderMessage.date,
                     status = ui.lastMessage.status,
                     read = ui.lastMessage.read,
                     readAt = ui.lastMessage.readAt,
@@ -1005,19 +1034,41 @@ fun ThreadScreen(
         // already is when the photo is already at the top —
         // scrolling then only excursions the bubble above into
         // view and back (Kristin 2026-12-06: the green message
-        // above flashed during expansion). The floor keeps a
-        // stack whose photo is cut off above the header from
-        // opening cut off: separator + sender label + padding
-        // above the photo is at most ~112dp.
+        // above flashed during expansion). Only the furniture
+        // ACTUALLY above this leader's photo (day separator,
+        // E2E notices, group sender label, row padding) may
+        // sit above the header: the old blanket 112dp floor
+        // let the photo itself start behind the header when
+        // only a separator preceded it (Kristin 2026-12-07).
+        // Heights are slight underestimates, so the photo
+        // lands at or below the header, never behind it.
+        val leaderMessage = state.messages[chronoIndex]
+        val previousMessage = state.messages.getOrNull(chronoIndex - 1)
+        val noticeCount = e2eNoticePlacement.before.getOrNull(chronoIndex)?.size ?: 0
+        val prePhotoDp = 3.dp +
+            if (previousMessage == null ||
+                !sameDay(previousMessage.date, leaderMessage.date)
+            ) {
+                58.dp
+            } else {
+                0.dp
+            } +
+            42.dp * noticeCount +
+            if (state.conversation?.isGroup == true &&
+                isFirstOfSenderRun(previousMessage, leaderMessage)
+            ) {
+                20.dp
+            } else {
+                0.dp
+            }
         val leaderTopPx = leaderInfo?.offset
-        val desiredLeaderTopPx = if (leaderTopPx == null) {
-            topBarHeightPx
-        } else {
-            leaderTopPx.coerceIn(
-                topBarHeightPx - with(expansionDensity) { 112.dp.roundToPx() },
-                topBarHeightPx,
-            )
-        }
+        val desiredLeaderTopPx = expansionDesiredLeaderTopPx(
+            leaderTopPx = leaderTopPx,
+            topBarHeightPx = topBarHeightPx,
+            prePhotoHeightPx = with(expansionDensity) {
+                prePhotoDp.roundToPx()
+            },
+        )
         // Collapsed leader height, measured: the stack tile
         // plus label/captions. Only a fallback estimate when
         // the leader is somehow not laid out.
@@ -1557,6 +1608,8 @@ fun ThreadScreen(
     // (LocalContextGetResourceValueCall). The val-assigned `onSmartAction`
     // lambda above is NOT flagged — only direct-argument lambdas are.
     val noAppLabel = stringResource(R.string.smart_action_no_app)
+    val detailsShareLabel = stringResource(R.string.details_action_share)
+    val detailsShareFailedLabel = stringResource(R.string.details_share_failed)
     // Round 74 CI lint fix — the custom-sticker failure labels, hoisted like the
     // send-error labels above: the picker lambdas below are passed directly to a
     // composable, so a `context.getString` inside them fails the build
@@ -1739,6 +1792,18 @@ fun ThreadScreen(
     val groupPresenceStatus = rememberGroupPresenceStatus(state.groupPresence)
     val presenceStatus = peerPresenceStatus ?: groupPresenceStatus
     val canCall = state.conversation?.addresses?.size == 1
+    // The one call path, shared by the header button and the
+    // Details action row: tablet dials through the hub, hub
+    // mode opens the system dialer.
+    val callCurrentContact: () -> Unit = {
+        if (state.isClientMode) {
+            state.conversation?.addresses?.firstOrNull()?.raw?.let {
+                clientCallViewModel.dial(it)
+            }
+        } else {
+            viewModel.requestCall()
+        }
+    }
 
     // Client mode — tablet calls: the outgoing call for THIS
     // thread (matched on the normalized number), for the status row
@@ -1883,9 +1948,30 @@ fun ThreadScreen(
         // le label localisé prêt à afficher). Le bloc se reconstruit uniquement quand la
         // liste change OU si la langue change (todayLabel/yesterdayLabel sont keys).
         val daySeparatorLabels: List<String?> = remember(
-            state.messages, todayLabel, yesterdayLabel,
+            state.messages,
+            stickerPackTransfers,
+            todayLabel,
+            yesterdayLabel,
         ) {
-            computeDaySeparatorLabels(state.messages) { timestampMillis ->
+            // Separators follow VISIBLE bubbles only: a hidden
+            // chunk landing days after its transfer's first
+            // chunk must not emit a "Today" pill with no bubble
+            // under it (the bubble sits at its first chunk).
+            val hiddenChunkIds = stickerPackTransfers.entries
+                .filter { (_, ui) ->
+                    !ui.isAnchor ||
+                        (
+                            ui.transfer.incoming && !ui.transfer.complete &&
+                                System.currentTimeMillis() - ui.lastMessage.date >
+                                24L * 60 * 60 * 1000
+                            )
+                }
+                .map { it.key }
+                .toSet()
+            computeDaySeparatorLabels(
+                state.messages,
+                hiddenIds = hiddenChunkIds,
+            ) { timestampMillis ->
                 formatters.daySeparatorLabel(
                     timestampMillis = timestampMillis,
                     todayLabel = todayLabel,
@@ -2701,15 +2787,7 @@ fun ThreadScreen(
             // the audio stays there) instead of opening this
             // device's dialer, which has no SIM to call with.
             // Hub mode keeps the system dialer.
-            onCall = {
-                if (state.isClientMode) {
-                    state.conversation?.addresses?.firstOrNull()?.raw?.let {
-                        clientCallViewModel.dial(it)
-                    }
-                } else {
-                    viewModel.requestCall()
-                }
-            },
+            onCall = callCurrentContact,
             // The ⋮ opens the details side panel directly (no
             // overflow menu any more) — same as tapping the name.
             onDetails = { detailsPanelOpen = true },
@@ -3628,6 +3706,49 @@ fun ThreadScreen(
                             state.memberNames[addr]
                                 ?: addr.formatPhoneNumberForDisplay()
                             )
+                    },
+                    // Details action row: Email only with an
+                    // address; Call reuses the header path;
+                    // Share hands over the vCard; Add starts a
+                    // new group with this thread's participant(s)
+                    // preselected (SMS cannot add to a thread).
+                    contactEmail = state.contactEmails.firstOrNull(),
+                    onCall = callCurrentContact,
+                    onEmail = {
+                        val email = state.contactEmails.firstOrNull()
+                        val opened = email != null && runCatching {
+                            context.startActivity(SmartActionIntents.emailIntent(email))
+                            true
+                        }.getOrDefault(false)
+                        if (!opened) {
+                            scope.launch { snackbarHost.showSnackbar(noAppLabel) }
+                        }
+                    },
+                    onShareContact = {
+                        val number = state.conversation?.addresses
+                            ?.firstOrNull()?.raw.orEmpty()
+                        scope.launch {
+                            val shared = com.relay.sms.ui.screens.details.shareContact(
+                                context = context,
+                                displayName = state.contactName ?: title,
+                                number = number,
+                                emails = state.contactEmails,
+                                contactId = state.contactId
+                                    .takeIf { !state.isClientMode },
+                                chooserTitle = detailsShareLabel,
+                            )
+                            if (!shared) {
+                                snackbarHost.showSnackbar(detailsShareFailedLabel)
+                            }
+                        }
+                    },
+                    onAddToGroup = {
+                        val participants = state.conversation?.addresses
+                            ?.map { it.raw }?.distinct().orEmpty()
+                        if (participants.isNotEmpty()) {
+                            detailsPanelOpen = false
+                            onAddToGroup(participants)
+                        }
                     },
                 ),
                 onDismiss = { detailsPanelOpen = false },
@@ -5585,10 +5706,25 @@ private fun sameDay(a: Long, b: Long): Boolean {
  */
 internal fun computeDaySeparatorLabels(
     messages: List<Message>,
+    hiddenIds: Set<Long> = emptySet(),
     labelFor: (timestampMillis: Long) -> String,
-): List<String?> = messages.mapIndexed { index, msg ->
-    val prev = messages.getOrNull(index - 1)
-    if (prev == null || !sameDay(prev.date, msg.date)) labelFor(msg.date) else null
+): List<String?> {
+    var prevVisible: Message? = null
+    return messages.map { msg ->
+        if (msg.id in hiddenIds) {
+            null
+        } else {
+            val label = if (prevVisible == null ||
+                !sameDay(prevVisible.date, msg.date)
+            ) {
+                labelFor(msg.date)
+            } else {
+                null
+            }
+            prevVisible = msg
+            label
+        }
+    }
 }
 
 /**
@@ -6052,7 +6188,7 @@ private fun CollapsedImageGroupBranch(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 private fun ThreadMessageItem(
     msg: Message,
@@ -6062,6 +6198,7 @@ private fun ThreadMessageItem(
     conversationDisplayName: String?,
     /** Relay — `true` si le fil est un groupe : seul ce cas montre l'étiquette. */
     isGroup: Boolean = false,
+    linkPreviewsEnabled: Boolean = true,
     /**
      * Round 71 — the sender's avatar for this message in a GROUP
      * (see [GroupMessageAvatar]): the bubbles draw it at the
@@ -6615,6 +6752,7 @@ private fun ThreadMessageItem(
                             isIncomingGroup = derived.isIncomingGroup,
                             customBubbleColorArgb = bubbleColorArgb,
                             smishingReasons = smishingReasons,
+                            linkPreviewsEnabled = linkPreviewsEnabled,
                             searchHighlight = searchHighlight,
                         )
                     }

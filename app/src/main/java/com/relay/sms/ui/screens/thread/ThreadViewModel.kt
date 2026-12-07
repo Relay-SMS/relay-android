@@ -259,6 +259,16 @@ class ThreadViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
     /**
+     * Fresh hidden-state read for the resume-time exit decision.
+     * [vaultHidden] can replay a retained `true` on return from an
+     * external viewer before its upstream recomputes against the
+     * live Vault session; this re-reads the repository flow so a
+     * session that is still open keeps the user in this thread.
+     */
+    suspend fun isVaultStillHidden(): Boolean =
+        repo.observeVaultHidden(conversationId).first()
+
+    /**
      * Size of the loaded window. Raising it widens the query in place and the repository
      * re-subscribes via `flatMapLatest`. It starts at [INITIAL_WINDOW_SIZE], not [PAGE_SIZE]:
      * the first paint composes and lays out the whole window before jumping to its bottom,
@@ -622,6 +632,16 @@ class ThreadViewModel @Inject constructor(
          * groups and for peers that never pushed a name.
          */
         val peerDisplayName: String? = null,
+        /**
+         * Details action row — the 1:1 contact behind this thread
+         * (null for groups/unknown): [contactId] shares the
+         * provider vCard on the hub, [contactName] names the
+         * generated card, [contactEmails] (primary first) drives
+         * the Email action and rides the shared card.
+         */
+        val contactId: Long? = null,
+        val contactName: String? = null,
+        val contactEmails: List<String> = emptyList(),
         val messageCount: Int = 0,
         /** Older messages exist beyond the loaded window. */
         val hasMoreMessages: Boolean = false,
@@ -707,6 +727,8 @@ class ThreadViewModel @Inject constructor(
          * sur les bulles entrantes côté [com.relay.sms.ui.screens.thread.ThreadScreen].
          */
         val smishingDetectionEnabled: Boolean = true,
+        /** Privacy toggle for link preview fetching/rendering. */
+        val linkPreviewsEnabled: Boolean = true,
         /**
          * v1.11.0 audit P1 — verdicts smishing calculés côté ViewModel sur IO
          * dispatcher (ne plus bloquer le main thread dans `remember` côté
@@ -1212,6 +1234,7 @@ class ThreadViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         smishingDetectionEnabled = enabled,
+                        linkPreviewsEnabled = snapshot.conversations.linkPreviewsEnabled,
                         // Client mode C2 — the thread reads its mode
                         // from the same snapshot (one collect, no
                         // extra subscription).
@@ -1487,6 +1510,17 @@ class ThreadViewModel @Inject constructor(
                         // Round 74 — the pushed display name for a
                         // 1:1 thread with no contact (see the field).
                         peerDisplayName = peerDisplayName,
+                        contactId = if (isGroup) null else firstContact?.id,
+                        contactName = if (isGroup) {
+                            null
+                        } else {
+                            firstContact?.displayName?.takeIf { it.isNotBlank() }
+                        },
+                        contactEmails = if (isGroup) {
+                            emptyList()
+                        } else {
+                            firstContact?.emails.orEmpty()
+                        },
                         memberNames = if (!isGroup) {
                             it.memberNames
                         } else {

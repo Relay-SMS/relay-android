@@ -268,21 +268,18 @@ data class StickerPackTransfer(
     /** The first chunk message chronologically — the transfer's
      * identity: caption and reaction ride it. */
     val leaderMessageId: Long,
-    /** The last chunk message chronologically — its time/status
-     * rides the pack bubble. */
+    /** The last chunk message chronologically — its status and
+     * the expiry/recovery clocks ride it, never the bubble date. */
     val lastMessageId: Long,
     /**
-     * The chunk row the one bubble renders at. Incoming: the
-     * LAST chunk — the image only exists for the receiver once
-     * it completes, and its notification/preview date is the
-     * completion, so the bubble sits at the bottom where the
-     * receiver expects it. Anchoring at the first chunk made
-     * the bubble jump a few messages earlier once paging
-     * loaded the transfer's early chunks (Kristin 2026-12-06,
-     * Kozo HD image: bottom on entry, gone from the bottom
-     * after scrolling up). Outgoing: the FIRST chunk — send
-     * initiation, so grouped images stay above a text sent
-     * while their chunks were still dispatching.
+     * The chunk row the one bubble renders at: the FIRST chunk
+     * chronologically, both directions. A transfer that only
+     * completes (or is repaired) days after its first chunk
+     * arrived keeps its original received date and position —
+     * anchoring incoming at the last chunk re-dated Kozo's
+     * grouped HD photos to "Today" two days later (Kristin
+     * 2026-12-07). The window expansion loads a represented
+     * transfer whole, so the leader is present to anchor at.
      */
     val anchorMessageId: Long = leaderMessageId,
     /** Non-null for a chunked single sticker: its extension. */
@@ -356,11 +353,7 @@ fun stickerPackTransfers(messages: List<StickerPackOfferMessage>): List<StickerP
             parts = acc.partsByIndex.values.sortedBy { it.index },
             leaderMessageId = acc.leaderMessageId,
             lastMessageId = acc.lastMessageId,
-            anchorMessageId = if (key.second) {
-                acc.lastMessageId
-            } else {
-                acc.leaderMessageId
-            },
+            anchorMessageId = acc.leaderMessageId,
             singleStickerExtension = acc.singleStickerExtension,
             mediaExtension = acc.mediaExtension,
         )

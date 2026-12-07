@@ -226,4 +226,29 @@ class ProfileSenderTest {
         assertThat(sender.sendCurrentProfile("5551234567", null)).isFalse()
         assertThat(recording.sent).isEmpty()
     }
+
+    @Test
+    fun `unacked profile retries in full and ack clears it`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        sender.chunkPacingMs = 0
+        sender.ackRetryDelaysMs = listOf(60_000L)
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        assertThat(sender.hasPendingAck("5551234567", 456L)).isTrue()
+        val afterFirst = recording.sent.size
+        // No ack: the retry re-sends packet + chunks + repeat,
+        // forced past the burst dedupe.
+        sender.retryPendingAck("5551234567")
+        assertThat(recording.sent.size).isGreaterThan(afterFirst)
+        assertThat(sender.hasPendingAck("5551234567", 456L)).isTrue()
+        // Ack lands: pending clears.
+        sender.onProfileAck(
+            "5551234567",
+            ProfileAckPacket.Decoded(456L, hash),
+        )
+        assertThat(sender.hasPendingAck("5551234567", 456L)).isFalse()
+    }
 }

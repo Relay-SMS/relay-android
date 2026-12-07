@@ -141,6 +141,26 @@ class ClientContactSyncTest {
         assertThat(f.dao.get("+33622222222")?.displayName).isEqualTo("Alice")
     }
 
+    @Test fun `snapshot rows carry the contact emails`() = runTest {
+        val f = Fixture()
+        f.contactSync.onContacts(
+            SyncProtocol.Contacts(
+                contacts = listOf(
+                    contact(
+                        "Alice",
+                        listOf("+33611111111", "+33622222222"),
+                        emails = listOf("alice@example.com", "alice@work.example"),
+                    ),
+                ),
+                hasMore = false,
+            ),
+        )
+        assertThat(f.dao.get("+33611111111")?.emails)
+            .isEqualTo("alice@example.com\nalice@work.example")
+        assertThat(f.dao.get("+33622222222")?.emails)
+            .isEqualTo("alice@example.com\nalice@work.example")
+    }
+
     @Test fun `final snapshot batch prunes absent numbers`() = runTest {
         val f = Fixture()
         f.dao.upsert(row("+33611111111", "Alice"))
@@ -486,9 +506,11 @@ class ClientContactSyncTest {
             phones: List<String>,
             hasPhoto: Boolean = false,
             photoUpdatedAt: Long? = null,
+            emails: List<String> = emptyList(),
         ) = SyncedContact(
             displayName = displayName,
             phones = phones,
+            emails = emails,
             hasPhoto = hasPhoto,
             photoUpdatedAt = photoUpdatedAt,
         )

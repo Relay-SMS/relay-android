@@ -535,6 +535,13 @@ class VaultViewModel @Inject constructor(
 @Composable
 fun VaultScreen(
     onBack: () -> Unit,
+    /**
+     * Set when a Vault thread was hidden by the background relock:
+     * once this gate passes, reopen that thread (once) instead of
+     * leaving the user on the Vault list — or, as before, popping
+     * through to Messages.
+     */
+    reopenConversationId: Long? = null,
     onOpenThread: (Long) -> Unit,
     // Round 72 — the Vault is a top-level tab now, a peer of the
     // conversation list: the bottom menu switches tabs (see the
@@ -705,6 +712,16 @@ fun VaultScreen(
     // masqué pendant ce temps.
     val pinGateOpen = entryGate?.pinRequired == true && !vaultPinPassed
 
+    VaultReopenThreadEffect(
+        reopenConversationId,
+        gateResolved,
+        pinGateOpen,
+        unlocked,
+        sessionOpen,
+        navEntryResumed,
+        onOpenThread,
+    )
+
     // v1.13.0 — détecte la présence d'un capteur biométrique pour proposer le
     // bouton "Utiliser la biométrie" dans le PinEntryDialog. Lecture pure côté
     // BiometricManager, pas d'effet de bord.
@@ -805,26 +822,7 @@ fun VaultScreen(
     var vaultSheetTarget by remember { mutableStateOf<Long?>(null) }
     var vaultNoteSheetTarget by remember { mutableStateOf<Long?>(null) }
     val snackbarHost = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) {
-        viewModel.events.collect { event ->
-            when (event) {
-                is VaultViewModel.Event.MovedOut -> {
-                    val msg = if (event.count <= 1) {
-                        ctx.getString(R.string.vault_move_out_done)
-                    } else {
-                        ctx.resources.getQuantityString(
-                            R.plurals.vault_bulk_move_out_done,
-                            event.count,
-                            event.count,
-                        )
-                    }
-                    snackbarHost.showSnackbar(msg)
-                }
-                is VaultViewModel.Event.MoveOutFailed ->
-                    snackbarHost.showError(ctx.getString(R.string.vault_move_out_failed))
-            }
-        }
-    }
+    VaultSnackbarEvents(viewModel, snackbarHost, ctx)
 
     // Round 72 — the top search pill (see [rememberVaultSearch]).
     // Avatar fallback (2026-12-05), name half: the winning Relay
@@ -922,7 +920,12 @@ fun VaultScreen(
             // Deuxième barrière, volontairement redondante avec la garde de l'effet d'entrée :
             // celle-ci décide de ne pas ouvrir, celle-là de ne rien montrer. Il faut que les deux
             // cèdent pour que le contenu fuie.
-            val revealContent = gateResolved && !pinGateOpen && unlocked == true
+            // A pending reopen (return from an external viewer after
+            // an actual relock) never flashes the Vault list: the
+            // neutral placeholder holds until the gate passes and
+            // the same thread reopens, or the gate is cancelled.
+            val revealContent = gateResolved && !pinGateOpen && unlocked == true &&
+                reopenConversationId == null
             when {
                 !revealContent -> {
                     // Auth en cours, refusée, ou réglages pas encore lus : neutre, aucun contenu
@@ -1089,6 +1092,102 @@ fun VaultScreen(
         )
     }
 }
+
+/** Move-out snackbar events, extracted from [VaultScreen] (Detekt LongMethod). */
+@Composable
+private fun VaultSnackbarEvents(
+    viewModel: VaultViewModel,
+    snackbarHost: SnackbarHostState,
+    ctx: android.content.Context,
+) {
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is VaultViewModel.Event.MovedOut -> {
+                    val msg = if (event.count <= 1) {
+                        ctx.getString(R.string.vault_move_out_done)
+                    } else {
+                        ctx.resources.getQuantityString(
+                            R.plurals.vault_bulk_move_out_done,
+                            event.count,
+                            event.count,
+                        )
+                    }
+                    snackbarHost.showSnackbar(msg)
+                }
+                is VaultViewModel.Event.MoveOutFailed ->
+                    snackbarHost.showError(ctx.getString(R.string.vault_move_out_failed))
+            }
+        }
+    }
+}
+
+/**
+ * Reopen-after-relock: fire only once every gate condition that
+ * reveals Vault content also holds, and only while this
+ * destination is resumed (never from under another screen).
+ */
+@Composable
+private fun VaultReopenThreadEffect(
+    reopenConversationId: Long?,
+    gateResolved: Boolean,
+    pinGateOpen: Boolean,
+    unlocked: Boolean?,
+    sessionOpen: Boolean,
+    resumed: Boolean,
+    onOpenThread: (Long) -> Unit,
+) {
+    val reopenGuard = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    LaunchedEffect(
+        reopenConversationId,
+        gateResolved,
+        pinGateOpen,
+        unlocked,
+        sessionOpen,
+        resumed,
+    ) {
+        if (
+            shouldReopenVaultThread(
+                reopenConversationId, gateResolved, pinGateOpen, unlocked,
+                sessionOpen, resumed, reopenGuard.get(),
+            ) && reopenGuard.compareAndSet(false, true)
+        ) {
+            onOpenThread(requireNotNull(reopenConversationId))
+        }
+    }
+}
+
+/**
+ * Whether a Vault thread/gallery must leave for the gate on
+ * resume. [hiddenAtResume] is a fresh repository read taken after
+ * the destination resumed — not the retained StateFlow value,
+ * which can replay a stale `true` from before an external-viewer
+ * trip. Session still open ⇒ hidden reads false ⇒ stay in the
+ * thread; only an actual relock routes through the gate.
+ */
+internal fun shouldLeaveForVaultGate(hiddenAtResume: Boolean): Boolean = hiddenAtResume
+
+/**
+ * Whether the Vault gate may reopen the thread that the background
+ * relock hid. Every content-reveal condition must hold; a locked,
+ * unresolved, covered, or already-reopened gate never navigates.
+ */
+internal fun shouldReopenVaultThread(
+    reopenConversationId: Long?,
+    gateResolved: Boolean,
+    pinGateOpen: Boolean,
+    unlocked: Boolean?,
+    sessionOpen: Boolean,
+    resumed: Boolean,
+    alreadyReopened: Boolean,
+): Boolean =
+    reopenConversationId != null &&
+        gateResolved &&
+        !pinGateOpen &&
+        unlocked == true &&
+        sessionOpen &&
+        resumed &&
+        !alreadyReopened
 
 /**
  * Round 72 — whether a vault row matches the top search pill's

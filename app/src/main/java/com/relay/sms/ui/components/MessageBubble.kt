@@ -203,6 +203,8 @@ fun MessageBubble(
      * .SmishingDetector]) — MessageBubble ne fait que le rendu.
      */
     smishingReasons: List<com.relay.sms.domain.smishing.SmishingReason> = emptyList(),
+    /** Privacy toggle: false hides link cards and starts no preview fetch. */
+    linkPreviewsEnabled: Boolean = true,
 ) {
     val isOut = message.isOutgoing
     val cs = MaterialTheme.colorScheme
@@ -478,7 +480,9 @@ fun MessageBubble(
                         // FAILED messages — the card tap would fight the
                         // tap-to-retry, the same reason the linkify is off
                         // there (see the Y6 note below).
-                        if (message.status != com.relay.sms.domain.model.Message.Status.FAILED) {
+                        if (linkPreviewsEnabled &&
+                            message.status != com.relay.sms.domain.model.Message.Status.FAILED
+                        ) {
                             LinkPreviewCard(
                                 body = message.body,
                                 messageId = message.id,

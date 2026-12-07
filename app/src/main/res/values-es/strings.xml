@@ -149,6 +149,10 @@
     <string name="details_empty_photos">Las fotos compartidas en esta conversación se mostrarán aquí.</string>
     <string name="details_empty_videos">Los vídeos compartidos en esta conversación se mostrarán aquí.</string>
     <string name="details_empty_files">Los archivos compartidos en esta conversación se mostrarán aquí.</string>
+    <string name="details_action_email">Correo</string>
+    <string name="details_action_share">Compartir</string>
+    <string name="details_action_add">Añadir</string>
+    <string name="details_share_failed">No se pudo compartir este contacto</string>
     <string name="details_file_saved">Guardado</string>
     <string name="details_file_save_failed">No se pudo guardar el archivo</string>
     <string name="details_save_copy">Guardar una copia</string>
@@ -964,6 +968,9 @@
     <string name="settings_section_security">Seguridad y privacidad</string>
     <string name="settings_flag_secure">Pantalla privada</string>
     <string name="settings_flag_secure_desc">Oculta la miniatura de la conversación en el selector de apps del sistema y bloquea las capturas y la grabación de pantalla mientras la app está abierta.</string>
+    <string name="settings_link_previews">Vistas previas de enlaces</string>
+    <string name="settings_link_previews_subtitle">Mostrar tarjetas de vista previa para enlaces en conversaciones</string>
+    <string name="settings_link_previews_desc">Cuando está activado, Relay contacta con el sitio enlazado para obtener su título e imagen para una tarjeta de vista previa. El sitio puede ver que se solicitó una vista previa. Desactívalo para detener la obtención y ocultar las tarjetas; los enlaces seguirán abriéndose al tocarlos.</string>
     <string name="settings_lock_vault_on_leave">Bloquear la caja fuerte al salir</string>
     <string name="settings_lock_vault_on_leave_desc">Bloquea automáticamente la caja fuerte cifrada en cuanto la app pasa a segundo plano. Al volver tendrá que desbloquearla de nuevo.</string>
     <string name="settings_panic_code">PIN señuelo (modo pánico)</string>

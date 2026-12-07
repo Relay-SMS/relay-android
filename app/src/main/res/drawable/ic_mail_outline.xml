@@ -1,0 +1,22 @@
+<!-- Kristin's supplied mail-outline.svg: envelope outline, 26x26 viewBox,
+     stroke 1.625. Black here; the Icon call site tints it on-surface. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="26dp"
+    android:height="26dp"
+    android:viewportWidth="26"
+    android:viewportHeight="26">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4.46875 4.875H21.5312C22.6531 4.875 23.5625 5.78442 23.5625 6.90625V19.0938C23.5625 20.2156 22.6531 21.125 21.5312 21.125H4.46875C3.34692 21.125 2.4375 20.2156 2.4375 19.0938V6.90625C2.4375 5.78442 3.34692 4.875 4.46875 4.875Z"
+        android:strokeWidth="1.625"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M5.6875 8.125L13 13.8125L20.3125 8.125"
+        android:strokeWidth="1.625"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

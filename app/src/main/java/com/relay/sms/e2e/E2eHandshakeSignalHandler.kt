@@ -571,6 +571,27 @@ internal class E2eHandshakeSignalHandler(
                 runCatching { store.saveAvatar(sender, pending.bytes) }
             }
         }
+        // Ack when this profile is fully held: the record is
+        // the stored one and (no avatar, or the thumbnail file
+        // is present and hash-verified). The sender retries
+        // until this lands, so acking early would strand a
+        // missing thumbnail; acking never is the old bug.
+        val held = runCatching { store.flow.first()[sender] }.getOrNull()
+        val complete = held != null &&
+            held.updatedAtMs == packet.updatedAtMs &&
+            held.avatarHashHex == packet.avatarHashHex &&
+            (
+                packet.avatarHashHex == null ||
+                    store.avatarFile(sender, packet.avatarHashHex) != null
+                )
+        if (complete) {
+            optionalStores.profileSender?.sendProfileAck(
+                address,
+                subId,
+                packet.updatedAtMs,
+                packet.avatarHashHex,
+            )
+        }
         // Missing-chunk repair: the sender repeats this
         // packet after its chunk burst, so a profile packet
         // landing while a matching reassembly is incomplete
@@ -689,8 +710,23 @@ internal class E2eHandshakeSignalHandler(
                 )
                 return
             }
-            runCatching { store.saveAvatar(sender, reassembled) }
+            val saved = runCatching { store.saveAvatar(sender, reassembled) }
+                .getOrNull()
+            if (saved != null) {
+                optionalStores.profileSender?.sendProfileAck(
+                    address,
+                    null,
+                    chunk.updatedAtMs,
+                    hash,
+                )
+            }
         }
+    }
+
+    /** Profile ack from [address]: clears the sender-side retry. */
+    fun handleProfileAck(address: String, ack: ProfileAckPacket.Decoded): Boolean {
+        optionalStores.profileSender?.onProfileAck(address, ack)
+        return true
     }
 
     /** Completed thumbnails awaiting their profile packet (see its ordering rules). */

@@ -148,6 +148,10 @@
     <string name="details_empty_photos">Photos shared in this conversation will show here.</string>
     <string name="details_empty_videos">Videos shared in this conversation will show here.</string>
     <string name="details_empty_files">Files shared in this conversation will show here.</string>
+    <string name="details_action_email">Email</string>
+    <string name="details_action_share">Share</string>
+    <string name="details_action_add">Add</string>
+    <string name="details_share_failed">Couldn\'t share this contact</string>
     <string name="details_file_saved">Saved</string>
     <string name="details_file_save_failed">Couldn\'t save the file</string>
     <string name="details_save_copy">Save a copy</string>
@@ -966,6 +970,9 @@
     <string name="settings_section_security">Security &amp; privacy</string>
     <string name="settings_flag_secure">Private screen</string>
     <string name="settings_flag_secure_desc">Hides the conversation thumbnail in the system task switcher and blocks screenshots / screen recording while the app is open.</string>
+    <string name="settings_link_previews">Link previews</string>
+    <string name="settings_link_previews_subtitle">Show preview cards for links in conversations</string>
+    <string name="settings_link_previews_desc">When this is on, Relay contacts the linked site to fetch its title and image for a preview card. The site can see that a preview was requested. Turn this off to stop preview fetching and hide preview cards; links still open when you tap them.</string>
     <string name="settings_lock_vault_on_leave">Lock vault on leave</string>
     <string name="settings_lock_vault_on_leave_desc">Automatically locks the encrypted vault as soon as the app goes to the background. You will need to unlock again on return.</string>
     <string name="settings_panic_code">Decoy PIN (panic mode)</string>

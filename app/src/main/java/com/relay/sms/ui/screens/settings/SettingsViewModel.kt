@@ -526,6 +526,17 @@ class SettingsViewModel @Inject constructor(
                         )
                     }
                 }
+            SyncProtocol.SetDisplaySetting.SETTING_LINK_PREVIEWS_ENABLED ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(
+                            conversations = current.conversations.copy(
+                                linkPreviewsEnabled = v,
+                            ),
+                        )
+                    }
+                }
             SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES ->
                 primitive.intOrNull?.takeIf { it in 1..2 }?.let { n ->
                     {

@@ -67,6 +67,7 @@ import com.relay.sms.sync.client.ClientDownloadState
 import com.relay.sms.ui.components.RelayEmptyState
 import com.relay.sms.ui.components.modeleImage
 import com.relay.sms.ui.components.rememberAttachmentOpener
+import com.relay.sms.ui.screens.vault.shouldLeaveForVaultGate
 import com.relay.sms.ui.theme.RelayText
 import timber.log.Timber
 import java.io.File
@@ -76,6 +77,7 @@ import java.io.File
 @Composable
 fun MediaGalleryScreen(
     onBack: () -> Unit,
+    onVaultLocked: () -> Unit = onBack,
     viewModel: MediaGalleryViewModel = hiltViewModel(),
 ) {
     val media by viewModel.media.collectAsStateWithLifecycle()
@@ -89,7 +91,20 @@ fun MediaGalleryScreen(
     // `withResumed`, comme `ThreadScreen` : dépiler pendant qu'un autre écran est devant viserait le voisin.
     val navOwner = LocalLifecycleOwner.current
     LaunchedEffect(vaultHidden) {
-        if (vaultHidden) navOwner.lifecycle.withResumed { onBack() }
+        if (vaultHidden) {
+            navOwner.lifecycle.withResumed { }
+            // Fresh read at resume, as in ThreadScreen: session
+            // still open ⇒ stay; actual relock ⇒ gate, only while
+            // still resumed after the re-read.
+            if (
+                shouldLeaveForVaultGate(viewModel.isVaultStillHidden()) &&
+                navOwner.lifecycle.currentState.isAtLeast(
+                    androidx.lifecycle.Lifecycle.State.RESUMED,
+                )
+            ) {
+                onVaultLocked()
+            }
+        }
     }
     Scaffold(
         topBar = {

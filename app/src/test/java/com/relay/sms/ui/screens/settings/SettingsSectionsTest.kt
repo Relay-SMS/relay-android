@@ -51,8 +51,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 60 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(60)
+    fun `total item count is 61 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(61)
     }
 
     @Test
@@ -116,13 +116,14 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `security and privacy holds exactly its nineteen rows - encryption moved out`() {
+    fun `security and privacy holds exactly its twenty rows - encryption moved out`() {
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.SECURITY_PRIVACY))
             .containsExactly(
                 SettingsItem.SECURITY_APP_LOCK,
                 SettingsItem.SECURITY_AUTO_LOCK_DELAY,
                 SettingsItem.SECURITY_PANIC_CODE,
                 SettingsItem.SECURITY_FLAG_SECURE,
+                SettingsItem.SECURITY_LINK_PREVIEWS,
                 SettingsItem.SECURITY_LOCK_VAULT_ON_LEAVE,
                 SettingsItem.SECURITY_SMISHING_DETECTION,
                 SettingsItem.SECURITY_VAULT_PIN,

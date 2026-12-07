@@ -160,6 +160,24 @@ class SettingsViewModelDisplaySettingsTest {
     }
 
     @Test
+    fun `link previews writes through the write-back`() = runTest(dispatcher) {
+        stored = AppSettings().copy(mode = DeviceMode.CLIENT)
+        settingsFlow.value = stored
+        coEvery { actionSender.setDisplaySetting(any()) } returns Outcome.Success(Unit)
+        val vm = viewModel()
+
+        vm.setDisplaySetting("link_previews_enabled", JsonPrimitive(false))
+        advanceUntilIdle()
+
+        assertThat(stored.conversations.linkPreviewsEnabled).isFalse()
+        coVerify(exactly = 1) {
+            actionSender.setDisplaySetting(
+                SyncProtocol.SetDisplaySetting.forToggle("link_previews_enabled", false),
+            )
+        }
+    }
+
+    @Test
     fun `an unknown setting writes nothing and never calls the sender`() = runTest(dispatcher) {
         stored = AppSettings().copy(mode = DeviceMode.CLIENT)
         settingsFlow.value = stored

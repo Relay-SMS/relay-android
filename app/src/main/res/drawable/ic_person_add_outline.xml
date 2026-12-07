@@ -1,0 +1,27 @@
+<!-- Kristin's supplied person-add-outline.svg: person with a plus,
+     24x24 viewBox, stroke 1.375. Black here; the Icon call site tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M17.6245 6.75C17.4408 9.22828 15.562 11.25 13.4995 11.25C11.437 11.25 9.55502 9.22875 9.37455 6.75C9.18705 4.17188 11.0152 2.25 13.4995 2.25C15.9839 2.25 17.812 4.21875 17.6245 6.75Z"
+        android:strokeWidth="1.375"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M13.4995 14.25C9.42141 14.25 5.28235 16.5 4.51641 20.7469C4.42266 21.2588 4.71376 21.75 5.25001 21.75H21.7495C22.2858 21.75 22.5755 21.2588 22.4831 20.7469C21.7167 16.5 17.5777 14.25 13.4995 14.25Z"
+        android:strokeWidth="1.375"
+        android:strokeColor="#FF000000" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4.125 8.25V13.5M6.75 10.875H1.5"
+        android:strokeWidth="1.375"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

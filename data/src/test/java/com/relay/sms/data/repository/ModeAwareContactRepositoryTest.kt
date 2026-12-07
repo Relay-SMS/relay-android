@@ -165,9 +165,16 @@ class ModeAwareContactRepositoryTest {
 
     @Test fun `client mode lookup reads the cache and never touches the provider`() = runTest {
         val f = Fixture(DeviceMode.CLIENT)
-        f.dao.upsert(row("+33611111111", "Alice"))
+        f.dao.upsert(
+            row("+33611111111", "Alice")
+                .copy(emails = "alice@example.com\nalice@work.example"),
+        )
         val contact = f.repo.lookupByPhone("+336 11 11 11 11")
         assertThat(contact?.displayName).isEqualTo("Alice")
+        assertThat(contact?.emails).containsExactly(
+            "alice@example.com",
+            "alice@work.example",
+        ).inOrder()
         assertThat(contact?.phones?.map { it.raw }).containsExactly("+33611111111").inOrder()
         assertThat(contact?.photoUri).isNull()
         verify { f.local wasNot Called }

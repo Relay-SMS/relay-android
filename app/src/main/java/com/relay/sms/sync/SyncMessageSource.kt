@@ -1141,8 +1141,11 @@ sealed interface Readiness {
  * them (first = the contact's primary number as stored).
  * [photoUpdatedAt] is the photo-staleness version
  * (`CONTACT_LAST_UPDATED_TIMESTAMP`), present only when [hasPhoto]
- * is true, else null. No contact id, no emails, no groups — the
- * wire identity of a contact is its set of normalized numbers.
+ * is true, else null. [emails] are the contact's address-book
+ * email addresses, primary first, for the linked devices' Details
+ * Email/Share actions; older hubs omit them and read as none.
+ * No contact id, no groups — the wire identity of a contact is
+ * its set of normalized numbers.
  *
  * [contactId] is the Android CONTACT_ID, for the server's internal
  * snapshot diff only: it is `@Transient`, so it never crosses the
@@ -1155,6 +1158,7 @@ sealed interface Readiness {
 data class SyncedContact(
     @SerialName("display_name") val displayName: String,
     @SerialName("phones") val phones: List<String>,
+    @SerialName("emails") val emails: List<String> = emptyList(),
     @SerialName("has_photo") val hasPhoto: Boolean,
     @SerialName("photo_updated_at") val photoUpdatedAt: Long? = null,
     @Transient val contactId: Long = 0L,

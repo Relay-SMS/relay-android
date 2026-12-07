@@ -518,6 +518,7 @@ fun NoteThreadScreen(
                             // names it.
                             onQuoteClick = noteQuoteJump.onQuoteClick,
                             isJumpHighlighted = msg.id == noteQuoteJump.highlightId,
+                            linkPreviewsEnabled = state.linkPreviewsEnabled,
                             downloadStates = state.noteDownloads,
                             onRequestDownload = if (state.isClientMode) {
                                 { id -> viewModel.requestNoteDownload(id) }

@@ -356,6 +356,9 @@ abstract class AppDatabase : RoomDatabase() {
         //   `media_delete_announced`, flags bit 5) and
         //   `e2e_media_keys.e2e_message_id` (the stable UUID a
         //   media key message carries). Strictly additive.
-        const val SCHEMA_VERSION = 42
+        // v43 (Details Email/Share): `synced_contacts.emails`
+        //   (TEXT nullable, newline-joined) so a linked tablet
+        //   knows the contact's email addresses. Additive.
+        const val SCHEMA_VERSION = 43
     }
 }

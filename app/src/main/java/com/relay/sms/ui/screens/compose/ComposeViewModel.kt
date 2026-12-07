@@ -194,8 +194,12 @@ class ComposeViewModel @Inject constructor(
     val modeGroupe: Boolean = savedStateHandle.get<Boolean>("groupe") ?: false
 
     init {
-        savedStateHandle.get<String>("initialAddress")?.let { addr ->
-            _state.update { it.copy(recipients = listOf(PhoneAddress.of(addr))) }
+        val initial = initialRecipients(
+            savedStateHandle.get<String>("initialAddress"),
+            savedStateHandle.get<String>("initialAddresses"),
+        )
+        if (initial.isNotEmpty()) {
+            _state.update { it.copy(recipients = initial) }
         }
         chargerContacts()
         viewModelScope.launch { _isClientMode.value = clientActions.isClientMode() }
@@ -431,6 +435,26 @@ class ComposeViewModel @Inject constructor(
          * destination. Chiffres, `+`, espaces, parenthèses, tirets et points ; au moins deux
          * chiffres pour couvrir les numéros courts.
          */
+        /**
+         * The preselected recipients: the single [initialAddress]
+         * plus the Details-Add participants ([initialAddresses],
+         * newline-joined), deduped by normalized number.
+         */
+        fun initialRecipients(
+            initialAddress: String?,
+            initialAddresses: String?,
+        ): List<PhoneAddress> {
+            val raw = listOfNotNull(initialAddress) +
+                initialAddresses.orEmpty().lineSequence()
+            val seen = mutableSetOf<String>()
+            return raw.map { it.trim() }.filter { it.isNotEmpty() }
+                .map { PhoneAddress.of(it) }
+                .filter { it.normalized.isNotEmpty() && seen.add(it.normalized) }
+        }
+
+        /** A group needs at least two other people. */
+        fun canCreateGroup(recipientCount: Int): Boolean = recipientCount >= 2
+
         fun estComposable(saisie: String): Boolean {
             val propre = saisie.trim()
             if (propre.count { it.isDigit() } < 2) return false

@@ -87,6 +87,40 @@ class ChunkedMediaFileTest {
     }
 
     @Test
+    fun `decodable cache key tracks size and mtime`() {
+        // Thread-open lag (Kristin 2026-12-07): the decodability
+        // verdict is cached process-wide, so its key must change
+        // when the file is repaired/replaced and stay put while
+        // the file is untouched.
+        val file = File(dir, "transfer.jpg").apply { writeBytes(jpeg) }
+        val key = chunkedDecodableCacheKey(file, "jpg")
+        assertThat(chunkedDecodableCacheKey(file, "JPG")).isEqualTo(key)
+        file.appendBytes(byteArrayOf(1))
+        assertThat(chunkedDecodableCacheKey(file, "jpg")).isNotEqualTo(key)
+        val resized = chunkedDecodableCacheKey(file, "jpg")
+        file.setLastModified(file.lastModified() + 10_000)
+        assertThat(chunkedDecodableCacheKey(file, "jpg"))
+            .isNotEqualTo(resized)
+    }
+
+    @Test
+    fun `cache file validity is signature for photos, non-empty otherwise`() {
+        val photo = File(dir, "transfer.jpg").apply { writeBytes(jpeg) }
+        val badPhoto = File(dir, "bad.jpg").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+        }
+        val video = File(dir, "transfer.mp4").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+        }
+        assertThat(chunkedCacheFileValid(photo, "jpg")).isTrue()
+        assertThat(chunkedCacheFileValid(badPhoto, "jpg")).isFalse()
+        assertThat(chunkedCacheFileValid(video, "mp4")).isTrue()
+        assertThat(
+            chunkedCacheFileValid(File(dir, "missing.mp4"), "mp4"),
+        ).isFalse()
+    }
+
+    @Test
     fun `display file prefers thumbnail over undecodable full file`() {
         // Plain JVM: BitmapFactory bounds throw, so neither file
         // "decodes" here — selection must still return an

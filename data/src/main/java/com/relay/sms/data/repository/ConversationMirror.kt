@@ -1592,7 +1592,7 @@ class ConversationMirror @Inject constructor(
             // like an incoming SMS (see [upsertIncomingSms]).
             touchConversation(
                 convId,
-                previewDateForMessage(msgId, convId, date, incoming = true),
+                previewDateForMessage(msgId, convId, date),
                 previewLabel,
                 deltaUnread = +1,
                 unarchive = true,
@@ -1634,8 +1634,6 @@ class ConversationMirror @Inject constructor(
                     messageId,
                     message.conversationId,
                     message.date,
-                    incoming = message.direction ==
-                        MessageDirection.INCOMING,
                 ),
                 caption,
                 deltaUnread = 0,
@@ -1666,8 +1664,6 @@ class ConversationMirror @Inject constructor(
                     messageId,
                     message.conversationId,
                     message.date,
-                    incoming = message.direction ==
-                        MessageDirection.INCOMING,
                 ),
                 label,
                 deltaUnread = 0,
@@ -2702,26 +2698,22 @@ class ConversationMirror @Inject constructor(
      */
     /**
      * Preview anchoring for chunked transfers: the date a chunk
-     * row's preview touch must carry. An OUTGOING transfer's
-     * visible bubble sits at its FIRST chunk (send initiation),
-     * but every chunk is its own MMS row dated when dispatched —
-     * chunks still moving minutes later (after newer texts) used
-     * to re-date the conversation preview to "Photo" at the last
-     * chunk's time while the thread showed the text last.
-     * Anchoring the touch to the transfer's earliest row lets
-     * [touchConversation]'s newest-wins guard keep the newer
-     * text's preview. An INCOMING transfer's bubble sits at its
-     * LAST chunk (completion — Kristin 2026-12-06), so its
-     * touches keep their own arrival date. Non-chunk messages
-     * keep their own date.
+     * row's preview touch must carry. The visible bubble sits
+     * at its FIRST chunk (both directions — the original
+     * received/sent date), but every chunk is its own MMS row
+     * dated when dispatched/arrived — a completion or repair
+     * chunk landing days later used to re-date the preview
+     * (and the thread) to "Today" (Kristin 2026-12-07, Kozo
+     * grouped HD photos). Anchoring the touch to the
+     * transfer's earliest row lets [touchConversation]'s
+     * newest-wins guard keep a newer text's preview.
+     * Non-chunk messages keep their own date.
      */
     private suspend fun previewDateForMessage(
         messageId: Long,
         convId: Long,
         date: Long,
-        incoming: Boolean = false,
     ): Long {
-        if (incoming) return date
         val transferId = parseChunkTransfer(attachmentDao.chunkNameForMessage(messageId))
             ?.transferId ?: return date
         val earliest = attachmentDao.earliestChunkTransferDate(convId, transferId)

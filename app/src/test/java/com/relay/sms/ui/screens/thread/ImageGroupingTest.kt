@@ -344,15 +344,14 @@ class ImageGroupingTest {
     @Test
     fun `reveal transform grows and slides out of the deck`() {
         // Kristin 2026-12-06: keep the grow/slide animation.
-        // The motion is transform-only at final layout height
-        // (desktop keyframes), so a 9/16-photo spill cannot
-        // displace the leader or the texts above it.
+        // Kristin 2026-12-07: members must only emerge below
+        // the first photo, never translate up over it.
         val start = com.relay.sms.ui.components.imageGroupRevealTransform(
             fraction = 0f,
             outgoing = false,
         )
         assertThat(start.alpha).isWithin(0.001f).of(0.55f)
-        assertThat(start.translationYFraction).isWithin(0.001f).of(-0.72f)
+        assertThat(start.translationYFraction).isWithin(0.001f).of(0f)
         assertThat(start.rotationDegrees).isWithin(0.001f).of(2.2f)
         assertThat(start.scale).isWithin(0.001f).of(0.96f)
         val mid = com.relay.sms.ui.components.imageGroupRevealTransform(
@@ -360,7 +359,7 @@ class ImageGroupingTest {
             outgoing = false,
         )
         assertThat(mid.alpha).isWithin(0.001f).of(0.92f)
-        assertThat(mid.translationYFraction).isWithin(0.001f).of(-0.18f)
+        assertThat(mid.translationYFraction).isWithin(0.001f).of(0f)
         assertThat(mid.rotationDegrees).isWithin(0.001f).of(0.8f)
         assertThat(mid.scale).isWithin(0.001f).of(0.985f)
         val done = com.relay.sms.ui.components.imageGroupRevealTransform(
@@ -377,7 +376,7 @@ class ImageGroupingTest {
             outgoing = true,
         )
         assertThat(sent.rotationDegrees).isWithin(0.001f).of(-2.2f)
-        // Monotonic slide/grow: never jumps back up the deck.
+        // No upward translation at any point; grow is monotonic.
         val fractions = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
         val transforms = fractions.map { fraction ->
             com.relay.sms.ui.components.imageGroupRevealTransform(

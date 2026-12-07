@@ -141,8 +141,9 @@ fun AppRoot() {
         if (!isPanicDecoy) return@LaunchedEffect
         val route = nav.currentDestination?.route ?: return@LaunchedEffect
         when {
-            route.contains("Vault") ->
-                nav.popBackStack(route = Vault, inclusive = true)
+            // Plain pop: the current destination IS the Vault route,
+            // and its reopen argument must not defeat the match.
+            route.contains("Vault") -> nav.popBackStack()
             // v1.26.1 (audit M4) — Safety call manquait, alors que les Réglages masquent sa
             // section avec EXACTEMENT la même garde que celle du Mode urgence (même motif :
             // ne pas révéler à un agresseur l'existence des fonctions de sécurité
@@ -432,7 +433,7 @@ fun AppRoot() {
                 // Client mode — direct route to Linked devices for the
                 // no-SIM nudge card on the empty conversation list.
                 onOpenLinkedDevices = { nav.navigate(LinkedDevices) },
-                onOpenVault = { nav.navigateToTopLevel(Vault) },
+                onOpenVault = { nav.navigateToTopLevel(Vault()) },
                 onOpenArchived = { nav.navigate(Conversations(archived = true)) },
                 onOpenBlocked = { nav.navigate(Blocked) },
                 // Feedback round 8 — Scheduled messages moved here from
@@ -626,9 +627,21 @@ fun AppRoot() {
                     nav.popBackStack()
                     nav.navigate(Compose())
                 },
+                // Details Add — a new group with this thread's
+                // participant(s) preselected, above the thread
+                // so Back returns to it.
+                onAddToGroup = { participants ->
+                    nav.navigate(
+                        Compose(
+                            groupe = true,
+                            initialAddresses = participants.joinToString("\n"),
+                        ),
+                    )
+                },
+                onVaultLocked = { nav.navigateToVaultGate(args.conversationId) },
             )
         }
-        composable<MediaGallery> { MediaGalleryScreen(onBack = { nav.popBackStack() }) }
+        mediaGalleryDestination(nav)
         composeAndNoteThreadDestinations(
             nav = nav,
             enterTransition = glissementEntrant,
@@ -1042,6 +1055,35 @@ private fun NavController.navigateToTopLevel(route: Route) {
 }
 
 /**
+ * Vault thread hidden by the background relock (returning from an
+ * external viewer is the common case): replace the thread/gallery
+ * with the Vault gate carrying the conversation to reopen. The
+ * stack becomes [Conversations, Vault(reopen)] — unlocking reopens
+ * the same thread; cancelling the gate lands on Messages, and no
+ * Vault content is shown before the gate passes.
+ */
+private fun NavController.navigateToVaultGate(conversationId: Long) {
+    navigate(Vault(reopenConversationId = conversationId)) {
+        popUpTo(Conversations()) { saveState = false }
+        launchSingleTop = false
+    }
+}
+
+/**
+ * Media gallery destination, extracted from [AppRoot]
+ * (Detekt LongMethod, like [customCategoriesDestination]).
+ */
+private fun NavGraphBuilder.mediaGalleryDestination(nav: NavController) {
+    composable<MediaGallery> { backStackEntry ->
+        val args = backStackEntry.toRoute<MediaGallery>()
+        MediaGalleryScreen(
+            onBack = { nav.popBackStack() },
+            onVaultLocked = { nav.navigateToVaultGate(args.conversationId) },
+        )
+    }
+}
+
+/**
  * Round 64 — the categories management screen destination, extracted
  * from [AppRoot] (Detekt LongMethod: the root NavHost function sat at
  * 306 lines after this destination was added). The screen itself
@@ -1082,9 +1124,10 @@ private fun NavGraphBuilder.vaultDestination(nav: NavController) {
                 fadeIn(animationSpec = tween(NAV_TRANSITION_MS)),
             )
         },
-    ) {
+    ) { backStackEntry ->
+        val args = backStackEntry.toRoute<Vault>()
         VaultScreen(
-            onBack = { nav.popBackStack() },
+            reopenConversationId = args.reopenConversationId, onBack = { nav.popBackStack() },
             // v1.23.2 — aligné sur la liste principale : le Coffre partage le même
             // composant `ConversationRow` (`combinedClickable`, qui ne débounce pas
             // un double-tap rapide avant que la destination ne soit committée). Pas
@@ -1117,7 +1160,7 @@ private fun NavGraphBuilder.scheduledDestination(nav: NavController, isPanicDeco
     composable<ScheduledMessages> {
         com.relay.sms.ui.screens.scheduled.ScheduledMessagesScreen(
             onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
-            onOpenVault = { nav.navigateToTopLevel(Vault) },
+            onOpenVault = { nav.navigateToTopLevel(Vault()) },
             onComposeGroup = { nav.navigate(Compose(groupe = true)) },
             onNewNote = { nav.navigate(Compose(note = true)) },
             onOpenArchived = { nav.navigate(Conversations(archived = true)) },

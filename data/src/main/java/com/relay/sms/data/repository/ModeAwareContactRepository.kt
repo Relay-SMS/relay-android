@@ -12,6 +12,7 @@ import com.relay.sms.core.ext.normalizePhone
 import com.relay.sms.data.local.db.dao.SyncedContactDao
 import com.relay.sms.data.local.db.entity.SYNCED_AVATARS_DIR_NAME
 import com.relay.sms.data.local.db.entity.SyncedContactEntity
+import com.relay.sms.data.local.db.entity.decodeSyncedContactEmails
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.clientmode.ClientAvatarGateway
 import com.relay.sms.domain.clientmode.NoOpClientAvatarGateway
@@ -206,6 +207,7 @@ class ModeAwareContactRepository @Inject constructor(
         phones = listOf(PhoneAddress.of(row.number)),
         photoUri = photoUri,
         photoUpdatedAt = row.photoUpdatedAt,
+        emails = decodeSyncedContactEmails(row.emails),
     )
 }
 

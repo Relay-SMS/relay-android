@@ -403,7 +403,10 @@ default `2` — the conversation-list preview, NOT the
 notification preview and NOT the link preview), and
 `use_address_book_photos` (address-book contact photo/name
 override the Relay profile, default `true`; optional on the
-wire so older hubs still parse — absent means `true`). A linked device
+wire so older hubs still parse — absent means `true`), and
+`link_previews_enabled` (whether link preview cards may fetch
+page metadata/images, default `true`; optional on the wire —
+absent means `true`). A linked device
 writes one value back with `set_display_setting` (below); the
 re-send of this frame is the confirmation the other linked
 devices apply. A null read on the phone skips the frame (the
@@ -413,7 +416,8 @@ defaults would wrongly overwrite a linked device's newer state).
 Display-settings write-back, client → server only — the mirror
 of `set_encryption_setting`: `setting` is one of the four
 snapshot field names (`show_avatars`, `show_categories`,
-`preview_lines`, `use_address_book_photos`), `value` is the new
+`preview_lines`, `use_address_book_photos`,
+`link_previews_enabled`), `value` is the new
 state — a boolean for the toggles, `1` or `2` for `preview_lines` (REQUIRED — a
 missing flag is malformed, and a known key with a value of the
 wrong shape is malformed too). The phone applies it to its own
@@ -1214,13 +1218,16 @@ them; a Slice 5 desktop talking to a Slice 4 phone sends
 | Server → client | `sync_started` (extended) | `{"type":"sync_started","mode":"full","total_conversations":12,"total_messages":3401,"cursor_message_id":"9876","hub_is_default_sms":true,"total_contacts":214}` |
 
 **CONTACT.** `{"display_name":"Marie","phones":["+15551234567"],
-"has_photo":true,"photo_updated_at":1794670000000}` — the name as
+"emails":["marie@example.com"],"has_photo":true,
+"photo_updated_at":1794670000000}` — the name as
 the phone shows it; the numbers, normalized with the phone's own
 `normalizePhone` (the normalized form is the join key on both
-sides — raw forms never cross); whether a photo exists; and the
+sides — raw forms never cross); the contact's email addresses,
+primary first (Details Email/Share on linked devices; absent
+from older hubs, which read as none); whether a photo exists; and the
 photo-staleness version (`CONTACT_LAST_UPDATED_TIMESTAMP`),
 present only when `has_photo` is true, else null. What does NOT
-sync: emails, notes, groups/labels, birthdays, postal addresses,
+sync: notes, groups/labels, birthdays, postal addresses,
 custom ringtones, websites — and raw contact ids (they are
 reassigned when contacts merge, split, or are restored from a
 backup, so they are not stable identity; the phone uses them
@@ -1341,7 +1348,7 @@ this slice phones home, logs contact data, or adds an analytics
 dependency.
 
 **Out of Slice 5:** editing or creating contacts from the
-desktop; group creation; calling; contact groups/labels; emails,
+desktop; group creation; calling; contact groups/labels;
 notes, birthdays, postal addresses; the phone's own profile;
 per-conversation custom avatars (the phone's `avatarUri` stays
 phone-only, like bubble color — appearance, not contact data); a

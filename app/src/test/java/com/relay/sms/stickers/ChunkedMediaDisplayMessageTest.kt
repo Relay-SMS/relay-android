@@ -48,7 +48,7 @@ class ChunkedMediaDisplayMessageTest {
     )
 
     @Test
-    fun `display copy carries leader caption and reaction, last chunk time`() {
+    fun `display copy carries leader caption reaction and time`() {
         val leader = message(
             id = 10L,
             body = "caption",
@@ -59,8 +59,8 @@ class ChunkedMediaDisplayMessageTest {
 
         val display = chunkedMediaDisplayMessage(leader, last)
 
-        assertThat(display.id).isEqualTo(25L)
-        assertThat(display.date).isEqualTo(999L)
+        assertThat(display.id).isEqualTo(10L)
+        assertThat(display.date).isEqualTo(10L)
         assertThat(display.body).isEqualTo("caption")
         assertThat(display.reactionEmoji).isEqualTo("❤️")
         assertThat(display.reactionIsOwn).isTrue()

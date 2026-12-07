@@ -2750,6 +2750,7 @@ private fun Contact.toSynced(): SyncedContact? {
     return SyncedContact(
         displayName = name,
         phones = phones,
+        emails = emails,
         hasPhoto = hasPhoto,
         photoUpdatedAt = if (hasPhoto) photoUpdatedAt else null,
         contactId = id ?: 0L,

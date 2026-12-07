@@ -119,6 +119,8 @@ import com.relay.sms.ui.components.RelayGroupAvatar
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySwitchRow
+import com.relay.sms.ui.components.RoundedSquareActionButton
+import com.relay.sms.ui.components.RoundedSquareActionRow
 import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.screens.media.MediaGalleryViewModel
 import com.relay.sms.ui.screens.media.MediaTile
@@ -198,7 +200,54 @@ data class ConversationDetailsActions(
      * text with no chevron.
      */
     val onMemberSafetyClick: ((String) -> Unit)? = null,
+    /**
+     * Details action row — the contact's primary email, or null
+     * when the contact has none (or is unknown): Email shows only
+     * with an address to write to. Rides the bundle like the
+     * fields above (panel parameter ceiling).
+     */
+    val contactEmail: String? = null,
+    /** Details action row — Call (the thread header's call path). */
+    val onCall: () -> Unit = {},
+    /** Details action row — Email the contact. */
+    val onEmail: () -> Unit = {},
+    /** Details action row — Share the contact (vCard). */
+    val onShareContact: () -> Unit = {},
+    /** Details action row — Add: a new group including this thread's participant(s). */
+    val onAddToGroup: () -> Unit = {},
 )
+
+/** One action in the Details rounded-square row, in display order. */
+internal enum class DetailsContactAction { Call, Email, Share, Add }
+
+/**
+ * Which Details actions a thread shows: a 1:1 gets Call, Share
+ * and Add, plus Email only when the contact has an email address
+ * (unknown/no-email contacts never show it); a group gets Add
+ * alone (no single contact to call/email/share — Add starts a
+ * new group with every current participant preselected); notes
+ * and address-less threads get none.
+ */
+internal fun detailsContactActions(
+    isGroup: Boolean,
+    isNote: Boolean,
+    addressCount: Int,
+    hasEmail: Boolean,
+): List<DetailsContactAction> = when {
+    isNote || addressCount == 0 -> emptyList()
+    isGroup || addressCount > 1 -> listOf(DetailsContactAction.Add)
+    hasEmail -> listOf(
+        DetailsContactAction.Call,
+        DetailsContactAction.Email,
+        DetailsContactAction.Share,
+        DetailsContactAction.Add,
+    )
+    else -> listOf(
+        DetailsContactAction.Call,
+        DetailsContactAction.Share,
+        DetailsContactAction.Add,
+    )
+}
 
 private enum class DetailsMediaTab { Photos, Videos, Files }
 
@@ -428,6 +477,55 @@ private fun DetailsPanelShell(
     }
 }
 
+/**
+ * The Details action row under the name/number: Call, Email
+ * (only when the contact has an email), Share, Add — the
+ * measured rounded squares (see RoundedSquareAction).
+ * A group shows Add alone, centered.
+ */
+@Composable
+private fun DetailsContactActionRow(
+    conversation: Conversation,
+    actions: ConversationDetailsActions,
+) {
+    val visible = detailsContactActions(
+        isGroup = conversation.isGroup,
+        isNote = false,
+        addressCount = conversation.addresses.size,
+        hasEmail = !actions.contactEmail.isNullOrBlank(),
+    )
+    if (visible.isEmpty()) return
+    RoundedSquareActionRow(
+        actionCount = visible.size,
+        modifier = Modifier.padding(top = 16.dp),
+    ) {
+        visible.forEach { action ->
+            when (action) {
+                DetailsContactAction.Call -> RoundedSquareActionButton(
+                    label = stringResource(R.string.action_call),
+                    onClick = actions.onCall,
+                    iconPainter = painterResource(R.drawable.ic_call_outline),
+                )
+                DetailsContactAction.Email -> RoundedSquareActionButton(
+                    label = stringResource(R.string.details_action_email),
+                    onClick = actions.onEmail,
+                    iconPainter = painterResource(R.drawable.ic_mail_outline),
+                )
+                DetailsContactAction.Share -> RoundedSquareActionButton(
+                    label = stringResource(R.string.details_action_share),
+                    onClick = actions.onShareContact,
+                    iconPainter = painterResource(R.drawable.ic_share_contact_outline),
+                )
+                DetailsContactAction.Add -> RoundedSquareActionButton(
+                    label = stringResource(R.string.details_action_add),
+                    onClick = actions.onAddToGroup,
+                    iconPainter = painterResource(R.drawable.ic_person_add_outline),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun DetailsPanelContent(
     conversation: Conversation,
@@ -557,6 +655,12 @@ private fun DetailsPanelContent(
                     memberNames = memberNames,
                     memberPhotos = memberPhotos,
                     onSetAvatar = actions.onSetAvatar,
+                )
+            }
+            item(key = "contact-actions") {
+                DetailsContactActionRow(
+                    conversation = conversation,
+                    actions = actions,
                 )
             }
             item(key = "actions") {

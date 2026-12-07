@@ -51,4 +51,7 @@
          the sender's and receiver's phone while the preview
          renders fine. -->
     <cache-path name="chunked_media" path="chunked_media/" />
+    <!-- Details Share — the generated/provider vCard handed to the
+         OS chooser (ContactShare.kt). -->
+    <cache-path name="contact_share" path="contact_share/" />
 </paths>

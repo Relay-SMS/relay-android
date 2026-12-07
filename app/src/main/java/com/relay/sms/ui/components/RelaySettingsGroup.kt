@@ -83,9 +83,7 @@ fun RelayGroupItem(
     // see. Light mode keeps `surfaceContainer` — it already pops enough
     // off the white background. Same surface-luminance split as the
     // set-as-default button and the recipient pills.
-    val cs = MaterialTheme.colorScheme
-    val surfaceLuma = 0.2126f * cs.surface.red + 0.7152f * cs.surface.green + 0.0722f * cs.surface.blue
-    val groupColor = if (surfaceLuma < 0.5f) cs.surfaceContainerHigh else cs.surfaceContainer
+    val groupColor = relayGroupColor()
     Box(
         modifier = modifier
             .fillMaxWidth()

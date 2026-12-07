@@ -461,3 +461,26 @@ internal fun imageGroupBubbleMessage(
         msg
     }
 }
+
+/**
+ * Where a tapped stack leader item's top should sit for the
+ * spill: at the header when it starts below it (phase 1
+ * slides it up), or where it already is when its photo is
+ * already at the top (no excursion of the bubble above).
+ * [prePhotoHeightPx] is the furniture above the photo inside
+ * the item — only that much may sit above the header, so
+ * the photo itself never starts behind it (Kristin
+ * 2026-12-07: the second group opened up behind the header).
+ */
+internal fun expansionDesiredLeaderTopPx(
+    leaderTopPx: Int?,
+    topBarHeightPx: Int,
+    prePhotoHeightPx: Int,
+): Int = if (leaderTopPx == null) {
+    topBarHeightPx
+} else {
+    leaderTopPx.coerceIn(
+        topBarHeightPx - prePhotoHeightPx.coerceAtLeast(0),
+        topBarHeightPx,
+    )
+}

@@ -598,6 +598,8 @@ fun SettingsScreen(
                     // is the security card only now.
                     SecuritySection(
                         security = state.security,
+                        linkPreviewsEnabled = state.conversations.linkPreviewsEnabled,
+                        onSetDisplaySetting = viewModel::setDisplaySetting,
                         isPanicDecoy = isPanicDecoy,
                         isClientMode = isClientMode,
                         onUpdate = viewModel::update,
@@ -3512,9 +3514,12 @@ private fun NotificationsSection(
  *
  * Comportement vault-PIN masqué en PanicDecoy préservé (audit UX-2 v1.13.0).
  */
+@Suppress("LongParameterList")
 @Composable
 private fun SecuritySection(
     security: com.relay.sms.domain.settings.SecuritySettings,
+    linkPreviewsEnabled: Boolean,
+    onSetDisplaySetting: (setting: String, value: JsonElement) -> Unit,
     isPanicDecoy: Boolean,
     // Client mode — Safety call, Emergency mode and Blocking hide on a
     // linked device (they all need a SIM or the local message store).
@@ -3638,6 +3643,21 @@ private fun SecuritySection(
                 checked = security.flagSecure,
                 onCheckedChange = { v -> onUpdate { it.copy(security = it.security.copy(flagSecure = v)) } },
                 infoText = stringResource(R.string.settings_flag_secure_desc),
+            )
+        }
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.Public,
+                title = stringResource(R.string.settings_link_previews),
+                subtitle = stringResource(R.string.settings_link_previews_subtitle),
+                checked = linkPreviewsEnabled,
+                onCheckedChange = { v ->
+                    onSetDisplaySetting(
+                        SyncProtocol.SetDisplaySetting.SETTING_LINK_PREVIEWS_ENABLED,
+                        JsonPrimitive(v),
+                    )
+                },
+                infoText = stringResource(R.string.settings_link_previews_desc),
             )
         }
         // v1.26.1 (audit H3) — masqué en leurre comme ses deux voisines. Cette ligne était la

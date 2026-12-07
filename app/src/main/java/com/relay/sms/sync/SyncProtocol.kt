@@ -2705,6 +2705,10 @@ object SyncProtocol {
         // absent = address book wins (the historical rule).
         @SerialName("use_address_book_photos")
         val useAddressBookPhotos: Boolean = true,
+        // Defaulted so a hub predating the toggle still parses:
+        // absent = previews on (the historical behaviour).
+        @SerialName("link_previews_enabled")
+        val linkPreviewsEnabled: Boolean = true,
     )
 
     /**
@@ -2932,6 +2936,9 @@ object SyncProtocol {
             /** The address-book-photos toggle. */
             const val SETTING_USE_ADDRESS_BOOK_PHOTOS = "use_address_book_photos"
 
+            /** The link-previews privacy toggle. */
+            const val SETTING_LINK_PREVIEWS_ENABLED = "link_previews_enabled"
+
             /** One toggle write: [value] is the new state. */
             fun forToggle(setting: String, value: Boolean): SetDisplaySetting =
                 SetDisplaySetting(setting, JsonPrimitive(value))
@@ -2959,6 +2966,7 @@ object SyncProtocol {
             SETTING_SHOW_AVATARS,
             SETTING_SHOW_CATEGORIES,
             SETTING_USE_ADDRESS_BOOK_PHOTOS,
+            SETTING_LINK_PREVIEWS_ENABLED,
             -> booleanValue() != null
             SETTING_PREVIEW_LINES -> intValue() in 1..2
             else -> true

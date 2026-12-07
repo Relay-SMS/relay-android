@@ -1,0 +1,24 @@
+<!-- Kristin's supplied share-contact-outline.svg: person with a share
+     arrow, 24x24 viewBox. Black here; the Icon call site tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M16.1245 6.75C15.9408 9.22828 14.062 11.25 11.9995 11.25C9.93705 11.25 8.05502 9.22875 7.87455 6.75C7.68705 4.17188 9.51517 2.25 11.9995 2.25C14.4839 2.25 16.312 4.21875 16.1245 6.75Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M12 13.5C12.6808 13.5 13.3687 13.56 14.0479 13.6797C13.8229 14.1232 13.6725 14.6106 13.6133 15.126C13.084 15.0434 12.5437 15 12 15C8.13491 15 4.43311 17.1198 3.75488 20.8799C3.74762 20.9201 3.74926 20.9539 3.75391 20.9785C3.75559 20.9873 3.75883 20.9944 3.76074 21H20.2393C20.2412 20.9944 20.2454 20.9874 20.2471 20.9785C20.2517 20.954 20.2533 20.92 20.2461 20.8799C20.1556 20.3785 20.0096 19.9068 19.8184 19.4648C20.2829 19.2308 20.6987 18.9157 21.0479 18.5371C21.3552 19.1699 21.586 19.8617 21.7217 20.6133C21.7985 21.039 21.7241 21.4955 21.4717 21.8643C21.2077 22.2498 20.7718 22.4999 20.25 22.5H3.75C3.22828 22.5 2.79321 22.2495 2.5293 21.8643C2.27693 21.4955 2.20248 21.0391 2.2793 20.6133C3.13329 15.8802 7.70915 13.5 12 13.5Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M21.7358 15.1698L18.6226 12.2264V13.9084C15.6433 13.9084 14.9434 16.0243 14.9434 18.1132C15.8032 17.0228 16.5636 16.4313 18.6226 16.4313V18.1132L21.7358 15.1698Z"
+        android:strokeWidth="0.95"
+        android:strokeColor="#FF000000"
+        android:strokeLineJoin="round" />
+</vector>

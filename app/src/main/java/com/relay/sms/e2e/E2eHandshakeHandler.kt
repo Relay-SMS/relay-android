@@ -235,6 +235,7 @@ class E2eHandshakeHandler @Inject constructor(
         val profileAvatarChunk = ProfileAvatarChunkPacket.decode(data)
         val profileRequest = ProfileRequestPacket.decode(data)
         val profileChunkRequest = ProfileAvatarChunkRequestPacket.decode(data)
+        val profileAck = ProfileAckPacket.decode(data)
         return when {
             presence != null -> signalHandler.handlePresence(address, presence, now)
             groupPresence != null -> signalHandler.handleGroupPresence(
@@ -273,6 +274,7 @@ class E2eHandshakeHandler @Inject constructor(
                 profileChunkRequest,
                 subId,
             )
+            profileAck != null -> signalHandler.handleProfileAck(address, profileAck)
             else -> when (val result = E2eHandshake.decodeWithReason(data)) {
                 is E2eHandshake.DecodeResult.Packet -> handlePacket(
                     address,

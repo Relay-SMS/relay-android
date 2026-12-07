@@ -11,8 +11,12 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.profile.OwnProfileRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -97,6 +101,22 @@ class ProfileSender @Inject constructor(
     /** Last profile stamp announced (packet + chunks) per canonical peer, this process. */
     private val lastAnnouncedByPeer = mutableMapOf<String, Long>()
 
+    /** Profiles sent but not yet acknowledged, per canonical peer. */
+    private val pendingAckByPeer = mutableMapOf<String, PendingAck>()
+
+    /** Scheduled ack-retry jobs, per canonical peer. */
+    private val retryJobs = mutableMapOf<String, Job>()
+
+    /** Retry scheduler scope; internal so tests can substitute. */
+    internal var retryScope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Clock seam for ack-retry tests. */
+    internal var nowMs: () -> Long = { System.currentTimeMillis() }
+
+    /** Backoff before each ack retry; internal so tests can zero it. */
+    internal var ackRetryDelaysMs: List<Long> = ACK_RETRY_DELAYS_MS
+
     /**
      * Spacing between chunk data SMS in one burst. A burst
      * fired back-to-back is what carriers and the telephony
@@ -151,6 +171,7 @@ class ProfileSender @Inject constructor(
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
         includeChunks: Boolean = true,
+        forceChunks: Boolean = false,
     ): Boolean {
         val packet = encodePacket(snapshot) ?: return false
         // Off the main thread: SmsManager.sendDataMessage can
@@ -158,11 +179,133 @@ class ProfileSender @Inject constructor(
         return withContext(Dispatchers.IO) {
             if (!sendPacket(address, subId, packet)) return@withContext false
             if (shouldSendAvatarChunks(includeChunks, snapshot)) {
-                sendChunksAndRepeat(address, subId, snapshot, packet)
+                sendChunksAndRepeat(address, subId, snapshot, packet, forceChunks)
             }
+            registerPendingAck(address, subId, snapshot)
             true
         }
     }
+
+    /**
+     * Records [snapshot] as awaiting [address]'s ack and arms
+     * the retry backoff. A newer profile replaces the pending
+     * entry; the same profile re-sent keeps its attempt count
+     * (the retry loop owns increments).
+     */
+    private fun registerPendingAck(
+        address: String,
+        subId: Int?,
+        snapshot: OwnProfileRepository.Snapshot,
+    ) {
+        val canonical = address.canonicalPhone()
+        synchronized(pendingAckByPeer) {
+            val existing = pendingAckByPeer[canonical]
+            val attempts = if (existing != null &&
+                existing.updatedAtMs == snapshot.updatedAtMs &&
+                existing.avatarHashHex == snapshot.avatarHashHex
+            ) {
+                existing.attempts
+            } else {
+                1
+            }
+            pendingAckByPeer[canonical] = PendingAck(
+                updatedAtMs = snapshot.updatedAtMs,
+                avatarHashHex = snapshot.avatarHashHex,
+                subId = subId,
+                attempts = attempts,
+                lastSentAtMs = nowMs(),
+            )
+        }
+        scheduleAckRetry(address)
+    }
+
+    /** Arms one delayed retry for [address]'s pending profile, replacing any prior job. */
+    private fun scheduleAckRetry(address: String) {
+        val canonical = address.canonicalPhone()
+        val pending = synchronized(pendingAckByPeer) { pendingAckByPeer[canonical] }
+            ?: return
+        if (pending.attempts > ackRetryDelaysMs.size) return
+        val delayMs = ackRetryDelaysMs[pending.attempts - 1]
+        synchronized(retryJobs) {
+            retryJobs.remove(canonical)?.cancel()
+            retryJobs[canonical] = retryScope.launch {
+                delay(delayMs)
+                retryPendingAck(address)
+            }
+        }
+    }
+
+    /**
+     * One ack retry: re-send the CURRENT profile in full
+     * (chunks forced past the burst dedupe) when it is still
+     * the pending one. A superseded pending entry is dropped —
+     * the newer profile's own send registered its own ack.
+     * Attempts are bounded; after the last, the pending entry
+     * is dropped and the next edit/thread/list trigger starts
+     * a fresh cycle.
+     */
+    internal suspend fun retryPendingAck(address: String) {
+        val canonical = address.canonicalPhone()
+        val pending = synchronized(pendingAckByPeer) { pendingAckByPeer[canonical] }
+            ?: return
+        val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
+        val stillCurrent = snapshot != null &&
+            snapshot.updatedAtMs == pending.updatedAtMs &&
+            snapshot.avatarHashHex == pending.avatarHashHex
+        if (!stillCurrent || snapshot == null) {
+            synchronized(pendingAckByPeer) { pendingAckByPeer.remove(canonical) }
+            return
+        }
+        synchronized(pendingAckByPeer) {
+            pendingAckByPeer[canonical] =
+                pending.copy(attempts = pending.attempts + 1, lastSentAtMs = nowMs())
+        }
+        val state = runCatching { peerRepository.state(address) }.getOrNull()
+        if (state == E2ePeerState.ENCRYPTED) {
+            sendProfile(address, pending.subId, snapshot, forceChunks = true)
+        }
+    }
+
+    /**
+     * The receiver's ack landed: [address] holds the profile
+     * at [ack]'s stamp/hash, so its pending retry is done. An
+     * ack for a newer stamp also clears an older pending entry.
+     */
+    fun onProfileAck(address: String, ack: ProfileAckPacket.Decoded) {
+        val canonical = address.canonicalPhone()
+        synchronized(pendingAckByPeer) {
+            val pending = pendingAckByPeer[canonical] ?: return
+            if (ack.updatedAtMs >= pending.updatedAtMs) {
+                pendingAckByPeer.remove(canonical)
+            }
+        }
+        synchronized(retryJobs) { retryJobs.remove(canonical)?.cancel() }
+    }
+
+    /** Sends one profile ack to [address] (the receiver half). */
+    fun sendProfileAck(
+        address: String,
+        subId: Int?,
+        updatedAtMs: Long,
+        avatarHashHex: String?,
+    ): Boolean {
+        val packet = runCatching {
+            ProfileAckPacket.encode(updatedAtMs, avatarHashHex)
+        }.getOrNull() ?: return false
+        return dataSmsSender.sendDataMessage(
+            address = address,
+            subId = subId,
+            port = E2eHandshake.E2E_DATA_SMS_PORT,
+            data = packet,
+            kind = DataSmsKind.PROFILE,
+        )
+    }
+
+    /** Whether [address] has an unacknowledged profile at [updatedAtMs]. */
+    internal fun hasPendingAck(address: String, updatedAtMs: Long): Boolean =
+        synchronized(pendingAckByPeer) {
+            pendingAckByPeer[address.canonicalPhone()]?.updatedAtMs == updatedAtMs
+        }
 
     /** The profile packet bytes for [snapshot], or null when it cannot encode. */
     private fun encodePacket(snapshot: OwnProfileRepository.Snapshot): ByteArray? =
@@ -196,6 +339,7 @@ class ProfileSender @Inject constructor(
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
         packet: ByteArray,
+        force: Boolean = false,
     ) {
         val thumbnail = snapshot.thumbnailBytes ?: return
         val hash = snapshot.avatarHashHex ?: return
@@ -211,7 +355,7 @@ class ProfileSender @Inject constructor(
             val canonical = address.canonicalPhone()
             val now = System.currentTimeMillis()
             val last = synchronized(lastBurstByPeer) { lastBurstByPeer[canonical] }
-            if (isDuplicateBurst(last, hash, snapshot.updatedAtMs, now)) {
+            if (!force && isDuplicateBurst(last, hash, snapshot.updatedAtMs, now)) {
                 return
             }
             synchronized(lastBurstByPeer) {
@@ -264,6 +408,7 @@ class ProfileSender @Inject constructor(
                     }
                 }
             }
+            announced.forEach { registerPendingAck(it, subId, snapshot) }
             announced.isNotEmpty()
         }
     }
@@ -377,11 +522,31 @@ class ProfileSender @Inject constructor(
             ?: return false
         val canonical = address.canonicalPhone()
         val last = synchronized(lastAnnouncedByPeer) { lastAnnouncedByPeer[canonical] }
-        if (last == snapshot.updatedAtMs && snapshot.updatedAtMs != 0L) return false
-        val sent = sendCurrentProfile(address, subId)
-        if (sent) {
-            synchronized(lastAnnouncedByPeer) {
-                lastAnnouncedByPeer[canonical] = snapshot.updatedAtMs
+        val sent = if (last == snapshot.updatedAtMs && snapshot.updatedAtMs != 0L) {
+            // Announce-once must not strand a lost burst: an
+            // unacknowledged profile re-sends on re-enter once
+            // the first retry interval has passed.
+            val pending = synchronized(pendingAckByPeer) { pendingAckByPeer[canonical] }
+            val retryDue = pending != null &&
+                pending.updatedAtMs == snapshot.updatedAtMs &&
+                nowMs() - pending.lastSentAtMs >= ACK_RETRY_DELAYS_MS.first()
+            val state = if (retryDue) {
+                runCatching { peerRepository.state(address) }.getOrNull()
+            } else {
+                null
+            }
+            if (retryDue && state == E2ePeerState.ENCRYPTED) {
+                sendProfile(address, subId, snapshot, forceChunks = true)
+            } else {
+                false
+            }
+        } else {
+            sendCurrentProfile(address, subId).also { announced ->
+                if (announced) {
+                    synchronized(lastAnnouncedByPeer) {
+                        lastAnnouncedByPeer[canonical] = snapshot.updatedAtMs
+                    }
+                }
             }
         }
         return sent
@@ -475,6 +640,10 @@ class ProfileSender @Inject constructor(
         /** Duplicate-burst coalescing window per peer + avatar. */
         const val BURST_DEDUPE_MS: Long = 2 * 60 * 1000L
 
+        /** Ack-retry backoff: 45 s, 3 m, 10 m, 30 m, then the cycle ends. */
+        val ACK_RETRY_DELAYS_MS: List<Long> =
+            listOf(45_000L, 180_000L, 600_000L, 1_800_000L)
+
         /** Edit fan-out chunk bursts go only to peers talked to within this window. */
         const val RECENT_PEER_WINDOW_MS: Long = 30L * 24 * 60 * 60 * 1000L
     }
@@ -491,3 +660,12 @@ private fun isDuplicateBurst(
         last.first == hash &&
         last.second == updatedAtMs &&
         nowMs - last.third < ProfileSender.BURST_DEDUPE_MS
+
+/** One sent profile awaiting the peer's acknowledgment. */
+private data class PendingAck(
+    val updatedAtMs: Long,
+    val avatarHashHex: String?,
+    val subId: Int?,
+    val attempts: Int,
+    val lastSentAtMs: Long,
+)

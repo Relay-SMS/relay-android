@@ -119,6 +119,14 @@ data class ConversationSettings(
      */
     val useAddressBookPhotos: Boolean = true,
     /**
+     * Whether link preview cards may fetch page metadata/images
+     * for URLs in messages. ON preserves the historical behaviour;
+     * OFF hides cards and stops preview network fetches. Synced
+     * with the other linked-device settings; shown under Security
+     * & privacy because fetching contacts the linked site.
+     */
+    val linkPreviewsEnabled: Boolean = true,
+    /**
      * Round 12 — whether the category tab row shows on the main screen.
      * Toggled in Settings → Appearance. When OFF the list shows every
      * conversation unfiltered and no tab row is rendered.

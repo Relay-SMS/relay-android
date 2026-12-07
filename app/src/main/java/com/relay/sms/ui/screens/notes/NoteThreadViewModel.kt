@@ -182,6 +182,8 @@ class NoteThreadViewModel @Inject constructor(
         val mapsProvider: MapsProvider = MapsProvider.SYSTEM_DEFAULT,
         /** Round 60 (k) — whether the provider prompt has been shown (or a provider picked). */
         val mapsProviderAsked: Boolean = false,
+        /** Privacy toggle for link preview fetching/rendering. */
+        val linkPreviewsEnabled: Boolean = true,
         /**
          * Round 63 — the pinned entry when it sits outside the loaded
          * tail window (the banner's fallback copy, mirroring
@@ -391,6 +393,18 @@ class NoteThreadViewModel @Inject constructor(
         // snapshot the thread reads (no settings in tests → the
         // defaults above stand).
         maps.observeSettings()
+        settings?.let { source ->
+            viewModelScope.launch {
+                source.state.collect { snapshot ->
+                    _state.update {
+                        it.copy(
+                            linkPreviewsEnabled =
+                            snapshot.conversations.linkPreviewsEnabled,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     /** Widens the tail window by one page (the "load older" row). */

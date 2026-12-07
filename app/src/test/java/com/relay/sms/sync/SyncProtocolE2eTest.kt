@@ -240,6 +240,7 @@ class SyncProtocolE2eTest {
                 showAvatars = false,
                 showCategories = true,
                 previewLines = 1,
+                linkPreviewsEnabled = false,
             ),
         )
         val obj = Json.parseToJsonElement(encoded).jsonObject
@@ -247,6 +248,7 @@ class SyncProtocolE2eTest {
         assertThat(obj["show_avatars"]?.jsonPrimitive?.content).isEqualTo("false")
         assertThat(obj["show_categories"]?.jsonPrimitive?.content).isEqualTo("true")
         assertThat(obj["preview_lines"]?.jsonPrimitive?.content).isEqualTo("1")
+        assertThat(obj["link_previews_enabled"]?.jsonPrimitive?.content).isEqualTo("false")
     }
 
     // -- Vault-PIN sync: vault_pin ------------------------------------

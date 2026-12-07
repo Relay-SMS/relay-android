@@ -9,7 +9,6 @@ package com.relay.sms.stickers
 
 import android.content.Intent
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -51,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -66,6 +63,8 @@ import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.RoundedSquareActionButton
+import com.relay.sms.ui.components.RoundedSquareActionRow
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.launch
 
@@ -153,13 +152,13 @@ fun StickerPackDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(modifier = Modifier.height(20.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                            PackActionButton(
+                        RoundedSquareActionRow(actionCount = 3) {
+                            RoundedSquareActionButton(
                                 icon = Icons.AutoMirrored.Outlined.Send,
                                 label = stringResource(R.string.action_send),
                                 onClick = { sendPickerOpen = true },
                             )
-                            PackActionButton(
+                            RoundedSquareActionButton(
                                 icon = Icons.Outlined.Share,
                                 label = stringResource(R.string.sticker_pack_share),
                                 onClick = {
@@ -177,7 +176,7 @@ fun StickerPackDetailScreen(
                                     }
                                 },
                             )
-                            PackActionButton(
+                            RoundedSquareActionButton(
                                 icon = Icons.Outlined.Delete,
                                 label = stringResource(R.string.sticker_pack_remove_short),
                                 onClick = { onRemovePack(pack) },
@@ -248,39 +247,6 @@ internal fun PackDialogWindowBars() {
         val controller = WindowCompat.getInsetsController(window, dialogView)
         controller.isAppearanceLightStatusBars = !dialogDark
         controller.isAppearanceLightNavigationBars = !dialogDark
-    }
-}
-
-/** A rounded-square action button with its label under it (Send / Share / Remove). */
-@Composable
-private fun PackActionButton(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    // Settings/Details group tokens: 24dp outer radius, group grey
-    // (surfaceContainerHigh in dark, surfaceContainer in light).
-    val cs = MaterialTheme.colorScheme
-    val surfaceLuma = 0.2126f * cs.surface.red + 0.7152f * cs.surface.green +
-        0.0722f * cs.surface.blue
-    val groupColor = if (surfaceLuma < 0.5f) cs.surfaceContainerHigh else cs.surfaceContainer
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            onClick = onClick,
-            shape = RoundedCornerShape(24.dp),
-            color = groupColor,
-            modifier = Modifier.size(64.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(text = label, style = MaterialTheme.typography.labelLarge)
     }
 }
 

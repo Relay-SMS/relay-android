@@ -33,6 +33,8 @@ data class Contact(
     val photoUri: String? = null,
     val photoFullUri: String? = null,
     val photoUpdatedAt: Long? = null,
+    /** Address-book email addresses, primary first; empty when none/unknown. */
+    val emails: List<String> = emptyList(),
 ) {
     val firstPhone: PhoneAddress? get() = phones.firstOrNull()
 }

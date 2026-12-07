@@ -274,6 +274,40 @@ class ThreadTimestampRuleTest {
     }
 
     @Test
+    fun `expansion leader top never puts the photo behind the header`() {
+        // Kristin 2026-12-07: a group whose leader item held
+        // only a day separator above the photo opened with
+        // the photo up behind the header. Only the actual
+        // pre-photo furniture may sit above the header.
+        val topBar = 180
+        val separatorOnly = 170
+        // Item top far above the header: floor is header
+        // minus the separator, so the photo lands at it.
+        assertThat(
+            expansionDesiredLeaderTopPx(-400, topBar, separatorOnly),
+        ).isEqualTo(topBar - separatorOnly)
+        // Photo already at the header: no excursion.
+        assertThat(
+            expansionDesiredLeaderTopPx(
+                topBar - separatorOnly,
+                topBar,
+                separatorOnly,
+            ),
+        ).isEqualTo(topBar - separatorOnly)
+        // Below the header: phase 1 slides it up to it.
+        assertThat(
+            expansionDesiredLeaderTopPx(900, topBar, separatorOnly),
+        ).isEqualTo(topBar)
+        // No furniture above the photo: item top at header.
+        assertThat(
+            expansionDesiredLeaderTopPx(-400, topBar, 0),
+        ).isEqualTo(topBar)
+        assertThat(
+            expansionDesiredLeaderTopPx(null, topBar, separatorOnly),
+        ).isEqualTo(topBar)
+    }
+
+    @Test
     fun `expansion offset grows one to one with the leader`() {
         // Kristin 2026-12-04: the first photo pins to the top
         // while the rest expand downward. Re-pinning from the

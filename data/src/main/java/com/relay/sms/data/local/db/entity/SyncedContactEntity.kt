@@ -51,4 +51,16 @@ data class SyncedContactEntity(
     @ColumnInfo(name = "local_avatar") val localAvatar: String? = null,
     /** The hub photo version the local choice was based on. */
     @ColumnInfo(name = "local_avatar_baseline") val localAvatarBaseline: String? = null,
+    /** Newline-joined synced email addresses, primary first; null when none. */
+    @ColumnInfo(name = "emails") val emails: String? = null,
 )
+
+/** Encode synced emails for the one-row-per-phone client cache. */
+fun encodeSyncedContactEmails(emails: List<String>): String? =
+    emails.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        .joinToString("\n").takeIf { it.isNotEmpty() }
+
+/** Decode [encodeSyncedContactEmails]; blank rows read as none. */
+fun decodeSyncedContactEmails(encoded: String?): List<String> =
+    encoded?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }
+        ?.distinct()?.toList().orEmpty()

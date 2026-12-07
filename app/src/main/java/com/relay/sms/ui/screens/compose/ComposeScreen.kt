@@ -503,7 +503,7 @@ fun ComposeScreen(
                     RelayPrimaryButton(
                         text = stringResource(R.string.action_continue),
                         onClick = { namingGroup = true },
-                        enabled = state.recipients.isNotEmpty(),
+                        enabled = ComposeViewModel.canCreateGroup(state.recipients.size),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
@@ -598,7 +598,7 @@ private fun GroupNameContent(
         RelayPrimaryButton(
             text = stringResource(R.string.action_continue),
             onClick = onContinue,
-            enabled = recipients.isNotEmpty(),
+            enabled = ComposeViewModel.canCreateGroup(recipients.size),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
     }

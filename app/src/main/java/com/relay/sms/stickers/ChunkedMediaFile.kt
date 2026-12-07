@@ -80,12 +80,58 @@ internal fun chunkedMediaFileDecodable(file: File, extension: String): Boolean {
     if (ext !in CHUNKED_PHOTO_EXTENSIONS) {
         return file.exists() && file.length() > 0L
     }
-    if (!chunkedPhotoFileLooksValid(file, ext)) return false
-    return runCatching {
+    // This runs in composition (grouped-stack front selection,
+    // bubble first paint) for every HD photo anchor in the
+    // window, on every messages emission — an open + header
+    // read + bounds decode per photo per emission made opening
+    // an E2E HD thread stutter (Kristin 2026-12-07). A
+    // reassembled cache file is immutable once written, so the
+    // verdict is cached process-wide keyed by path + size +
+    // mtime: a repaired/replaced file changes the key and is
+    // re-checked, an unchanged one never re-opens.
+    val key = chunkedDecodableCacheKey(file, ext)
+    synchronized(chunkedDecodableCache) {
+        chunkedDecodableCache[key]?.let { return it }
+    }
+    val decodable = chunkedPhotoFileLooksValid(file, ext) && runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         bounds.outWidth > 0 && bounds.outHeight > 0
     }.getOrDefault(false)
+    synchronized(chunkedDecodableCache) {
+        chunkedDecodableCache[key] = decodable
+        while (chunkedDecodableCache.size > CHUNKED_DECODABLE_CACHE_MAX) {
+            chunkedDecodableCache.remove(chunkedDecodableCache.keys.first())
+        }
+    }
+    return decodable
+}
+
+/** Cache identity for [chunkedMediaFileDecodable]; pure. */
+internal fun chunkedDecodableCacheKey(file: File, extension: String): String =
+    "${file.absolutePath}|${extension.lowercase()}|" +
+        "${file.length()}|${file.lastModified()}"
+
+private const val CHUNKED_DECODABLE_CACHE_MAX = 256
+
+/** Bounded verdict cache; access-ordered so eviction is LRU. */
+private val chunkedDecodableCache =
+    LinkedHashMap<String, Boolean>(64, 0.75f, true)
+
+/**
+ * Whether the reassembled cache [file] already holds usable
+ * bytes for [extension]: signature-valid for a photo, merely
+ * non-empty otherwise. The thread-open materialization pass
+ * uses it to tell a file that was already there (no UI state
+ * change needed) from one that just landed.
+ */
+internal fun chunkedCacheFileValid(file: File, extension: String): Boolean {
+    val ext = extension.lowercase()
+    return if (ext in CHUNKED_PHOTO_EXTENSIONS) {
+        chunkedPhotoFileLooksValid(file, ext)
+    } else {
+        file.exists() && file.length() > 0L
+    }
 }
 
 /**
@@ -155,12 +201,7 @@ internal suspend fun materializeChunkedMediaFile(
 ): Boolean {
     val ext = extension.lowercase()
     val isPhoto = ext in CHUNKED_PHOTO_EXTENSIONS
-    fun cacheValid(): Boolean =
-        if (isPhoto) {
-            chunkedPhotoFileLooksValid(out, ext)
-        } else {
-            out.exists() && out.length() > 0L
-        }
+    fun cacheValid(): Boolean = chunkedCacheFileValid(out, ext)
     if (cacheValid()) return true
     val bytes = reassemble()?.takeIf {
         !isPhoto || chunkedPhotoBytesLookValid(it, ext)

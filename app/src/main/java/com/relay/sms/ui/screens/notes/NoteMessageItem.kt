@@ -152,6 +152,7 @@ fun NoteMessageItem(
      * [LocalJumpHighlightAlpha].
      */
     isJumpHighlighted: Boolean = false,
+    linkPreviewsEnabled: Boolean = true,
 ) {
     val display = remember(noteMessage) {
         // An exact Signal pack offer pasted into a note shows
@@ -235,6 +236,7 @@ fun NoteMessageItem(
                     toggles = toggles,
                     onPhoneClick = onPhoneClick,
                     customBubbleColorArgb = customBubbleColorArgb,
+                    linkPreviewsEnabled = linkPreviewsEnabled,
                 )
             }
         }

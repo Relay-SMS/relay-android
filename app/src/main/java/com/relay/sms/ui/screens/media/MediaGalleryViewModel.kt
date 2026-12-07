@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -54,7 +55,7 @@ import javax.inject.Inject
 @HiltViewModel
 class MediaGalleryViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    repo: ConversationRepository,
+    private val repo: ConversationRepository,
     /** Client mode C5 — the download states + request hook for not-yet-downloaded tiles. */
     private val downloader: ClientAttachmentDownloader,
     private val resolver: E2eMediaResolver,
@@ -102,6 +103,10 @@ class MediaGalleryViewModel @Inject constructor(
     /** Le Coffre s'est refermé : l'écran sort, comme le fil, au lieu de prétendre qu'il n'y a rien. */
     val vaultHidden: StateFlow<Boolean> = repo.observeVaultHidden(conversationId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    /** Fresh resume-time re-read; see ThreadViewModel.isVaultStillHidden. */
+    suspend fun isVaultStillHidden(): Boolean =
+        repo.observeVaultHidden(conversationId).first()
 
     /** Client mode C5 — the download states, keyed by local attachment id (empty in hub mode). */
     val downloadStates: StateFlow<Map<Long, ClientDownloadState>> = downloader.states
@@ -215,7 +220,10 @@ class MediaGalleryViewModel @Inject constructor(
                     width = null,
                     height = null,
                     durationMs = null,
-                    messageDate = parts.mapNotNull { it.messageDate }.maxOrNull()
+                    // Original received date (first chunk), not
+                    // completion/repair — a late chunk must not
+                    // re-date the tile to Today.
+                    messageDate = parts.mapNotNull { it.messageDate }.minOrNull()
                         ?: leader.messageDate,
                 )
             }

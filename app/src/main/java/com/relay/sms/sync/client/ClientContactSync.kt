@@ -11,6 +11,7 @@ import android.content.Context
 import com.relay.sms.data.local.db.dao.SyncedContactDao
 import com.relay.sms.data.local.db.entity.SYNCED_AVATARS_DIR_NAME
 import com.relay.sms.data.local.db.entity.SyncedContactEntity
+import com.relay.sms.data.local.db.entity.encodeSyncedContactEmails
 import com.relay.sms.domain.clientmode.ClientAvatarGateway
 import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncedContact
@@ -387,5 +388,6 @@ private fun SyncedContact.toRows(): List<SyncedContactEntity> = phones.map { pho
         displayName = displayName,
         hasPhoto = hasPhoto,
         photoUpdatedAt = photoUpdatedAt,
+        emails = encodeSyncedContactEmails(emails),
     )
 }

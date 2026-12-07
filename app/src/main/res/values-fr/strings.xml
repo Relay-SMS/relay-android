@@ -146,6 +146,10 @@
     <string name="details_empty_photos">Les photos partagées dans cette conversation apparaîtront ici.</string>
     <string name="details_empty_videos">Les vidéos partagées dans cette conversation apparaîtront ici.</string>
     <string name="details_empty_files">Les fichiers partagés dans cette conversation apparaîtront ici.</string>
+    <string name="details_action_email">E-mail</string>
+    <string name="details_action_share">Partager</string>
+    <string name="details_action_add">Ajouter</string>
+    <string name="details_share_failed">Impossible de partager ce contact</string>
     <string name="details_file_saved">Enregistré</string>
     <string name="details_file_save_failed">Impossible d\'enregistrer le fichier</string>
     <string name="details_save_copy">Enregistrer une copie</string>
@@ -954,6 +958,9 @@
     <string name="settings_section_security">Sécurité &amp; confidentialité</string>
     <string name="settings_flag_secure">Écran privé</string>
     <string name="settings_flag_secure_desc">Cache le contenu des conversations dans le sélecteur de tâches Android et bloque les captures / enregistrements d\'écran tant que l\'application est ouverte.</string>
+    <string name="settings_link_previews">Aperçus de liens</string>
+    <string name="settings_link_previews_subtitle">Afficher des cartes d\'aperçu pour les liens dans les conversations</string>
+    <string name="settings_link_previews_desc">Lorsque cette option est activée, Relay contacte le site lié pour récupérer son titre et son image pour une carte d\'aperçu. Le site peut voir qu\'un aperçu a été demandé. Désactivez-la pour arrêter la récupération et masquer les cartes d\'aperçu ; les liens s\'ouvriront toujours lorsque vous les toucherez.</string>
     <string name="settings_lock_vault_on_leave">Verrouiller le coffre à la sortie</string>
     <string name="settings_lock_vault_on_leave_desc">Verrouille automatiquement le coffre chiffré dès que l\'application passe en arrière-plan. Une nouvelle authentification sera nécessaire au retour.</string>
     <string name="settings_panic_code">PIN leurre (mode panique)</string>
