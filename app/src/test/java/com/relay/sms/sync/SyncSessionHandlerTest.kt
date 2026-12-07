@@ -1113,7 +1113,7 @@ class SyncSessionHandlerTest {
             every { packSource.observeStickerPacks() } returns flowOf(
                 SyncProtocol.StickerPacks(packs = emptyList()),
             )
-            coEvery { packSource.planStickerPackUpload(any()) } returns
+            coEvery { packSource.planStickerPackUpload(any(), any()) } returns
                 StickerPackSyncSource.UploadPlan.AlreadyPresent
             coEvery { packSource.renameStickerPack("pack-1", "Dogs") } returns true
             coEvery { packSource.removeStickerPack("pack-2") } returns true
@@ -1174,7 +1174,7 @@ class SyncSessionHandlerTest {
                 assertThat(frames[2]["pack_id"]?.jsonPrimitive?.content)
                     .isEqualTo("pack-2")
                 assertThat(harness.closes).isEmpty()
-                coVerify(exactly = 1) { packSource.planStickerPackUpload(any()) }
+                coVerify(exactly = 1) { packSource.planStickerPackUpload(any(), any()) }
                 coVerify(exactly = 1) {
                     packSource.renameStickerPack("pack-1", "Dogs")
                 }

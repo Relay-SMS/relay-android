@@ -121,6 +121,81 @@ class ProfileSenderTest {
     }
 
     @Test
+    fun `duplicate burst to same peer is coalesced`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = ByteArray(300) { it.toByte() }
+        thumbnail[0] = 0xFF.toByte()
+        thumbnail[1] = 0xD8.toByte()
+        thumbnail[2] = 0xFF.toByte()
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        sender.chunkPacingMs = 0
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        val firstCount = recording.sent.size
+        // Same avatar again inside the dedupe window: the
+        // profile packet still goes, the chunk burst does not.
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        assertThat(recording.sent).hasSize(firstCount + 1)
+        assertThat(ProfilePacket.decode(recording.sent.last())).isNotNull()
+    }
+
+    @Test
+    fun `resend missing sends only the named chunks`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = ByteArray(400) { it.toByte() }
+        thumbnail[0] = 0xFF.toByte()
+        thumbnail[1] = 0xD8.toByte()
+        thumbnail[2] = 0xFF.toByte()
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        sender.chunkPacingMs = 0
+        val request = ProfileAvatarChunkRequestPacket.Decoded(
+            updatedAtMs = 456L,
+            avatarHashHex = hash,
+            chunkCount = 4,
+            missingIndices = listOf(1, 3),
+        )
+        assertThat(sender.resendMissingChunks("5551234567", null, request)).isTrue()
+        val chunks = recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) }
+        assertThat(chunks.map { it.chunkIndex }).containsExactly(1, 3).inOrder()
+        // Repeat profile packet last (burst-end marker).
+        assertThat(ProfilePacket.decode(recording.sent.last())).isNotNull()
+    }
+
+    @Test
+    fun `resend missing refuses a superseded avatar`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+        val snapshot = OwnProfileRepository.Snapshot(
+            "Kristin",
+            456L,
+            ProfileAvatarCodec.avatarHashHex(thumbnail),
+            thumbnail,
+        )
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        val request = ProfileAvatarChunkRequestPacket.Decoded(
+            updatedAtMs = 456L,
+            avatarHashHex = "0123456789abcdef",
+            chunkCount = 1,
+            missingIndices = listOf(0),
+        )
+        assertThat(sender.resendMissingChunks("5551234567", null, request)).isFalse()
+        assertThat(recording.sent).isEmpty()
+    }
+
+    @Test
+    fun `announce if changed skips an unchanged profile`() = runTest {
+        val recording = RecordingSender()
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, null, null)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        assertThat(sender.announceIfChanged("5551234567", null)).isTrue()
+        assertThat(sender.announceIfChanged("5551234567", null)).isFalse()
+        assertThat(recording.sent).hasSize(1)
+    }
+
+    @Test
     fun `empty profile sends the clear stamped now`() = runTest {
         val recording = RecordingSender()
         val sender = senderWith(

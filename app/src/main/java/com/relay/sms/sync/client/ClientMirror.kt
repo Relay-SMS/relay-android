@@ -73,6 +73,15 @@ interface ClientMirror {
     suspend fun applyMessageDeleted(deleted: SyncProtocol.MessageDeleted) = Unit
 
     /**
+     * Applies a `messages_deleted` batch: every row drops in one
+     * statement so the thread never renders a half-deleted
+     * transfer. Default: one by one (fakes).
+     */
+    suspend fun applyMessagesDeleted(deleted: SyncProtocol.MessagesDeleted) {
+        for (row in deleted.messages) applyMessageDeleted(row)
+    }
+
+    /**
      * Points one reply at its target after the target landed late
      * (the stream is newest-first, so a reply routinely arrives
      * before the message it quotes). No-op when either row is
@@ -301,15 +310,27 @@ class ConversationMirrorAdapter @Inject constructor(
     }
 
     override suspend fun applyMessageDeleted(deleted: SyncProtocol.MessageDeleted) {
-        val hubId = parseHubId(deleted.messageId) ?: return
-        val hubConversationId = parseHubId(deleted.conversationId) ?: 0L
-        // The tombstone lands first: even when the row is unknown
-        // here, a stale copy arriving later must be dropped.
-        runCatching { tombstones.record(hubId, hubConversationId) }
-        val existing = messageDao.findByHubMessageId(hubId) ?: return
-        messageDao.delete(existing.id)
-        // A deleted pinned message unpins with it, like the hub.
-        conversationDao.clearPinnedMessageIfMessage(existing.id)
+        applyMessagesDeleted(SyncProtocol.MessagesDeleted(listOf(deleted)))
+    }
+
+    override suspend fun applyMessagesDeleted(deleted: SyncProtocol.MessagesDeleted) {
+        val localIds = mutableListOf<Long>()
+        for (row in deleted.messages) {
+            val hubId = parseHubId(row.messageId) ?: continue
+            val hubConversationId = parseHubId(row.conversationId) ?: 0L
+            // The tombstone lands first: even when the row is
+            // unknown here, a stale copy arriving later must be
+            // dropped.
+            runCatching { tombstones.record(hubId, hubConversationId) }
+            messageDao.findByHubMessageId(hubId)?.let { localIds += it.id }
+        }
+        if (localIds.isEmpty()) return
+        // One statement for the whole set: observers emit once,
+        // with the transfer/group already gone.
+        for (batch in localIds.chunked(SQLITE_HOST_PARAM_LIMIT)) {
+            messageDao.deleteByIds(batch)
+        }
+        for (id in localIds) conversationDao.clearPinnedMessageIfMessage(id)
     }
 
     override suspend fun resolveReplyTarget(localMessageId: Long, localTargetId: Long) {
@@ -336,5 +357,10 @@ class ConversationMirrorAdapter @Inject constructor(
             }
         }
         return pruned
+    }
+
+    private companion object {
+        /** Host parameters per IN list (SQLite variable limit headroom). */
+        const val SQLITE_HOST_PARAM_LIMIT = 400
     }
 }

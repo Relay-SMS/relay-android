@@ -319,28 +319,4 @@ class ThreadTimestampRuleTest {
         }
         assertThat(offsets.distinct()).hasSize(1)
     }
-
-    @Test
-    fun `pin above offset needs no leader size`() {
-        // Round 3 (Kristin 2026-12-06): the instant expansion
-        // pins on the item above the leader, whose bottom edge
-        // is the leader's top — its size cancels, so the pin
-        // is exact whatever the expanded leader height is
-        // (natural photo, captions with their members), for
-        // any group size, with no correction frame.
-        assertThat(
-            expansionPinAboveOffsetPx(
-                bottomContentPaddingPx = 270,
-                desiredLeaderTopPx = 180,
-                viewportHeightPx = 2400,
-            ),
-        ).isEqualTo(270 + 180 - 2400)
-        // Preserving an already-at-top leader (top above the
-        // header by the separator/label height) shifts the
-        // offset by exactly that amount — the bubble above
-        // never excursions into view and back.
-        val atHeader = expansionPinAboveOffsetPx(270, 180, 2400)
-        val alreadyAtTop = expansionPinAboveOffsetPx(270, 180 - 260, 2400)
-        assertThat(atHeader - alreadyAtTop).isEqualTo(260)
-    }
 }

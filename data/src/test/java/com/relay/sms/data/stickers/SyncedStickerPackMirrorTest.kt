@@ -13,6 +13,7 @@ import com.relay.sms.data.local.db.AppDatabase
 import com.relay.sms.data.local.db.dao.StickerPackDao
 import com.relay.sms.data.local.db.entity.StickerPackEntity
 import com.relay.sms.data.local.db.entity.StickerPackItemEntity
+import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackGate
 import com.relay.sms.domain.stickers.StickerPackSource
@@ -468,4 +469,156 @@ class SyncedStickerPackMirrorTest {
                 .isEqualTo(StickerPackSource.PHONE.name)
             assertThat(repository.pendingStickerPackChanges().conflictedPackIds).isEmpty()
         }
+
+    // -- Conflict resolution ------------------------------------------
+
+    private suspend fun installConflictedPack() {
+        installLocalPack(
+            files = listOf(
+                "0.webp" to ByteArray(100) { 9 },
+                "1.webp" to ByteArray(200) { 2 },
+            ),
+        )
+        repository.applyPhoneSyncedPacks(listOf(syncedPack()))
+        assertThat(repository.pendingStickerPackChanges().conflictedPackIds)
+            .containsExactly("pack-1")
+    }
+
+    @Test fun `keep phone discards the local copy without a tombstone`() = runTest {
+        installConflictedPack()
+
+        assertThat(
+            repository.resolveStickerPackConflict(
+                "pack-1",
+                StickerPackConflictResolution.KEEP_PHONE,
+            ),
+        ).isTrue()
+
+        assertThat(dao.packs).isEmpty()
+        assertThat(packDir("pack-1").exists()).isFalse()
+        val pending = repository.pendingStickerPackChanges()
+        assertThat(pending.conflictedPackIds).isEmpty()
+        // No tombstone: the phone's pack must mirror down,
+        // never be removed from the hub.
+        assertThat(pending.removedPackIds).isEmpty()
+        val needs = repository.applyPhoneSyncedPacks(listOf(syncedPack()))
+        assertThat(needs).isNotEmpty()
+        assertThat(dao.packs.getValue("pack-1").source)
+            .isEqualTo(StickerPackSource.PHONE.name)
+    }
+
+    @Test fun `keep both re-ids the local copy and frees the phone pack`() = runTest {
+        installConflictedPack()
+
+        assertThat(
+            repository.resolveStickerPackConflict(
+                "pack-1",
+                StickerPackConflictResolution.KEEP_BOTH,
+            ),
+        ).isTrue()
+
+        assertThat(dao.packs).doesNotContainKey("pack-1")
+        val copy = dao.packs.values.single()
+        assertThat(copy.title).isEqualTo("Cats (2)")
+        assertThat(copy.source).isEqualTo(StickerPackSource.IMPORTED.name)
+        assertThat(File(packDir(copy.id), "0.webp").readBytes())
+            .isEqualTo(ByteArray(100) { 9 })
+        assertThat(repository.pendingStickerPackChanges().conflictedPackIds)
+            .isEmpty()
+        // The phone's pack now mirrors down beside the copy.
+        repository.applyPhoneSyncedPacks(listOf(syncedPack()))
+        assertThat(dao.packs.keys).containsExactly("pack-1", copy.id)
+        assertThat(dao.packs.getValue("pack-1").source)
+            .isEqualTo(StickerPackSource.PHONE.name)
+    }
+
+    @Test fun `replace queues durably and prompted survives until resolved`() = runTest {
+        installConflictedPack()
+        repository.markStickerPackConflictPrompted("pack-1")
+        assertThat(
+            repository.resolveStickerPackConflict(
+                "pack-1",
+                StickerPackConflictResolution.REPLACE_PHONE,
+            ),
+        ).isTrue()
+
+        val pending = repository.pendingStickerPackChanges()
+        assertThat(pending.conflictedPackIds).containsExactly("pack-1")
+        assertThat(pending.promptedConflictPackIds).containsExactly("pack-1")
+        assertThat(pending.conflictResolutions).containsExactly(
+            "pack-1",
+            StickerPackConflictResolution.REPLACE_PHONE,
+        )
+        // A snapshot still listing the hub's different pack
+        // keeps the queued choice (offline queue replay).
+        repository.applyPhoneSyncedPacks(listOf(syncedPack()))
+        assertThat(repository.pendingStickerPackChanges().conflictResolutions)
+            .containsKey("pack-1")
+        // The hub confirming the replace clears everything.
+        repository.markPackSyncedFromHub("pack-1")
+        val cleared = repository.pendingStickerPackChanges()
+        assertThat(cleared.conflictedPackIds).isEmpty()
+        assertThat(cleared.conflictResolutions).isEmpty()
+        assertThat(cleared.promptedConflictPackIds).isEmpty()
+    }
+
+    @Test fun `resolving a pack that is not conflicted is a no-op`() = runTest {
+        installLocalPack()
+        assertThat(
+            repository.resolveStickerPackConflict(
+                "pack-1",
+                StickerPackConflictResolution.KEEP_PHONE,
+            ),
+        ).isFalse()
+        assertThat(dao.packs).containsKey("pack-1")
+    }
+
+    @Test fun `explicit replace overwrites the hub pack, plain upload never does`() =
+        runTest {
+            installLocalPack()
+            val different = syncedPack(
+                files = listOf(
+                    "0.webp" to ByteArray(100) { 7 },
+                    "1.webp" to ByteArray(200) { 2 },
+                ),
+            ).copy(title = "Dogs")
+            val bytes = mapOf(
+                "0.webp" to ByteArray(100) { 7 },
+                "1.webp" to ByteArray(200) { 2 },
+            )
+            assertThat(repository.checkUploadedPack(different, replaceExisting = true))
+                .isEqualTo(StickerPackUploadStatus.ABSENT)
+            assertThat(
+                repository.installUploadedPack(different, bytes, replaceExisting = true),
+            ).isTrue()
+            assertThat(dao.packs.getValue("pack-1").title).isEqualTo("Dogs")
+            assertThat(File(packDir("pack-1"), "0.webp").readBytes())
+                .isEqualTo(ByteArray(100) { 7 })
+            // Stale files from the replaced pack do not linger
+            // and no staging dirs remain.
+            val packsRoot = File(tempDir, "sticker_packs")
+            assertThat(packsRoot.list()?.toList()).containsExactly("pack-1")
+        }
+
+    @Test fun `replace with mismatched bytes leaves the hub pack untouched`() = runTest {
+        installLocalPack()
+        val different = syncedPack(
+            files = listOf(
+                "0.webp" to ByteArray(100) { 7 },
+                "1.webp" to ByteArray(200) { 2 },
+            ),
+        )
+        assertThat(
+            repository.installUploadedPack(
+                different,
+                mapOf(
+                    "0.webp" to ByteArray(100) { 3 },
+                    "1.webp" to ByteArray(200) { 2 },
+                ),
+                replaceExisting = true,
+            ),
+        ).isFalse()
+        assertThat(File(packDir("pack-1"), "0.webp").readBytes())
+            .isEqualTo(ByteArray(100) { 1 })
+    }
 }

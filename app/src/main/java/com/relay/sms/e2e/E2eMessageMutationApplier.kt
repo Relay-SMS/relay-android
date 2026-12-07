@@ -77,7 +77,7 @@ import javax.inject.Singleton
  * cancelled rather than left showing the old text — an edit is
  * not a new message, so no new notification replaces it.
  *
- * Applying a delete goes through [ConversationEraser.eraseMessage]
+ * Applying a delete goes through [ConversationEraser.eraseMessages]
  * — the existing eraser path, so the system copy, attachment
  * files and the notification go with the row — then clears a
  * pinned reference and recomputes the unread count and preview.
@@ -185,12 +185,7 @@ class E2eMessageMutationApplier @Inject constructor(
             Timber.i("E2E: edit/delete mutation stored pending its original")
             return@withLock Result.PENDING
         }
-        var applied = true
-        for (row in targets) {
-            val rowApplied = applyToTarget(row, mutation, isDelete)
-            if (rowApplied) forwardReceived(row, mutation, isDelete)
-            applied = applied && rowApplied
-        }
+        val applied = applyToTargets(targets, mutation, isDelete)
         if (applied) Result.APPLIED else Result.PENDING
     }
 
@@ -213,8 +208,8 @@ class E2eMessageMutationApplier @Inject constructor(
         val stored = mutationDao.find(scopeKey, sender, e2eId)
             ?: return@withLock OriginalOutcome(deleted = false, body = row.body)
         val isDelete = stored.kind == E2eMessageMutationEntity.KIND_DELETE
-        if (!isMutationTarget(row, row.conversationId, sender, isDelete) ||
-            stored.revision <= row.editRevision
+        if (stored.revision <= row.editRevision ||
+            (!isDelete && !isMutationTarget(row, row.conversationId, sender, isDelete = false))
         ) {
             return@withLock OriginalOutcome(deleted = false, body = row.body)
         }
@@ -224,18 +219,13 @@ class E2eMessageMutationApplier @Inject constructor(
             at = stored.mutatedAt,
             body = stored.body,
         )
-        var applied = true
         val rows = if (isDelete) {
             findTargets(e2eId, row.conversationId, sender, isDelete = true)
                 .ifEmpty { listOf(row) }
         } else {
             listOf(row)
         }
-        for (targetRow in rows) {
-            val rowApplied = applyToTarget(targetRow, mutation, isDelete)
-            if (rowApplied) forwardReceived(targetRow, mutation, isDelete)
-            applied = applied && rowApplied
-        }
+        val applied = applyToTargets(rows, mutation, isDelete)
         when {
             isDelete && applied -> OriginalOutcome(deleted = true, body = null)
             isDelete -> OriginalOutcome(deleted = false, body = row.body)
@@ -281,21 +271,78 @@ class E2eMessageMutationApplier @Inject constructor(
         revision: Int,
         deletedAt: Long,
         now: Long,
-    ): Boolean = mutex.withLock {
-        val row = messageDao.findById(messageId) ?: return@withLock false
-        mutationDao.upsert(
-            ownMutation(scopeKey, e2eMessageId, isDelete = true, revision, deletedAt, null, now),
-        )
-        // Media delete: every own row sharing the UUID in this
-        // conversation goes together (chunk rows of one
-        // transfer). The named row always goes.
-        val rows = messageDao.findByE2eMessageId(e2eMessageId).filter {
+    ): Boolean = applyOwnDeletes(
+        listOf(OwnDelete(messageId, scopeKey, e2eMessageId, revision, deletedAt)),
+        now,
+    )
+
+    /** One own delete to apply locally (see [applyOwnDeletes]). */
+    data class OwnDelete(
+        val messageId: Long,
+        val scopeKey: String,
+        val e2eMessageId: String,
+        val revision: Int,
+        val deletedAt: Long,
+    )
+
+    /**
+     * Applies our own deletes locally after their dispatches
+     * were accepted: records every tombstone, then erases every
+     * row of every named transfer/member in ONE batch, so a
+     * grouped send vanishes whole instead of shrinking member
+     * by member (and each HD transfer never shows its grey
+     * loader running backwards). False when a named row is gone
+     * or the batch erase did not complete (the tombstones stay,
+     * so the deletes are not forgotten).
+     */
+    suspend fun applyOwnDeletes(deletes: List<OwnDelete>, now: Long): Boolean =
+        mutex.withLock {
+            if (deletes.isEmpty()) return@withLock true
+            val rows = mutableListOf<MessageEntity>()
+            var complete = true
+            for (delete in deletes) {
+                val row = messageDao.findById(delete.messageId)
+                if (row == null) {
+                    complete = false
+                    continue
+                }
+                mutationDao.upsert(
+                    ownMutation(
+                        delete.scopeKey,
+                        delete.e2eMessageId,
+                        isDelete = true,
+                        delete.revision,
+                        delete.deletedAt,
+                        null,
+                        now,
+                    ),
+                )
+                // Media delete: every own row sharing the UUID in
+                // this conversation goes together (chunk rows of
+                // one transfer), plus unstamped sibling chunks of
+                // the same transfer. The named row always goes.
+                rows += ownDeleteRows(row, delete.e2eMessageId)
+            }
+            val erased = eraseRows(rows.distinctBy { it.id })
+            if (erased) {
+                forwardDeleted(rows.distinctBy { it.id })
+            }
+            complete && erased
+        }
+
+    /** Every own row one own delete takes: UUID rows + transfer siblings. */
+    private suspend fun ownDeleteRows(
+        row: MessageEntity,
+        e2eMessageId: String,
+    ): List<MessageEntity> {
+        val stamped = messageDao.findByE2eMessageId(e2eMessageId).filter {
             it.conversationId == row.conversationId &&
                 it.direction == MessageDirection.OUTGOING && it.encrypted
         }.ifEmpty { listOf(row) }
-        var erased = true
-        for (targetRow in rows) erased = eraseRow(targetRow) && erased
-        erased
+        val siblings = transferSiblings(stamped, row.conversationId) {
+            it.direction == MessageDirection.OUTGOING && it.encrypted
+        }
+        return (stamped + siblings).distinctBy { it.id }
     }
 
     /**
@@ -316,22 +363,15 @@ class E2eMessageMutationApplier @Inject constructor(
             it.kind == E2eMessageMutationEntity.KIND_DELETE &&
                 it.senderAddress.canonicalPhone() == sender
         } ?: return@withLock false
-        if (!isMutationTarget(row, row.conversationId, sender, isDelete = true)) {
-            return@withLock false
-        }
         val mutation = E2eMessageMutationCodec.Mutation(
             id = e2eId,
             rev = stored.revision,
             at = stored.mutatedAt,
             body = null,
         )
-        var applied = true
-        for (targetRow in findTargets(e2eId, row.conversationId, sender, isDelete = true)) {
-            val rowApplied = applyToTarget(targetRow, mutation, isDelete = true)
-            if (rowApplied) forwardReceived(targetRow, mutation, isDelete = true)
-            applied = applied && rowApplied
-        }
-        applied
+        val targets = findTargets(e2eId, row.conversationId, sender, isDelete = true)
+        if (targets.isEmpty()) return@withLock false
+        applyToTargets(targets, mutation, isDelete = true)
     }
 
     /**
@@ -342,14 +382,16 @@ class E2eMessageMutationApplier @Inject constructor(
      * stale copy on reconnect. Best-effort inside the forwarder.
      */
     private suspend fun forwardReceived(
-        target: MessageEntity,
+        targets: List<MessageEntity>,
         mutation: E2eMessageMutationCodec.Mutation,
         isDelete: Boolean,
     ) {
-        val forwarder = runCatching { syncForwarder.get() }.getOrNull() ?: return
         if (isDelete) {
-            forwarder.onMessageDeleted(target.id, target.conversationId)
-        } else {
+            forwardDeleted(targets)
+            return
+        }
+        val forwarder = runCatching { syncForwarder.get() }.getOrNull() ?: return
+        for (target in targets) {
             forwarder.onMessageEdited(
                 SyncProtocol.MessageUpdated(
                     messageId = target.id.toString(),
@@ -361,6 +403,39 @@ class E2eMessageMutationApplier @Inject constructor(
                 ),
             )
         }
+    }
+
+    /** One batch forward for a whole deleted transfer/group. */
+    private suspend fun forwardDeleted(targets: List<MessageEntity>) {
+        val forwarder = runCatching { syncForwarder.get() }.getOrNull() ?: return
+        forwarder.onMessagesDeleted(targets.map { it.id to it.conversationId })
+    }
+
+    /**
+     * Applies a validated mutation to its target rows: an edit
+     * rewrites its one row; a delete erases EVERY row (all
+     * chunks, all grouped members already collected) in one
+     * batch transaction and forwards one batch frame — the
+     * thread and linked devices see the media present, then
+     * gone, with no half-deleted state between.
+     */
+    private suspend fun applyToTargets(
+        targets: List<MessageEntity>,
+        mutation: E2eMessageMutationCodec.Mutation,
+        isDelete: Boolean,
+    ): Boolean {
+        if (!isDelete) {
+            var applied = true
+            for (target in targets) {
+                val rowApplied = applyEditToRow(target, mutation.body.orEmpty(), mutation.at, mutation.rev)
+                if (rowApplied) forwardReceived(listOf(target), mutation, isDelete = false)
+                applied = applied && rowApplied
+            }
+            return applied
+        }
+        val erased = eraseRows(targets)
+        if (erased) forwardReceived(targets, mutation, isDelete = true)
+        return erased
     }
 
     private fun ownMutation(
@@ -387,24 +462,98 @@ class E2eMessageMutationApplier @Inject constructor(
     )
 
     /**
-     * Every row a mutation may touch: one for a text, every
-     * chunk row sharing the UUID for a media delete.
+     * Every row a mutation may touch: one for a text edit; for
+     * a delete, every chunk row of the named media — stamped
+     * UUID rows, rows resolved through the media keys naming
+     * the UUID (their stamp never landed), and unstamped
+     * sibling chunks of the same transfer(s). A delete target
+     * need not be visible or decryptable: a decrypt-failed or
+     * hidden chunk row authenticated by UUID/transfer + sender
+     * + conversation is exactly the leftover that used to
+     * survive as "this message couldn't be decrypted" after a
+     * grouped delete (Kristin 2026-12-07), so it goes with its
+     * transfer. Edits keep the strict visible-text rule.
      */
     private suspend fun findTargets(
         e2eMessageId: String,
         conversationId: Long,
         senderCanonical: String,
         isDelete: Boolean,
-    ): List<MessageEntity> = messageDao.findByE2eMessageId(e2eMessageId)
-        .filter { isMutationTarget(it, conversationId, senderCanonical, isDelete) }
+    ): List<MessageEntity> {
+        if (!isDelete) {
+            return messageDao.findByE2eMessageId(e2eMessageId)
+                .filter { isMutationTarget(it, conversationId, senderCanonical, isDelete = false) }
+        }
+        fun authenticated(row: MessageEntity): Boolean =
+            row.conversationId == conversationId &&
+                row.direction == MessageDirection.INCOMING &&
+                row.encrypted &&
+                row.address.canonicalPhone() == senderCanonical
+        val stamped = messageDao.findByE2eMessageId(e2eMessageId).filter(::authenticated)
+        // Rows whose UUID stamp never landed, found through the
+        // media keys that name this UUID.
+        val keyRows = mutableListOf<MessageEntity>()
+        val dao = attachmentDao
+        if (dao != null) {
+            val keys = runCatching { mediaKeys?.keysForMessageId(e2eMessageId) }
+                .getOrNull().orEmpty()
+            for (key in keys) {
+                val attachment = dao.findByFileName(RelayMediaFilename.fileNameFor(key.id))
+                val row = attachment?.let { messageDao.findById(it.messageId) }
+                if (row != null && authenticated(row)) keyRows += row
+            }
+        }
+        val identified = (stamped + keyRows).distinctBy { it.id }
+        val siblings = transferSiblings(identified, conversationId, ::authenticated)
+        return (identified + siblings).distinctBy { it.id }
+    }
 
     /**
-     * Whether [row] is the original a mutation from
+     * Unstamped sibling chunk rows of the transfer(s) [rows]
+     * belong to, in [conversationId], passing [authenticated].
+     * Transfer identity resolves from the attachment name
+     * directly or through its media key's original chunk name.
+     */
+    private suspend fun transferSiblings(
+        rows: List<MessageEntity>,
+        conversationId: Long,
+        authenticated: (MessageEntity) -> Boolean,
+    ): List<MessageEntity> {
+        val dao = attachmentDao ?: return emptyList()
+        if (rows.isEmpty()) return emptyList()
+        val transferIds = mutableSetOf<String>()
+        for (row in rows) {
+            for (attachment in dao.findForMessage(row.id)) {
+                transferIdOf(attachment.fileName)?.let { transferIds += it }
+            }
+        }
+        if (transferIds.isEmpty()) return emptyList()
+        val known = rows.mapTo(HashSet()) { it.id }
+        val siblings = mutableListOf<MessageEntity>()
+        for (attachment in dao.findForConversation(conversationId)) {
+            val candidate = attachment.messageId !in known &&
+                transferIdOf(attachment.fileName) in transferIds
+            val row = if (candidate) messageDao.findById(attachment.messageId) else null
+            if (row != null && authenticated(row)) siblings += row
+        }
+        return siblings.distinctBy { it.id }
+    }
+
+    /** The chunk transfer id an attachment belongs to, via name or media key. */
+    private suspend fun transferIdOf(fileName: String?): String? {
+        parseChunkTransfer(fileName)?.let { return it.transferId }
+        val fileId = RelayMediaFilename.parse(fileName) ?: return null
+        val keyName = runCatching { mediaKeys?.get(fileId)?.fileName }.getOrNull()
+        return parseChunkTransfer(keyName)?.transferId
+    }
+
+    /**
+     * Whether [row] is the original an EDIT from
      * [senderCanonical] in [conversationId] may touch: same
      * conversation, incoming, encrypted, visible, sent by that
-     * sender. An edit requires a text with no attachments
-     * (media is never edited); a delete may name an identified
-     * media row (MMS with attachments) as well as a text.
+     * sender, a text with no attachments (media is never
+     * edited). Deletes authenticate in [findTargets] instead —
+     * they must also take decrypt-failed/hidden chunk rows.
      */
     private fun isMutationTarget(
         row: MessageEntity,
@@ -425,17 +574,6 @@ class E2eMessageMutationApplier @Inject constructor(
             !row.hidden &&
             shapeOk &&
             row.address.canonicalPhone() == senderCanonical
-    }
-
-    /** Applies a validated mutation to its target row. False only when an erase failed. */
-    private suspend fun applyToTarget(
-        target: MessageEntity,
-        mutation: E2eMessageMutationCodec.Mutation,
-        isDelete: Boolean,
-    ): Boolean = if (isDelete) {
-        eraseRow(target)
-    } else {
-        applyEditToRow(target, mutation.body.orEmpty(), mutation.at, mutation.rev)
     }
 
     private suspend fun applyEditToRow(
@@ -459,47 +597,60 @@ class E2eMessageMutationApplier @Inject constructor(
         return true
     }
 
-    private suspend fun eraseRow(row: MessageEntity): Boolean {
-        // Media delete cleanup, read BEFORE the erase cascades
-        // the attachment rows away: Relay-owned chunk caches,
-        // the retained source (own sends), and the media key
-        // rows. Best-effort — the row erase is the contract.
-        val mediaCleanup = runCatching { mediaCleanupFor(row.id) }.getOrNull()
-        val erased = eraser.eraseMessage(row.id)
-        if (!erased) {
-            Timber.w("E2E: edit/delete erase did not complete for message %d", row.id)
+    /**
+     * Erases [rows] as ONE visible removal: media cleanup is
+     * collected for the whole set first, every row deletes in
+     * one transaction ([ConversationEraser.eraseMessages]), and
+     * pin/unread/preview reconcile once per conversation. Keys
+     * and caches go only after every row is gone, so no
+     * remaining chunk can reclassify as incomplete or
+     * contentless mid-delete. False when the batch aborted
+     * (nothing was erased; the caller keeps the delete pending).
+     */
+    private suspend fun eraseRows(rows: List<MessageEntity>): Boolean {
+        val distinct = rows.distinctBy { it.id }
+        if (distinct.isEmpty()) return false
+        val mediaCleanup = runCatching { mediaCleanupFor(distinct) }.getOrNull()
+        val erasedIds = eraser.eraseMessages(distinct.map { it.id })
+        if (erasedIds.isEmpty()) {
+            Timber.w("E2E: edit/delete batch erase did not complete")
             return false
         }
-        conversationDao.clearPinnedMessageIfMessage(row.id)
-        conversationDao.recomputeUnreadCount(row.conversationId)
-        messageDao.refreshConversationPreview(row.conversationId)
+        for (id in erasedIds) conversationDao.clearPinnedMessageIfMessage(id)
+        for (conversationId in distinct.map { it.conversationId }.distinct()) {
+            conversationDao.recomputeUnreadCount(conversationId)
+            messageDao.refreshConversationPreview(conversationId)
+        }
         mediaCleanup?.let { runCatching { it() } }
-        return true
+        return erasedIds.size == distinct.size
     }
 
     /**
      * The Relay-owned copies a media delete must also remove,
-     * as a deferred action (run after the row erase succeeds):
+     * as a deferred action (run after the batch erase succeeds):
      * chunk reassembly/preview caches, the retained chunk
-     * source, and the per-file key rows — so a deleted transfer
-     * cannot be re-served to a key/chunk request afterwards.
-     * Copies outside Relay (exports, screenshots, other apps)
-     * are not ours to erase; delete-for-everyone is cooperative.
+     * source, and the per-file key rows — including keys naming
+     * the deleted UUIDs whose parts never arrived — so a deleted
+     * transfer cannot be re-served to a key/chunk request
+     * afterwards. Copies outside Relay (exports, screenshots,
+     * other apps) are not ours to erase; delete-for-everyone is
+     * cooperative.
      */
-    private suspend fun mediaCleanupFor(messageId: Long): (suspend () -> Unit)? {
+    private suspend fun mediaCleanupFor(rows: List<MessageEntity>): (suspend () -> Unit)? {
         val dao = attachmentDao ?: return null
-        val attachments = dao.findForMessage(messageId)
-        if (attachments.isEmpty()) return null
         val transferIds = mutableSetOf<String>()
         val fileIds = mutableListOf<String>()
-        for (attachment in attachments) {
-            parseChunkTransfer(attachment.fileName)?.let { transferIds += it.transferId }
-            val fileId = RelayMediaFilename.parse(attachment.fileName) ?: continue
-            fileIds += fileId
-            val keyName = mediaKeys?.get(fileId)?.fileName
-            parseChunkTransfer(keyName)?.let { transferIds += it.transferId }
+        for (row in rows) {
+            for (attachment in dao.findForMessage(row.id)) {
+                parseChunkTransfer(attachment.fileName)?.let { transferIds += it.transferId }
+                val fileId = RelayMediaFilename.parse(attachment.fileName) ?: continue
+                fileIds += fileId
+                val keyName = mediaKeys?.get(fileId)?.fileName
+                parseChunkTransfer(keyName)?.let { transferIds += it.transferId }
+            }
         }
-        if (transferIds.isEmpty() && fileIds.isEmpty()) return null
+        val e2eIds = rows.mapNotNull { it.e2eMessageId }.distinct()
+        if (transferIds.isEmpty() && fileIds.isEmpty() && e2eIds.isEmpty()) return null
         return {
             for (transferId in transferIds) {
                 retainedChunks?.delete(transferId)
@@ -509,6 +660,7 @@ class E2eMessageMutationApplier @Inject constructor(
                     ?.forEach { runCatching { it.delete() } }
             }
             for (fileId in fileIds) mediaKeys?.delete(fileId)
+            for (e2eId in e2eIds) mediaKeys?.deleteForMessageId(e2eId)
         }
     }
 

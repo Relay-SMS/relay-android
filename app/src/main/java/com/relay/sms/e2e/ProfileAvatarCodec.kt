@@ -59,6 +59,21 @@ object ProfileAvatarCodec {
      */
     const val MAX_THUMBNAIL_BYTES: Int = 8 * 1024
 
+    /**
+     * The size a thumbnail is actually encoded to before it
+     * travels: at most ~26 chunk data SMS instead of up to
+     * 71. The transfer is all-or-nothing (every chunk must
+     * arrive), and a long rapid burst is exactly what
+     * carriers and the telephony queue drop — names (one
+     * packet) synced while avatars (dozens of packets)
+     * never landed. A 96 px face at the lower ladder
+     * qualities still reads clearly at avatar sizes. The
+     * repository regenerates a stored thumbnail over this
+     * target on snapshot; [MAX_THUMBNAIL_BYTES] remains the
+     * receive/linked-device acceptance cap.
+     */
+    const val TARGET_THUMBNAIL_BYTES: Int = 3 * 1024
+
     /** Largest stored avatar file the repository will write. */
     const val MAX_STORED_BYTES: Int = 512 * 1024
 
@@ -91,8 +106,8 @@ object ProfileAvatarCodec {
      */
     val STORED_QUALITY_LADDER: List<Int> = listOf(STORED_JPEG_QUALITY, 70, 50, 30)
 
-    /** JPEG quality ladder for the thumbnail, until it fits [MAX_THUMBNAIL_BYTES]. */
-    val THUMBNAIL_QUALITY_LADDER: List<Int> = listOf(THUMBNAIL_JPEG_QUALITY, 50, 30)
+    /** JPEG quality ladder for the thumbnail, until it fits [TARGET_THUMBNAIL_BYTES]. */
+    val THUMBNAIL_QUALITY_LADDER: List<Int> = listOf(THUMBNAIL_JPEG_QUALITY, 50, 35, 25)
 
     /**
      * The power-of-two `inSampleSize` that brings a

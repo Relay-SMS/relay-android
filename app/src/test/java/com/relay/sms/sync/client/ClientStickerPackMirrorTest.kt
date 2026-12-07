@@ -11,6 +11,7 @@ import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.PendingStickerPackChanges
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.domain.stickers.StickerPackSource
@@ -389,6 +390,32 @@ class ClientStickerPackMirrorTest {
             )
             coVerify(exactly = 1) { repository.markPackSyncConflict("pack-1") }
         }
+
+    @Test fun `a queued replace re-announces with the replace flag`() = runTest {
+        stubReconcile(
+            pending = PendingStickerPackChanges(
+                conflictedPackIds = listOf("pack-1"),
+                conflictResolutions = mapOf(
+                    "pack-1" to StickerPackConflictResolution.REPLACE_PHONE,
+                ),
+                promptedConflictPackIds = listOf("pack-1"),
+            ),
+            packs = listOf(localPack()),
+        )
+        coEvery { repository.readPackFile("pack-1", "0.webp") } returns
+            ByteArray(100) { 1 }
+        val sent = mutableListOf<String>()
+        mirror.onConnected { text ->
+            sent += text
+            true
+        }
+        assertThat(sent).hasSize(1)
+        val announce = SyncProtocol.json.parseToJsonElement(sent[0]).jsonObject
+        assertThat(announce["type"]?.jsonPrimitive?.content)
+            .isEqualTo("sticker_pack_upload")
+        assertThat(announce["replace_existing"]?.jsonPrimitive?.content)
+            .isEqualTo("true")
+    }
 
     @Test fun `a PHONE pack is not announced`() = runTest {
         stubReconcile(packs = listOf(localPack(StickerPackSource.PHONE)))

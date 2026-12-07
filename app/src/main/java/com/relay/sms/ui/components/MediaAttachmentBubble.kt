@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -103,7 +104,9 @@ internal val MEDIA_IMAGE_HEIGHT = 325.dp
  * A separate media caption is a regular text bubble, so it
  * uses the normal bubble cap rather than squeezing into the
  * 240dp photo width (Kristin 2026-12-06). A joined
- * single-image caption remains image-width as one bubble.
+ * single-image caption remains image-width as one bubble —
+ * unless it is long, when it separates to this width too
+ * (see [mediaCaptionJoined]).
  */
 internal val MEDIA_CAPTION_MAX_WIDTH = 320.dp
 
@@ -167,31 +170,69 @@ internal fun imageGroupRevealTransform(
  * photo inside a multi-photo message): while the tap's
  * staggered reveal runs, the slot grows/slides out of the
  * deck into its place (Kristin 2026-12-06 — she likes the
- * grow/slide and does not want to lose it). The motion is
- * transform-only at FINAL layout height: animating the
- * layout height displaced the leader in the reversed list
- * every frame and the anchor correction landed a frame
- * behind, so the texts above the group jittered and came
- * down beside the first photo — worst on large groups
- * (9/16 photos), where the total growth is biggest. With
- * heights final from the first expanded frame the pin holds
- * exactly, nothing above the group moves however many
- * photos spill, and each caption rides its own photo (one
- * copy, never a departing duplicate).
+ * grow/slide and does not want to lose it). The slot's
+ * layout height animates with the fraction (the pre-round-3
+ * motion Kristin called almost perfect): round 3's
+ * final-height expansion threw the view to the bottom of
+ * large groups and opened E2E groups upward, because the
+ * instant pin's large negative offset cannot be represented
+ * by `scrollToItem`. Height animation plus the per-frame
+ * leader anchor in the thread screen keeps the first photo
+ * at the top while the rest spill below it, pushing the
+ * thread down. The photo is bottom-anchored in its growing
+ * slot and clipped, so it emerges from behind the deck.
  */
 internal fun Modifier.imageGroupReveal(
     fraction: Float?,
     outgoing: Boolean = false,
 ): Modifier = if (fraction != null && fraction < 1f) {
     val transform = imageGroupRevealTransform(fraction, outgoing)
-    this.graphicsLayer {
-        alpha = transform.alpha
-        translationY = transform.translationYFraction * size.height
-        rotationZ = transform.rotationDegrees
-        scaleX = transform.scale
-        scaleY = transform.scale
-        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-    }
+    val heightFraction = fraction.coerceIn(0f, 1f)
+    this
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val slotHeight = (placeable.height * heightFraction).roundToInt()
+            layout(placeable.width, slotHeight) {
+                placeable.place(0, slotHeight - placeable.height)
+            }
+        }
+        .graphicsLayer {
+            alpha = transform.alpha
+            translationY = transform.translationYFraction * size.height
+            rotationZ = transform.rotationDegrees
+            scaleX = transform.scale
+            scaleY = transform.scale
+            clip = true
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+        }
+} else {
+    this
+}
+
+/**
+ * The leader photo's slot during expansion: its height
+ * interpolates from the collapsed stack tile height to the
+ * natural-aspect height with the reveal [fraction], so the
+ * leader item never jumps height in the first expanded
+ * frame and displaces the texts above it (the original SMS
+ * flash). Top-anchored and clipped like the stack tile.
+ */
+internal fun Modifier.imageGroupLeaderReveal(
+    fraction: Float?,
+    collapsedHeight: Dp,
+): Modifier = if (fraction != null && fraction < 1f) {
+    val f = fraction.coerceIn(0f, 1f)
+    this
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val collapsedPx = collapsedHeight.roundToPx()
+            val slotHeight = collapsedPx +
+                ((placeable.height - collapsedPx) * f).roundToInt()
+            layout(placeable.width, slotHeight.coerceAtLeast(0)) {
+                placeable.place(0, 0)
+            }
+        }
+        .graphicsLayer { clip = true }
 } else {
     this
 }
@@ -308,14 +349,6 @@ fun MediaAttachmentBubble(
      */
     isIncomingGroup: Boolean = false,
     /**
-     * Group-caption fix — `true` in a group thread, either
-     * direction: the caption's timestamp drops to its own row
-     * below the caption text instead of sitting inset beside its
-     * last line (see [mediaCaptionTimestampOwnRow]). `false` in
-     * 1:1 threads and in notes, which keep the inset row.
-     */
-    isGroup: Boolean = false,
-    /**
      * Feedback round 5 — thread search highlight for the caption, same
      * semantics as [MessageBubble.searchHighlight]: every occurrence of the
      * query in `message.body`, current when the search is sitting on this
@@ -369,6 +402,8 @@ fun MediaAttachmentBubble(
      * at once (Kristin 2026-12-04). Empty when no unfold runs.
      */
     groupExpandFractions: List<Float> = emptyList(),
+    /** True when this message leads its expanding stack. */
+    groupExpandIsLeader: Boolean = false,
 ) {
     val isOut = message.isOutgoing
     val cs = MaterialTheme.colorScheme
@@ -555,7 +590,27 @@ fun MediaAttachmentBubble(
             // keeps it too.
             val separateCaption = hasCaption && !joinedCaption
             val previewsContent: @Composable () -> Unit = {
-                Box {
+                Box(
+                    modifier = if (groupExpandIsLeader) {
+                        Modifier.imageGroupLeaderReveal(
+                            fraction = groupExpandFractions.firstOrNull(),
+                            collapsedHeight = stackTileHeight(
+                                (listOf(attachment) + autres.take(2))
+                                    .map { it.width to it.height },
+                            ),
+                        )
+                    } else if (autres.isNotEmpty()) {
+                        // Multi-photo member: per-photo fold here
+                        // (its item does not fold). A single-photo
+                        // member folds as an item instead.
+                        Modifier.imageGroupReveal(
+                            fraction = groupExpandFractions.firstOrNull(),
+                            outgoing = isOut,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ) {
                     MediaPreviewRow(
                         attachment = attachment,
                         previewShape = if (joinedCaption) joinedMediaShape() else shape,
@@ -616,7 +671,7 @@ fun MediaAttachmentBubble(
                 MediaCaptionBar(
                     message = message,
                     joinedCaption = joinedCaption,
-                    timestampOwnRow = mediaCaptionTimestampOwnRow(isGroup),
+                    timestampOwnRow = true,
                     shape = shape,
                     bgColor = bgColor,
                     textColor = if (isOut) outgoingTextColor else cs.onSurface,
@@ -899,7 +954,8 @@ fun ImageGroupStackBubble(
             // off the stack pill into the last caption bubble,
             // right-aligned like a text bubble's. Captionless
             // stacks keep the whole-stack wrap + pill.
-            val captionedMembers = members.filter { it.body.isNotBlank() }
+            val captionedMembers =
+                com.relay.sms.ui.screens.thread.imageGroupCaptionedMembers(members)
             val stackRowContent: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -1578,7 +1634,19 @@ internal fun mediaCaptionJoined(
     // An emoji-only caption never joins: it renders big with
     // no bubble fill below the (fully rounded) image, like a
     // standalone emoji message (Kristin 2026-12-03).
-    !body.isEmojiOnlyMessage()
+    !body.isEmojiOnlyMessage() &&
+    // A LONG caption never joins either: the joined bar is
+    // pinned to the 240dp image width, so a long MMS text
+    // (Kristin's spam flyer, 2026-12-06) wrapped into a tall
+    // narrow column instead of the normal 320dp bubble width.
+    // Past the cap it renders as the separate regular caption
+    // bubble below the fully rounded image, like a
+    // multi-image caption. Short captions keep the joined
+    // one-bubble look.
+    body.trim().length <= JOINED_CAPTION_MAX_CHARS
+
+/** Longest caption that still joins the image-width bar. */
+internal const val JOINED_CAPTION_MAX_CHARS = 160
 
 /** The joined bubble's image shape: top corners rounded (24dp), bottom square. */
 internal fun joinedMediaShape(): RoundedCornerShape = RoundedCornerShape(
@@ -1597,20 +1665,9 @@ internal fun joinedCaptionShape(): RoundedCornerShape = RoundedCornerShape(
 )
 
 /**
- * Group-caption fix — whether a media caption's timestamp drops
- * to its own row below the caption text: groups only, either
- * direction. In a 1:1 thread and in notes ([isGroup] false) the
- * time keeps its inset spot beside the caption's last line.
- * Pure, so the gate is unit-tested.
- */
-internal fun mediaCaptionTimestampOwnRow(isGroup: Boolean): Boolean = isGroup
-
-/**
- * The caption bar under a media preview. 1:1 and notes: caption
- * left, time/status right on the same line (bottom-aligned, so
- * the time sits beside the caption's last line when it wraps).
- * Groups ([timestampOwnRow]): the time drops to its own row
- * below the caption, right-aligned like a text bubble's.
+ * The caption bar under a media preview: caption text at the
+ * bar's full width, time/status on its own row below it,
+ * right-aligned like a text bubble's.
  *
  * The own row is also what clears the group sender avatar: its
  * 36dp backing disc hangs off the bubble's bottom-start corner

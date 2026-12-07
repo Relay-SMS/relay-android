@@ -28,7 +28,9 @@ import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackInstallSource
+import com.relay.sms.domain.stickers.disambiguatedStickerPackTitle
 import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.e2e.E2eChunkRequest
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -75,6 +78,45 @@ class StickerPackViewModel @Inject constructor(
     /** Every installed pack with its items, manual order first. */
     val packs: StateFlow<List<StickerPack>> = repository.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Packs in conflict with the phone's same-id pack, for
+     * the one-time prompt and the manage screen's persistent
+     * entry point. Empty on the hub phone: conflicts only
+     * record on a linked device announcing to the hub.
+     */
+    val packConflicts: StateFlow<List<StickerPackConflictUi>> = combine(
+        repository.observeAll(),
+        repository.observePendingStickerPackChanges(),
+    ) { packs, pending ->
+        val byId = packs.associateBy { it.id }
+        pending.conflictedPackIds.mapNotNull { id ->
+            val pack = byId[id] ?: return@mapNotNull null
+            StickerPackConflictUi(
+                pack = pack,
+                resolution = pending.conflictResolutions[id],
+                prompted = id in pending.promptedConflictPackIds,
+                keepBothTitle = disambiguatedStickerPackTitle(
+                    pack.title,
+                    packs.map { it.title },
+                ),
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The one-time prompt was shown for [id]: never prompt it again. */
+    fun markConflictPrompted(id: String) {
+        viewModelScope.launch {
+            repository.markStickerPackConflictPrompted(id)
+        }
+    }
+
+    /** Applies the user's conflict choice (see the repository contract). */
+    fun resolveConflict(id: String, resolution: StickerPackConflictResolution) {
+        viewModelScope.launch {
+            repository.resolveStickerPackConflict(id, resolution)
+        }
+    }
 
     private val _installState = MutableStateFlow<InstallUiState>(InstallUiState.Idle)
     val installState: StateFlow<InstallUiState> = _installState.asStateFlow()
@@ -477,6 +519,19 @@ class StickerPackViewModel @Inject constructor(
     fun stickerFile(packId: String, fileName: String): File =
         StickerPackFiles.stickerFile(context, packId, fileName)
 }
+
+/**
+ * One conflicted pack as the UI presents it: the local pack,
+ * the queued resolution when the user already chose replace,
+ * whether the one-time prompt already showed, and the exact
+ * title keep-both would install under.
+ */
+data class StickerPackConflictUi(
+    val pack: StickerPack,
+    val resolution: StickerPackConflictResolution?,
+    val prompted: Boolean,
+    val keepBothTitle: String,
+)
 
 /** The install flow's UI state, observed by the install sheet. */
 sealed interface InstallUiState {

@@ -2265,58 +2265,100 @@ class RepositorySyncMessageSource @Inject constructor(
         return ActionResult(ok = true)
     }
 
-    override suspend fun deleteMessage(messageId: Long, scope: String): MessageMutationResult {
-        val scopeKnown = scope == SyncProtocol.DeleteMessage.SCOPE_ME ||
-            scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE
-        val manager = if (scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE) {
-            mutationManager
-        } else {
-            null
-        }
-        if (!scopeKnown || (scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE && manager == null)) {
+    override suspend fun deleteMessage(messageId: Long, scope: String): MessageMutationResult =
+        deleteMessages(listOf(messageId), scope)
+
+    /**
+     * Batch delete: every named leader expands to its whole
+     * chunk transfer and the full set erases in one transaction;
+     * the result carries EVERY erased row so the broadcast is a
+     * single `messages_deleted` frame. Delete-for-everyone goes
+     * through the mutation manager, whose applier forwards the
+     * batch itself — the result then carries no frame, so the
+     * originator is answered by `action_result` alone and no
+     * duplicate per-row frame follows the batch.
+     */
+    override suspend fun deleteMessages(
+        messageIds: List<Long>,
+        scope: String,
+    ): MessageMutationResult {
+        val ids = messageIds.distinct()
+        val everyone = scope == SyncProtocol.DeleteMessage.SCOPE_EVERYONE
+        val scopeKnown = everyone || scope == SyncProtocol.DeleteMessage.SCOPE_ME
+        val manager = if (everyone) mutationManager else null
+        val refused = !scopeKnown || ids.isEmpty() || (everyone && manager == null)
+        if (refused) {
             return mutationFailure(
                 "This message couldn't be deleted.",
                 invalidRequest = !scopeKnown,
             )
         }
-        val message = resolveMutationTarget(messageId)
-        if (message == null) {
-            val tombstoneConversation = runCatching { tombstones.conversationIdOf(messageId) }
-                .getOrNull()
-            return if (tombstoneConversation != null) {
-                MessageMutationResult(
-                    result = ActionResult(ok = true),
-                    conversationId = tombstoneConversation,
-                    deleted = SyncProtocol.MessageDeleted(
-                        messageId = messageId.toString(),
-                        conversationId = tombstoneConversation.toString(),
-                    ),
-                )
-            } else {
-                mutationFailure("This message couldn't be deleted.")
-            }
+        val messages = ids.map { resolveMutationTarget(it) }
+        return if (messages.any { it == null }) {
+            alreadyDeletedResult(ids)
+        } else {
+            applyDeleteMessages(ids, messages.first()!!.conversationId, manager)
         }
+    }
+
+    /** Applies a validated batch delete, everyone-scope or hub-copy only. */
+    private suspend fun applyDeleteMessages(
+        ids: List<Long>,
+        conversationId: Long,
+        manager: E2eMessageMutationManager?,
+    ): MessageMutationResult {
         if (manager != null) {
-            when (val outcome = manager.deleteForEveryone(messageId)) {
+            when (val outcome = manager.deleteManyForEveryone(ids)) {
                 is Outcome.Success -> Unit
                 is Outcome.Failure -> return mutationFailure(
                     "This message couldn't be deleted.",
                     error = outcome.error,
-                    conversationId = message.conversationId,
+                    conversationId = conversationId,
                 )
             }
-        } else {
-            repository.deleteMessage(messageId)
+            for (id in ids) runCatching { tombstones.record(id, conversationId) }
+            return MessageMutationResult(
+                result = ActionResult(ok = true),
+                conversationId = conversationId,
+            )
         }
-        runCatching { tombstones.record(messageId, message.conversationId) }
+        val erased = repository.deleteMessages(ids)
+        for (id in erased) runCatching { tombstones.record(id, conversationId) }
         return MessageMutationResult(
             result = ActionResult(ok = true),
-            conversationId = message.conversationId,
-            deleted = SyncProtocol.MessageDeleted(
-                messageId = messageId.toString(),
-                conversationId = message.conversationId.toString(),
-            ),
+            conversationId = conversationId,
+            deletedMessages = erased.map { id ->
+                SyncProtocol.MessageDeleted(
+                    messageId = id.toString(),
+                    conversationId = conversationId.toString(),
+                )
+            },
         )
+    }
+
+    /**
+     * A batch naming a row the hub no longer holds: already gone
+     * (tombstoned) counts as deleted for every id; anything else
+     * refuses the whole batch.
+     */
+    private fun alreadyDeletedResult(ids: List<Long>): MessageMutationResult {
+        val tombstoned = ids.map { id ->
+            runCatching { tombstones.conversationIdOf(id) }.getOrNull()
+        }
+        return if (tombstoned.all { it != null }) {
+            MessageMutationResult(
+                result = ActionResult(ok = true),
+                conversationId = tombstoned.first(),
+                deletedMessages = ids.zip(tombstoned).map { (id, conversationId) ->
+                    SyncProtocol.MessageDeleted(
+                        messageId = id.toString(),
+                        conversationId = conversationId.toString(),
+                    )
+                },
+            )
+        } else {
+            mutationFailure("This message couldn't be deleted.")
+        }
     }
 
     /** E2E edit/delete — the hub tombstones, replayed after a reconnect sync. */

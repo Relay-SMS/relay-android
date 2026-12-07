@@ -46,6 +46,9 @@ sealed interface ServerFrame {
 
     /** E2E edit/delete — a message was deleted on the hub; drop the local copy. */
     data class MessageDeleted(val value: SyncProtocol.MessageDeleted) : ServerFrame
+
+    /** Batch deletion — every chunk/member row of a media delete, one frame. */
+    data class MessagesDeleted(val value: SyncProtocol.MessagesDeleted) : ServerFrame
     data class ConversationUpdated(val value: SyncProtocol.ConversationUpdated) : ServerFrame
     data class ConversationDeleted(val value: SyncProtocol.ConversationDeleted) : ServerFrame
     data class SyncError(val value: SyncProtocol.SyncError) : ServerFrame
@@ -242,6 +245,8 @@ object ServerFrameParser {
         "message_updated" -> decode<SyncProtocol.MessageUpdated>(obj)?.let(ServerFrame::MessageUpdated)
             ?: ServerFrame.Malformed
         "message_deleted" -> decode<SyncProtocol.MessageDeleted>(obj)?.let(ServerFrame::MessageDeleted)
+            ?: ServerFrame.Malformed
+        "messages_deleted" -> decode<SyncProtocol.MessagesDeleted>(obj)?.let(ServerFrame::MessagesDeleted)
             ?: ServerFrame.Malformed
         "conversation_updated" -> decode<SyncProtocol.ConversationUpdated>(obj)
             ?.let(ServerFrame::ConversationUpdated) ?: ServerFrame.Malformed
@@ -545,6 +550,10 @@ object ClientFrames {
     /** E2E edit/delete — encodes a `delete_message` (hub message id + scope). */
     fun encodeDeleteMessage(value: SyncProtocol.DeleteMessage): String =
         withType(value, "delete_message").toString()
+
+    /** Encodes a `delete_messages` batch frame (grouped member leaders + scope). */
+    fun encodeDeleteMessages(value: SyncProtocol.DeleteMessages): String =
+        withType(value, "delete_messages").toString()
 
     /** HD-send recovery — encodes a `chunk_recovery_request` write-back. */
     fun encodeChunkRecoveryRequest(value: SyncProtocol.ChunkRecoveryRequest): String =

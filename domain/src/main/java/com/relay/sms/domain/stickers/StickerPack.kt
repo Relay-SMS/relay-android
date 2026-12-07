@@ -167,10 +167,71 @@ data class PendingStickerPackChanges(
     /**
      * Local packs whose id the hub holds with different
      * content. They stay local-only and are never re-announced
-     * while the conflict stands.
+     * while the conflict stands, unless the user chose
+     * [StickerPackConflictResolution.REPLACE_PHONE].
      */
     val conflictedPackIds: List<String> = emptyList(),
+
+    /**
+     * The user's chosen resolution per conflicted pack id,
+     * recorded durably so it applies on reconnect. Only
+     * [StickerPackConflictResolution.REPLACE_PHONE] stays
+     * queued here: keep-both and keep-phone execute locally
+     * at once and clear the conflict, so they need no queue
+     * entry. A queued replace is the only thing that ever
+     * lets an upload overwrite the hub's pack.
+     */
+    val conflictResolutions: Map<String, StickerPackConflictResolution> =
+        emptyMap(),
+
+    /**
+     * Conflicted packs the user was already prompted about
+     * once. The prompt never repeats (not on reconnect, not
+     * on restart); the pack manage screen keeps a persistent
+     * entry point to resolve it later.
+     */
+    val promptedConflictPackIds: List<String> = emptyList(),
 )
+
+/**
+ * What the user chose for a pack whose id the hub holds with
+ * different content. Nothing is overwritten or discarded
+ * until one of these is picked explicitly.
+ */
+enum class StickerPackConflictResolution {
+    /** Discard this device's copy; the phone's pack mirrors down. */
+    KEEP_PHONE,
+
+    /**
+     * Overwrite the phone's pack with this device's copy.
+     * Queued durably and announced with an explicit replace
+     * flag; the hub overwrites only for that announcement.
+     */
+    REPLACE_PHONE,
+
+    /**
+     * Keep the phone's pack and install this device's copy
+     * under a fresh id and a disambiguated title, which then
+     * uploads as a new pack.
+     */
+    KEEP_BOTH,
+}
+
+/**
+ * The keep-both title for [title]: `Cats` becomes `Cats (2)`,
+ * or the next free number when that name is taken too
+ * (case-insensitive, like pack ordering). Pure; the UI shows
+ * exactly the name the store will install.
+ */
+fun disambiguatedStickerPackTitle(
+    title: String,
+    existingTitles: Collection<String>,
+): String {
+    val taken = existingTitles.map { it.trim().lowercase() }.toSet()
+    var number = 2
+    while ("${title.trim()} ($number)".lowercase() in taken) number++
+    return "${title.trim()} ($number)"
+}
 
 /**
  * Round A — which install path a pack arrived through. The gate applies

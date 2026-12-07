@@ -85,7 +85,16 @@ import timber.log.Timber
  * `emoji_picker_search_gif`).
  */
 @Composable
-fun GifGrid(modifier: Modifier = Modifier, onGifSelected: (String) -> Unit) {
+fun GifGrid(
+    modifier: Modifier = Modifier,
+    onGifSelected: (String) -> Unit,
+    /**
+     * Encrypted thread + HD sending on: keep the oversize MEDIUM
+     * rendition so staging chunks it like an attached GIF.
+     * Otherwise the download walks down to MMS size.
+     */
+    keepOversizeGif: Boolean = false,
+) {
     val context = LocalContext.current
     val provider: GifProvider = remember(context) { KlipyClient(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -151,7 +160,9 @@ fun GifGrid(modifier: Modifier = Modifier, onGifSelected: (String) -> Unit) {
                             if (downloadingId == null) {
                                 downloadingId = gif.id
                                 scope.launch {
-                                    when (val downloaded = provider.download(gif)) {
+                                    when (
+                                        val downloaded = provider.download(gif, keepOversizeGif)
+                                    ) {
                                         is Outcome.Success -> onGifSelected(downloaded.value.toString())
                                         is Outcome.Failure -> {
                                             Timber.w("GifGrid: GIF download failed for ${gif.id}")

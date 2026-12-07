@@ -139,6 +139,45 @@ class E2eMessageMutationManagerTest {
     }
 
     @Test
+    fun `a grouped delete dispatches every member then applies one batch`() = runTest {
+        val harness = Harness()
+        val rows = mapOf(
+            1L to ownRow(type = MessageType.MMS, attachmentsCount = 1),
+            2L to ownRow(type = MessageType.MMS, attachmentsCount = 1).copy(
+                id = 2L,
+                e2eMessageId = "123e4567-e89b-12d3-a456-426614174001",
+            ),
+        )
+        coEvery { harness.messageDao.findById(any()) } answers { rows[firstArg()] }
+        coEvery { harness.sendManager.decideSend(any(), any()) } returns
+            E2eSendGate.Decision.Encrypted(
+                editDeleteCapable = true,
+                mediaDeleteCapable = true,
+            )
+        val applied = slot<List<E2eMessageMutationApplier.OwnDelete>>()
+        coEvery { harness.applier.applyOwnDeletes(capture(applied), any()) } returns true
+
+        val outcome = harness.manager.deleteManyForEveryone(listOf(1L, 2L))
+
+        assertThat(outcome).isInstanceOf(Outcome.Success::class.java)
+        coVerify(exactly = 2) {
+            harness.sendManager.sendMessageMutation(
+                BOB,
+                any(),
+                any(),
+                null,
+                E2ePayloadType.MESSAGE_DELETE,
+            )
+        }
+        // One local batch apply for both members — the stack
+        // vanishes whole, never member by member.
+        assertThat(applied.captured.map { it.messageId }).containsExactly(1L, 2L).inOrder()
+        coVerify(exactly = 0) {
+            harness.applier.applyOwnDelete(any(), any(), any(), any(), any(), any())
+        }
+    }
+
+    @Test
     fun `editing to the current body is a no-op success`() = runTest {
         val harness = Harness()
 

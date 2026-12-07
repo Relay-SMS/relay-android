@@ -161,14 +161,6 @@ fun EncryptedMediaBubble(
      * needs a bundle like [BubbleMenuToggles].
      */
     isIncomingGroup: Boolean = false,
-    /**
-     * Group-caption fix — `true` in a group thread: forwarded to
-     * [MediaAttachmentBubble], whose caption timestamp drops to
-     * its own row in groups (see [isIncomingGroup] for the
-     * incoming-only row padding; this flag is direction-blind,
-     * though this wrapper itself is incoming-only).
-     */
-    isGroup: Boolean = false,
     playbackProvider: () -> VoicePlaybackController.PlaybackState,
     repliedToPreview: ReplyQuotePreview?,
     /**
@@ -533,7 +525,6 @@ fun EncryptedMediaBubble(
                 senderLabel = senderLabel,
                 senderAvatar = senderAvatar,
                 isIncomingGroup = isIncomingGroup,
-                isGroup = isGroup,
                 searchHighlight = searchHighlight,
                 previewOverrides = overrides,
             )

@@ -46,6 +46,7 @@ class StickerPackSyncEngineTest {
         var installResult = true
         var planAfterInstall: StickerPackSyncSource.UploadPlan? = null
         val installed = mutableListOf<Pair<String, Map<String, ByteArray>>>()
+        val replaceFlags = mutableListOf<Boolean>()
         val renames = mutableListOf<Pair<String, String>>()
         val removals = mutableListOf<String>()
         val reorders = mutableListOf<List<String>>()
@@ -70,6 +71,21 @@ class StickerPackSyncEngineTest {
             pack: SyncProtocol.SyncedStickerPack,
         ): StickerPackSyncSource.UploadPlan = uploadPlan
 
+        override suspend fun planStickerPackUpload(
+            pack: SyncProtocol.SyncedStickerPack,
+            replaceExisting: Boolean,
+        ): StickerPackSyncSource.UploadPlan {
+            replaceFlags += replaceExisting
+            // A conflict the user chose to replace pulls.
+            return if (replaceExisting &&
+                uploadPlan == StickerPackSyncSource.UploadPlan.Conflict
+            ) {
+                StickerPackSyncSource.UploadPlan.PullFiles
+            } else {
+                uploadPlan
+            }
+        }
+
         override suspend fun installUploadedStickerPack(
             pack: SyncProtocol.SyncedStickerPack,
             stickerBytes: Map<String, ByteArray>,
@@ -77,6 +93,15 @@ class StickerPackSyncEngineTest {
             installed += pack.id to stickerBytes
             planAfterInstall?.let { uploadPlan = it }
             return installResult
+        }
+
+        override suspend fun installUploadedStickerPack(
+            pack: SyncProtocol.SyncedStickerPack,
+            stickerBytes: Map<String, ByteArray>,
+            replaceExisting: Boolean,
+        ): Boolean {
+            replaceFlags += replaceExisting
+            return installUploadedStickerPack(pack, stickerBytes)
         }
 
         override suspend fun renameStickerPack(packId: String, title: String): Boolean {
@@ -365,6 +390,28 @@ class StickerPackSyncEngineTest {
             assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
             assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("conflict")
             assertThat(conflicted.installed).isEmpty()
+        }
+    }
+
+    @Test fun `a replace announcement pulls and installs over a conflict`() {
+        val source = FakeStickerPackSyncSource()
+        source.uploadPlan = StickerPackSyncSource.UploadPlan.Conflict
+        runEngineReal(source) { engine, sent ->
+            engine.onStickerPackUpload(
+                SyncProtocol.StickerPackUpload(
+                    pack = uploadPack(),
+                    replaceExisting = true,
+                ),
+            )
+            sent.awaitFrames(2)
+            engine.onStickerPackUploadChunk(uploadChunk("0.webp", ByteArray(100) { 1 }))
+            engine.onStickerPackUploadChunk(uploadChunk("1.webp", ByteArray(50) { 2 }))
+            sent.awaitFrames(3)
+            val result = sent[2].asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("installed")
+            assertThat(source.installed).hasSize(1)
+            assertThat(source.replaceFlags).containsExactly(true, true)
         }
     }
 

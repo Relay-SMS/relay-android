@@ -105,6 +105,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -176,7 +177,8 @@ import com.relay.sms.stickers.StickerPackBubble
 import com.relay.sms.stickers.StickerPackOfferHost
 import com.relay.sms.stickers.StickerPackPickerHost
 import com.relay.sms.stickers.StickerPackTransferUi
-import com.relay.sms.stickers.rememberStickerPackTransfers
+import com.relay.sms.stickers.chunkedDisplayFile
+import com.relay.sms.stickers.rememberStickerPackTransferState
 import com.relay.sms.sync.client.ClientCallState
 import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.AttachmentKind
@@ -213,6 +215,7 @@ import com.relay.sms.ui.components.SearchHighlight
 import com.relay.sms.ui.components.ThreadBackground
 import com.relay.sms.ui.components.groupSenderAvatar
 import com.relay.sms.ui.components.imageGroupReveal
+import com.relay.sms.ui.components.messageOrLeaderMatchesTarget
 import com.relay.sms.ui.components.preloadImageGroupAttachments
 import com.relay.sms.ui.components.replyQuoteSenderLabel
 import com.relay.sms.ui.components.resolveGroupTypingAvatars
@@ -696,16 +699,22 @@ fun ThreadScreen(
     // encryption history at the bottom on open. The LazyColumn still
     // holds messages only (the notices ride inside the message
     // items, plus one trailing item when a notice is newer than the
-    // last message).
+    // last message). Notices arrive on their own flow and can land
+    // before the first message window: until it loads (`isLoading`
+    // flips in the same state update as messages + hasMore), the
+    // empty list means "unknown", not an empty thread — placing
+    // then flashed the whole notice history at the bottom.
     val e2eNoticePlacement = remember(
         state.messages,
         state.e2eNotices,
         state.hasMoreMessages,
+        state.isLoading,
     ) {
         E2eThreadNotices.place(
             state.messages,
             state.e2eNotices,
             hasOlderMessages = state.hasMoreMessages,
+            windowLoaded = !state.isLoading,
         )
     }
     // Photo stacking: 2+ consecutive photos from one sender
@@ -724,7 +733,9 @@ fun ThreadScreen(
     // [rememberStickerPackTransfers]. Detection resolves the
     // encrypted parts' original names through the media keys, so
     // a received encrypted pack is recognised too.
-    val stickerPackTransfers = rememberStickerPackTransfers(state.messages)
+    val stickerPackTransferState =
+        rememberStickerPackTransferState(state.messages)
+    val stickerPackTransfers = stickerPackTransferState.transfers
     val imageGroups = remember(state.messages, e2eNoticePlacement, stickerPackTransfers) {
         // Chunked HD images group like gallery photos on send
         // and receive (Kristin): the leader's effective form
@@ -735,6 +746,14 @@ fun ThreadScreen(
         val hiddenIds = stickerPackTransfers
             .filterValues { !it.isAnchor }
             .keys
+        // Anchor lookup by id, not a window scan per transfer
+        // (the window carries every chunk row — see
+        // nextAfterImageGroupByKey below).
+        val messagesById = if (stickerPackTransfers.isEmpty()) {
+            emptyMap()
+        } else {
+            state.messages.associateBy { it.id }
+        }
         val effective = stickerPackTransfers.values
             .filter { it.isAnchor }
             .mapNotNull { ui ->
@@ -742,9 +761,8 @@ fun ThreadScreen(
                 if (ext !in com.relay.sms.data.stickers.PHOTO_EXTENSIONS) {
                     return@mapNotNull null
                 }
-                val anchor = state.messages.firstOrNull {
-                    it.id == ui.transfer.anchorMessageId
-                } ?: return@mapNotNull null
+                val anchor = messagesById[ui.transfer.anchorMessageId]
+                    ?: return@mapNotNull null
                 val mime = when (ext) {
                     "jpg", "jpeg" -> "image/jpeg"
                     "png" -> "image/png"
@@ -759,14 +777,19 @@ fun ThreadScreen(
                     "chunked_media/${ui.transfer.transferId}.$ext",
                 )
                 // Complete but still reassembling in the
-                // background: show the thumbnail itself, never a
-                // grey placeholder tile (Kristin 2026-12-06).
-                val file = reassembled.takeIf {
-                    it.exists() && it.length() > 0L
-                } ?: java.io.File(
-                    context.cacheDir,
-                    "chunked_media/${ui.transfer.transferId}.thumb.jpg",
-                ).takeIf { it.exists() && it.length() > 0L } ?: reassembled
+                // background — or reassembled to a file this
+                // phone cannot decode: show the thumbnail
+                // itself, never a grey placeholder tile over
+                // the stack front (Kristin 2026-12-04 grey
+                // front; again 2026-12-06).
+                val file = chunkedDisplayFile(
+                    reassembled,
+                    java.io.File(
+                        context.cacheDir,
+                        "chunked_media/${ui.transfer.transferId}.thumb.jpg",
+                    ),
+                    ext,
+                ) ?: reassembled
                 anchor.id to anchor.copy(
                     // Caption/reaction ride the leader chunk;
                     // position and pill time ride the anchor /
@@ -853,24 +876,58 @@ fun ThreadScreen(
             )
         }.toMap()
     }
+    // First visible message after each image group, by group
+    // key — precomputed once per window. The item scope used
+    // to find it per group item with an indexOfFirst scan plus
+    // a drop() copy of the whole window; with the window now
+    // counting visible units, an HD thread's window carries
+    // every chunk row, so that per-item scan ran over
+    // hundreds of rows on every recomposition during the
+    // open/close slide (Kristin 2026-12-06, laggy open).
+    val nextAfterImageGroupByKey = remember(
+        state.messages,
+        imageGroups,
+        stickerPackTransfers,
+    ) {
+        if (imageGroups.isEmpty()) {
+            emptyMap()
+        } else {
+            val indexById = state.messages.withIndex()
+                .associate { (index, message) -> message.id to index }
+            imageGroups.values.distinctBy { it.key }.associate { group ->
+                val lastIndex = indexById[group.last.id]
+                group.key to lastIndex?.let { start ->
+                    var candidate: Message? = null
+                    for (index in start + 1 until state.messages.size) {
+                        val message = state.messages[index]
+                        if (
+                            stickerPackTransfers[message.id]?.isAnchor != false &&
+                            imageGroups[message.id]?.key != group.key
+                        ) {
+                            candidate = message
+                            break
+                        }
+                    }
+                    candidate
+                }
+            }
+        }
+    }
     var expandedImageGroups by remember(conversationId) {
         mutableStateOf<Set<Long>>(emptySet())
     }
     // The group currently revealing from a tap, and its
     // progress (0 → 1). The member items read the progress
     // and grow/slide out of the deck staggered (see
-    // [imageGroupReveal] and [imageGroupMemberExpandFraction])
-    // — transform-only at final layout height. Animating the
-    // layout height displaced the leader every frame in the
-    // reversed list and the per-frame anchor correction
-    // landed a frame behind, so the texts above the group
-    // jittered and came down beside the first photo — worst
-    // on large groups (Kristin 2026-12-06: 9/16 photos, not
-    // 2-3; rounds 1-2 interpolated heights/captions and still
-    // jittered, and departing captions duplicated the
-    // members' own). Final heights + exact pin + transform
-    // grow/slide is the desktop model, and Kristin keeps the
-    // smooth animation she likes.
+    // [imageGroupReveal] and [imageGroupMemberExpandFraction]),
+    // height-animated with a per-frame leader anchor.
+    // Round 3's final-height transform-only expansion threw
+    // large groups to their bottom and opened E2E groups
+    // upward (Kristin 2026-12-06); the prior height motion
+    // was almost perfect, so it is restored with the flash
+    // fixes kept: phase 1 skipped when already at the top,
+    // leader slot height interpolated, departing captions
+    // shrinking while member captions stay hidden.
     //
     // Expansion sequence (Kristin 2026-12-02, reaffirmed
     // 2026-12-04): tapping a stack first scrolls it smoothly
@@ -996,60 +1053,47 @@ fun ThreadScreen(
                 }
                 delay(EXPAND_PHASE_ONE_MS)
             }
-            // Phase 2: expand at final heights and pin in the
-            // same state batch, so the first expanded frame is
-            // already in place (Kristin 2026-12-06, round 3).
-            // The old height-animated spill displaced the
-            // leader every frame and the anchor correction
-            // landed a frame behind — the texts above jittered
-            // and came down beside the first photo, worst on
-            // 9/16-photo groups — and departing captions
-            // duplicated the members' own captions. Now the
-            // members grow/slide out of the deck staggered
-            // below the first photo (transform only, no layout
-            // change), each caption rides its own photo, and
-            // nothing above the group moves however many
-            // photos spill. This is the desktop model (final
-            // layout + scroll hold + deck slide).
-            //
-            // The pin anchors on the item ABOVE the leader when
-            // there is one: its bottom edge is the leader's top,
-            // so the offset needs no leader size at all — the
-            // expanded leader height (natural photo, captions
-            // gone to their members) never has to be estimated.
-            // The oldest message has nothing above it; there the
-            // leader pin with the collapsed size is the fallback
-            // (nothing above can flash either way).
+            // Phase 2: the height-animated spill (restored
+            // 2026-12-06). Round 3's final-height expansion
+            // with an instant pin threw the view to the
+            // bottom of the 16-photo SMS group and opened
+            // E2E groups upward/backward — the pin's large
+            // negative offset cannot be represented by
+            // scrollToItem, so the landing was wrong however
+            // exact the math. Kristin: the prior motion was
+            // almost perfect, only the flashing was wrong.
+            // So: members grow/slide out of the deck
+            // staggered below the first photo, pushing the
+            // thread down; the leader slot interpolates from
+            // the stack tile height; departing captions
+            // shrink under the leader while member captions
+            // stay hidden (no duplicates, no leader-height
+            // jump); and the anchor below re-pins the leader
+            // top every frame of the spill, which is what
+            // keeps the texts above from dropping beside the
+            // first photo.
             val progress = Animatable(0f)
             expandingImageGroupKey = key
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
-            runCatching {
-                if (chronoIndex > 0) {
-                    listState.scrollToItem(
-                        lazyIndex + 1,
-                        expansionPinAboveOffsetPx(
-                            bottomContentPaddingPx = bottomContentPaddingPx,
-                            desiredLeaderTopPx = desiredLeaderTopPx,
-                            viewportHeightPx = viewportHeightPx,
-                        ),
-                    )
-                } else {
-                    listState.scrollToItem(
-                        lazyIndex,
-                        expansionScrollOffsetPx(
-                            topBarHeightPx = topBarHeightPx,
-                            bottomContentPaddingPx = bottomContentPaddingPx,
-                            leaderSizePx = collapsedLeaderSize,
-                            viewportHeightPx = viewportHeightPx,
-                        ) + (desiredLeaderTopPx - topBarHeightPx),
-                    )
+            val anchorJob = scope.launch {
+                snapshotFlow { progress.value }.collect {
+                    val leaderSize = listState.layoutInfo.visibleItemsInfo
+                        .firstOrNull { item -> item.key == key }
+                        ?.size ?: collapsedLeaderSize
+                    runCatching {
+                        listState.scrollToItem(
+                            lazyIndex,
+                            expansionScrollOffsetPx(
+                                topBarHeightPx = topBarHeightPx,
+                                bottomContentPaddingPx = bottomContentPaddingPx,
+                                leaderSizePx = leaderSize,
+                                viewportHeightPx = viewportHeightPx,
+                            ) + (desiredLeaderTopPx - topBarHeightPx),
+                        )
+                    }
                 }
             }
-            // Staggered grow/slide of the revealed photos.
-            // Transform only: no height changes, so no anchor
-            // to maintain and a user drag during the spill is
-            // just a scroll.
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
@@ -1057,6 +1101,7 @@ fun ThreadScreen(
                     easing = FastOutSlowInEasing,
                 ),
             )
+            anchorJob.cancel()
             if (expandingImageGroupKey == key) {
                 expandingImageGroupKey = null
                 expandingImageGroupProgress = null
@@ -1278,22 +1323,44 @@ fun ThreadScreen(
     // une soustraction d'index compterait alors comme "non vus" des messages que l'utilisateur a
     // déjà lus, voire afficherait un nombre absurde. L'id du dernier message vu est stable quoi
     // qu'il arrive à la fenêtre.
-    var lastSeenMessageId by remember { androidx.compose.runtime.mutableLongStateOf(-1L) }
-    val unseenCount by remember {
-        androidx.compose.runtime.derivedStateOf {
-            if (lastSeenMessageId < 0L) {
-                0
-            } else {
-                val seenIndex = state.messages.indexOfLast { it.id == lastSeenMessageId }
-                // -1 = le message vu est sorti de la fenêtre par le haut (purge, suppression) :
-                // tout ce qui reste est postérieur, donc rien à signaler comme non vu.
-                if (seenIndex < 0) 0 else state.messages.lastIndex - seenIndex
-            }
-        }
+    var lastSeenMessageId by remember(conversationId) {
+        androidx.compose.runtime.mutableLongStateOf(-1L)
+    }
+    // Transfers already complete when the reader last sat at the
+    // bottom, so a duplicate chunk re-sent later cannot recount
+    // a finished image (see unseenMessageCount).
+    var seenCompletedTransferKeys by remember(conversationId) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    val completedTransferKeys = remember(stickerPackTransfers) {
+        completedUnseenTransferKeys(stickerPackTransfers)
+    }
+    // Chunk rows are not messages: an HD/sticker-pack transfer
+    // counts nothing while downloading and one when complete —
+    // the raw row difference read "20 new messages" for one HD
+    // video (Kristin 2026-12-06).
+    val unseenCount = remember(
+        state.messages,
+        lastSeenMessageId,
+        stickerPackTransfers,
+        stickerPackTransferState.pendingEncryptedMediaIds,
+        seenCompletedTransferKeys,
+    ) {
+        unseenMessageCount(
+            messages = state.messages,
+            lastSeenMessageId = lastSeenMessageId,
+            transfers = stickerPackTransfers,
+            pendingEncryptedMediaIds =
+            stickerPackTransferState.pendingEncryptedMediaIds,
+            seenCompletedTransferKeys = seenCompletedTransferKeys,
+        )
     }
     val newestMessageId = state.messages.lastOrNull()?.id
-    LaunchedEffect(isAtBottom, newestMessageId) {
-        if (isAtBottom && newestMessageId != null) lastSeenMessageId = newestMessageId
+    LaunchedEffect(isAtBottom, newestMessageId, completedTransferKeys) {
+        if (isAtBottom) {
+            if (newestMessageId != null) lastSeenMessageId = newestMessageId
+            seenCompletedTransferKeys = completedTransferKeys
+        }
     }
     // Round 44 — the new-message auto-scroll is BACK. Round 43 deleted
     // it, assuming a new message at index 0 would appear on its own —
@@ -2248,15 +2315,7 @@ fun ThreadScreen(
             // never ended and a sent stack lost its timestamp /
             // Delivered pill (Kristin 2026-12-04).
             val nextAfterImageGroup = imageGroup?.let { group ->
-                val lastIndex = state.messages.indexOfFirst { it.id == group.last.id }
-                if (lastIndex < 0) {
-                    null
-                } else {
-                    state.messages.drop(lastIndex + 1).firstOrNull { candidate ->
-                        stickerPackTransfers[candidate.id]?.isAnchor != false &&
-                            imageGroups[candidate.id]?.key != group.key
-                    }
-                }
+                nextAfterImageGroupByKey[group.key]
             }
             val groupIncoming = state.conversation?.isGroup == true && msg.isIncoming
             val stackAvatar = if (collapsedStackFirst && groupIncoming &&
@@ -2353,9 +2412,11 @@ fun ThreadScreen(
                 } ?: searchHighlight,
                 // Feedback round 5 — ce message est-il l'épinglé du fil ?
                 // Le menu bulle affiche alors « Désépingler » au lieu d'« Épingler ».
-                isPinnedMessage = msg.id == state.conversation?.pinnedMessageId ||
-                    stickerPack?.leaderMessage?.id ==
-                    state.conversation?.pinnedMessageId,
+                isPinnedMessage = messageOrLeaderMatchesTarget(
+                    messageId = msg.id,
+                    leaderMessageId = stickerPack?.leaderMessage?.id,
+                    targetId = state.conversation?.pinnedMessageId,
+                ),
                 recentReactions = recentReactions,
                 actions = itemActions,
                 // E2E — the notices dated at or before this
@@ -2381,8 +2442,11 @@ fun ThreadScreen(
                 // quoted message. The ring marks the landing
                 // bubble while [jumpHighlightId] names it.
                 onQuoteClick = { quotedId -> viewModel.jumpToQuotedMessage(quotedId) },
-                isJumpHighlighted = msg.id == jumpHighlightId ||
-                    stickerPack?.leaderMessage?.id == jumpHighlightId,
+                isJumpHighlighted = messageOrLeaderMatchesTarget(
+                    messageId = msg.id,
+                    leaderMessageId = stickerPack?.leaderMessage?.id,
+                    targetId = jumpHighlightId,
+                ),
                 // Photo stacking (see [computeImageGroups]): the
                 // stack this message belongs to, whether it is
                 // open, and the unfold plumbing — while this
@@ -3000,6 +3064,8 @@ fun ThreadScreen(
                         }
                     },
                     isE2eEncrypted = isThreadEncrypted,
+                    keepOversizeGif = isThreadEncrypted &&
+                        viewModel.chunkedHdSendingEnabled,
                     reservedTopPx = abovePanelHeightPx.toFloat(),
                     reservedHeaderPx = topBarHeightPx.toFloat(),
                     reservedBottomPx = imeBottomPx.toFloat(),
@@ -6136,31 +6202,16 @@ private fun ThreadMessageItem(
         ) {
             ThreadMessageItemHeader(daySeparatorLabel, e2eNotices, actions)
 
-            // Feedback round 4 — one timestamp per same-sender run, on its LAST
-            // message: the time shows when the next message is from a different
-            // sender, or this is the last message in the thread. A run also
-            // breaks on a day change and on a wait longer than a minute
-            // ([isLastOfSenderRun]) — so an evening of outgoing messages
-            // hours apart shows a time on each, while a burst typed within
-            // a minute still shows one timestamp, on its last message.
+            // One timestamp per same-sender run, on its last message
+            // ([isLastOfSenderRun]); delivery status likewise rides the
+            // last outgoing message, even if its timestamp is suppressed.
             val showTimestamp = isLastOfSenderRun(msg, next)
-            // Feedback round 4 — delivery status, decoupled from the timestamp:
-            // it belongs on the last outgoing message of a run, so a delivered
-            // message can say "Delivered" even when its timestamp is suppressed.
-            // (Before, the status label only rendered where the timestamp did, so
-            // a burst hid every "Delivered" except on the timestamped message.)
             val showStatus = isLastOutgoingOfRun(msg, next)
             val burstPosition = computeBurstPosition(prev, msg, next)
             val audio = msg.audioAttachment
-            // Feedback round 6 — per-message callbacks, remembered so the bubbles
-            // can skip when the parent recomposes. Fresh inline lambdas are new
-            // instances on every recomposition, which defeats Compose skipping one
-            // level down (the round-5 stable-callbacks fix stopped at
-            // [itemActions]). Keyed on the whole `msg` (data-class equals): a new
-            // instance with identical content keeps the lambdas, a real content
-            // change rebuilds them — so a callback reading `msg.reactionEmoji`
-            // never closes over a stale message. The calls stay unconditional (above
-            // the `when`), so every branch reuses the same instances.
+            // Per-message callbacks, remembered (keyed on `msg`) so the
+            // bubbles can skip when the parent recomposes; unconditional
+            // so every branch reuses the same instances.
             val onTogglePlay = remember(msg, actions) {
                 {
                     // `audio` is non-null wherever this callback is invoked (the
@@ -6407,10 +6458,6 @@ private fun ThreadMessageItem(
                             senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
                             isIncomingGroup = derived.isIncomingGroup,
-                            // Group-caption fix — a group caption's
-                            // time drops to its own row (either
-                            // direction); 1:1 keeps it inset.
-                            isGroup = isGroup,
                             playbackProvider = playbackProvider,
                             repliedToPreview = repliedToPreview,
                             onQuoteClick = derived.quoteTap,
@@ -6473,8 +6520,15 @@ private fun ThreadMessageItem(
                         )
                     }
                     mediaAttachment != null -> {
+                        // While this stack spills, member captions
+                        // stay hidden — the departing captions
+                        // under the leader carry them, shrinking
+                        // (no duplicates). A consecutive duplicate
+                        // caption (carrier-split MMS) never shows
+                        // twice expanded either.
+                        val bubbleMsg = imageGroupBubbleMessage(msg, imageGroup, imageGroupExpandProgress)
                         com.relay.sms.ui.components.MediaAttachmentBubble(
-                            message = msg,
+                            message = bubbleMsg,
                             attachment = mediaAttachment,
                             autres = derived.mediaAttachments.drop(1),
                             showTimestamp = showTimestamp,
@@ -6503,10 +6557,6 @@ private fun ThreadMessageItem(
                             senderLabel = derived.senderLabel,
                             senderAvatar = senderAvatar,
                             isIncomingGroup = derived.isIncomingGroup,
-                            // Group-caption fix — a group caption's
-                            // time drops to its own row (either
-                            // direction); 1:1 keeps it inset.
-                            isGroup = isGroup,
                             searchHighlight = searchHighlight,
                             // Round 71 item 14 — the media bubble takes
                             // the same per-bubble colour as the text and
@@ -6525,6 +6575,8 @@ private fun ThreadMessageItem(
                             // cover-crops to the uniform tile.
                             naturalImageAspect = imageGroupExpanded,
                             groupExpandFractions = attachmentExpandFractions,
+                            groupExpandIsLeader = imageGroup != null &&
+                                msg.id == imageGroup.key,
                         )
                     }
                     else -> {
@@ -6568,6 +6620,15 @@ private fun ThreadMessageItem(
                     }
                 }
             }
+            DepartingCaptionsSlot(
+                msg = msg,
+                imageGroup = imageGroup,
+                imageGroupExpanded = imageGroupExpanded,
+                imageGroupExpandProgress = imageGroupExpandProgress,
+                isIncomingGroup = derived.isIncomingGroup,
+                bubbleColorArgb = bubbleColorArgb,
+                onPhoneClick = actions.onPhoneClick,
+            )
         }
     }
 }

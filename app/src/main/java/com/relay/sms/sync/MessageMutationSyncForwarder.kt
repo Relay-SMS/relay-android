@@ -73,4 +73,39 @@ class MessageMutationSyncForwarder @Inject constructor(
             )
         }.onFailure { Timber.w(it, "MessageMutationSyncForwarder: delete forward failed") }
     }
+
+    /**
+     * Batch twin of [onMessageDeleted]: records a tombstone per
+     * row, then broadcasts ONE `messages_deleted` frame carrying
+     * every row of the deleted transfer/group, so linked devices
+     * drop it in a single update. A single row keeps the plain
+     * `message_deleted` frame.
+     */
+    suspend fun onMessagesDeleted(rows: List<Pair<Long, Long>>) {
+        val distinct = rows.distinct()
+        if (distinct.isEmpty()) return
+        if (distinct.size == 1) {
+            onMessageDeleted(distinct[0].first, distinct[0].second)
+            return
+        }
+        for ((messageId, conversationId) in distinct) {
+            runCatching { tombstones.record(messageId, conversationId) }
+                .onFailure { Timber.w(it, "MessageMutationSyncForwarder: tombstone record failed") }
+        }
+        val rows = distinct.map { (messageId, conversationId) ->
+            SyncProtocol.MessageDeleted(
+                messageId = messageId.toString(),
+                conversationId = conversationId.toString(),
+            )
+        }
+        runCatching {
+            // Batch first: current clients remove the whole set
+            // in one update. The per-row frames follow for older
+            // linked clients that do not know the batch frame —
+            // current clients already dropped the rows, so each
+            // single lands as a no-op there.
+            server.get().broadcastMessagesDeleted(SyncProtocol.MessagesDeleted(rows))
+            for (row in rows) server.get().broadcastMessageDeleted(row)
+        }.onFailure { Timber.w(it, "MessageMutationSyncForwarder: batch delete forward failed") }
+    }
 }

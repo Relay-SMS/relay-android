@@ -130,7 +130,7 @@ class OwnProfileRepository @Inject constructor(
         // requiring a re-pick. An invalid stored hash likewise
         // recomputes from the actual bytes (a bad hash used to
         // kill the whole profile packet, name included).
-        if (thumbnail != null && thumbnail.size > ProfileAvatarCodec.MAX_THUMBNAIL_BYTES) {
+        if (thumbnail != null && thumbnail.size > ProfileAvatarCodec.TARGET_THUMBNAIL_BYTES) {
             regenerateThumbnail()?.let { return it }
         }
         // The hash must describe the actual thumbnail bytes:
@@ -172,7 +172,7 @@ class OwnProfileRepository @Inject constructor(
             val thumbBytes = jpegBytesFitting(
                 thumb,
                 ProfileAvatarCodec.THUMBNAIL_QUALITY_LADDER,
-                ProfileAvatarCodec.MAX_THUMBNAIL_BYTES,
+                ProfileAvatarCodec.TARGET_THUMBNAIL_BYTES,
             )
             thumb.recycle()
             if (thumbBytes == null) return@runCatching null
@@ -313,7 +313,7 @@ class OwnProfileRepository @Inject constructor(
             val thumbBytes = jpegBytesFitting(
                 thumb,
                 ProfileAvatarCodec.THUMBNAIL_QUALITY_LADDER,
-                ProfileAvatarCodec.MAX_THUMBNAIL_BYTES,
+                ProfileAvatarCodec.TARGET_THUMBNAIL_BYTES,
             )
             stored.recycle()
             thumb.recycle()

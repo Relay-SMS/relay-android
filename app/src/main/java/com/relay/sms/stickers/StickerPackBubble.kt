@@ -101,6 +101,7 @@ import com.relay.sms.ui.theme.onBrandBlue
 import com.relay.sms.ui.theme.resolveBubbleColors
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -158,6 +159,12 @@ internal fun chunkTransferKey(fileName: String?): String? {
         ?: singleChunk?.let { "${it.transferId}:s:${it.extension}" }
         ?: mediaChunk?.let { "${it.transferId}:m:${it.extension}" }
 }
+
+/** The 1-based chunk index in a chunk wire name, or null. */
+internal fun chunkIndexForFileName(fileName: String?): Int? =
+    parseStickerPackChunk(fileName)?.index
+        ?: parseSingleStickerChunk(fileName)?.index
+        ?: parseMediaChunk(fileName)?.index
 
 /** The latest incomplete incoming HD media transfer from [address], if any. */
 internal fun activeIncomingMediaTransfer(
@@ -225,6 +232,26 @@ data class StickerPackTransferUi(
     val failedChunkCount: Int = 0,
     /** Transferred/total bytes for the HD status pill (see [hdTransferBytes]). */
     val transferBytes: HdTransferBytes = HdTransferBytes(0L, 0L),
+    /**
+     * This row's 1-based chunk index, when its key has landed.
+     * The unseen count reads it off the rows: a duplicate chunk
+     * replaces its part's latest copy in [StickerPackTransfer.parts],
+     * so parts alone cannot tell whether the transfer was already
+     * whole at the reader's seen boundary.
+     */
+    val chunkIndex: Int? = null,
+)
+
+/**
+ * Transfer classification for one thread, plus the incoming
+ * encrypted-media rows whose key has not landed yet. Those rows
+ * are unclassified — chunk or whole photo, nobody knows — so
+ * the scroll-down unseen count must not count them until the
+ * key arrives (Kristin 2026-12-06).
+ */
+data class StickerPackTransferState(
+    val transfers: Map<Long, StickerPackTransferUi>,
+    val pendingEncryptedMediaIds: Set<Long>,
 )
 
 /**
@@ -248,7 +275,15 @@ data class StickerPackTransferUi(
  * exactly as before.
  */
 @Composable
-fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPackTransferUi> {
+fun rememberStickerPackTransfers(
+    messages: List<Message>,
+): Map<Long, StickerPackTransferUi> =
+    rememberStickerPackTransferState(messages).transfers
+
+@Composable
+fun rememberStickerPackTransferState(
+    messages: List<Message>,
+): StickerPackTransferState {
     val context = LocalContext.current
     val resolver = rememberMediaResolver(context)
     val relayFileIds = remember(messages) {
@@ -311,13 +346,38 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
                 address = message.address,
             )
         }
+        val pendingEncryptedMediaIds = messages
+            .filter { message ->
+                if (!message.isIncoming || !message.encrypted) {
+                    false
+                } else {
+                    val sole = message.attachments.singleOrNull()
+                    val fileId = sole?.let {
+                        RelayMediaFilename.parse(it.fileName)
+                    }
+                    fileId != null && keyNames[fileId] == null
+                }
+            }
+            .mapTo(mutableSetOf()) { it.id }
         val transfers = stickerPackTransfers(offerMessages)
-        if (transfers.isEmpty()) return@remember emptyMap()
+        if (transfers.isEmpty()) {
+            return@remember StickerPackTransferState(
+                transfers = emptyMap(),
+                pendingEncryptedMediaIds = pendingEncryptedMediaIds,
+            )
+        }
         val messagesById = messages.associateBy { it.id }
+        // Index by id once: `messages.indexOf(lastMessage)` per
+        // transfer scanned the whole window (now chunk rows
+        // included) for every transfer on every emission.
+        val indexById = messages.withIndex().associate { (index, message) ->
+            message.id to index
+        }
         val attachmentsById = messages.flatMap { it.attachments }.associateBy { it.id }
         val uiByTransfer = transfers.associateWith { transfer ->
             val lastMessage = messagesById.getValue(transfer.lastMessageId)
-            val nextAfterLast = messages.getOrNull(messages.indexOf(lastMessage) + 1)
+            val nextAfterLast = indexById[transfer.lastMessageId]
+                ?.let { messages.getOrNull(it + 1) }
             val chunkAttachments = transfer.parts.map {
                 attachmentsById.getValue(it.attachmentId)
             }
@@ -380,7 +440,7 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
                 messagesById.getValue(it.leaderMessageId).address,
             )
         }
-        buildMap {
+        val transfersByMessageId = buildMap {
             for (offerMessage in offerMessages) {
                 for (attachment in offerMessage.attachments) {
                     val chunkKey = chunkTransferKey(attachment.fileName)
@@ -393,6 +453,9 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
                                 offerMessage.messageId,
                                 uiByTransfer.getValue(transfer).copy(
                                     isAnchor = offerMessage.messageId == transfer.anchorMessageId,
+                                    chunkIndex = chunkIndexForFileName(
+                                        attachment.fileName,
+                                    ),
                                 ),
                             )
                         }
@@ -429,12 +492,16 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
                 }
             }
         }
+        StickerPackTransferState(
+            transfers = transfersByMessageId,
+            pendingEncryptedMediaIds = pendingEncryptedMediaIds,
+        )
     }
     // A completed HD media transfer reassembles to its cache file
     // even when it renders inside a photo stack (the stack reads
     // that file; the chunk bubble that used to write it may never
     // compose). The sender's preview copy already sits there.
-    val completeMedia = result.values
+    val completeMedia = result.transfers.values
         .filter { it.isAnchor && it.transfer.complete && it.transfer.mediaExtension != null }
         .distinctBy { it.transfer.transferId }
     // Bumped when a reassembled file lands: the stack front
@@ -451,18 +518,24 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
             ui.transfer.transferId to ui.chunkAttachments.map { it.localUri }
         },
     ) {
-        val landed = withContext(Dispatchers.IO) {
+        // NonCancellable: the effect key changes on every chunk
+        // arrival of a LATER member, which used to cancel this
+        // front transfer's reassembly mid-flight and restart it
+        // — the Dec-04 grey-front fix (reassembledIds bump)
+        // never got its landing to bump for.
+        val landed = withContext(Dispatchers.IO + NonCancellable) {
             val ids = mutableSetOf<String>()
             for (ui in completeMedia) {
                 val ext = ui.transfer.mediaExtension ?: continue
                 val dir = File(context.cacheDir, "chunked_media").apply { mkdirs() }
                 val out = File(dir, "${ui.transfer.transferId}.$ext")
-                if (!out.exists() || out.length() == 0L) {
-                    reassemblePackZip(context, resolver, ui)?.let { bytes ->
-                        runCatching { writeChunkedMediaAtomically(out, bytes) }
-                    }
+                // Repair, don't just trust non-empty: a bad cache
+                // file stranded the stack front grey across
+                // leave/re-enter (Kristin 2026-12-06).
+                val materialized = materializeChunkedMediaFile(out, ext) {
+                    reassemblePackZip(context, resolver, ui)
                 }
-                if (out.exists() && out.length() > 0L) ids += ui.transfer.transferId
+                if (materialized) ids += ui.transfer.transferId
             }
             ids
         }
@@ -470,7 +543,9 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
     }
     // New map identity once files land, so the caller's
     // image-group computation re-reads the front file.
-    return remember(result, reassembledIds) { result.toMap() }
+    return remember(result, reassembledIds) {
+        result.copy(transfers = result.transfers.toMap())
+    }
 }
 
 /**
@@ -1302,10 +1377,16 @@ fun ChunkedGroupCard(
                     // only for a front photo not yet reassembled;
                     // it must never cover a photo that exists
                     // (Kristin 2026-12-03).
-                    val frontImage = frontPreview?.takeIf { it.exists() }
-                        ?: frontThumb?.takeIf { it.exists() && it.length() > 0L }
-                    val frontIsThumb = frontImage != null && frontImage == frontThumb &&
-                        frontPreview?.exists() != true
+                    // Decodable full photo, else the thumbnail —
+                    // a bad/undecodable cache file must not cover
+                    // the front photo grey (Kristin 2026-12-06).
+                    val frontImage = chunkedDisplayFile(
+                        frontPreview,
+                        frontThumb,
+                        frontPreview?.extension ?: "jpg",
+                    )
+                    val frontIsThumb = frontImage != null &&
+                        frontImage == frontThumb
                     if (frontImage != null) {
                         val context = LocalContext.current
                         coil.compose.AsyncImage(
@@ -1422,9 +1503,11 @@ private fun ChunkedCompletePlaceholder(
         context.cacheDir,
         "chunked_media/${ui.transfer.transferId}.$ext",
     )
-    val preview = fullFile.takeIf { it.exists() && it.length() > 0L }
-        ?: thumbFile(context, ui.transfer.transferId)
-            .takeIf { it.exists() && it.length() > 0L }
+    val preview = chunkedDisplayFile(
+        fullFile,
+        thumbFile(context, ui.transfer.transferId),
+        ext,
+    )
     if (hdTransferRender(
             complete = true,
             failedChunkCount = ui.failedChunkCount,
@@ -1974,7 +2057,7 @@ private fun ChunkedMediaBubble(
     val cachedFile = remember(transfer.transferId, ext, transfer.complete) {
         if (transfer.complete) {
             File(context.cacheDir, "chunked_media/${transfer.transferId}.$ext")
-                .takeIf { it.exists() && it.length() > 0L }
+                .takeIf { chunkedMediaFileDecodable(it, ext) }
         } else {
             null
         }
@@ -1989,26 +2072,35 @@ private fun ChunkedMediaBubble(
             withContext(Dispatchers.IO) {
                 val dir = File(context.cacheDir, "chunked_media").apply { mkdirs() }
                 val out = File(dir, "${transfer.transferId}.$ext")
-                // Reuse the reassembled file as-is: re-reading every
-                // chunk and rewriting it on each bubble entry churned
-                // the file under the external viewer, which flashed /
-                // refreshed in Google Photos (Kristin 2026-12-04).
-                // The write itself is atomic, so a viewer never sees
-                // a partial file either.
-                if (out.exists() && out.length() > 0L) {
+                // Reuse a decodable reassembled file as-is:
+                // re-reading every chunk and rewriting it on each
+                // bubble entry churned the file under the external
+                // viewer, which flashed / refreshed in Google
+                // Photos (Kristin 2026-12-04). A bad cache file is
+                // repaired from the chunks instead of trusted
+                // forever (grey front, Kristin 2026-12-06).
+                if (chunkedMediaFileDecodable(out, ext)) {
                     ChunkedMediaFileState.Ready(out)
                 } else {
-                    val bytes = reassemblePackZip(context, resolver, ui)
-                    if (bytes == null) {
-                        // Complete but undecryptable/unreadable:
-                        // name the failing indices so recovery
-                        // can ask for exactly those again.
-                        ChunkedMediaFileState.Failed(
+                    val materialized = materializeChunkedMediaFile(out, ext) {
+                        reassemblePackZip(context, resolver, ui)
+                    }
+                    when {
+                        materialized && chunkedMediaFileDecodable(out, ext) ->
+                            ChunkedMediaFileState.Ready(out)
+                        // Signature-valid but undecodable here
+                        // (e.g. HEIC, no decoder): the thumbnail
+                        // itself, clickable, no loader — not a
+                        // grey tile and not a chunk recovery.
+                        materialized &&
+                            chunkedDisplayFile(
+                                out,
+                                thumbFile(context, transfer.transferId),
+                                ext,
+                            ) != null -> ChunkedMediaFileState.Loading
+                        else -> ChunkedMediaFileState.Failed(
                             unreadableChunkIndices(context, resolver, ui),
                         )
-                    } else {
-                        writeChunkedMediaAtomically(out, bytes)
-                        ChunkedMediaFileState.Ready(out)
                     }
                 }
             }

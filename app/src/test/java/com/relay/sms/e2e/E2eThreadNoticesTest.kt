@@ -121,6 +121,29 @@ class E2eThreadNoticesTest {
     }
 
     @Test
+    fun `notices before the window loads place nothing`() {
+        // Notices land on their own flow and can beat the first
+        // message window: the empty list is "unknown", not an
+        // empty thread. Placing then flashed the whole history
+        // trailing at the bottom, then hid it when the window
+        // (with hasOlderMessages) landed.
+        val notices = listOf(
+            notice(1, 1000L, E2eNoticeKind.ACTIVATED),
+            notice(2, 2000L, E2eNoticeKind.DEACTIVATED),
+            notice(3, 3000L, E2eNoticeKind.ACTIVATED),
+        )
+
+        val placement = E2eThreadNotices.place(
+            emptyList(),
+            notices,
+            windowLoaded = false,
+        )
+
+        assertThat(placement.before).isEmpty()
+        assertThat(placement.trailing).isEmpty()
+    }
+
+    @Test
     fun `no notices place nothing`() {
         val messages = listOf(message(1, 1000L), message(2, 2000L))
 

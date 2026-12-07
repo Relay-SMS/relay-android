@@ -9,6 +9,7 @@ package com.relay.sms.domain.repository
 
 import com.relay.sms.domain.stickers.PendingStickerPackChanges
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackInstallSource
 import com.relay.sms.domain.stickers.StickerPackUploadStatus
@@ -204,6 +205,41 @@ interface StickerPackSyncRepository {
     /** The durable offline queue of unconfirmed pack changes. */
     suspend fun pendingStickerPackChanges(): PendingStickerPackChanges
 
+    /**
+     * The offline queue as a flow: emits on every durable
+     * change (a conflict recorded, prompted, or resolved;
+     * a snapshot merge), so the conflict prompt and the
+     * sync layer's reconcile never wait for a pack change.
+     */
+    fun observePendingStickerPackChanges(): Flow<PendingStickerPackChanges>
+
+    /**
+     * Records that the user was shown the one-time conflict
+     * prompt for [id], so it never repeats on reconnect or
+     * restart. The manage screen's entry point remains.
+     */
+    suspend fun markStickerPackConflictPrompted(id: String)
+
+    /**
+     * Applies the user's [resolution] for a conflicted pack.
+     * KEEP_BOTH installs this device's copy under a fresh id
+     * and a disambiguated title (it then uploads as a new
+     * pack) and frees the original id for the phone's pack
+     * to mirror down. KEEP_PHONE discards this device's copy
+     * without a tombstone, so the phone's pack mirrors down
+     * and is never removed from the hub. REPLACE_PHONE only
+     * records the choice durably: the sync layer announces
+     * the pack with an explicit replace flag on reconnect,
+     * and the conflict clears when the hub confirms. A
+     * no-op for a pack that is not conflicted. False when a
+     * local execution could not complete (the conflict then
+     * stands, untouched).
+     */
+    suspend fun resolveStickerPackConflict(
+        id: String,
+        resolution: StickerPackConflictResolution,
+    ): Boolean
+
     /** Clears a pending removal (the hub confirmed it). */
     suspend fun clearPendingStickerPackRemoval(id: String)
 
@@ -249,6 +285,18 @@ interface StickerPackSyncRepository {
     suspend fun checkUploadedPack(pack: SyncedStickerPack): StickerPackUploadStatus
 
     /**
+     * As [checkUploadedPack], for an announcement carrying
+     * the user's explicit replace choice: a same-id pack
+     * with different content plans as ABSENT (pull and
+     * overwrite) instead of CONFLICT. Without the flag the
+     * hub never overwrites.
+     */
+    suspend fun checkUploadedPack(
+        pack: SyncedStickerPack,
+        replaceExisting: Boolean,
+    ): StickerPackUploadStatus
+
+    /**
      * Hub side: installs an announced pack from the pulled
      * [stickerBytes] (every sticker, keyed by file name; each
      * file's size + SHA-256 must match the announcement), or —
@@ -264,6 +312,19 @@ interface StickerPackSyncRepository {
     suspend fun installUploadedPack(
         pack: SyncedStickerPack,
         stickerBytes: Map<String, ByteArray>,
+    ): Boolean
+
+    /**
+     * As [installUploadedPack], for an announcement carrying
+     * the user's explicit replace choice: a same-id pack
+     * with different content is overwritten by the pulled,
+     * verified bytes. The new files are staged first, so a
+     * failed write leaves the hub's pack untouched.
+     */
+    suspend fun installUploadedPack(
+        pack: SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+        replaceExisting: Boolean,
     ): Boolean
 
     /**

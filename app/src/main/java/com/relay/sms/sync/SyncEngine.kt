@@ -574,6 +574,18 @@ class SyncEngine(
                     command.value.messageId,
                 ) { messageId -> source.deleteMessage(messageId, command.value.scope) }
 
+                is SyncProtocol.Parsed.DeleteMessages -> runMessageMutation(
+                    send,
+                    broadcastFrame,
+                    "delete_messages",
+                    command.value.messageIds.firstOrNull().orEmpty(),
+                ) {
+                    source.deleteMessages(
+                        command.value.messageIds.mapNotNull { it.toLongOrNull() },
+                        command.value.scope,
+                    )
+                }
+
                 is SyncProtocol.Parsed.ChunkRecoveryRequest -> runAction(
                     "chunk_recovery_request",
                     command.value.conversationId,
@@ -1919,16 +1931,27 @@ class SyncEngine(
             val present = states.mapTo(HashSet()) { it.id }
             val queried = queriedIds.toSet()
             val vanished = lastStates.values.filter { it.id in queried && it.id !in present }
-            for (gone in vanished) {
-                pushedStates.remove(gone.id)
-                send(
-                    SyncProtocol.encodeMessageDeleted(
-                        SyncProtocol.MessageDeleted(
-                            messageId = gone.id.toString(),
-                            conversationId = gone.conversationId.toString(),
+            if (vanished.isNotEmpty()) {
+                // One batch frame for the whole vanished set: a
+                // deleted HD transfer's chunks leave this session
+                // in a single update, never half-deleted.
+                for (gone in vanished) pushedStates.remove(gone.id)
+                val rows = vanished.map { gone ->
+                    SyncProtocol.MessageDeleted(
+                        messageId = gone.id.toString(),
+                        conversationId = gone.conversationId.toString(),
+                    )
+                }
+                if (rows.size > 1) {
+                    send(
+                        SyncProtocol.encodeMessagesDeleted(
+                            SyncProtocol.MessagesDeleted(rows),
                         ),
-                    ),
-                )
+                    )
+                }
+                // Per-row frames follow for older linked clients;
+                // current clients already dropped the rows.
+                for (row in rows) send(SyncProtocol.encodeMessageDeleted(row))
             }
             lastStates = states.associateBy { it.id }
         }

@@ -10,6 +10,7 @@ package com.relay.sms.sync.client
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.PendingStickerPackChanges
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackSource
 import com.relay.sms.domain.stickers.SyncedStickerPack
 import com.relay.sms.domain.stickers.SyncedStickerPackItem
@@ -54,7 +55,11 @@ import javax.inject.Singleton
  * carries it to the desktop and every other linked device.
  * A pack whose id the hub holds with different content is a
  * conflict: it stays local-only and is never re-announced
- * while the conflict stands.
+ * while the conflict stands — unless the user chose to
+ * replace the phone's pack, the one queued resolution that
+ * re-announces, with the explicit replace flag. Keep-both
+ * and keep-phone resolve locally in the repository and
+ * need no announcement of their own.
  */
 @Singleton
 class ClientStickerPackMirror @Inject constructor(
@@ -110,6 +115,19 @@ class ClientStickerPackMirror @Inject constructor(
             stickerPackRepository.observeAll()
                 .map { packs ->
                     packs.joinToString("|") { "${it.id}:${it.source}:${it.title}" }
+                }
+                .distinctUntilChanged()
+                .collect { reconcile() }
+        }
+        // A queued replace resolution is a pending change,
+        // not a pack change: watch it too, so choosing
+        // "replace" while connected announces at once
+        // instead of waiting for the next snapshot.
+        scope.launch {
+            stickerPackRepository.observePendingStickerPackChanges()
+                .map { pending ->
+                    pending.conflictResolutions.entries
+                        .joinToString("|") { "${it.key}:${it.value}" }
                 }
                 .distinctUntilChanged()
                 .collect { reconcile() }
@@ -215,7 +233,11 @@ class ClientStickerPackMirror @Inject constructor(
             val wirePack = pack.toWirePack() ?: continue
             inFlightUploads[pack.id] = wirePack
             val frame = ClientFrames.encodeStickerPackUpload(
-                SyncProtocol.StickerPackUpload(wirePack),
+                SyncProtocol.StickerPackUpload(
+                    pack = wirePack,
+                    replaceExisting = pending.conflictResolutions[pack.id] ==
+                        StickerPackConflictResolution.REPLACE_PHONE,
+                ),
             )
             if (!send(frame)) {
                 inFlightUploads.remove(pack.id)
@@ -234,8 +256,10 @@ class ClientStickerPackMirror @Inject constructor(
 
     /**
      * Whether [this] pack may announce to the hub: locally
-     * installed (not hub-owned, not built in), not conflicted,
-     * not already in flight, and not refused this session.
+     * installed (not hub-owned, not built in), not already
+     * in flight, and not refused this session. A conflicted
+     * pack announces only when the user queued the replace
+     * resolution — the one explicit overwrite.
      */
     private fun StickerPack.isUploadCandidate(
         pending: PendingStickerPackChanges,
@@ -245,7 +269,10 @@ class ClientStickerPackMirror @Inject constructor(
         ) {
             return false
         }
-        return id !in pending.conflictedPackIds &&
+        val conflictBlocks = id in pending.conflictedPackIds &&
+            pending.conflictResolutions[id] !=
+            StickerPackConflictResolution.REPLACE_PHONE
+        return !conflictBlocks &&
             id !in inFlightUploads &&
             id !in failedUploadIds
     }
@@ -363,11 +390,15 @@ class ClientStickerPackMirror @Inject constructor(
     /**
      * The hub's answer to an announced pack. Ok: the pack is
      * the hub's now — mark it PHONE so snapshots own it and
-     * rename / remove queue as write-backs. Refused: a
-     * conflict is recorded (never re-announced while it
-     * stands); anything else waits for the next connect or
-     * snapshot. Either way the reconcile continues (a pending
-     * reorder may now be sendable).
+     * rename / remove queue as write-backs (a confirmed
+     * replace clears the conflict and its queued choice).
+     * Refused: a conflict is recorded (never re-announced
+     * while it stands, and a queued replace the hub still
+     * refuses — an older hub — stays queued for the next
+     * connect instead of looping); anything else waits for
+     * the next connect or snapshot. Either way the
+     * reconcile continues (a pending reorder may now be
+     * sendable).
      */
     suspend fun onStickerPackUploadResult(result: SyncProtocol.StickerPackUploadResult) {
         inFlightUploads.remove(result.packId)

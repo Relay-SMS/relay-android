@@ -128,7 +128,18 @@ class RepositoryStickerPackSyncSource @Inject constructor(
     override suspend fun planStickerPackUpload(
         pack: SyncProtocol.SyncedStickerPack,
     ): StickerPackSyncSource.UploadPlan =
-        when (stickerPackRepository.checkUploadedPack(pack.toDomain())) {
+        planStickerPackUpload(pack, replaceExisting = false)
+
+    override suspend fun planStickerPackUpload(
+        pack: SyncProtocol.SyncedStickerPack,
+        replaceExisting: Boolean,
+    ): StickerPackSyncSource.UploadPlan =
+        when (
+            stickerPackRepository.checkUploadedPack(
+                pack.toDomain(),
+                replaceExisting,
+            )
+        ) {
             StickerPackUploadStatus.ABSENT -> StickerPackSyncSource.UploadPlan.PullFiles
             StickerPackUploadStatus.IDENTICAL -> {
                 // Identical content: apply the announcement's
@@ -138,7 +149,7 @@ class RepositoryStickerPackSyncSource @Inject constructor(
                 // confirms — the hub holds the pack either way
                 // and the snapshot reconciles the title.
                 runCatching {
-                    stickerPackRepository.installUploadedPack(pack.toDomain(), emptyMap())
+                    stickerPackRepository.installUploadedPack(pack.toDomain(), emptyMap(), false)
                 }
                 StickerPackSyncSource.UploadPlan.AlreadyPresent
             }
@@ -149,7 +160,17 @@ class RepositoryStickerPackSyncSource @Inject constructor(
     override suspend fun installUploadedStickerPack(
         pack: SyncProtocol.SyncedStickerPack,
         stickerBytes: Map<String, ByteArray>,
-    ): Boolean = stickerPackRepository.installUploadedPack(pack.toDomain(), stickerBytes)
+    ): Boolean = installUploadedStickerPack(pack, stickerBytes, replaceExisting = false)
+
+    override suspend fun installUploadedStickerPack(
+        pack: SyncProtocol.SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+        replaceExisting: Boolean,
+    ): Boolean = stickerPackRepository.installUploadedPack(
+        pack.toDomain(),
+        stickerBytes,
+        replaceExisting,
+    )
 
     override suspend fun renameStickerPack(packId: String, title: String): Boolean =
         stickerPackRepository.renamePackFromSync(packId, title)

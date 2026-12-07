@@ -190,14 +190,14 @@ class RepositoryStickerPackSyncSourceTest {
     )
 
     @Test fun `upload plans map repository statuses and identical applies metadata`() = runTest {
-        coEvery { repository.checkUploadedPack(domainPack()) } returnsMany listOf(
+        coEvery { repository.checkUploadedPack(domainPack(), false) } returnsMany listOf(
             StickerPackUploadStatus.ABSENT,
             StickerPackUploadStatus.IDENTICAL,
             StickerPackUploadStatus.CONFLICT,
             StickerPackUploadStatus.INVALID,
         )
         coEvery {
-            repository.installUploadedPack(domainPack(), emptyMap())
+            repository.installUploadedPack(domainPack(), emptyMap(), false)
         } returns true
 
         assertThat(source.planStickerPackUpload(wirePack()))
@@ -209,13 +209,13 @@ class RepositoryStickerPackSyncSourceTest {
         assertThat(source.planStickerPackUpload(wirePack()))
             .isEqualTo(StickerPackSyncSource.UploadPlan.Invalid)
         coVerify(exactly = 1) {
-            repository.installUploadedPack(domainPack(), emptyMap())
+            repository.installUploadedPack(domainPack(), emptyMap(), false)
         }
     }
 
     @Test fun `upload install and write-backs delegate to the repository`() = runTest {
         val bytes = mapOf("0.webp" to ByteArray(100) { 1 })
-        coEvery { repository.installUploadedPack(domainPack(), bytes) } returns true
+        coEvery { repository.installUploadedPack(domainPack(), bytes, false) } returns true
         coEvery { repository.renamePackFromSync("pack-1", "Dogs") } returns true
         coEvery { repository.removePackFromSync("pack-1") } returns true
         coEvery {
@@ -226,7 +226,7 @@ class RepositoryStickerPackSyncSourceTest {
         assertThat(source.renameStickerPack("pack-1", "Dogs")).isTrue()
         assertThat(source.removeStickerPack("pack-1")).isTrue()
         assertThat(source.reorderStickerPacks(listOf("pack-2", "pack-1"))).isTrue()
-        coVerify(exactly = 1) { repository.installUploadedPack(domainPack(), bytes) }
+        coVerify(exactly = 1) { repository.installUploadedPack(domainPack(), bytes, false) }
         coVerify(exactly = 1) { repository.renamePackFromSync("pack-1", "Dogs") }
         coVerify(exactly = 1) { repository.removePackFromSync("pack-1") }
         coVerify(exactly = 1) {

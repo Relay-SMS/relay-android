@@ -222,6 +222,17 @@ interface ClientActionGateway {
         scope: MessageDeleteScope,
     ): Outcome<Unit> =
         Outcome.Failure(AppError.Validation("client action gateway not provided"))
+
+    /**
+     * Deletes several messages as one removal (a grouped HD
+     * send's members): one hub command, one batch broadcast, so
+     * the group vanishes whole on every device.
+     */
+    suspend fun deleteMessages(
+        localMessageIds: List<Long>,
+        scope: MessageDeleteScope,
+    ): Outcome<Unit> =
+        Outcome.Failure(AppError.Validation("client action gateway not provided"))
 }
 
 /** E2E edit/delete — how far a message deletion reaches. */

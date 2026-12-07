@@ -418,6 +418,15 @@ interface SyncMessageSource {
         MessageMutationResult(ActionResult(ok = false, code = "internal", message = "Delete is unavailable."))
 
     /**
+     * Deletes several messages as one removal (a grouped HD
+     * send's members). On success the result carries every
+     * erased row in [MessageMutationResult.deletedMessages] for
+     * one batch broadcast.
+     */
+    suspend fun deleteMessages(messageIds: List<Long>, scope: String): MessageMutationResult =
+        MessageMutationResult(ActionResult(ok = false, code = "internal", message = "Delete is unavailable."))
+
+    /**
      * HD-send recovery write-back: a linked receiver asks the hub
      * to request missing chunk pieces. The hub recomputes the
      * transfer state from its own rows (see
@@ -657,6 +666,8 @@ data class MessageMutationResult(
     val conversationId: Long? = null,
     val updated: SyncProtocol.MessageUpdated? = null,
     val deleted: SyncProtocol.MessageDeleted? = null,
+    /** Every erased row of a batch delete, broadcast as one frame. */
+    val deletedMessages: List<SyncProtocol.MessageDeleted> = emptyList(),
 )
 
 /**

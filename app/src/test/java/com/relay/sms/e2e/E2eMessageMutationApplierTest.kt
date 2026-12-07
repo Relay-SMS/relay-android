@@ -8,9 +8,11 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.E2eMessageMutationDao
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.E2eMessageMutationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.repository.ConversationEraser
@@ -77,6 +79,9 @@ class E2eMessageMutationApplierTest {
         val eraser: ConversationEraser = mockk()
         val notifications: ConversationNotificationCanceller = mockk(relaxed = true)
         val syncForwarder: MessageMutationSyncForwarder = mockk(relaxed = true)
+        val attachmentDao: AttachmentDao = mockk(relaxed = true)
+        val mediaKeys: E2eMediaKeyStore = mockk(relaxed = true)
+        val attachments = mutableListOf<AttachmentEntity>()
         var eraseResult = true
         val applier = E2eMessageMutationApplier(
             messageDao = messageDao,
@@ -85,6 +90,8 @@ class E2eMessageMutationApplierTest {
             eraser = eraser,
             notifications = notifications,
             syncForwarder = dagger.Lazy { syncForwarder },
+            attachmentDao = attachmentDao,
+            mediaKeys = mediaKeys,
         )
 
         init {
@@ -106,9 +113,23 @@ class E2eMessageMutationApplierTest {
                 }
             }
             coEvery { messageDao.updateReplyQuoteTextForTarget(any(), any(), any()) } returns 0
-            coEvery { eraser.eraseMessage(any()) } answers {
-                if (eraseResult) rows.remove(firstArg<Long>())
-                eraseResult
+            coEvery { eraser.eraseMessages(any()) } answers {
+                val ids = firstArg<Collection<Long>>().toList()
+                if (!eraseResult) {
+                    emptyList()
+                } else {
+                    ids.forEach { rows.remove(it) }
+                    ids
+                }
+            }
+            coEvery { attachmentDao.findForMessage(any()) } answers {
+                attachments.filter { it.messageId == firstArg<Long>() }
+            }
+            coEvery { attachmentDao.findForConversation(any()) } answers {
+                attachments.filter { rows[it.messageId]?.conversationId == firstArg<Long>() }
+            }
+            coEvery { attachmentDao.findByFileName(any()) } answers {
+                attachments.firstOrNull { it.fileName == firstArg<String>() }
             }
         }
 
@@ -165,12 +186,12 @@ class E2eMessageMutationApplierTest {
 
         assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.APPLIED)
         assertThat(harness.rows).isEmpty()
-        coVerify(exactly = 1) { harness.eraser.eraseMessage(1L) }
+        coVerify(exactly = 1) { harness.eraser.eraseMessages(listOf(1L)) }
         coVerify(exactly = 1) { harness.conversationDao.clearPinnedMessageIfMessage(1L) }
         coVerify(exactly = 1) { harness.conversationDao.recomputeUnreadCount(CONVERSATION) }
         coVerify(exactly = 1) { harness.messageDao.refreshConversationPreview(CONVERSATION) }
         // Linked devices learn of the peer delete live + via tombstone.
-        coVerify(exactly = 1) { harness.syncForwarder.onMessageDeleted(1L, CONVERSATION) }
+        coVerify(exactly = 1) { harness.syncForwarder.onMessagesDeleted(listOf(1L to CONVERSATION)) }
     }
 
     @Test
@@ -338,12 +359,10 @@ class E2eMessageMutationApplierTest {
     }
 
     @Test
-    fun `outgoing plain and hidden rows are never mutation targets`() = runTest {
+    fun `outgoing and plain rows are never delete targets`() = runTest {
         val rows = listOf(
             originalRow(direction = MessageDirection.OUTGOING),
             originalRow(encrypted = false),
-            originalRow(hidden = true),
-            originalRow(decryptFailed = true),
         )
         for (row in rows) {
             val harness = Harness()
@@ -358,7 +377,7 @@ class E2eMessageMutationApplierTest {
             )
             assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.PENDING)
             assertThat(harness.rows[1L]!!.body).isEqualTo("original text")
-            coVerify(exactly = 0) { harness.eraser.eraseMessage(any()) }
+            coVerify(exactly = 0) { harness.eraser.eraseMessages(any()) }
         }
     }
 
@@ -379,6 +398,114 @@ class E2eMessageMutationApplierTest {
         )
         assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.APPLIED)
         assertThat(harness.rows).isEmpty()
+    }
+
+    @Test
+    fun `a delete takes hidden and decrypt-failed rows authenticated by UUID`() = runTest {
+        // The grouped-delete leftover: a chunk row that failed to
+        // decrypt (or sits hidden) used to survive its transfer's
+        // delete as "this message couldn't be decrypted".
+        for (row in listOf(
+            originalRow(hidden = true),
+            originalRow(decryptFailed = true),
+            originalRow(type = MessageType.MMS, attachmentsCount = 0),
+        )) {
+            val harness = Harness()
+            harness.addRow(row)
+            val result = harness.applier.applyReceived(
+                scopeKey = E2eMessageMutationApplier.scopeOneToOne(BOB),
+                senderAddress = BOB,
+                mutation = mutation(rev = 1, body = null),
+                isDelete = true,
+                conversationId = CONVERSATION,
+                now = NOW,
+            )
+            assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.APPLIED)
+            assertThat(harness.rows).isEmpty()
+        }
+    }
+
+    @Test
+    fun `a media delete erases every chunk in one batch and forwards once`() = runTest {
+        val harness = Harness()
+        harness.addRow(originalRow(type = MessageType.MMS, attachmentsCount = 1))
+        harness.addRow(
+            originalRow(type = MessageType.MMS, attachmentsCount = 1).copy(id = 2L),
+        )
+        harness.addRow(
+            originalRow(type = MessageType.MMS, attachmentsCount = 1).copy(id = 3L),
+        )
+        val result = harness.applier.applyReceived(
+            scopeKey = E2eMessageMutationApplier.scopeOneToOne(BOB),
+            senderAddress = BOB,
+            mutation = mutation(rev = 1, body = null),
+            isDelete = true,
+            conversationId = CONVERSATION,
+            now = NOW,
+        )
+        assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.APPLIED)
+        assertThat(harness.rows).isEmpty()
+        // ONE batch erase + ONE batch forward: no per-chunk
+        // emission can render the half-deleted transfer.
+        coVerify(exactly = 1) { harness.eraser.eraseMessages(listOf(1L, 2L, 3L)) }
+        coVerify(exactly = 1) {
+            harness.syncForwarder.onMessagesDeleted(
+                listOf(1L to CONVERSATION, 2L to CONVERSATION, 3L to CONVERSATION),
+            )
+        }
+        coVerify(exactly = 1) { harness.conversationDao.recomputeUnreadCount(CONVERSATION) }
+    }
+
+    @Test
+    fun `a media delete takes unstamped sibling chunks of the transfer`() = runTest {
+        val harness = Harness()
+        // Row 1 carries the UUID; row 2 is a chunk of the same
+        // transfer whose stamp never landed and which failed to
+        // decrypt — it must go with the transfer, not survive.
+        harness.addRow(originalRow(type = MessageType.MMS, attachmentsCount = 1))
+        harness.addRow(
+            originalRow(type = MessageType.MMS, attachmentsCount = 1, decryptFailed = true)
+                .copy(id = 2L, e2eMessageId = null),
+        )
+        val transfer = "a".repeat(32)
+        harness.attachments += AttachmentEntity(
+            id = 11L,
+            messageId = 1L,
+            mimeType = "application/octet-stream",
+            fileName = "relay-media-0123456789abcdef.bin",
+            sizeBytes = 10L,
+            localUri = "/tmp/1",
+        )
+        harness.attachments += AttachmentEntity(
+            id = 12L,
+            messageId = 2L,
+            mimeType = "application/octet-stream",
+            fileName = "relay-media-fedcba9876543210.bin",
+            sizeBytes = 10L,
+            localUri = "/tmp/2",
+        )
+        coEvery { harness.mediaKeys.get("0123456789abcdef") } returns mediaKey(
+            id = "0123456789abcdef",
+            fileName = "relay-media-$transfer-1-of-2.jpg.part",
+        )
+        coEvery { harness.mediaKeys.get("fedcba9876543210") } returns mediaKey(
+            id = "fedcba9876543210",
+            fileName = "relay-media-$transfer-2-of-2.jpg.part",
+        )
+        coEvery { harness.mediaKeys.keysForMessageId(E2E_ID) } returns emptyList()
+
+        val result = harness.applier.applyReceived(
+            scopeKey = E2eMessageMutationApplier.scopeOneToOne(BOB),
+            senderAddress = BOB,
+            mutation = mutation(rev = 1, body = null),
+            isDelete = true,
+            conversationId = CONVERSATION,
+            now = NOW,
+        )
+
+        assertThat(result).isEqualTo(E2eMessageMutationApplier.Result.APPLIED)
+        assertThat(harness.rows).isEmpty()
+        coVerify(exactly = 1) { harness.eraser.eraseMessages(listOf(1L, 2L)) }
     }
 
     @Test
@@ -427,3 +554,13 @@ private fun originalRow(
     e2eMessageId = "123e4567-e89b-12d3-a456-426614174000",
     editRevision = editRevision,
 )
+
+private fun mediaKey(id: String, fileName: String): E2eMediaKeyMessage.MediaKey =
+    E2eMediaKeyMessage.MediaKey(
+        id = id,
+        key = ByteArray(32),
+        mime = "image/jpeg",
+        sizeBytes = 10L,
+        sha256Hex = "0".repeat(64),
+        fileName = fileName,
+    )

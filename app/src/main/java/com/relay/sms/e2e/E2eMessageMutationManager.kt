@@ -86,6 +86,63 @@ class E2eMessageMutationManager @Inject constructor(
         return mutate(row, isDelete = true, newBody = null)
     }
 
+    /**
+     * Deletes several of our own messages for everyone as one
+     * removal (a grouped HD send's members): every member is
+     * validated first, every delete mutation dispatches, and
+     * only then do all local rows erase in ONE batch — the
+     * sender's stack vanishes whole instead of shrinking member
+     * by member. A member whose dispatch fails stays (and is
+     * reported); the dispatched members still erase together.
+     */
+    suspend fun deleteManyForEveryone(messageIds: List<Long>): Outcome<Unit> {
+        val rows = mutableListOf<MessageEntity>()
+        for (messageId in messageIds.distinct()) {
+            val row = messageDao.findById(messageId)
+                ?: return Outcome.Failure(AppError.NotFound("message"))
+            if (validate(row, isDelete = true) == null) {
+                return Outcome.Failure(
+                    AppError.Validation("this message cannot be edited or deleted for everyone"),
+                )
+            }
+            rows += row
+        }
+        if (rows.isEmpty()) return Outcome.Success(Unit)
+        val now = System.currentTimeMillis()
+        val dispatched = mutableListOf<E2eMessageMutationApplier.OwnDelete>()
+        var failure: Outcome.Failure? = null
+        for (row in rows) {
+            val e2eId = validate(row, isDelete = true) ?: continue
+            val revision = row.editRevision + 1
+            val mutationJson = E2eMessageMutationCodec.encodeDelete(e2eId, revision, now)
+            val members = row.address.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+            val outcome = if (members.size > 1) {
+                dispatchGroup(row, members, mutationJson, isDelete = true, now)
+            } else {
+                dispatchOneToOne(row, mutationJson, isDelete = true, now)
+            }
+            when (outcome) {
+                is Outcome.Success -> dispatched += E2eMessageMutationApplier.OwnDelete(
+                    messageId = row.id,
+                    scopeKey = scopeKeyFor(members),
+                    e2eMessageId = e2eId,
+                    revision = revision,
+                    deletedAt = now,
+                )
+                is Outcome.Failure -> if (failure == null) failure = outcome
+            }
+        }
+        if (dispatched.isNotEmpty()) {
+            val applied = applier.applyOwnDeletes(dispatched, now)
+            if (!applied && failure == null) {
+                failure = Outcome.Failure(
+                    AppError.Telephony("the change was sent but could not be applied here"),
+                )
+            }
+        }
+        return failure ?: Outcome.Success(Unit)
+    }
+
     private suspend fun mutate(
         row: MessageEntity,
         isDelete: Boolean,

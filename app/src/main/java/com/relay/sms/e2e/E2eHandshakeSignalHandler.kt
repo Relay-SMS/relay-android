@@ -423,6 +423,24 @@ internal class E2eHandshakeSignalHandler(
     }
 
     /**
+     * Missing-chunk repair request
+     * ([ProfileAvatarChunkRequestPacket]): the peer's avatar
+     * reassembly is incomplete and it named the missing
+     * chunks — re-send only those through the profile
+     * sender (ENCRYPTED + hash gates live there). Blocked
+     * senders are dropped like every other handshake packet.
+     */
+    suspend fun handleProfileAvatarChunkRequest(
+        address: String,
+        request: ProfileAvatarChunkRequestPacket.Decoded,
+        subId: Int?,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        optionalStores.profileSender?.resendMissingChunks(address, subId, request)
+        return true
+    }
+
+    /**
      * Round 71 — group name sync (Relay-to-Relay): resolve the
      * group conversation from the packet's group id and apply
      * the rename to its `customName` — but only when the rename
@@ -506,6 +524,7 @@ internal class E2eHandshakeSignalHandler(
     suspend fun handleProfile(
         address: String,
         packet: ProfilePacket.Decoded,
+        subId: Int? = null,
     ): Boolean {
         if (isBlocked(address)) return false
         val store = optionalStores.peerProfileStore ?: return true
@@ -552,7 +571,49 @@ internal class E2eHandshakeSignalHandler(
                 runCatching { store.saveAvatar(sender, pending.bytes) }
             }
         }
+        // Missing-chunk repair: the sender repeats this
+        // packet after its chunk burst, so a profile packet
+        // landing while a matching reassembly is incomplete
+        // and no thumbnail file is stored means chunks were
+        // dropped — ask for exactly the missing indices
+        // instead of waiting for a thread-open full re-burst.
+        // Throttled per peer + avatar so the repeat packet
+        // (and a repair burst's own repeat) cannot fountain:
+        // at most [MAX_CHUNK_REPAIR_REQUESTS] asks, spaced by
+        // [CHUNK_REPAIR_MIN_INTERVAL_MS]. The first announce
+        // packet (before any chunk) finds no partial transfer
+        // and asks for nothing.
+        val hash = packet.avatarHashHex
+        if (hash != null && store.avatarFile(sender, hash) == null) {
+            val missing = avatarReassembler.missingIndices(sender, packet.updatedAtMs)
+            if (missing != null && chunkRepairDue(sender, hash)) {
+                optionalStores.profileSender?.sendAvatarChunkRequest(
+                    address = address,
+                    subId = subId,
+                    updatedAtMs = packet.updatedAtMs,
+                    avatarHashHex = hash,
+                    chunkCount = missing.first,
+                    missingIndices = missing.second,
+                )
+            }
+        }
         return true
+    }
+
+    /** Repair asks per canonical peer + avatar hash: count + last ask time. */
+    private val chunkRepairAsks = mutableMapOf<String, Pair<Int, Long>>()
+
+    /** Whether a missing-chunk ask for [sender]/[hash] is due; stamps it when it is. */
+    private fun chunkRepairDue(sender: String, hash: String): Boolean {
+        val key = "$sender|$hash"
+        val now = System.currentTimeMillis()
+        synchronized(chunkRepairAsks) {
+            val (count, lastAt) = chunkRepairAsks[key] ?: (0 to 0L)
+            if (count >= MAX_CHUNK_REPAIR_REQUESTS) return false
+            if (now - lastAt < CHUNK_REPAIR_MIN_INTERVAL_MS) return false
+            chunkRepairAsks[key] = (count + 1) to now
+            return true
+        }
     }
 
     /**
@@ -704,4 +765,12 @@ internal class E2eHandshakeSignalHandler(
      */
     private fun lastViewedReceiver(): LastViewedReceiver =
         LastViewedReceiver(blockedRepo, peerActivity, groupSessions, recorder)
+
+    private companion object {
+        /** Missing-chunk repair asks per peer + avatar before giving up to the refresh path. */
+        const val MAX_CHUNK_REPAIR_REQUESTS: Int = 3
+
+        /** Minimum spacing between missing-chunk repair asks to one peer. */
+        const val CHUNK_REPAIR_MIN_INTERVAL_MS: Long = 20_000L
+    }
 }

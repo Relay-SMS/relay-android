@@ -8,6 +8,8 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.profile.OwnProfileRepository
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -76,5 +78,46 @@ class ProfileSenderTwoPhaseTest {
                 "222" to DataSmsKind.PROFILE,
                 "333" to DataSmsKind.PROFILE,
             ).inOrder()
+    }
+
+    @Test fun `chunk bursts go only to peers talked to in the last 30 days`() = runTest {
+        val recording = RecordingSender()
+        val peers = mockk<E2ePeerRepository>()
+        coEvery { peers.encryptedAddresses() } returns setOf("111", "222")
+        val now = System.currentTimeMillis()
+        fun conversation(address: String, lastMessageAt: Long) = ConversationEntity(
+            threadId = null,
+            addressesCsv = address,
+            displayName = null,
+            lastMessageAt = lastMessageAt,
+            lastMessagePreview = null,
+        )
+        val dao = mockk<ConversationDao>()
+        coEvery { dao.snapshotOneToOneConversations() } returns listOf(
+            conversation("111", now),
+            conversation("222", now - ProfileSender.RECENT_PEER_WINDOW_MS - 1),
+        )
+        val sender = ProfileSender(recording, peers, mockk(relaxed = true), dao)
+        sender.chunkPacingMs = 0
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val snapshot = OwnProfileRepository.Snapshot(
+            displayName = "Kristin",
+            updatedAtMs = 456L,
+            avatarHashHex = ProfileAvatarCodec.avatarHashHex(thumbnail),
+            thumbnailBytes = thumbnail,
+        )
+
+        assertThat(sender.sendToAllEncrypted(null, snapshot)).isTrue()
+
+        // Both peers learn the name/hash; only the recent
+        // peer gets the chunk burst.
+        assertThat(
+            recording.sent.filter { it.second == DataSmsKind.PROFILE }
+                .map { it.first },
+        ).containsAtLeast("111", "222")
+        assertThat(
+            recording.sent.filter { it.second == DataSmsKind.PROFILE_AVATAR }
+                .map { it.first },
+        ).containsExactly("111")
     }
 }

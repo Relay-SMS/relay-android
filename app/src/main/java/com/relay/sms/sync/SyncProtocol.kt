@@ -612,6 +612,20 @@ object SyncProtocol {
         @SerialName("conversation_id") val conversationId: String,
     )
 
+    /**
+     * Server → client: several rows deleted as ONE removal —
+     * every chunk of an HD transfer and every member of a
+     * grouped send. One frame, applied in one local transaction
+     * / one state update, so a linked device never renders the
+     * half-deleted transfer (grey loader running backwards,
+     * "attachment not restored" bubbles) the per-row
+     * [MessageDeleted] stream produced (Kristin 2026-12-07).
+     */
+    @Serializable
+    data class MessagesDeleted(
+        @SerialName("messages") val messages: List<MessageDeleted>,
+    )
+
     /** Server → client: a conversation row changed — the full row is sent. */
     @Serializable
     data class ConversationUpdated(
@@ -907,6 +921,18 @@ object SyncProtocol {
             const val SCOPE_EVERYONE = "everyone"
         }
     }
+
+    /**
+     * Client → hub: delete several messages as one removal (a
+     * grouped HD send's member leaders). The hub expands every
+     * member's chunk transfer, erases the whole set in one
+     * transaction and broadcasts one [MessagesDeleted].
+     */
+    @Serializable
+    data class DeleteMessages(
+        @SerialName("message_ids") val messageIds: List<String>,
+        @SerialName("scope") val scope: String,
+    )
 
     /**
      * Client → hub: a linked receiver asks the hub to request the
@@ -1528,7 +1554,10 @@ object SyncProtocol {
      * announcement's metadata still wins — a rename made
      * before the first upload is not lost), the same id with
      * different content answers `conflict` and is never
-     * overwritten, and a new pack makes the hub pull every
+     * overwritten — unless [replaceExisting] carries the
+     * user's explicit replace choice for that conflict, the
+     * one announcement the hub overwrites for — and a new
+     * pack makes the hub pull every
      * file with [StickerPackFileRequest] frames (hub →
      * client) answered by [StickerPackFileChunk] frames
      * (client → hub) — the Round B frames, reversed. Only an
@@ -1538,6 +1567,15 @@ object SyncProtocol {
     @Serializable
     data class StickerPackUpload(
         @SerialName("pack") val pack: SyncedStickerPack,
+        /**
+         * The user's explicit choice to replace the hub's
+         * same-id pack with this one (conflict resolution).
+         * Absent/false from older clients: a conflict is
+         * never overwritten. An older hub ignores the field
+         * and answers `conflict` again; the choice stays
+         * queued on the announcing device.
+         */
+        @SerialName("replace_existing") val replaceExisting: Boolean = false,
     ) {
         /**
          * Whether this announcement is well-formed: the pack
@@ -3310,6 +3348,7 @@ object SyncProtocol {
         sealed interface MessageCommand : Parsed
         data class EditMessage(val value: SyncProtocol.EditMessage) : MessageCommand
         data class DeleteMessage(val value: SyncProtocol.DeleteMessage) : MessageCommand
+        data class DeleteMessages(val value: SyncProtocol.DeleteMessages) : MessageCommand
         data class ChunkRecoveryRequest(val value: SyncProtocol.ChunkRecoveryRequest) :
             MessageCommand
 
@@ -3473,6 +3512,7 @@ object SyncProtocol {
     private fun parseMessageFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "edit_message" -> decode<EditMessage>(obj)?.let(Parsed::EditMessage) ?: Parsed.Malformed
         "delete_message" -> decode<DeleteMessage>(obj)?.let(Parsed::DeleteMessage) ?: Parsed.Malformed
+        "delete_messages" -> decode<DeleteMessages>(obj)?.let(Parsed::DeleteMessages) ?: Parsed.Malformed
         "chunk_recovery_request" -> decode<ChunkRecoveryRequest>(obj)
             ?.takeIf { it.isValid() }?.let(Parsed::ChunkRecoveryRequest)
             ?: Parsed.Malformed
@@ -3539,11 +3579,19 @@ object SyncProtocol {
     /** E2E edit/delete slice — encodes a `message_deleted` frame (hub → client). */
     fun encodeMessageDeleted(value: MessageDeleted): String = withType(value, "message_deleted").toString()
 
+    /** Encodes a `messages_deleted` batch frame (hub → client). */
+    fun encodeMessagesDeleted(value: MessagesDeleted): String =
+        withType(value, "messages_deleted").toString()
+
     /** E2E edit/delete slice — encodes an `edit_message` frame (client → hub). */
     fun encodeEditMessage(value: EditMessage): String = withType(value, "edit_message").toString()
 
     /** E2E edit/delete slice — encodes a `delete_message` frame (client → hub). */
     fun encodeDeleteMessage(value: DeleteMessage): String = withType(value, "delete_message").toString()
+
+    /** Encodes a `delete_messages` batch frame (client → hub). */
+    fun encodeDeleteMessages(value: DeleteMessages): String =
+        withType(value, "delete_messages").toString()
 
     /** HD-send recovery — encodes a `chunk_recovery_request` frame (client → hub). */
     fun encodeChunkRecoveryRequest(value: ChunkRecoveryRequest): String =

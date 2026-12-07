@@ -18,11 +18,14 @@ import java.util.Calendar
 /**
  * Photo stacking: 2+ consecutive photos from one sender render as
  * one stack (see [computeImageGroups]). The rule is adjacency in
- * the thread — same sender, same day, nothing between. A
- * captioned photo groups always (its caption renders below the
- * stack); anything else carrying extra visible content (quote,
- * a non-photo attachment, a GIF, a sticker, bytes not yet
- * landed) never joins, because the stack would hide it.
+ * the thread — same sender, same day, nothing between, and
+ * matching captions: a caption is intervening text, so a
+ * captioned photo and a later photo are separate sends and
+ * never stack (only an identical caption — one carrier-split
+ * send — or a captioned multi-photo message stacks with a
+ * caption). Anything else carrying extra visible content
+ * (quote, a non-photo attachment, a GIF, a sticker, bytes not
+ * yet landed) never joins, because the stack would hide it.
  */
 class ImageGroupingTest {
 
@@ -157,14 +160,32 @@ class ImageGroupingTest {
     }
 
     @Test
-    fun `captioned photos group always`() {
-        val captioned = msg(1, at(10), body = "look")
-        val plain = msg(2, at(10))
-        val alsoCaptioned = msg(3, at(10), body = "and this")
-        val groups = computeImageGroups(listOf(captioned, plain, alsoCaptioned))
-        assertThat(groups.keys).containsExactly(1L, 2L, 3L)
+    fun `a caption between sends breaks the stack`() {
+        // Kristin 2026-12-06: an image sent with a caption, then
+        // later another image with its own caption, grouped into
+        // one stack. They are separate sends and stay separate.
+        val first = msg(1, at(10), body = "look")
+        val second = msg(2, at(10), body = "and this")
+        assertThat(computeImageGroups(listOf(first, second))).isEmpty()
+        // Captioned then uncaptioned, and the reverse, likewise.
+        val plain = msg(3, at(10))
+        assertThat(computeImageGroups(listOf(first, plain))).isEmpty()
+        assertThat(computeImageGroups(listOf(plain, first))).isEmpty()
+        // The uncaptioned run after a captioned photo still stacks.
+        val groups = computeImageGroups(
+            listOf(first, plain, msg(4, at(10))),
+        )
+        assertThat(groups.keys).containsExactly(3L, 4L)
+    }
+
+    @Test
+    fun `identical captions stack as one carrier-split send`() {
+        val first = msg(1, at(10), body = "same caption")
+        val second = msg(2, at(10), body = "same caption")
+        val groups = computeImageGroups(listOf(first, second))
+        assertThat(groups.keys).containsExactly(1L, 2L)
         assertThat(groups.getValue(1L).captionedMembers.map { it.id })
-            .containsExactly(1L, 3L).inOrder()
+            .containsExactly(1L)
     }
 
     @Test
@@ -240,7 +261,7 @@ class ImageGroupingTest {
             group,
             multi,
         )
-        assertThat(folded).containsExactly(1f, 0f, 0f).inOrder()
+        assertThat(folded).containsExactly(0f, 0f, 0f).inOrder()
         val mid = imageGroupAttachmentExpandFractions(
             androidx.compose.runtime.mutableStateOf(0.5f),
             group,
@@ -258,13 +279,12 @@ class ImageGroupingTest {
     }
 
     @Test
-    fun `first photo is fully out from the first expanded frame`() {
-        // Round 3 (Kristin 2026-12-06): expansion is
-        // final-height with a transform grow/slide. The first
-        // photo never interpolates its slot and no departing
-        // captions duplicate the members' own — heights are
-        // final in the first expanded frame, so the pin holds
-        // and the texts above never jitter or come down.
+    fun `leader photo slot interpolates with the spill progress`() {
+        // Restored height spill (Kristin 2026-12-06): round
+        // 3's final-height expansion threw large groups to
+        // their bottom. The leader fraction is the raw
+        // progress, so its slot interpolates from the stack
+        // tile height to natural aspect instead of jumping.
         val portrait = { id: Long ->
             attachment(id, 1, width = 1000, height = 2000)
         }
@@ -280,13 +300,45 @@ class ImageGroupingTest {
             group,
             multi,
         )
-        assertThat(folded).containsExactly(1f, 0f, 0f).inOrder()
+        assertThat(folded).containsExactly(0f, 0f, 0f).inOrder()
+        val mid = imageGroupAttachmentExpandFractions(
+            androidx.compose.runtime.mutableStateOf(0.5f),
+            group,
+            multi,
+        )
+        assertThat(mid[0]).isEqualTo(0.5f)
         val done = imageGroupAttachmentExpandFractions(
             androidx.compose.runtime.mutableStateOf(1f),
             group,
             multi,
         )
         assertThat(done).containsExactly(1f, 1f, 1f).inOrder()
+    }
+
+    @Test
+    fun `consecutive duplicate captions collapse to one`() {
+        // Carrier-split MMS: two members, same caption text —
+        // the stack showed it twice (Kristin 2026-12-06).
+        val first = msg(
+            1,
+            at(10),
+            attachments = listOf(attachment(10, 1)),
+            body = "same caption",
+        )
+        val second = msg(
+            2,
+            at(10),
+            attachments = listOf(attachment(11, 2)),
+            body = "same caption",
+        )
+        val third = msg(
+            3,
+            at(10),
+            attachments = listOf(attachment(12, 3)),
+            body = "other caption",
+        )
+        val captioned = imageGroupCaptionedMembers(listOf(first, second, third))
+        assertThat(captioned.map { it.id }).containsExactly(1L, 3L).inOrder()
     }
 
     @Test

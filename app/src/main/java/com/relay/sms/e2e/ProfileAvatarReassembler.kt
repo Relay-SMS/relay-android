@@ -104,6 +104,23 @@ class ProfileAvatarReassembler {
     fun inFlightTimestamp(senderAddress: String): Long =
         transfers[senderAddress]?.updatedAtMs ?: 0L
 
+    /**
+     * The missing chunk indices of [senderAddress]'s in-flight
+     * transfer for the profile written at [updatedAtMs], with
+     * the transfer's chunk count — or null when no such
+     * transfer is in flight (none started, a different
+     * profile's transfer, or already complete). The
+     * missing-chunk repair request is built from this.
+     */
+    @Synchronized
+    fun missingIndices(senderAddress: String, updatedAtMs: Long): Pair<Int, List<Int>>? {
+        val transfer = transfers[senderAddress] ?: return null
+        if (transfer.updatedAtMs != updatedAtMs) return null
+        val missing = (0 until transfer.chunkCount)
+            .filter { it !in transfer.chunks }
+        return if (missing.isEmpty()) null else transfer.chunkCount to missing
+    }
+
     companion object {
         /** A transfer with no new chunk for this long is forgotten. */
         const val STALE_TRANSFER_MS: Long = 10 * 60 * 1000L

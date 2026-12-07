@@ -17,6 +17,7 @@ import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.PendingStickerPackChanges
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackFileRef
 import com.relay.sms.domain.stickers.StickerPackInstallSource
 import com.relay.sms.domain.stickers.StickerPackItem
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -88,6 +90,15 @@ class StickerPackRepositoryImpl @Inject constructor(
      * lock and answers conflict.
      */
     private val uploadMutex = Mutex()
+
+    /**
+     * Bumped on every durable pending-change write that the
+     * conflict prompt or the sync reconcile must react to
+     * without a pack-table change (conflict recorded /
+     * prompted / resolved, snapshot merge). Backs
+     * [observePendingStickerPackChanges].
+     */
+    private val pendingVersion = MutableStateFlow(0)
 
     override fun observeAll(): Flow<List<StickerPack>> =
         combine(dao.observeAllPacks(), dao.observeAllItems(), manualOrder) { packs, items, order ->
@@ -400,14 +411,20 @@ class StickerPackRepositoryImpl @Inject constructor(
         // (hub removed its copy, pack adopted or removed) frees
         // the pack to upload again.
         val localAfter = dao.allPacks().associateBy { it.id }
-        packsDir().writeConflicts(
-            conflicts.filter { id ->
-                id in snapshotIds &&
-                    localAfter[id]?.source != null &&
-                    localAfter[id]?.source != StickerPackSource.PHONE.name
-            }.toSet(),
-        )
+        val standingConflicts = conflicts.filter { id ->
+            id in snapshotIds &&
+                localAfter[id]?.source != null &&
+                localAfter[id]?.source != StickerPackSource.PHONE.name
+        }.toSet()
+        packsDir().writeConflicts(standingConflicts)
+        // Prompted / queued-resolution records live and die
+        // with their conflict: a conflict that cleared (hub
+        // removed its copy, pack adopted) must prompt afresh
+        // if it ever conflicts again, and a queued replace
+        // for a gone conflict must never fire.
+        packsDir().pruneConflictRecords(standingConflicts)
         applySnapshotOrder(order, snapshotIds, localAfter.keys)
+        pendingVersion.value += 1
         needs
     }
 
@@ -464,14 +481,59 @@ class StickerPackRepositoryImpl @Inject constructor(
     // -- Tablet pack upload: pending changes + hub-side install -----
 
     override suspend fun pendingStickerPackChanges(): PendingStickerPackChanges =
+        withContext(io) { packsDir().readPendingChanges() }
+
+    override fun observePendingStickerPackChanges(): Flow<PendingStickerPackChanges> =
+        pendingVersion.map { packsDir().readPendingChanges() }.flowOn(io)
+
+    override suspend fun markStickerPackConflictPrompted(id: String) {
         withContext(io) {
-            PendingStickerPackChanges(
-                removedPackIds = packsDir().readTombstones().sorted(),
-                renamedPacks = packsDir().readPendingRenames(),
-                packOrder = packsDir().readPendingOrder(),
-                conflictedPackIds = packsDir().readConflicts().sorted(),
-            )
+            if (id !in packsDir().readConflicts()) return@withContext
+            val prompted = packsDir().readPromptedConflicts()
+            if (id !in prompted) {
+                packsDir().writePromptedConflicts(prompted + id)
+                pendingVersion.value += 1
+            }
         }
+    }
+
+    override suspend fun resolveStickerPackConflict(
+        id: String,
+        resolution: StickerPackConflictResolution,
+    ): Boolean = withContext(io) {
+        if (id !in packsDir().readConflicts()) return@withContext false
+        val existing = dao.findPackById(id) ?: return@withContext false
+        if (existing.source == StickerPackSource.PHONE.name) {
+            return@withContext false
+        }
+        val resolved = when (resolution) {
+            StickerPackConflictResolution.REPLACE_PHONE -> {
+                // Queue only: the sync layer announces with the
+                // explicit replace flag on (re)connect, and the
+                // hub's confirmation clears the conflict.
+                packsDir().recordConflictResolution(id, resolution)
+                true
+            }
+            StickerPackConflictResolution.KEEP_PHONE -> {
+                // Discard this copy WITHOUT a tombstone: a
+                // tombstone would replay a removal to the hub
+                // and delete the phone's pack — the opposite
+                // of the choice. The next snapshot mirrors
+                // the phone's pack down into the freed id.
+                dao.deletePackById(id)
+                runCatching {
+                    StickerPackFiles.packDir(context, id).deleteRecursively()
+                }
+                packsDir().clearPendingRename(id)
+                packsDir().clearConflict(id)
+                true
+            }
+            StickerPackConflictResolution.KEEP_BOTH ->
+                context.keepBothConflictCopy(dao, existing, ::readPackOrder, ::writePackOrder)
+        }
+        if (resolved) pendingVersion.value += 1
+        resolved
+    }
 
     override suspend fun clearPendingStickerPackRemoval(id: String) {
         withContext(io) { packsDir().clearTombstone(id) }
@@ -495,11 +557,18 @@ class StickerPackRepositoryImpl @Inject constructor(
                 dao.updatePackSource(id, StickerPackSource.PHONE.name)
             }
             packsDir().clearConflict(id)
+            pendingVersion.value += 1
         }
     }
 
     override suspend fun markPackSyncConflict(id: String) {
-        withContext(io) { packsDir().writeConflicts(packsDir().readConflicts() + id) }
+        withContext(io) {
+            val conflicts = packsDir().readConflicts()
+            if (id !in conflicts) {
+                packsDir().writeConflicts(conflicts + id)
+                pendingVersion.value += 1
+            }
+        }
     }
 
     override suspend fun readPackFile(packId: String, file: String): ByteArray? =
@@ -523,25 +592,27 @@ class StickerPackRepositoryImpl @Inject constructor(
 
     override suspend fun checkUploadedPack(
         pack: SyncedStickerPack,
-    ): StickerPackUploadStatus = withContext(io) { uploadStatus(pack) }
+    ): StickerPackUploadStatus = checkUploadedPack(pack, replaceExisting = false)
 
-    /** [checkUploadedPack]'s body, for callers already on [io]. */
-    private suspend fun uploadStatus(pack: SyncedStickerPack): StickerPackUploadStatus {
-        if (!pack.isValidUploaded()) return StickerPackUploadStatus.INVALID
-        val existing = dao.findPackById(pack.id) ?: return StickerPackUploadStatus.ABSENT
-        return if (context.contentIdentical(dao, existing, pack)) {
-            StickerPackUploadStatus.IDENTICAL
-        } else {
-            StickerPackUploadStatus.CONFLICT
-        }
+    override suspend fun checkUploadedPack(
+        pack: SyncedStickerPack,
+        replaceExisting: Boolean,
+    ): StickerPackUploadStatus = withContext(io) {
+        context.uploadStatus(dao, pack, replaceExisting)
     }
 
     override suspend fun installUploadedPack(
         pack: SyncedStickerPack,
         stickerBytes: Map<String, ByteArray>,
+    ): Boolean = installUploadedPack(pack, stickerBytes, replaceExisting = false)
+
+    override suspend fun installUploadedPack(
+        pack: SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+        replaceExisting: Boolean,
     ): Boolean = withContext(io) {
         uploadMutex.withLock {
-            when (uploadStatus(pack)) {
+            when (context.uploadStatus(dao, pack, replaceExisting)) {
                 StickerPackUploadStatus.INVALID,
                 StickerPackUploadStatus.CONFLICT,
                 -> false
@@ -558,7 +629,17 @@ class StickerPackRepositoryImpl @Inject constructor(
                     packsDir().clearConflict(pack.id)
                     true
                 }
-                StickerPackUploadStatus.ABSENT -> context.installUploadedAbsent(dao, pack, stickerBytes)
+                StickerPackUploadStatus.ABSENT -> {
+                    val existing = dao.findPackById(pack.id)
+                    if (existing == null) {
+                        context.installUploadedAbsent(dao, pack, stickerBytes)
+                    } else {
+                        // Explicit replace of a different pack:
+                        // staged overwrite, hub pack untouched
+                        // on any failure.
+                        context.replaceUploadedPack(dao, pack, stickerBytes)
+                    }
+                }
             }
         }
     }
@@ -592,7 +673,6 @@ private const val REMOVED_SYNCED_FILE_NAME = "removed-synced.txt"
 private const val PACK_ORDER_FILE_NAME = "pack-order.txt"
 private const val PENDING_RENAMES_FILE_NAME = "pending-renames.txt"
 private const val PENDING_ORDER_FILE_NAME = "pending-order.txt"
-private const val SYNC_CONFLICTS_FILE_NAME = "sync-conflicts.txt"
 
 // -- Pending pack changes: plain-text records beside the pack dirs --
 // Removed-synced tombstones (pending removals), pending
@@ -605,7 +685,7 @@ private const val SYNC_CONFLICTS_FILE_NAME = "sync-conflicts.txt"
 private fun File.tombstoneFile(): File =
     File(this, REMOVED_SYNCED_FILE_NAME)
 
-private fun File.readTombstones(): Set<String> = runCatching {
+internal fun File.readTombstones(): Set<String> = runCatching {
     tombstoneFile().readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 }.getOrDefault(emptySet())
 
@@ -617,7 +697,7 @@ private fun File.addTombstone(id: String) {
     }
 }
 
-private fun File.clearTombstone(id: String) {
+internal fun File.clearTombstone(id: String) {
     val current = readTombstones()
     if (id !in current) return
     runCatching {
@@ -634,7 +714,7 @@ private fun File.pendingRenamesFile(): File =
     File(this, PENDING_RENAMES_FILE_NAME)
 
 /** Pending renames, pack id → title (`id<TAB>title` per line). */
-private fun File.readPendingRenames(): Map<String, String> = runCatching {
+internal fun File.readPendingRenames(): Map<String, String> = runCatching {
     pendingRenamesFile().readLines().mapNotNull { line ->
         val tab = line.indexOf('\t')
         if (tab <= 0) {
@@ -665,43 +745,29 @@ private fun File.recordPendingRename(id: String, title: String) {
     writePendingRenames(readPendingRenames() + (id to title))
 }
 
-private fun File.clearPendingRename(id: String) {
+internal fun File.clearPendingRename(id: String) {
     val current = readPendingRenames()
     if (id in current) writePendingRenames(current - id)
 }
 
-private fun File.pendingOrderFile(): File =
+internal fun File.pendingOrderFile(): File =
     File(this, PENDING_ORDER_FILE_NAME)
 
 /** The pending pack order, or null when none is recorded. */
-private fun File.readPendingOrder(): List<String>? =
+internal fun File.readPendingOrder(): List<String>? =
     readIdList(pendingOrderFile()).takeIf { it.isNotEmpty() }
 
 private fun File.clearPendingOrderFile() {
     runCatching { pendingOrderFile().delete() }
 }
 
-private fun File.conflictsFile(): File =
-    File(this, SYNC_CONFLICTS_FILE_NAME)
-
-private fun File.readConflicts(): Set<String> = readIdList(conflictsFile()).toSet()
-
-private fun File.writeConflicts(ids: Set<String>) {
-    writeIdList(conflictsFile(), ids.sorted())
-}
-
-private fun File.clearConflict(id: String) {
-    val current = readConflicts()
-    if (id in current) writeConflicts(current - id)
-}
-
 /** One id per line; a missing/corrupt file reads as empty. */
-private fun readIdList(file: File): List<String> = runCatching {
+internal fun readIdList(file: File): List<String> = runCatching {
     file.readLines().map { it.trim() }.filter { it.isNotEmpty() }
 }.getOrDefault(emptyList())
 
 /** Writes one id per line; an empty list deletes the file. */
-private fun writeIdList(file: File, ids: List<String>) {
+internal fun writeIdList(file: File, ids: List<String>) {
     runCatching {
         if (ids.isEmpty()) {
             file.delete()
@@ -894,6 +960,25 @@ private suspend fun Context.installUploadedAbsent(
     return true
 }
 
+/** [StickerPackRepositoryImpl.checkUploadedPack]'s body, on the IO dispatcher. */
+private suspend fun Context.uploadStatus(
+    dao: StickerPackDao,
+    pack: SyncedStickerPack,
+    replaceExisting: Boolean,
+): StickerPackUploadStatus {
+    if (!pack.isValidUploaded()) return StickerPackUploadStatus.INVALID
+    val existing = dao.findPackById(pack.id) ?: return StickerPackUploadStatus.ABSENT
+    return when {
+        contentIdentical(dao, existing, pack) ->
+            StickerPackUploadStatus.IDENTICAL
+        // The user's explicit replace choice: pull the
+        // files and overwrite. Without it, a conflict is
+        // never overwritten.
+        replaceExisting -> StickerPackUploadStatus.ABSENT
+        else -> StickerPackUploadStatus.CONFLICT
+    }
+}
+
 private fun StickerPackEntity.toDomain(items: List<StickerPackItemEntity>): StickerPack =
     StickerPack(
         id = id,
@@ -1030,7 +1115,7 @@ private fun isSha256Hex(value: String): Boolean =
     value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
 
 /** SHA-256 hex of in-memory bytes (upload verification). */
-private fun sha256Hex(bytes: ByteArray): String =
+internal fun sha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 

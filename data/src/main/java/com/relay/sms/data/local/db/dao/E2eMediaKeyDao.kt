@@ -73,6 +73,20 @@ interface E2eMediaKeyDao {
     suspend fun deleteByFileId(fileId: String)
 
     /**
+     * Media delete — every key row naming one message UUID. The
+     * delete applier resolves these to their MMS parts so a chunk
+     * row whose UUID stamp never landed is still found (and
+     * erased) with its transfer instead of surviving as a
+     * "couldn't be decrypted" leftover.
+     */
+    @Query("SELECT * FROM e2e_media_keys WHERE e2e_message_id = :e2eMessageId")
+    suspend fun findByE2eMessageId(e2eMessageId: String): List<E2eMediaKeyEntity>
+
+    /** Media delete — drops every key row naming one message UUID. */
+    @Query("DELETE FROM e2e_media_keys WHERE e2e_message_id = :e2eMessageId")
+    suspend fun deleteByE2eMessageId(e2eMessageId: String)
+
+    /**
      * Prunes orphan keys: rows whose MMS part never arrived (a
      * lost MMS, a sender that fell back to plain after the key
      * went out). The caller passes the age cutoff; returns the

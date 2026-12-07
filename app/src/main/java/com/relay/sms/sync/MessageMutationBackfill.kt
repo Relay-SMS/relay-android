@@ -52,8 +52,15 @@ internal class MessageMutationBackfill(
      * tombstones only).
      */
     suspend fun backfillAfterSync(conversations: List<SyncedConversation>, sinceId: Long) {
-        for (deleted in source.deletedMessageTombstones()) {
-            send(SyncProtocol.encodeMessageDeleted(deleted))
+        // Tombstones replay as batch frames: a deleted HD
+        // transfer's chunk rows must leave a reconnecting device
+        // in one update, not one frame per chunk.
+        for (batch in source.deletedMessageTombstones().chunked(TOMBSTONE_BATCH_SIZE)) {
+            if (batch.size == 1) {
+                send(SyncProtocol.encodeMessageDeleted(batch[0]))
+            } else {
+                send(SyncProtocol.encodeMessagesDeleted(SyncProtocol.MessagesDeleted(batch)))
+            }
         }
         if (sinceId <= 0L) return
         for (conversation in conversations) {
@@ -105,6 +112,9 @@ internal class MessageMutationBackfill(
     companion object {
         /** Pages scanned per conversation looking for edited messages. */
         const val MAX_BACKFILL_PAGES: Int = 3
+
+        /** Tombstones per `messages_deleted` replay frame. */
+        const val TOMBSTONE_BATCH_SIZE: Int = 500
     }
 }
 
@@ -169,9 +179,21 @@ internal suspend fun runMessageMutation(
             ),
         )
     }
-    val frame = outcome.updated?.let { SyncProtocol.encodeMessageUpdated(it) }
-        ?: outcome.deleted?.let { SyncProtocol.encodeMessageDeleted(it) }
-    if (frame != null) {
+    val frames = mutableListOf<String>()
+    outcome.updated?.let { frames += SyncProtocol.encodeMessageUpdated(it) }
+    if (frames.isEmpty() && outcome.deletedMessages.isNotEmpty()) {
+        val rows = outcome.deletedMessages
+        // Batch first (one update on current clients), then the
+        // per-row frames older linked clients understand.
+        if (rows.size > 1) {
+            frames += SyncProtocol.encodeMessagesDeleted(SyncProtocol.MessagesDeleted(rows))
+        }
+        frames += rows.map { SyncProtocol.encodeMessageDeleted(it) }
+    }
+    if (frames.isEmpty()) {
+        outcome.deleted?.let { frames += SyncProtocol.encodeMessageDeleted(it) }
+    }
+    for (frame in frames) {
         runCatching { broadcastFrame?.invoke(frame) ?: send(frame) }
     }
 }

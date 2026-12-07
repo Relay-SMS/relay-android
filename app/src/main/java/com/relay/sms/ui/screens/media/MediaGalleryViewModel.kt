@@ -23,6 +23,8 @@ import com.relay.sms.data.stickers.stickerPackTransfers
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.e2e.E2eMediaResolver
+import com.relay.sms.stickers.chunkedDisplayFile
+import com.relay.sms.stickers.materializeChunkedMediaFile
 import com.relay.sms.stickers.reassembleChunkAttachments
 import com.relay.sms.sync.client.ClientAttachmentDownloader
 import com.relay.sms.sync.client.ClientDownloadState
@@ -186,31 +188,30 @@ class MediaGalleryViewModel @Inject constructor(
                 val leader = parts.first()
                 val dir = File(context.cacheDir, "chunked_media").apply { mkdirs() }
                 val out = File(dir, "${transfer.transferId}.$ext")
-                if (!out.exists() || out.length() == 0L) {
-                    // Client mode (tablet): chunk bytes may not have
-                    // landed — ask for them; the flow re-emits as
-                    // they download and the file then reassembles.
-                    parts.filter { it.localUri.isBlank() && it.hubAttachmentId != null }
-                        .forEach { part ->
-                            viewModelScope.launch {
-                                runCatching { downloader.request(part.id) }
-                            }
-                        }
-                    reassembleChunkAttachments(context, resolver, parts)?.let { bytes ->
-                        runCatching {
-                            com.relay.sms.stickers.writeChunkedMediaAtomically(out, bytes)
+                // Client mode (tablet): chunk bytes may not have
+                // landed — ask for them; the flow re-emits as
+                // they download and the file then reassembles.
+                parts.filter { it.localUri.isBlank() && it.hubAttachmentId != null }
+                    .forEach { part ->
+                        viewModelScope.launch {
+                            runCatching { downloader.request(part.id) }
                         }
                     }
+                // Repair a bad cache file from the chunks rather
+                // than trusting non-empty forever (grey tile).
+                materializeChunkedMediaFile(out, ext) {
+                    reassembleChunkAttachments(context, resolver, parts)
                 }
+                val displayFile = chunkedDisplayFile(
+                    out,
+                    File(dir, "${transfer.transferId}.thumb.jpg"),
+                    ext,
+                )
                 leader.copy(
                     mimeType = chunkedMediaMimeType(ext),
                     fileName = "relay-media-${transfer.transferId}.$ext",
                     sizeBytes = parts.sumOf { it.sizeBytes },
-                    localUri = if (out.exists() && out.length() > 0L) {
-                        out.absolutePath
-                    } else {
-                        ""
-                    },
+                    localUri = displayFile?.absolutePath ?: "",
                     width = null,
                     height = null,
                     durationMs = null,

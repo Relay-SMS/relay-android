@@ -1137,6 +1137,16 @@ class ThreadViewModel @Inject constructor(
     private val cachedSettings: StateFlow<AppSettings> get() = settings.state
 
     /**
+     * The HD-sending setting, for the GIF picker: a Klipy GIF in an
+     * encrypted thread keeps its oversize MEDIUM rendition (and
+     * chunks at send) only while HD sending is on; off, the
+     * download walks down to an MMS-sized rendition like a plain
+     * thread. Staging/dispatch re-check the setting regardless.
+     */
+    val chunkedHdSendingEnabled: Boolean
+        get() = cachedSettings.value.sending.chunkedHdSending
+
+    /**
      * v1.11.0 audit P1 — recompute smishing verdicts sur IO dispatcher. Le
      * calcul des regex + Levenshtein peut prendre 3-15 ms par message sur
      * low-end ; sur thread 200 messages cela bloquerait le main thread
@@ -3646,7 +3656,12 @@ class ThreadViewModel @Inject constructor(
         // Chunked HD: an oversize photo/video to an encrypted
         // Relay peer stages uncompressed and chunks at send
         // (single attachment; caption rides the leader chunk).
-        // Plain peers / setting off keep compress-or-refuse.
+        // Plain peers / setting off keep compress-or-refuse. A
+        // Klipy GIF arrives here oversize only when its download
+        // kept the MEDIUM rendition for this path (encrypted +
+        // HD on); it then chunks exactly like an attached GIF,
+        // photo cap included — over-cap falls through to the
+        // carrier refusal below.
         val chunkExt = displayName.substringAfterLast('.', "").lowercase()
             .ifEmpty {
                 when (mime.lowercase()) {
@@ -4455,9 +4470,11 @@ class ThreadViewModel @Inject constructor(
                 .firstOrNull { it.id == messageId }?.conversationId
                 ?: repo.findMessageById(messageId)?.conversationId
                 ?: conversationId
-            repo.deleteMessage(messageId, chunkTransferIds)
+            // Every erased chunk row forwards in ONE batch frame,
+            // so linked devices drop the transfer whole.
+            val erased = repo.deleteMessage(messageId, chunkTransferIds)
             mutationEntryPointOrNull()?.mutationForwarder()
-                ?.onMessageDeleted(messageId, conversationId)
+                ?.onMessagesDeleted(erased.map { it to conversationId })
         }
     }
 
@@ -4482,11 +4499,9 @@ class ThreadViewModel @Inject constructor(
                 runCatching { it.mutationManager().deleteForEveryone(messageId) }
                     .getOrNull()
             } ?: Outcome.Failure(AppError.Validation("delete unavailable"))
-            when (outcome) {
-                is Outcome.Success -> entryPoint?.mutationForwarder()
-                    ?.onMessageDeleted(messageId, conversationId)
-                is Outcome.Failure -> showDeleteFailed()
-            }
+            // The applier already forwarded every erased row as
+            // one batch; nothing per-row follows it.
+            if (outcome is Outcome.Failure) showDeleteFailed()
         }
     }
 
@@ -4512,28 +4527,24 @@ class ThreadViewModel @Inject constructor(
             var failed = false
             if (_state.value.isClientMode) {
                 val sender = clientActionSenderOrNull()
-                if (sender == null) failed = true
-                for (messageId in memberIds) {
-                    val outcome = sender?.deleteMessage(
-                        messageId,
+                if (sender == null) {
+                    failed = true
+                } else {
+                    val outcome = sender.deleteMessages(
+                        memberIds,
                         MessageDeleteScope.EVERYONE,
                     )
                     if (outcome is Outcome.Failure) failed = true
                 }
             } else {
                 val entryPoint = mutationEntryPointOrNull()
-                if (entryPoint == null) failed = true
-                for (messageId in memberIds) {
-                    val outcome = entryPoint?.let {
-                        runCatching { it.mutationManager().deleteForEveryone(messageId) }
-                            .getOrNull()
-                    }
-                    if (outcome is Outcome.Success) {
-                        entryPoint?.mutationForwarder()
-                            ?.onMessageDeleted(messageId, conversationId)
-                    } else {
-                        failed = true
-                    }
+                if (entryPoint == null) {
+                    failed = true
+                } else {
+                    val outcome = runCatching {
+                        entryPoint.mutationManager().deleteManyForEveryone(memberIds)
+                    }.getOrNull()
+                    if (outcome !is Outcome.Success) failed = true
                 }
             }
             if (failed) showDeleteFailed()
@@ -4541,30 +4552,32 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
-     * Deletes a whole collapsed HD image group: every member
-     * leader with its transfer id, sequentially in one coroutine
-     * so the deletes cannot race each other's chunk scans.
-     * Client mode deletes each leader on the hub the same way
-     * (the hub takes the whole transfer with it; its broadcasts
-     * remove the rows here).
+     * Deletes a whole collapsed HD image group as ONE batch
+     * removal: every member transfer expands first, then all
+     * rows erase in a single transaction (client mode: one
+     * batch command to the hub, whose batch broadcast removes
+     * the rows here).
      */
     fun deleteChunkedGroup(members: List<Pair<Long, Set<String>>>) {
         viewModelScope.launch {
             if (_state.value.isClientMode) {
                 val sender = clientActionSenderOrNull()
-                var failed = sender == null
-                for ((messageId, _) in members) {
-                    val outcome = sender?.deleteMessage(messageId, MessageDeleteScope.ME)
-                    if (outcome is Outcome.Failure) failed = true
-                }
-                if (failed) showDeleteFailed()
+                val outcome = sender?.deleteMessages(
+                    members.map { it.first },
+                    MessageDeleteScope.ME,
+                )
+                if (sender == null || outcome is Outcome.Failure) showDeleteFailed()
                 return@launch
             }
-            for ((messageId, transferIds) in members) {
-                repo.deleteMessage(messageId, transferIds)
-                mutationEntryPointOrNull()?.mutationForwarder()
-                    ?.onMessageDeleted(messageId, conversationId)
-            }
+            // One batch erase for every member transfer, one
+            // batch forward: the group vanishes whole here and
+            // on linked devices.
+            val erased = repo.deleteMessages(
+                members.map { it.first },
+                members.flatMap { it.second }.toSet(),
+            )
+            mutationEntryPointOrNull()?.mutationForwarder()
+                ?.onMessagesDeleted(erased.map { it to conversationId })
         }
     }
 

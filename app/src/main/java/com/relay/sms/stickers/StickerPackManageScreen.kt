@@ -82,6 +82,7 @@ import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
 import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.ui.components.PackMenu
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
@@ -132,6 +133,7 @@ internal fun StickerPackManageScreen(
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val installState by viewModel.installState.collectAsStateWithLifecycle()
+    val packConflicts by viewModel.packConflicts.collectAsStateWithLifecycle()
     var linkText by remember(initialLink) { mutableStateOf(initialLink.orEmpty()) }
     var helpOpen by remember { mutableStateOf(false) }
     var pickedImages by remember { mutableStateOf<List<PickedStickerImage>>(emptyList()) }
@@ -265,6 +267,8 @@ internal fun StickerPackManageScreen(
                         onViewPack = onViewPack,
                         onDismiss = onDismiss,
                     )
+
+                    ConflictPackSection(packConflicts, viewModel::resolveConflict)
 
                     Spacer(modifier = Modifier.height(24.dp))
                     Text(
@@ -811,6 +815,111 @@ private fun NamePill(
                 }
                 inner()
             },
+        )
+    }
+}
+
+/**
+ * The conflicted packs' persistent entry point section:
+ * it stays until every conflict is resolved, long after
+ * the one-time prompt.
+ */
+@Composable
+private fun ConflictPackSection(
+    conflicts: List<StickerPackConflictUi>,
+    onResolve: (String, StickerPackConflictResolution) -> Unit,
+) {
+    // The conflicted pack whose choice dialog is open.
+    var conflictTarget by remember { mutableStateOf<StickerPackConflictUi?>(null) }
+    if (conflicts.isEmpty()) return
+    Spacer(modifier = Modifier.height(24.dp))
+    Text(
+        text = stringResource(R.string.sticker_pack_conflict_heading),
+        style = RelayText.SectionHeader,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        conflicts.forEach { conflict ->
+            ConflictPackRow(
+                conflict = conflict,
+                onChoose = { conflictTarget = conflict },
+            )
+        }
+    }
+    conflictTarget?.let { conflict ->
+        StickerPackConflictDialog(
+            conflict = conflict,
+            onResolve = { resolution ->
+                onResolve(conflict.pack.id, resolution)
+                conflictTarget = null
+            },
+            onDismiss = { conflictTarget = null },
+        )
+    }
+}
+
+/**
+ * One conflicted pack's persistent entry point: it stays
+ * here until resolved, long after the one-time prompt.
+ * A queued replace reads as its state, with Change
+ * reopening the choice (nothing has overwritten yet).
+ */
+@Composable
+private fun ConflictPackRow(
+    conflict: StickerPackConflictUi,
+    onChoose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val replaceQueued = conflict.resolution ==
+        StickerPackConflictResolution.REPLACE_PHONE
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ROW_HEIGHT_DP.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(groupColor())
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StickerImage(
+            model = File(
+                context.filesDir,
+                "sticker_packs/${conflict.pack.id}/${conflict.pack.coverFile}",
+            ),
+            contentDescription = conflict.pack.title,
+            modifier = Modifier.size(52.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = conflict.pack.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(
+                    if (replaceQueued) {
+                        R.string.sticker_pack_conflict_replace_queued
+                    } else {
+                        R.string.sticker_pack_conflict_row_hint
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+        }
+        RelayTextButton(
+            text = stringResource(
+                if (replaceQueued) {
+                    R.string.sticker_pack_conflict_change
+                } else {
+                    R.string.sticker_pack_conflict_choose
+                },
+            ),
+            onClick = onChoose,
         )
     }
 }

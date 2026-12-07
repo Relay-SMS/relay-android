@@ -39,6 +39,21 @@ import androidx.compose.ui.unit.dp
 internal val LocalJumpHighlightAlpha = staticCompositionLocalOf { 0f }
 
 /**
+ * Whether [targetId] names this thread item — the message itself, or
+ * the leader of the chunked transfer it renders (the ring and the
+ * pinned flag ride the leader). A null target matches NOTHING: the
+ * leader id is null on every ordinary message, so comparing the two
+ * nullable ids directly made `null == null` true and ringed every
+ * bubble in the thread whenever no jump was in flight (Kristin
+ * 2026-12-06, blue outline on all incoming group texts).
+ */
+internal fun messageOrLeaderMatchesTarget(
+    messageId: Long,
+    leaderMessageId: Long?,
+    targetId: Long?,
+): Boolean = targetId != null && (messageId == targetId || leaderMessageId == targetId)
+
+/**
  * The jump ring for one bubble body: a 3px border in the brand
  * (primary) colour at the item's animated alpha, following the
  * bubble's own [shape]. Transparent while the alpha is 0, so

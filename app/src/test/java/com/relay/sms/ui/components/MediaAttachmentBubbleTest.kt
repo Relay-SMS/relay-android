@@ -142,25 +142,30 @@ class MediaAttachmentBubbleTest {
         assertThat(
             mediaCaptionJoined(true, listOf(attachment("image/jpeg")), body = "😊"),
         ).isFalse()
+        // Long caption: never joined — the image-width bar
+        // squeezed a long MMS text into a narrow column
+        // (Kristin 2026-12-06); it separates to the normal
+        // bubble width. At the cap it still joins.
+        assertThat(
+            mediaCaptionJoined(
+                true,
+                listOf(attachment("image/jpeg")),
+                body = "x".repeat(JOINED_CAPTION_MAX_CHARS),
+            ),
+        ).isTrue()
+        assertThat(
+            mediaCaptionJoined(
+                true,
+                listOf(attachment("image/jpeg")),
+                body = "x".repeat(JOINED_CAPTION_MAX_CHARS + 1),
+            ),
+        ).isFalse()
     }
 
     @Test
     fun `separate caption uses normal bubble width`() {
         assertThat(MEDIA_CAPTION_MAX_WIDTH).isEqualTo(320.dp)
         assertThat(MEDIA_CAPTION_MAX_WIDTH).isGreaterThan(MEDIA_IMAGE_WIDTH)
-    }
-
-    /**
-     * Group-caption fix — a group caption's timestamp drops to
-     * its own row below the caption (the inset row put it beside
-     * the caption's last line, under the sender avatar hanging
-     * off the bubble's bottom-start corner). 1:1 threads and
-     * notes pass `isGroup = false` and keep the inset row.
-     */
-    @Test
-    fun `caption timestamp own row in groups only`() {
-        assertThat(mediaCaptionTimestampOwnRow(isGroup = true)).isTrue()
-        assertThat(mediaCaptionTimestampOwnRow(isGroup = false)).isFalse()
     }
 
     /**

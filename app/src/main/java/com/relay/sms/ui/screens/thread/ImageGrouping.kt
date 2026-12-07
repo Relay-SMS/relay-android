@@ -15,6 +15,7 @@ package com.relay.sms.ui.screens.thread
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,25 +50,43 @@ internal data class ImageGroup(
     val attachments: List<Attachment> get() = members.flatMap { it.attachments }
 
     /**
-     * The members carrying a caption, chronological. A captioned
-     * photo groups like any other; collapsed, each caption
-     * renders as a regular text bubble below the stack (see
+     * The members carrying a caption, chronological. Only a
+     * captioned multi-photo message (or a carrier split carrying
+     * one identical caption) stacks with a caption; collapsed,
+     * the caption renders as a regular text bubble below the
+     * stack (see
      * [com.relay.sms.ui.components.ImageGroupStackBubble]), and
      * expanded it rejoins its own photo.
      */
-    val captionedMembers: List<Message> get() = members.filter { it.body.isNotBlank() }
+    val captionedMembers: List<Message> get() = imageGroupCaptionedMembers(members)
 }
+
+/**
+ * Captioned members with consecutive duplicate captions
+ * collapsed to one: a carrier-split multi-photo MMS can
+ * arrive as two messages carrying the same caption text,
+ * which rendered the caption twice under the stack
+ * (Kristin 2026-12-06, 16-photo SMS group).
+ */
+internal fun imageGroupCaptionedMembers(members: List<Message>): List<Message> =
+    members.filter { it.body.isNotBlank() }
+        .fold(mutableListOf()) { acc, member ->
+            if (acc.lastOrNull()?.body != member.body) acc.add(member)
+            acc
+        }
 
 /**
  * Whether [message] can join a photo stack at all.
  *
  * A stack hides everything about its members except the front
- * photo, the count and the last message's timestamp — except
- * captions, which are NOT hidden: a captioned photo groups
- * always, and its caption renders as a regular text bubble
- * below the collapsed stack (the joined caption bar is only
- * for a single image). Anything else carrying extra visible
- * content stays out:
+ * photo, the count and the last message's timestamp. A caption
+ * is intervening text between sends (Kristin 2026-12-06): an
+ * image sent with a caption and a later image — captioned or
+ * not — are separate sends and never stack together. The one
+ * exception is a carrier-split multi-photo MMS arriving as
+ * several messages carrying the SAME caption, which is one
+ * send; its caption renders below the collapsed stack.
+ * Anything else carrying extra visible content stays out:
  * - a reply quote (it would be hidden),
  * - a non-photo attachment (video / file / audio mixed in),
  * - a GIF or a sticker (not a photo; stickers render bare and
@@ -108,8 +127,13 @@ internal fun isGroupableImageMessage(message: Message): Boolean =
  * stacks two people's photos together) and on the same calendar
  * day (a day separator between two photos breaks the stack — the
  * separator rides inside the later message's item and would be
- * hidden). A single message carrying 2+ photos is a stack on its
- * own. There is deliberately no time-gap limit: adjacency in the
+ * hidden). Captions must also match exactly: both blank (photos
+ * sent back-to-back), or the identical caption on every member
+ * (one carrier-split send). A captioned photo next to an
+ * uncaptioned or differently captioned one is a separate send
+ * and breaks the run. A single message carrying 2+ photos is a
+ * stack on its own, caption or not. There is deliberately no
+ * time-gap limit for uncaptioned photos: adjacency in the
  * thread is the definition of back-to-back, and a stack's
  * timestamp pill shows the last photo's time.
  *
@@ -163,7 +187,8 @@ internal fun computeImageGroups(
             isGroupableImageMessage(message) &&
             previous.isOutgoing == message.isOutgoing &&
             previous.address.canonicalPhone() == message.address.canonicalPhone() &&
-            sameCalendarDay(previous.date, message.date)
+            sameCalendarDay(previous.date, message.date) &&
+            imageGroupCaptionsCompatible(previous.body, message.body)
         when {
             continuesRun -> runMembers.add(message)
             isGroupableImageMessage(message) -> {
@@ -177,6 +202,17 @@ internal fun computeImageGroups(
     flush()
     return groups
 }
+
+/**
+ * Whether two adjacent photo messages may stack together,
+ * caption-wise: both uncaptioned (sent back-to-back), or the
+ * identical caption (one carrier-split send). Any other pairing
+ * means a caption sits between two separate sends, so they
+ * stay separate bubbles with their own captions (Kristin
+ * 2026-12-06).
+ */
+internal fun imageGroupCaptionsCompatible(previousBody: String, body: String): Boolean =
+    previousBody.trim() == body.trim()
 
 /**
  * One member's share of a tapped stack's unfold: the global
@@ -276,17 +312,16 @@ internal fun imageGroupItemExpandFraction(
 /**
  * Per-photo reveal fractions for one member message's own
  * attachments, in attachment order — empty when no reveal is
- * running. The fractions drive the transform grow/slide
- * only, never layout height (Kristin 2026-12-06, round 3):
- * height-animated spill made the per-frame anchor
- * correction land one frame behind the member growth, so
- * the texts above the group jittered and came down beside
- * the first photo — worst on 9/16-photo groups — and
- * departing captions duplicated the members' own captions
- * while both rendered. Expansion is final-height now (the
- * desktop model): the first photo is fully out at once, the
- * rest grow/slide out of the deck staggered below it, and
- * nothing above the group moves after the pin.
+ * running. The fractions drive the height-animated
+ * grow/slide spill (restored 2026-12-06 after round 3's
+ * final-height expansion threw large groups to their bottom
+ * and opened E2E groups upward; Kristin: the prior motion
+ * was almost perfect, only the flashing was wrong). The
+ * leader's first photo carries the raw progress so its slot
+ * interpolates from the collapsed tile height to natural
+ * aspect instead of jumping. Departing captions shrink
+ * under the leader while member captions stay hidden, so
+ * no caption renders twice.
  */
 internal fun imageGroupAttachmentExpandFractions(
     imageGroupExpandProgress: androidx.compose.runtime.State<Float>?,
@@ -299,7 +334,7 @@ internal fun imageGroupAttachmentExpandFractions(
     val offset = imageGroup.members.take(memberIndex).sumOf { it.attachments.size }
     return msg.attachments.indices.map { index ->
         if (offset + index == 0) {
-            1f
+            imageGroupExpandProgress.value
         } else {
             imageGroupMemberExpandFraction(
                 imageGroupExpandProgress.value,
@@ -309,24 +344,6 @@ internal fun imageGroupAttachmentExpandFractions(
         }
     }
 }
-
-/**
- * The `scrollToItem` offset for the item ABOVE a stack leader
- * that lands the leader's top at [desiredLeaderTopPx] in the
- * REVERSED thread list. The above item's bottom edge is the
- * leader's top, so its own size cancels out of
- * [expansionScrollOffsetPx]: the pin needs no estimate of the
- * expanded leader height (natural-aspect photo, captions
- * moved to their members), which is what makes the
- * final-height expansion land exactly with no correction
- * frame — and no flash of the texts above, however large
- * the group (Kristin 2026-12-06).
- */
-internal fun expansionPinAboveOffsetPx(
-    bottomContentPaddingPx: Int,
-    desiredLeaderTopPx: Int,
-    viewportHeightPx: Int,
-): Int = bottomContentPaddingPx + desiredLeaderTopPx - viewportHeightPx
 
 /**
  * Whether a collapsed photo stack carries the run timestamp: the
@@ -381,4 +398,66 @@ internal fun rememberStackArrivalKey(
         previousStackImageCount = stackImageCount
     }
     return stackArrivalKey
+}
+
+/**
+ * Departing captions: while this stack spills, the collapsed
+ * captions shrink under the leader (member captions hidden
+ * above, so one copy).
+ */
+@Composable
+internal fun DepartingCaptionsSlot(
+    msg: Message,
+    imageGroup: ImageGroup?,
+    imageGroupExpanded: Boolean,
+    imageGroupExpandProgress: State<Float>?,
+    isIncomingGroup: Boolean,
+    bubbleColorArgb: Int?,
+    onPhoneClick: (String) -> Unit,
+) {
+    val group = imageGroup
+    if (group != null && showDepartingCaptions(msg, group, imageGroupExpanded, imageGroupExpandProgress)) {
+        com.relay.sms.ui.components.DepartingGroupCaptions(
+            captionedMembers = group.captionedMembers,
+            fraction = 1f - (imageGroupExpandProgress?.value ?: 1f),
+            isOutgoing = msg.isOutgoing,
+            isIncomingGroup = isIncomingGroup,
+            customBubbleColorArgb = bubbleColorArgb,
+            onPhoneClick = onPhoneClick,
+        )
+    }
+}
+
+/** Whether [msg] is the leader of a stack currently spilling open. */
+internal fun showDepartingCaptions(
+    msg: Message,
+    imageGroup: ImageGroup,
+    imageGroupExpanded: Boolean,
+    imageGroupExpandProgress: State<Float>?,
+): Boolean =
+    imageGroupExpanded &&
+        msg.id == imageGroup.key &&
+        imageGroupExpandProgress != null
+
+/**
+ * The message a grouped member's bubble renders: caption
+ * blanked while the stack spills (departing captions carry
+ * it) and for a consecutive duplicate caption (carrier-split
+ * MMS), so no caption ever shows twice.
+ */
+internal fun imageGroupBubbleMessage(
+    msg: Message,
+    imageGroup: ImageGroup?,
+    imageGroupExpandProgress: State<Float>?,
+): Message {
+    val memberIndex = imageGroupMemberIndexOf(imageGroup, msg)
+    val duplicateCaption = imageGroup != null &&
+        memberIndex > 0 &&
+        imageGroup.members[memberIndex - 1].body == msg.body &&
+        msg.body.isNotBlank()
+    return if (duplicateCaption || (imageGroupExpandProgress != null && imageGroup != null)) {
+        msg.copy(body = "")
+    } else {
+        msg
+    }
 }

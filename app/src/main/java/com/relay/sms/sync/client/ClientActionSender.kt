@@ -284,6 +284,42 @@ class ClientActionSender @Inject constructor(
     }
 
     /**
+     * Batch twin of [deleteMessage] for a grouped send's
+     * members: one `delete_messages` command, one hub batch
+     * erase, one `messages_deleted` broadcast — the group
+     * vanishes whole here and on every other device.
+     */
+    override suspend fun deleteMessages(
+        localMessageIds: List<Long>,
+        scope: MessageDeleteScope,
+    ): Outcome<Unit> {
+        val rows = localMessageIds.distinct().map { messageDao.findById(it) }
+        val hubMessageIds = rows.map { it?.hubMessageId }
+        if (hubMessageIds.isEmpty() || hubMessageIds.any { it == null }) {
+            return Outcome.Failure(AppError.Validation("message is not synced with the phone"))
+        }
+        val hubConversationId = rows.first()?.let { hubConversationId(it.conversationId) }
+        val wireScope = when (scope) {
+            MessageDeleteScope.ME -> SyncProtocol.DeleteMessage.SCOPE_ME
+            MessageDeleteScope.EVERYONE -> SyncProtocol.DeleteMessage.SCOPE_EVERYONE
+        }
+        return awaitDelete(
+            ActionKey(
+                ACTION_DELETE_MESSAGES,
+                hubConversationId?.toString(),
+                hubMessageIds.first().toString(),
+            ),
+        ) {
+            ClientFrames.encodeDeleteMessages(
+                SyncProtocol.DeleteMessages(
+                    hubMessageIds.map { it.toString() },
+                    wireScope,
+                ),
+            )
+        }
+    }
+
+    /**
      * HD-send recovery write-back: ask the hub to request the
      * missing pieces of a stalled transfer this linked device is
      * rendering. Fire-and-forget (the hub re-gates stall/backoff
@@ -923,6 +959,7 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_EDIT_NOTE_MESSAGE = "edit_note_message"
         private const val ACTION_EDIT_MESSAGE = "edit_message"
         private const val ACTION_DELETE_MESSAGE = "delete_message"
+        private const val ACTION_DELETE_MESSAGES = "delete_messages"
     }
 }
 

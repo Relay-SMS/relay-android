@@ -1248,6 +1248,7 @@ class ClientSyncEngine @Inject constructor(
             // [onMessageUpdatedOrDeleted].
             is ServerFrame.MessageUpdated,
             is ServerFrame.MessageDeleted,
+            is ServerFrame.MessagesDeleted,
             -> onMessageUpdatedOrDeleted(frame)
             is ServerFrame.ConversationUpdated ->
                 upsertConversationFrame(frame.value.conversation)
@@ -1918,6 +1919,14 @@ class ClientSyncEngine @Inject constructor(
                     pendingQuotes.remove(hubMessageId)
                 }
                 mirror.applyMessageDeleted(frame.value)
+            }
+            is ServerFrame.MessagesDeleted -> {
+                for (row in frame.value.messages) {
+                    val hubMessageId = parseHubId(row.messageId) ?: continue
+                    pendingPinned.remove(hubMessageId)
+                    pendingQuotes.remove(hubMessageId)
+                }
+                mirror.applyMessagesDeleted(frame.value)
             }
 
             else -> Unit

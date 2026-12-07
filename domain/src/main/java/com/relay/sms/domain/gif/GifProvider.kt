@@ -46,8 +46,14 @@ interface GifProvider {
     /**
      * Downloads [item] to a local file and returns its `content://` URI, ready
      * to attach as an MMS attachment through the existing attachment path.
+     *
+     * [keepOversize] is the encrypted-thread HD path: the MEDIUM rendition
+     * stays as-is even over the carrier MMS cap, so staging can chunk it
+     * like an attached GIF (photo chunk cap). Without it (plain thread, HD
+     * sending off, notes) the download walks down the smaller renditions
+     * until one fits the cap, as before.
      */
-    suspend fun download(item: GifItem): Outcome<Uri>
+    suspend fun download(item: GifItem, keepOversize: Boolean = false): Outcome<Uri>
 }
 
 /**

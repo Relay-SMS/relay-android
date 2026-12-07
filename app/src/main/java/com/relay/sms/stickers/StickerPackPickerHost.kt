@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +76,12 @@ fun StickerPackPickerHost(
     onChunkedSticker: ((StickerPack, StickerPackItem) -> Unit)? = null,
     onCustomStickerFailed: () -> Unit,
     isE2eEncrypted: Boolean,
+    /**
+     * Encrypted thread + HD sending on: a Klipy GIF keeps its
+     * oversize MEDIUM rendition and chunks like an attached GIF.
+     * Notes/plain/HD-off leave this false (rendition walk).
+     */
+    keepOversizeGif: Boolean = false,
     modifier: Modifier = Modifier,
     /** Notes save stickers into the note, never as MMS: no MMS cap there. */
     enforceMmsCap: Boolean = true,
@@ -86,6 +93,7 @@ fun StickerPackPickerHost(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val packs by viewModel.packs.collectAsStateWithLifecycle()
+    val packConflicts by viewModel.packConflicts.collectAsStateWithLifecycle()
     var installOpen by remember { mutableStateOf(false) }
     var detailPack by remember { mutableStateOf<StickerPack?>(null) }
     var removePack by remember { mutableStateOf<StickerPack?>(null) }
@@ -139,7 +147,46 @@ fun StickerPackPickerHost(
         reservedTopPx = reservedTopPx,
         reservedHeaderPx = reservedHeaderPx,
         reservedBottomPx = reservedBottomPx,
+        keepOversizeGif = keepOversizeGif,
     )
+
+    // The one-time conflict prompt: the first unresolved
+    // conflict the user has not been shown yet, in sticker
+    // context (the picker), never repeated on reconnect or
+    // restart. While the manage screen is open its own
+    // persistent entry point covers it, so no prompt stacks
+    // on top. Dismissing decides later from there.
+    val promptConflict = packConflicts.firstOrNull {
+        !it.prompted && it.resolution == null
+    }
+    // Captured once shown: marking it prompted updates the
+    // flow, which must not pull the dialog away mid-choice.
+    // One prompt per picker open, however many conflicts
+    // wait — the rest keep their manage-screen entry.
+    var promptShown by remember { mutableStateOf<StickerPackConflictUi?>(null) }
+    var promptDone by remember { mutableStateOf(false) }
+    LaunchedEffect(promptConflict?.pack?.id, installOpen) {
+        val conflict = promptConflict
+        val canPrompt = !installOpen && !promptDone && promptShown == null
+        if (conflict != null && canPrompt) {
+            promptShown = conflict
+            viewModel.markConflictPrompted(conflict.pack.id)
+        }
+    }
+    promptShown?.let { conflict ->
+        StickerPackConflictDialog(
+            conflict = conflict,
+            onResolve = { resolution ->
+                viewModel.resolveConflict(conflict.pack.id, resolution)
+                promptShown = null
+                promptDone = true
+            },
+            onDismiss = {
+                promptShown = null
+                promptDone = true
+            },
+        )
+    }
 
     if (installOpen) {
         StickerPackManageScreen(

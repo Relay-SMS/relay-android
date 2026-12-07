@@ -112,7 +112,7 @@ class MessageMutationMirrorTest {
 
         f.adapter.applyMessageDeleted(SyncProtocol.MessageDeleted("50", "7"))
 
-        coVerify { f.messageDao.delete(5L) }
+        coVerify { f.messageDao.deleteByIds(listOf(5L)) }
         coVerify { f.conversationDao.clearPinnedMessageIfMessage(5L) }
     }
 

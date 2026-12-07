@@ -1238,6 +1238,14 @@ interface MessageDao {
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun delete(id: Long)
 
+    /**
+     * Deletes a whole set in ONE statement (a deleted HD
+     * transfer's chunk rows on a linked device), so observers
+     * emit once with the transfer gone — never half-deleted.
+     */
+    @Query("DELETE FROM messages WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM messages WHERE conversation_id = :conversationId")
     suspend fun deleteAllForConversation(conversationId: Long)
 

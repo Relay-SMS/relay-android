@@ -326,6 +326,11 @@ class E2eProbeManager @Inject constructor(
     // a boot-status request (the answer carries the profile).
     // Nullable, same precedent as [autoFallback].
     private val peerProfileStore: com.relay.sms.data.local.datastore.PeerProfileStore? = null,
+    // Announce-on-enter: entering a Relay conversation (or
+    // the list) announces our own changed profile to the
+    // peer, the mirror of the requestMissingProfile ask.
+    // Lazy + nullable, same precedent as the stores above.
+    private val profileSender: dagger.Lazy<ProfileSender>? = null,
     // Lazy, not direct: BootStatusRequester depends (via the
     // group session manager) on E2eSendManager, which depends on
     // this manager — a direct edge here closes a Dagger cycle.
@@ -428,6 +433,24 @@ class E2eProbeManager @Inject constructor(
     }
 
     /**
+     * Announce-on-enter (Kristin's proposal): entering a
+     * Relay conversation sends our current profile to the
+     * peer when it changed since the last announce — the
+     * mirror of [requestMissingProfile], so an avatar
+     * changed while the peer was away lands on the next
+     * conversation either side opens, not only on the next
+     * edit. The sender dedupes unchanged announces and
+     * gates on ENCRYPTED.
+     */
+    private suspend fun announceProfile(address: String) {
+        val sender = profileSender?.get() ?: return
+        val subId = runCatching { settings.hydratedOrNull()?.sending?.defaultSubId }
+            .getOrNull()
+        runCatching { sender.announceIfChanged(address, subId) }
+            .onFailure { Timber.w(it, "E2E: profile announce failed") }
+    }
+
+    /**
      * Thread-open trigger (design §2.4): opening a thread is intent
      * to talk, so the session is usually live by the time the user hits
      * send. Called by the thread ViewModel; non-suspend by contract.
@@ -465,6 +488,7 @@ class E2eProbeManager @Inject constructor(
                         .onFailure {
                             Timber.w(it, "E2E: group profile request failed")
                         }
+                    announceProfile(address)
                 }
                 runCatching { probeGroupMembers(addresses) }
                     .onFailure { Timber.w(it, "E2E: group probe on thread open failed") }
@@ -478,6 +502,7 @@ class E2eProbeManager @Inject constructor(
                 addresses.singleOrNull()?.let { address ->
                     runCatching { requestMissingProfile(conversationId, address) }
                         .onFailure { Timber.w(it, "E2E: profile request on thread open failed") }
+                    announceProfile(address)
                 }
             }
         }
@@ -508,6 +533,7 @@ class E2eProbeManager @Inject constructor(
                     .onFailure {
                         Timber.w(it, "E2E: profile request on thread visible failed")
                     }
+                announceProfile(address)
             }
         }
     }
@@ -525,7 +551,10 @@ class E2eProbeManager @Inject constructor(
      * costs one small packet each way at most once per
      * throttle window. Hub-only gating is the caller's.
      */
-    fun onConversationListVisible(conversations: List<Pair<Long, String>>) {
+    fun onConversationListVisible(
+        conversations: List<Pair<Long, String>>,
+        announceAddresses: Set<String> = emptySet(),
+    ) {
         if (conversations.isEmpty()) return
         scope.launch {
             conversations.forEach { (conversationId, address) ->
@@ -533,6 +562,14 @@ class E2eProbeManager @Inject constructor(
                     .onFailure {
                         Timber.w(it, "E2E: profile request on list visible failed")
                     }
+                // Announce ours only to recent peers (the
+                // caller scopes [announceAddresses] to the
+                // last 30 days): announcing with chunks to
+                // every encrypted peer from the list would
+                // recreate the burst-to-all that lost avatars.
+                if (address.canonicalPhone() in announceAddresses) {
+                    announceProfile(address)
+                }
             }
         }
     }

@@ -14,6 +14,8 @@ import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.BuildConfig
+import com.relay.sms.data.stickers.PHOTO_MAX_CHUNKS
+import com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.gif.GifItem
 import com.relay.sms.domain.gif.GifProvider
@@ -200,8 +202,19 @@ open class KlipyClient @Inject constructor(
      * can exceed the cap even at SMALL, which is why the EXTRA-SMALL step
      * exists. If every rendition is still too big, the smallest file stays
      * and the staging cap check refuses it honestly.
+     *
+     * HD chunking — with [keepOversize] (encrypted Relay thread, HD
+     * sending on) the walk is skipped: the MEDIUM rendition stages
+     * oversize and chunks at send like an attached GIF, under the
+     * same photo chunk cap ([MAX_GIF_BYTES]). The staging guards
+     * re-check encryption + the HD setting, so a stale flag here
+     * can only end in the ordinary cap refusal, never a chunked
+     * send to a plain peer.
      */
-    override suspend fun download(item: GifItem): Outcome<Uri> = withContext(io) {
+    override suspend fun download(
+        item: GifItem,
+        keepOversize: Boolean,
+    ): Outcome<Uri> = withContext(io) {
         val safeId = item.id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
         if (safeId.isEmpty()) return@withContext Outcome.Failure(AppError.Validation("empty gif id"))
         // Same scheme guard as MmsDownloader: the URL comes from an API response,
@@ -227,7 +240,7 @@ open class KlipyClient @Inject constructor(
         val fallbacks = listOf("small" to item.thumbnailUrl, "xsmall" to item.extraSmallUrl)
             .distinctBy { it.second }
         for ((suffix, url) in fallbacks) {
-            if (file.length() <= MmsConstants.CARRIER_PAYLOAD_CAP_BYTES) break
+            if (keepOversize || file.length() <= MmsConstants.CARRIER_PAYLOAD_CAP_BYTES) break
             if (url.isNotBlank() && url != item.downloadUrl && isHttpUrl(url)) {
                 val tempFile = File(file.parentFile, "klipy-$safeId-$suffix.gif")
                 val tempDownloaded = runCatching { downloadToFile(url, tempFile) }
@@ -491,4 +504,8 @@ private const val CONTENT_FILTER = "high"
 private const val CONNECT_TIMEOUT_MS = 10_000
 private const val READ_TIMEOUT_MS = 15_000
 private const val DOWNLOAD_BUFFER_BYTES = 8 * 1024
-private const val MAX_GIF_BYTES = 5L * 1024L * 1024L
+
+// The photo HD chunk cap (32 chunks, ~7 MB): the largest MEDIUM
+// rendition worth downloading — over it, chunking would refuse
+// anyway, and the plain walk never needs a bigger source.
+private val MAX_GIF_BYTES = PHOTO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES

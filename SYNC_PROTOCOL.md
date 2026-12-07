@@ -2275,7 +2275,7 @@ pack — it is the same pack, already on the hub — keeping a
 differing local title as a queued rename; the same id with
 different content is a conflict: the local pack stays
 untouched and local-only and is never announced while the
-conflict stands. A queued local rename keeps its title over
+conflict stands, unless the user resolves it (below). A queued local rename keeps its title over
 the snapshot's until the snapshot carries that title. Pack
 ids and file names are single path components (non-empty,
 ≤ 128 chars, no `/` or `\`, never `.` / `..`, never
@@ -2296,7 +2296,8 @@ the pack id: identical content already held answers
 author, cover, emoji order) still applies, so a rename made
 before the first upload is not lost; the same id with
 different content answers `ok: false`, code `conflict`, and
-is never overwritten; a malformed announcement answers code
+is never overwritten without the user's explicit choice
+(below); a malformed announcement answers code
 `invalid`. A new pack makes the hub pull every sticker file
 with `sticker_pack_file_request` (server → client), answered
 by `sticker_pack_file_chunk` / `sticker_pack_file_error`
@@ -2311,6 +2312,25 @@ gap, oversize assembly, digest mismatch, or file error aborts
 with code `unreadable`. Everything is idempotent: a lost
 result heals on reconnect by re-announcing (`already_present`),
 and a re-announce mid-pull restarts the pull.
+
+**Conflict resolution.** A conflict prompts the user once
+on the device that uploaded (never repeated on reconnect;
+the sticker-pack manage screen keeps a persistent entry
+point). Keep both installs the local copy under a fresh id
+and a disambiguated title (`Cats (2)`), which uploads as a
+new pack while the phone's pack mirrors down into the freed
+id. Keep the phone's pack discards the local copy without a
+removal tombstone, so the phone's pack mirrors down and is
+never removed from the hub. Replace the phone's pack queues
+durably on the device and re-announces with
+`"replace_existing":true` on the upload frame — the one
+announcement the hub overwrites for, pulling and verifying
+the files as usual and staging the swap so a failed write
+leaves the hub's pack untouched; the re-broadcast snapshot
+then carries the replacement to every linked device. An
+older hub ignores `replace_existing` and answers `conflict`
+again; the queued choice stays on the device and retries on
+the next connect. Unresolved conflicts block nothing else.
 
 **Rename / remove / reorder write-backs.** A linked device
 renames with `rename_sticker_pack`, removes with

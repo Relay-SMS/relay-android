@@ -71,7 +71,11 @@ class StickerPackSyncEngine(
     private val uploadLock = Any()
 
     /** One announced pack being pulled: claims, assemblies, verified files. */
-    private class PendingUpload(val pack: SyncProtocol.SyncedStickerPack) {
+    private class PendingUpload(
+        val pack: SyncProtocol.SyncedStickerPack,
+        /** The user's explicit replace choice rides the announcement. */
+        val replaceExisting: Boolean = false,
+    ) {
         val assemblies = mutableMapOf<String, MutableList<ByteArray>>()
         val received = mutableMapOf<String, ByteArray>()
         var installing = false
@@ -143,7 +147,7 @@ class StickerPackSyncEngine(
     fun onStickerPackUpload(upload: SyncProtocol.StickerPackUpload) {
         scope.launch {
             try {
-                runStickerPackUpload(upload.pack)
+                runStickerPackUpload(upload.pack, upload.replaceExisting)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -163,8 +167,11 @@ class StickerPackSyncEngine(
         }
     }
 
-    private suspend fun runStickerPackUpload(pack: SyncProtocol.SyncedStickerPack) {
-        when (source.planStickerPackUpload(pack)) {
+    private suspend fun runStickerPackUpload(
+        pack: SyncProtocol.SyncedStickerPack,
+        replaceExisting: Boolean,
+    ) {
+        when (source.planStickerPackUpload(pack, replaceExisting)) {
             StickerPackSyncSource.UploadPlan.AlreadyPresent -> send(
                 uploadResult(
                     pack.id,
@@ -191,7 +198,7 @@ class StickerPackSyncEngine(
             )
             StickerPackSyncSource.UploadPlan.PullFiles -> {
                 synchronized(uploadLock) {
-                    pendingUploads[pack.id] = PendingUpload(pack)
+                    pendingUploads[pack.id] = PendingUpload(pack, replaceExisting)
                 }
                 for (item in pack.stickers) {
                     send(
@@ -271,7 +278,11 @@ class StickerPackSyncEngine(
             pending.received[chunk.file] = bytes
             if (pending.received.size == pending.pack.stickers.size && !pending.installing) {
                 pending.installing = true
-                PendingUploadOutcome.Complete(pending.pack, pending.received.toMap())
+                PendingUploadOutcome.Complete(
+                    pending.pack,
+                    pending.received.toMap(),
+                    pending.replaceExisting,
+                )
             } else {
                 PendingUploadOutcome.Waiting
             }
@@ -290,6 +301,7 @@ class StickerPackSyncEngine(
         data class Complete(
             val pack: SyncProtocol.SyncedStickerPack,
             val stickerBytes: Map<String, ByteArray>,
+            val replaceExisting: Boolean = false,
         ) : PendingUploadOutcome
     }
 
@@ -297,6 +309,7 @@ class StickerPackSyncEngine(
         val installed = source.installUploadedStickerPack(
             completed.pack,
             completed.stickerBytes,
+            completed.replaceExisting,
         )
         synchronized(uploadLock) { pendingUploads.remove(completed.pack.id) }
         if (installed) {
@@ -316,7 +329,9 @@ class StickerPackSyncEngine(
         // while a transient store failure answers internal and
         // the announcing device retries on the next snapshot
         // instead of recording a durable conflict.
-        val plan = runCatching { source.planStickerPackUpload(completed.pack) }
+        val plan = runCatching {
+            source.planStickerPackUpload(completed.pack, completed.replaceExisting)
+        }
             .getOrNull()
         send(
             when (plan) {

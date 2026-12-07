@@ -7,9 +7,14 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
+import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.profile.OwnProfileRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -70,7 +75,36 @@ class ProfileSender @Inject constructor(
     private val dataSmsSender: E2eDataSmsSender,
     private val peerRepository: E2ePeerRepository,
     private val ownProfileRepository: OwnProfileRepository,
+    // Recent-conversation lookup for the edit fan-out (chunk
+    // bursts only to peers talked to in the last 30 days).
+    // Nullable with a null default so hand-constructed
+    // senders in tests keep compiling; Hilt provides the DAO.
+    private val conversationDao: ConversationDao? = null,
 ) {
+
+    /**
+     * Serializes avatar chunk bursts across every trigger
+     * (edit fan-out, profile-request answer, thread-open
+     * announce, missing-chunk repair): two bursts racing
+     * each other double the data-SMS rate exactly when the
+     * carrier is already dropping chunks.
+     */
+    private val burstMutex = Mutex()
+
+    /** Last chunk burst per canonical peer: hash + profile stamp + when it ran. */
+    private val lastBurstByPeer = mutableMapOf<String, Triple<String, Long, Long>>()
+
+    /** Last profile stamp announced (packet + chunks) per canonical peer, this process. */
+    private val lastAnnouncedByPeer = mutableMapOf<String, Long>()
+
+    /**
+     * Spacing between chunk data SMS in one burst. A burst
+     * fired back-to-back is what carriers and the telephony
+     * outgoing queue drop — the name packet (one segment)
+     * landed while the avatar (dozens) never did. Internal
+     * var so tests can zero it.
+     */
+    internal var chunkPacingMs: Long = CHUNK_PACING_MS
 
     /**
      * Sends the CURRENT profile to [address] when that peer is
@@ -157,15 +191,35 @@ class ProfileSender @Inject constructor(
      * buffer and this repeat is what lets it land instead of
      * expiring. One extra segment.
      */
-    private fun sendChunksAndRepeat(
+    private suspend fun sendChunksAndRepeat(
         address: String,
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
         packet: ByteArray,
     ) {
         val thumbnail = snapshot.thumbnailBytes ?: return
-        sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail)
-        sendPacket(address, subId, packet)
+        val hash = snapshot.avatarHashHex ?: return
+        burstMutex.withLock {
+            // Coalesce duplicate bursts: the edit fan-out, a
+            // thread-open announce, and the peer's own
+            // profile request can all fire for the same
+            // avatar within a minute — each extra burst is
+            // pure rate-limit pressure. A genuinely lost
+            // burst is repaired by the peer's missing-chunk
+            // request (or its next profile request, whose
+            // throttle outlasts this window).
+            val canonical = address.canonicalPhone()
+            val now = System.currentTimeMillis()
+            val last = synchronized(lastBurstByPeer) { lastBurstByPeer[canonical] }
+            if (isDuplicateBurst(last, hash, snapshot.updatedAtMs, now)) {
+                return
+            }
+            synchronized(lastBurstByPeer) {
+                lastBurstByPeer[canonical] = Triple(hash, snapshot.updatedAtMs, now)
+            }
+            sendThumbnailChunks(address, subId, snapshot.updatedAtMs, thumbnail, null)
+            sendPacket(address, subId, packet)
+        }
     }
 
     /**
@@ -175,14 +229,20 @@ class ProfileSender @Inject constructor(
      * packet was accepted. The profile-change trigger.
      *
      * Two phases: the small profile packet goes to EVERY
-     * peer first, then the avatar chunk bursts. The old
-     * per-peer packet+burst sequence meant a slow/refused
-     * burst to the first peer (up to ~30 data SMS) delayed
-     * — or, when the sending scope was cancelled, entirely
-     * starved — the announcement to every later peer, who
-     * kept the old avatar with no repair trigger. Now every
-     * peer learns the new name/hash (and can ask for the
-     * thumbnail) before any burst starts.
+     * peer first, then the avatar chunk bursts — but bursts
+     * only to peers talked to in the last
+     * [RECENT_PEER_WINDOW_MS] (Kristin's scope). Bursting to
+     * every encrypted peer back-to-back was the failure:
+     * with several test peers the edit fired well over a
+     * hundred rapid data SMS, carriers and the telephony
+     * queue dropped chunks, and the all-or-nothing transfer
+     * never completed for anyone — while the one-packet
+     * name announce landed instantly. A peer outside the
+     * window still learns the new name/hash from the
+     * announce packet and pulls the thumbnail with its own
+     * profile request on thread/list open (one burst, to
+     * one peer). With no conversation DAO (tests) every
+     * announced peer is treated as recent.
      */
     suspend fun sendToAllEncrypted(
         subId: Int?,
@@ -191,12 +251,14 @@ class ProfileSender @Inject constructor(
         val addresses = runCatching { peerRepository.encryptedAddresses() }.getOrNull()
             ?: return false
         val packet = encodePacket(snapshot) ?: return false
+        val recent = recentPeerCanonicals()
         return withContext(Dispatchers.IO) {
             val announced = addresses.filter { address ->
                 runCatching { sendPacket(address, subId, packet) }.getOrDefault(false)
             }
             if (shouldSendAvatarChunks(includeChunks = true, snapshot)) {
                 for (address in announced) {
+                    if (recent != null && address.canonicalPhone() !in recent) continue
                     runCatching {
                         sendChunksAndRepeat(address, subId, snapshot, packet)
                     }
@@ -204,6 +266,23 @@ class ProfileSender @Inject constructor(
             }
             announced.isNotEmpty()
         }
+    }
+
+    /**
+     * Canonical addresses of 1:1 peers with a conversation
+     * active within [RECENT_PEER_WINDOW_MS], or null when
+     * the lookup is unavailable (no DAO / read failure) —
+     * null reads as "everyone recent", the old behavior.
+     */
+    private suspend fun recentPeerCanonicals(): Set<String>? {
+        val dao = conversationDao ?: return null
+        val cutoff = System.currentTimeMillis() - RECENT_PEER_WINDOW_MS
+        return runCatching {
+            dao.snapshotOneToOneConversations()
+                .filter { !it.inVault && it.lastMessageAt >= cutoff }
+                .map { it.addressesCsv.canonicalPhone() }
+                .toSet()
+        }.getOrNull()
     }
 
     /**
@@ -247,18 +326,31 @@ class ProfileSender @Inject constructor(
         snapshot.avatarHashHex != null &&
         snapshot.thumbnailBytes?.isNotEmpty() == true
 
-    /** One thumbnail, chunked, one data SMS per chunk. Best-effort: a refused chunk is skipped. */
-    private fun sendThumbnailChunks(
+    /**
+     * One thumbnail, chunked, one data SMS per chunk, paced
+     * by [chunkPacingMs] — a rapid-fire burst is dropped by
+     * carriers and the telephony queue, and the transfer is
+     * all-or-nothing, so one dropped chunk loses the whole
+     * avatar. [onlyIndices] restricts the send to those
+     * chunk indices (the missing-chunk repair); null sends
+     * every chunk. Best-effort: a refused chunk is skipped
+     * (the receiver's repair request covers it).
+     */
+    private suspend fun sendThumbnailChunks(
         address: String,
         subId: Int?,
         updatedAtMs: Long,
         thumbnail: ByteArray,
+        onlyIndices: List<Int>?,
     ) {
         val chunks = runCatching { ProfileAvatarChunkPacket.chunk(thumbnail) }.getOrNull()
             ?: return
-        for ((index, payload) in chunks.withIndex()) {
+        val indices = onlyIndices?.filter { it in chunks.indices }
+            ?: chunks.indices.toList()
+        for ((position, index) in indices.withIndex()) {
+            if (position > 0 && chunkPacingMs > 0) delay(chunkPacingMs)
             val packet = runCatching {
-                ProfileAvatarChunkPacket.encode(updatedAtMs, index, chunks.size, payload)
+                ProfileAvatarChunkPacket.encode(updatedAtMs, index, chunks.size, chunks[index])
             }.getOrNull() ?: return
             dataSmsSender.sendDataMessage(
                 address = address,
@@ -269,4 +361,133 @@ class ProfileSender @Inject constructor(
             )
         }
     }
+
+    /**
+     * Announce-on-enter (Kristin's proposal): entering a
+     * Relay conversation sends our current profile — packet
+     * plus avatar chunks — when it changed since the last
+     * announce to this peer in this process. Unchanged
+     * announces nothing: the peer's own profile request
+     * (fired on their thread/list open) covers a thumbnail
+     * file they are missing. ENCRYPTED peers only, via
+     * [sendCurrentProfile]'s gate.
+     */
+    suspend fun announceIfChanged(address: String, subId: Int?): Boolean {
+        val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
+            ?: return false
+        val canonical = address.canonicalPhone()
+        val last = synchronized(lastAnnouncedByPeer) { lastAnnouncedByPeer[canonical] }
+        if (last == snapshot.updatedAtMs && snapshot.updatedAtMs != 0L) return false
+        val sent = sendCurrentProfile(address, subId)
+        if (sent) {
+            synchronized(lastAnnouncedByPeer) {
+                lastAnnouncedByPeer[canonical] = snapshot.updatedAtMs
+            }
+        }
+        return sent
+    }
+
+    /**
+     * The receiver half of missing-chunk repair: ask
+     * [address] to re-send only [missingIndices] of the
+     * thumbnail identified by [avatarHashHex] /
+     * [updatedAtMs]. One small data SMS; the answer is the
+     * missing chunks plus the repeat profile packet.
+     */
+    fun sendAvatarChunkRequest(
+        address: String,
+        subId: Int?,
+        updatedAtMs: Long,
+        avatarHashHex: String,
+        chunkCount: Int,
+        missingIndices: List<Int>,
+    ): Boolean {
+        val packet = runCatching {
+            ProfileAvatarChunkRequestPacket.encode(
+                updatedAtMs,
+                avatarHashHex,
+                chunkCount,
+                missingIndices,
+            )
+        }.getOrNull() ?: return false
+        return dataSmsSender.sendDataMessage(
+            address = address,
+            subId = subId,
+            port = E2eHandshake.E2E_DATA_SMS_PORT,
+            data = packet,
+            kind = DataSmsKind.PROFILE_AVATAR,
+        )
+    }
+
+    /**
+     * The sender half of missing-chunk repair: re-send only
+     * the chunks [request] names, paced and serialized like
+     * a burst, then the repeat profile packet (the
+     * receiver's next burst-end marker). ENCRYPTED peers
+     * only, and only when our current thumbnail is the one
+     * being assembled (hash match) — a superseded avatar is
+     * never resurrected; the newer profile's own announce
+     * covers it. Chunk packets carry the REQUEST's
+     * timestamp so they join the receiver's in-flight
+     * reassembly even if our stamp moved since.
+     */
+    suspend fun resendMissingChunks(
+        address: String,
+        subId: Int?,
+        request: ProfileAvatarChunkRequestPacket.Decoded,
+    ): Boolean {
+        val state = runCatching { peerRepository.state(address) }.getOrNull()
+        val snapshot = if (state == E2ePeerState.ENCRYPTED) {
+            runCatching { ownProfileRepository.snapshot() }.getOrNull()
+        } else {
+            null
+        }
+        val thumbnail = snapshot?.thumbnailBytes
+        // A count mismatch would reset the receiver's
+        // reassembly instead of completing it.
+        val chunkCount = thumbnail?.let {
+            (it.size + ProfileAvatarChunkPacket.MAX_CHUNK_BYTES - 1) /
+                ProfileAvatarChunkPacket.MAX_CHUNK_BYTES
+        }
+        val packet = snapshot?.takeIf {
+            it.avatarHashHex == request.avatarHashHex && chunkCount == request.chunkCount
+        }?.let { encodePacket(it) }
+        if (thumbnail == null || packet == null) return false
+        return withContext(Dispatchers.IO) {
+            burstMutex.withLock {
+                sendThumbnailChunks(
+                    address,
+                    subId,
+                    request.updatedAtMs,
+                    thumbnail,
+                    request.missingIndices,
+                )
+                sendPacket(address, subId, packet)
+            }
+            true
+        }
+    }
+
+    companion object {
+        /** Spacing between avatar chunk data SMS in one burst. */
+        const val CHUNK_PACING_MS: Long = 400L
+
+        /** Duplicate-burst coalescing window per peer + avatar. */
+        const val BURST_DEDUPE_MS: Long = 2 * 60 * 1000L
+
+        /** Edit fan-out chunk bursts go only to peers talked to within this window. */
+        const val RECENT_PEER_WINDOW_MS: Long = 30L * 24 * 60 * 60 * 1000L
+    }
 }
+
+/** Whether [last] burst already sent this exact avatar recently. */
+private fun isDuplicateBurst(
+    last: Triple<String, Long, Long>?,
+    hash: String,
+    updatedAtMs: Long,
+    nowMs: Long,
+): Boolean =
+    last != null &&
+        last.first == hash &&
+        last.second == updatedAtMs &&
+        nowMs - last.third < ProfileSender.BURST_DEDUPE_MS

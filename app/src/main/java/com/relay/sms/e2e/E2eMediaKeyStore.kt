@@ -175,6 +175,15 @@ class E2eMediaKeyStore @Inject constructor(
         dao.deleteByFileId(fileId)
     }
 
+    /** Every key naming one message UUID (media delete target expansion). */
+    suspend fun keysForMessageId(e2eMessageId: String): List<MediaKey> =
+        dao.findByE2eMessageId(e2eMessageId).mapNotNull { it.toMediaKey() }
+
+    /** Drops every key naming one message UUID (its message was deleted). */
+    suspend fun deleteForMessageId(e2eMessageId: String) {
+        dao.deleteByE2eMessageId(e2eMessageId)
+    }
+
     companion object {
         /** A media key for a message that never arrived (orphaned) expires after 24 hours. */
         const val MEDIA_KEY_TTL_MS: Long = MS_PER_DAY

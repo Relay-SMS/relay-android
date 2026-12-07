@@ -67,6 +67,9 @@ class FichiersDePiecesJointes @Inject constructor(
         /** Un seul message. Tous les envois programmés comptent. */
         data class Message(val id: Long) : Exclusion
 
+        /** Plusieurs messages effacés ensemble (les morceaux d'un transfert HD). */
+        data class Messages(val ids: Set<Long>) : Exclusion
+
         /** Un seul envoi programmé. Tous les messages comptent. */
         data class EnvoiProgramme(val id: Long) : Exclusion
     }
@@ -91,7 +94,13 @@ class FichiersDePiecesJointes @Inject constructor(
         }
         if (possedes.isEmpty()) return echecs
         val cites = runCatchingCancellable { encoreCites(possedes, exclusion) }
-            .onFailure { Timber.w(it, "pieces jointes : citations illisibles, %d fichier(s) conserve(s)", possedes.size) }
+            .onFailure {
+                Timber.w(
+                    it,
+                    "pieces jointes : citations illisibles, %d fichier(s) conserve(s)",
+                    possedes.size,
+                )
+            }
             .getOrNull()
             ?: return echecs + possedes.size
         for (chemin in possedes) {
@@ -136,6 +145,7 @@ class FichiersDePiecesJointes @Inject constructor(
                 val ecartee = when (exclusion) {
                     is Exclusion.Conversation -> citation.conversationId == exclusion.id
                     is Exclusion.Message -> citation.messageId == exclusion.id
+                    is Exclusion.Messages -> citation.messageId in exclusion.ids
                     Exclusion.Aucune, is Exclusion.EnvoiProgramme -> false
                 }
                 if (!ecartee) cites += citation.localUri
@@ -145,7 +155,7 @@ class FichiersDePiecesJointes @Inject constructor(
             val ecarte = when (exclusion) {
                 is Exclusion.Conversation -> envoi.conversationId == exclusion.id
                 is Exclusion.EnvoiProgramme -> envoi.id == exclusion.id
-                Exclusion.Aucune, is Exclusion.Message -> false
+                Exclusion.Aucune, is Exclusion.Message, is Exclusion.Messages -> false
             }
             if (ecarte) continue
             for (piece in ScheduledAttachmentCodec.decode(envoi.attachmentsJson)) {

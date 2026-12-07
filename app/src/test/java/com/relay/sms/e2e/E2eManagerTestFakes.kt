@@ -539,6 +539,17 @@ internal class FakeE2eMediaKeyDao : E2eMediaKeyDao {
         flows[fileId]?.value = null
     }
 
+    override suspend fun findByE2eMessageId(
+        e2eMessageId: String,
+    ): List<E2eMediaKeyEntity> =
+        keys.values.filter { it.e2eMessageId == e2eMessageId }
+
+    override suspend fun deleteByE2eMessageId(e2eMessageId: String) {
+        keys.values.filter { it.e2eMessageId == e2eMessageId }
+            .map { it.fileId }
+            .forEach { deleteByFileId(it) }
+    }
+
     override suspend fun findFileIdsOlderThan(cutoff: Long): List<String> =
         keys.filterValues { it.receivedAt < cutoff }.keys.toList()
 }

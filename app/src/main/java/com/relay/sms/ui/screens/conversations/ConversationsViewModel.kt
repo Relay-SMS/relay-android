@@ -1099,7 +1099,17 @@ class ConversationsViewModel @Inject constructor(
                 val raw = conv.firstAddress?.raw ?: return@mapNotNull null
                 if (raw.canonicalPhone() in encrypted) conv.id to raw else null
             }
-        probeManager.onConversationListVisible(targets)
+        // Announce our own changed profile only to peers
+        // talked to in the last 30 days (Kristin's scope);
+        // the ask above still covers every encrypted peer.
+        val recentCutoff = System.currentTimeMillis() -
+            com.relay.sms.e2e.ProfileSender.RECENT_PEER_WINDOW_MS
+        val announce = state.value.conversations
+            .filter { !it.isGroup && it.lastMessageAt >= recentCutoff }
+            .mapNotNull { it.firstAddress?.raw?.canonicalPhone() }
+            .filter { it in encrypted }
+            .toSet()
+        probeManager.onConversationListVisible(targets, announce)
     }
 
     /**

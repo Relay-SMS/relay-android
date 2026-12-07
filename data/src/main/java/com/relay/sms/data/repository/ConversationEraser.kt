@@ -88,6 +88,9 @@ class ConversationEraser @Inject constructor(
          * par paquets, jamais d'un bloc : le corps des messages y passerait en entier.
          */
         const val TAILLE_DE_PAGE = 200
+
+        /** Host parameters per IN list (SQLite variable limit headroom). */
+        const val SQLITE_HOST_PARAM_LIMIT = 400
     }
 
     /**
@@ -473,52 +476,76 @@ class ConversationEraser @Inject constructor(
      * [ConversationRepositoryImpl.deleteAllMessagesInConversations] qui en dépend, pas une
      * preuve de propagation.
      */
-    suspend fun eraseMessage(messageId: Long): Boolean {
-        val msg = messageDao.findById(messageId) ?: return false
-        // v1.28.9 (septième note d'Andrew, point mineur 3) — les pièces jointes sont lues AVANT de
-        // toucher à quoi que ce soit, et une lecture qui échoue ARRÊTE la suppression. Elle rendait
-        // une liste vide : le message partait, ses lignes `attachments` en cascade, et ses fichiers
-        // restaient sur le téléphone sans plus rien pour y mener. Le message reste à l'écran —
-        // l'utilisateur voit que rien n'a été supprimé et peut réessayer —, et sa copie système
-        // n'est pas touchée : une copie partie sous une ligne restée serait l'état incohérent.
-        val pieces = runCatchingCancellable { attachmentDao.findForMessage(messageId) }
-            .onFailure { Timber.w(it, "deleteMessage: lecture des pieces jointes de %d echouee, abandon", messageId) }
-            .getOrNull() ?: return false
-        // v1.28.9 (F17) — le PDU gardé de ce MMS part AVANT lui : rejoué après la suppression, il le
-        // ressusciterait. S'il résiste, la suppression s'arrête, comme pour une lecture ratée — le message
-        // reste à l'écran et le geste peut être refait.
-        val cle = msg.mmsTransactionKey
-        if (cle != null && fichiers.effacerPdusGardes(listOf(cle)) > 0) {
-            Timber.w("deleteMessage: PDU garde de %d non efface, abandon", messageId)
-            return false
+    suspend fun eraseMessage(messageId: Long): Boolean =
+        eraseMessages(listOf(messageId)).isNotEmpty()
+
+    /**
+     * Media-delete artifacts fix (Kristin 2026-12-07): erase a
+     * whole set of rows — every chunk of an HD transfer, every
+     * member of a grouped send — as ONE visible removal. The old
+     * per-row loop re-emitted the thread after each chunk, so the
+     * transfer reclassified as incomplete (grey loader running
+     * backwards) and then as contentless MMS rows ("attachment
+     * not restored") hiding one by one. Here every precheck
+     * (attachment read, kept PDU) runs before anything is
+     * touched and aborts the WHOLE set, attachment files go with
+     * the whole set excluded from the citation count, and every
+     * row deletes inside one transaction, so observers see the
+     * transfer present, then gone — nothing between.
+     *
+     * @return the ids actually erased (absent ids are skipped);
+     * empty when a precheck aborted the set.
+     */
+    suspend fun eraseMessages(messageIds: Collection<Long>): List<Long> {
+        val msgs = messageIds.distinct().mapNotNull { messageDao.findById(it) }
+        if (msgs.isEmpty()) return emptyList()
+        val presentIds = msgs.map { it.id }
+        // Attachment rows read BEFORE anything is touched; a
+        // failed read aborts the whole set (see eraseMessage's
+        // contract above).
+        val pieces = runCatchingCancellable {
+            presentIds.chunked(SQLITE_HOST_PARAM_LIMIT).flatMap { batch ->
+                attachmentDao.findForMessages(batch)
+            }
+        }.onFailure {
+            Timber.w(it, "eraseMessages: lecture des pieces jointes echouee, abandon")
+        }.getOrNull() ?: return emptyList()
+        // Kept MMS PDUs go before the rows; one resisting PDU
+        // aborts the whole set rather than leaving a partial
+        // transfer behind.
+        val cles = msgs.mapNotNull { it.mmsTransactionKey }.distinct()
+        if (cles.isNotEmpty() && fichiers.effacerPdusGardes(cles) > 0) {
+            Timber.w("eraseMessages: PDU garde non efface, abandon")
+            return emptyList()
         }
-        runCatching { systemCopy.erase(msg) }
-            .onFailure { Timber.w(it, "deleteMessage: system copy of %d not erased", messageId) }
-        // v1.28.9 (constat 1) — un fichier que cite un autre message — autre destinataire, écho de
-        // groupe — ou un envoi programmé reste : seul ce message est écarté du compte.
+        for (msg in msgs) {
+            runCatching { systemCopy.erase(msg) }
+                .onFailure { Timber.w(it, "eraseMessages: system copy of %d not erased", msg.id) }
+        }
         val connus = pieces.mapTo(LinkedHashSet()) { it.localUri }
-        val echecs = fichiers.effacerSiPlusCites(connus, FichiersDePiecesJointes.Exclusion.Message(messageId))
-        if (echecs > 0) Timber.w("deleteMessage: %d fichier(s) de %d non efface(s)", echecs, messageId)
-        // v1.24.0 (bug suppression) — atomique : effacer le message ET recalculer l'aperçu de la
-        // conversation. Sans le refresh, supprimer le dernier message d'un fil laissait la liste
-        // afficher le message supprimé indéfiniment (confirmé sur une vraie sauvegarde 2026-07-23).
-        // v1.28.9 (B5) — et relire ses pièces jointes sous le verrou d'écriture, comme [erase] : une
-        // pièce écrite depuis la lecture partirait en cascade en laissant son fichier.
+        val echecs = fichiers.effacerSiPlusCites(
+            connus,
+            FichiersDePiecesJointes.Exclusion.Messages(presentIds.toSet()),
+        )
+        if (echecs > 0) Timber.w("eraseMessages: %d fichier(s) non efface(s)", echecs)
         var tardives: List<String> = emptyList()
         database.withTransaction {
-            tardives = attachmentDao.findForMessage(messageId).map { it.localUri }.filterNot { it in connus }
-            messageDao.delete(messageId)
-            messageDao.refreshConversationPreview(msg.conversationId)
+            tardives = presentIds.chunked(SQLITE_HOST_PARAM_LIMIT).flatMap { batch ->
+                attachmentDao.findForMessages(batch)
+            }.map { it.localUri }.filterNot { it in connus }
+            for (id in presentIds) messageDao.delete(id)
+            for (conversationId in msgs.map { it.conversationId }.distinct()) {
+                messageDao.refreshConversationPreview(conversationId)
+            }
         }
         if (tardives.isNotEmpty()) {
             val echecsTardifs = fichiers.effacerSiPlusCites(tardives)
             if (echecsTardifs > 0) {
-                Timber.w("deleteMessage: %d fichier(s) tardif(s) de %d non efface(s)", echecsTardifs, messageId)
+                Timber.w("eraseMessages: %d fichier(s) tardif(s) non efface(s)", echecsTardifs)
             }
         }
-        // v1.28.6 — et sa notification, qui portait son texte.
-        notifications.cancelForMessage(msg.conversationId, messageId)
-        return true
+        notifications.cancelForMessages(msgs.groupBy({ it.conversationId }, { it.id }))
+        return presentIds
     }
 
     /**

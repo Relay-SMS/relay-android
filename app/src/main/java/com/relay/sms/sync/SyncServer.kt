@@ -423,6 +423,18 @@ class SyncServer @Inject constructor(
     }
 
     /**
+     * Broadcasts one batch deletion (every chunk/member row of a
+     * media delete) as a single `messages_deleted` frame, so
+     * linked devices remove the whole transfer in one update
+     * instead of rendering it half-deleted between per-row
+     * frames.
+     */
+    suspend fun broadcastMessagesDeleted(value: SyncProtocol.MessagesDeleted) {
+        if (!_running.value) return
+        broadcast(SyncProtocol.encodeMessagesDeleted(value))
+    }
+
+    /**
      * Live calls — starts the call-state observer and the
      * collector that broadcasts its events to every authenticated
      * session. The collector launches BEFORE the observer starts:

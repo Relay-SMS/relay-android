@@ -303,7 +303,9 @@ class ConversationRepositoryImpl @Inject constructor(
                     attachmentDao.findForConversation(conversationId)
                         .groupBy { it.messageId }
                         .mapValues { (_, list) -> list.map { it.toDomain() } }
-                } else emptyMap()
+                } else {
+                    emptyMap()
+                }
             val messages = rows.map { entity ->
                 entity.toDomain(attachmentsByMessage[entity.id].orEmpty())
             }
@@ -483,10 +485,17 @@ class ConversationRepositoryImpl @Inject constructor(
             if (batch.isEmpty()) {
                 exhausted = true
             } else {
-                attachments = fetchAttachments(batch) + attachments
+                val batchAttachments = fetchAttachments(batch)
+                attachments = batchAttachments + attachments
                 rows = batch + rows
                 if (batch.size < WINDOW_EXPANSION_BATCH) exhausted = true
-                refs = windowRowRefs(rows, attachments)
+                // Classify only the new batch and prepend: the
+                // rows already classified cannot change, and
+                // re-classifying the whole growing window per
+                // batch (plus re-querying every media key) made
+                // opening an HD-heavy thread quadratic in its
+                // chunk rows (Kristin 2026-12-06, laggy open).
+                refs = windowRowRefs(batch, batchAttachments) + refs
             }
         }
         if (!fetchedOlder) {
@@ -1338,8 +1347,13 @@ class ConversationRepositoryImpl @Inject constructor(
     override suspend fun deleteMessage(
         messageId: Long,
         chunkTransferIds: Set<String>,
-    ) = withContext(io) {
-        // Chunked HD/sticker: deleting the leader must take the
+    ): List<Long> = deleteMessages(listOf(messageId), chunkTransferIds)
+
+    override suspend fun deleteMessages(
+        messageIds: List<Long>,
+        chunkTransferIds: Set<String>,
+    ): List<Long> = withContext(io) {
+        // Chunked HD/sticker: deleting a leader must take the
         // whole transfer — leftover chunk rows resurfaced as a
         // "Receiving HD image 6/7" placeholder (Kristin
         // 2026-12-03), and a leader whose media-key row no longer
@@ -1348,17 +1362,25 @@ class ConversationRepositoryImpl @Inject constructor(
         // (Kristin 2026-12-04). The caller-supplied ids (the thread
         // UI classified the transfer) union with the resolved ones,
         // so either source alone is enough to take every chunk.
-        val transferIds = chunkTransferIdsFor(messageId) + chunkTransferIds
+        // Every member of a grouped send expands BEFORE anything
+        // erases, and the whole set erases in one transaction:
+        // per-chunk erases re-emitted the thread between chunks,
+        // showing the grey loader running backwards and then
+        // "attachment not restored" bubbles hiding one by one
+        // (Kristin 2026-12-07).
+        val leaders = messageIds.distinct()
+        if (leaders.isEmpty()) return@withContext emptyList()
+        val transferIds = leaders.flatMap { chunkTransferIdsFor(it) }.toSet() + chunkTransferIds
+        val doomed = leaders.toMutableSet()
+        val doomedFileIds = mutableSetOf<String>()
         if (transferIds.isNotEmpty()) {
-            val conversationId = messageDao.findById(messageId)?.conversationId
-            val siblings = if (conversationId != null) {
+            val conversationIds = leaders.mapNotNull {
+                messageDao.findById(it)?.conversationId
+            }.distinct()
+            val siblings = conversationIds.flatMap { conversationId ->
                 attachmentDao.findForConversation(conversationId)
-            } else {
-                emptyList()
             }
             val siblingTransfers = chunkTransferIdsOf(siblings)
-            val doomed = mutableSetOf(messageId)
-            val doomedFileIds = mutableSetOf<String>()
             for (attachment in siblings) {
                 if (siblingTransfers[attachment.id] in transferIds) {
                     doomed += attachment.messageId
@@ -1366,10 +1388,10 @@ class ConversationRepositoryImpl @Inject constructor(
                         ?.let { doomedFileIds += it }
                 }
             }
-            for (id in doomed) {
-                eraser.eraseMessage(id)
-                conversationDao.clearPinnedMessageIfMessage(id)
-            }
+        }
+        val erased = eraser.eraseMessages(doomed)
+        for (id in erased) conversationDao.clearPinnedMessageIfMessage(id)
+        if (erased.isNotEmpty() && transferIds.isNotEmpty()) {
             // The chunks' media keys go too — an orphaned key row
             // would otherwise keep naming a transfer that is gone.
             for (fileId in doomedFileIds) {
@@ -1384,14 +1406,8 @@ class ConversationRepositoryImpl @Inject constructor(
                     }
                 }
             }
-            return@withContext
         }
-        // v1.28.5 (audit de coherence C1) — meme chemin que [delete] : l'effaceur emporte la
-        // copie systeme ET les fichiers de pieces jointes, que la cascade Room laissait en clair.
-        eraser.eraseMessage(messageId)
-        // Feedback round 5 — si le message effacé était celui épinglé du fil,
-        // l'épingle part avec lui (la bannière ne doit pas survivre à son message).
-        conversationDao.clearPinnedMessageIfMessage(messageId)
+        erased
     }
 
     override suspend fun deleteAllMessagesInConversations(conversationIds: List<Long>): Int =

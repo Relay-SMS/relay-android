@@ -212,6 +212,8 @@ fun EmojiPickerPanel(
      * the top of the screen. `0f` when the keyboard is closed.
      */
     reservedBottomPx: Float = 0f,
+    /** Encrypted thread + HD on: Klipy GIFs keep the oversize rendition and chunk. */
+    keepOversizeGif: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -382,6 +384,7 @@ fun EmojiPickerPanel(
             onRenamePack = onRenamePack,
             onAddPackClick = onAddPackClick,
             onGifSelected = onGifSelected,
+            keepOversizeGif = keepOversizeGif,
             modifier = Modifier.weight(1f),
         )
     }
@@ -704,6 +707,7 @@ private fun PickerContent(
     onRenamePack: (StickerPack, String) -> Unit,
     onAddPackClick: (() -> Unit)?,
     onGifSelected: (String) -> Unit,
+    keepOversizeGif: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -720,6 +724,7 @@ private fun PickerContent(
             EmojiPickerTab.GIF -> GifGrid(
                 modifier = Modifier.fillMaxSize(),
                 onGifSelected = onGifSelected,
+                keepOversizeGif = keepOversizeGif,
             )
             EmojiPickerTab.STICKER -> StickerGrid(
                 modifier = Modifier.fillMaxSize(),

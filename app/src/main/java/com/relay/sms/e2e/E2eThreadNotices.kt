@@ -109,6 +109,14 @@ fun memberDisplayName(canonicalAddress: String, memberNames: Map<String, String>
  * as the window query returns); [notices] are sorted by date here,
  * so the caller need not sort them.
  *
+ * [windowLoaded] distinguishes "the first window has not landed
+ * yet" from a genuinely empty thread. Notices and messages arrive
+ * on separate flows; treating the pre-window empty list as an
+ * empty thread placed every historical notice trailing at the
+ * bottom, then hid them when the window (and [hasOlderMessages])
+ * landed — the flash-and-reflow on open (Kristin 2026-12-06).
+ * Until the window is known, nothing is placed.
+ *
  * Pure Kotlin, no Android APIs — fully unit testable.
  */
 object E2eThreadNotices {
@@ -117,7 +125,14 @@ object E2eThreadNotices {
         messages: List<Message>,
         notices: List<E2eNoticeUi>,
         hasOlderMessages: Boolean = false,
+        windowLoaded: Boolean = true,
     ): E2eNoticePlacement {
+        if (!windowLoaded) {
+            return E2eNoticePlacement(
+                before = List(messages.size) { emptyList() },
+                trailing = emptyList(),
+            )
+        }
         val before = Array(messages.size) { mutableListOf<E2eNoticeUi>() }
         val trailing = mutableListOf<E2eNoticeUi>()
         var messageIndex = 0

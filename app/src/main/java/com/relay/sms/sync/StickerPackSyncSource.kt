@@ -81,6 +81,20 @@ interface StickerPackSyncSource {
         UploadPlan.Invalid
 
     /**
+     * As [planStickerPackUpload], for an announcement
+     * carrying the user's explicit replace choice: a
+     * same-id pack with different content plans
+     * [UploadPlan.PullFiles] (pull and overwrite) instead
+     * of [UploadPlan.Conflict]. The default keeps the
+     * no-overwrite plan, so a source without replace
+     * support never overwrites.
+     */
+    suspend fun planStickerPackUpload(
+        pack: SyncProtocol.SyncedStickerPack,
+        replaceExisting: Boolean,
+    ): UploadPlan = planStickerPackUpload(pack)
+
+    /**
      * Tablet pack upload — installs a pulled pack from its
      * verified [stickerBytes] (every sticker, keyed by file
      * name). The engine verified each file's size + SHA-256
@@ -92,6 +106,19 @@ interface StickerPackSyncSource {
         pack: SyncProtocol.SyncedStickerPack,
         stickerBytes: Map<String, ByteArray>,
     ): Boolean = false
+
+    /**
+     * As [installUploadedStickerPack], for an announcement
+     * carrying the user's explicit replace choice: the
+     * pulled, verified bytes overwrite the hub's same-id
+     * pack. The default refuses the overwrite (delegates
+     * to the no-replace install).
+     */
+    suspend fun installUploadedStickerPack(
+        pack: SyncProtocol.SyncedStickerPack,
+        stickerBytes: Map<String, ByteArray>,
+        replaceExisting: Boolean,
+    ): Boolean = installUploadedStickerPack(pack, stickerBytes)
 
     /**
      * Tablet pack upload — a linked device's rename, applied

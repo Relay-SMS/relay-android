@@ -44,6 +44,20 @@ class ProfileAvatarReassemblerTest {
     }
 
     @Test
+    fun `missing indices names the dropped chunks`() {
+        val reassembler = ProfileAvatarReassembler()
+        val parts = chunks()
+        reassembler.addChunk(sender, parts[0], 1000L)
+        val missing = reassembler.missingIndices(sender, updatedAt)
+        assertThat(missing).isNotNull()
+        assertThat(missing!!.first).isEqualTo(parts.size)
+        assertThat(missing.second).containsExactly(1, 2).inOrder()
+        // Wrong profile stamp / unknown sender: no transfer.
+        assertThat(reassembler.missingIndices(sender, updatedAt + 1)).isNull()
+        assertThat(reassembler.missingIndices("nobody", updatedAt)).isNull()
+    }
+
+    @Test
     fun `out-of-order chunks reassemble the same bytes`() {
         val reassembler = ProfileAvatarReassembler()
         val parts = chunks()

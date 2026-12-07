@@ -248,7 +248,22 @@ interface ConversationRepository {
      * name — that gap left "Receiving HD image…" remnants behind
      * (Kristin 2026-12-04).
      */
-    suspend fun deleteMessage(messageId: Long, chunkTransferIds: Set<String> = emptySet())
+    suspend fun deleteMessage(
+        messageId: Long,
+        chunkTransferIds: Set<String> = emptySet(),
+    ): List<Long>
+
+    /**
+     * Deletes several messages (a grouped HD send's members) as
+     * ONE visible removal: every member's whole chunk transfer
+     * expands first, then all rows erase in a single transaction
+     * (see ConversationEraser.eraseMessages), so the thread never
+     * shows a half-deleted group. Returns every erased row id.
+     */
+    suspend fun deleteMessages(
+        messageIds: List<Long>,
+        chunkTransferIds: Set<String> = emptySet(),
+    ): List<Long> = messageIds.flatMap { deleteMessage(it, chunkTransferIds) }
 
     /**
      * Round 62 — deletes EVERY message of the given conversations
