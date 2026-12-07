@@ -489,6 +489,9 @@ internal fun ConversationAvatar(
         RelayAvatar(
             label = conversation.title,
             customUri = conversation.avatarUri ?: contactPhotoUri,
+            // A dead custom URI falls through to the resolved
+            // contact / Relay photo instead of an empty circle.
+            fallbackUri = contactPhotoUri,
             isGroup = conversation.isGroup,
             // Feedback round 10 — a 1-to-1 thread with someone who
             // is not a contact (no display name) gets the grey

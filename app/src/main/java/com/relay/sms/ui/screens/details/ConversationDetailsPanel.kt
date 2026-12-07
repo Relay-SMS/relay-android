@@ -1078,6 +1078,7 @@ private fun DetailsAvatarBlock(
                     label = title,
                     size = HEADER_AVATAR_SIZE,
                     customUri = conversation.avatarUri ?: contactPhotoUri,
+                    fallbackUri = contactPhotoUri,
                     isGroup = conversation.isGroup,
                     isUnknownContact = isUnknownContact,
                 )

@@ -46,6 +46,7 @@ import com.relay.sms.ui.components.AudioMessageBubble
 import com.relay.sms.ui.components.BubbleMenuToggles
 import com.relay.sms.ui.components.BubbleTimestamp
 import com.relay.sms.ui.components.GroupMessageAvatar
+import com.relay.sms.ui.components.MEDIA_CAPTION_MAX_WIDTH
 import com.relay.sms.ui.components.MEDIA_IMAGE_WIDTH
 import com.relay.sms.ui.components.MediaAttachmentBubble
 import com.relay.sms.ui.components.MediaPreviewOverrides
@@ -607,7 +608,7 @@ private fun PendingEncryptedMediaCard(
  * for an old sender) rendered below the "Waiting to
  * decrypt…" row, in the same incoming-bubble styling as the
  * decrypted caption ([MediaAttachmentBubble]'s caption block —
- * image-width max, 24dp corners, the incoming fill, linkified
+ * regular bubble-width max, 24dp corners, incoming fill, linkified
  * text with the timestamp inside). The pending row is
  * incoming-only, so the fill is the incoming colour straight
  * from the scheme (the same value the decrypted caption
@@ -626,7 +627,7 @@ private fun PendingMediaCaption(
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
-            .widthIn(max = MEDIA_IMAGE_WIDTH)
+            .widthIn(max = MEDIA_CAPTION_MAX_WIDTH)
             .clip(shape)
             .background(bubbleIncomingColor(cs))
             // Tap-to-jump highlight (desktop mirror): the 3px

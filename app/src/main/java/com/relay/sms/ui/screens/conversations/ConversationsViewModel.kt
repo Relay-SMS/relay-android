@@ -936,7 +936,7 @@ class ConversationsViewModel @Inject constructor(
             optionalDeps.peerProfileStore?.avatarVersion ?: flowOf(0L),
         ) { ui, profiles, _ ->
             ui.conversations
-                .filter { !it.isGroup && it.avatarUri == null }
+                .filter { !it.isGroup }
                 .mapNotNull { conv ->
                     val canonical = conv.firstAddress?.raw?.canonicalPhone() ?: return@mapNotNull null
                     val record = profiles[canonical] ?: return@mapNotNull null
@@ -983,7 +983,7 @@ class ConversationsViewModel @Inject constructor(
             // the whole point of the bump.
             .map { (tick, conversations) ->
                 tick to conversations
-                    .filter { !it.isGroup && it.avatarUri == null }
+                    .filter { !it.isGroup }
                     .map { it.id to it.firstAddress?.raw }
             }
             .distinctUntilChanged()
@@ -1030,7 +1030,7 @@ class ConversationsViewModel @Inject constructor(
                 Triple(
                     tick,
                     ui.conversations
-                        .filter { it.isGroup && it.avatarUri == null }
+                        .filter { it.isGroup }
                         .map { it.id to it.addresses.take(2).map { addr -> addr.raw } },
                     profiles to ui.settings.conversations.useAddressBookPhotos,
                 )
@@ -1083,6 +1083,23 @@ class ConversationsViewModel @Inject constructor(
      */
     fun refreshContactPhotos() {
         contactPhotoTick.update { it + 1 }
+        // Avatar self-heal — the list is where a stale peer
+        // avatar is seen, so list resume also re-asks each
+        // ENCRYPTED 1:1 peer for its current profile (the
+        // probe manager throttles per peer and re-gates on
+        // ENCRYPTED). Hub only: a linked device's profiles
+        // arrive from the hub, it never asks peers itself.
+        val probeManager = optionalDeps.probeManager ?: return
+        if (state.value.settings.mode == DeviceMode.CLIENT) return
+        val encrypted = encryptedAddresses.value
+        if (encrypted.isEmpty()) return
+        val targets = state.value.conversations
+            .filter { !it.isGroup }
+            .mapNotNull { conv ->
+                val raw = conv.firstAddress?.raw ?: return@mapNotNull null
+                if (raw.canonicalPhone() in encrypted) conv.id to raw else null
+            }
+        probeManager.onConversationListVisible(targets)
     }
 
     /**

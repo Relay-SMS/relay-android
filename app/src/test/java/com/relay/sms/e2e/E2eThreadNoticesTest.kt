@@ -59,6 +59,22 @@ class E2eThreadNoticesTest {
     }
 
     @Test
+    fun `notices older than the window stay unplaced while older pages exist`() {
+        val messages = listOf(message(1, 5000L), message(2, 6000L))
+        val notices = listOf(
+            notice(1, 1000L, E2eNoticeKind.ACTIVATED),
+            notice(2, 2000L, E2eNoticeKind.KEY_CHANGED),
+            notice(3, 5500L, E2eNoticeKind.KEY_CHANGED),
+        )
+
+        val placement = E2eThreadNotices.place(messages, notices, hasOlderMessages = true)
+
+        assertThat(placement.before[0]).isEmpty()
+        assertThat(placement.before[1]).containsExactly(notices[2]).inOrder()
+        assertThat(placement.trailing).isEmpty()
+    }
+
+    @Test
     fun `notice between two messages renders above the later one`() {
         val messages = listOf(message(1, 1000L), message(2, 3000L), message(3, 5000L))
         val notices = listOf(notice(1, 2000L))

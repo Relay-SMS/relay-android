@@ -197,6 +197,7 @@ class ConversationsDeniedPermissionTest {
                 customCategoryRepo = null,
                 scheduledRepo = null,
                 peerProfileStore = null,
+                probeManager = null,
             ),
         )
     }

@@ -12,6 +12,7 @@ import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
+import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.TypingIndicatorManager
 import javax.inject.Inject
 
@@ -52,4 +53,8 @@ class ConversationsOptionalDeps @Inject constructor(
     val customCategoryRepo: CustomCategoryRepository?,
     val scheduledRepo: ScheduledMessageRepository?,
     val peerProfileStore: PeerProfileStore?,
+    // Avatar self-heal — the profile-refresh trigger for
+    // list resume ([E2eProbeManager.onConversationListVisible]);
+    // null in tests reads as no refresh.
+    val probeManager: E2eProbeManager?,
 )

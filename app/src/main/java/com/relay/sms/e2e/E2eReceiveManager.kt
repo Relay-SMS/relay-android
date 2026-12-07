@@ -946,8 +946,13 @@ class E2eReceiveManager @Inject constructor(
             Timber.i("E2E: malformed group media key message dropped")
             return
         }
-        mediaKeys.store(key, now)
+        // Thumbnail file BEFORE the key row: storing the key
+        // re-emits the thread/sync flows, and that emission must
+        // already see the preview file — the other order left
+        // the receiving card grey until the next chunk arrived
+        // (Kristin 2026-12-06).
         captionRestorer?.storeChunkThumbnail(key)
+        mediaKeys.store(key, now)
         // Round 71 — the key-arrival caption restore: a group
         // MMS that arrived before its key gets its caption
         // restored into the body + preview now (see
@@ -1254,8 +1259,13 @@ class E2eReceiveManager @Inject constructor(
             Timber.i("E2E: malformed media key message dropped")
             return
         }
-        mediaKeys.store(key, now)
+        // Thumbnail file BEFORE the key row: storing the key
+        // re-emits the thread/sync flows, and that emission must
+        // already see the preview file — the other order left
+        // the receiving card grey until the next chunk arrived
+        // (Kristin 2026-12-06).
         captionRestorer?.storeChunkThumbnail(key)
+        mediaKeys.store(key, now)
         // Round 71 — the key-arrival caption restore: an MMS
         // that arrived before its key gets its caption restored
         // into the body + preview now (see [restoreCaption]).

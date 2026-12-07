@@ -192,21 +192,17 @@ class ConversationMirrorCaptionRestoreTest {
     }
 
     @Test
-    fun `a late chunk label anchors to the transfer start and leaves a newer text preview`() = runTest {
-        // The chunk row is dated NOW (its arrival), the transfer
-        // started before the newer text that owns the preview.
+    fun `a late incoming chunk label anchors at completion and owns the preview`() = runTest {
+        // Incoming HD bubbles anchor at their last chunk
+        // (completion), so a chunk arriving NOW is the newest
+        // visible message and its label owns the preview.
         stubRowAndConv(body = "", lastMessageAt = NOW - 1_000L, preview = "ahh nice")
-        coEvery { attachmentDao.chunkNameForMessage(MSG_ID) } returns
-            "relay-media-0123456789abcdef-2-of-3.jpg.part"
-        coEvery {
-            attachmentDao.earliestChunkTransferDate(CONV_ID, "0123456789abcdef")
-        } returns NOW - 120_000L
         val convSlot = slot<ConversationEntity>()
         coEvery { conversationDao.update(capture(convSlot)) } just Runs
 
         assertThat(mirror().restoreEncryptedPreviewLabel(MSG_ID, "🖼️ Photo")).isTrue()
 
-        assertThat(convSlot.captured.lastMessagePreview).isEqualTo("ahh nice")
-        assertThat(convSlot.captured.lastMessageAt).isEqualTo(NOW - 1_000L)
+        assertThat(convSlot.captured.lastMessagePreview).isEqualTo("🖼️ Photo")
+        assertThat(convSlot.captured.lastMessageAt).isEqualTo(NOW)
     }
 }

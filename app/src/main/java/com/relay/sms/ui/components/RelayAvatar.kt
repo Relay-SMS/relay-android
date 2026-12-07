@@ -18,7 +18,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +55,14 @@ fun RelayAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
     customUri: String? = null,
+    /**
+     * Shown when [customUri] fails to load (a revoked picker
+     * grant, a deleted file): the resolved contact / Relay
+     * photo behind the custom avatar. Without it a dead
+     * custom URI rendered an empty tint circle and
+     * suppressed every other avatar source.
+     */
+    fallbackUri: String? = null,
     isGroup: Boolean = false,
     /**
      * Feedback round 10 — true for a 1-to-1 conversation with someone who
@@ -81,9 +92,15 @@ fun RelayAvatar(
     val surface = cs.surface
     val surfaceLuma = 0.2126f * surface.red + 0.7152f * surface.green + 0.0722f * surface.blue
     val unknownGrey = if (surfaceLuma < 0.5f) Color(0xFF424242) else Color(0xFFE6E6E6)
+    // Which photo actually renders: the custom URI, else
+    // the fallback, else initials/glyph. A load failure
+    // demotes that URI for this composition (keyed by URI,
+    // so a changed avatar retries).
+    var failedUri by remember(customUri, fallbackUri) { mutableStateOf<String?>(null) }
+    val photoUri = avatarPhotoSource(customUri, fallbackUri, failedUri)
     val avatarBg = when {
         isNote -> noteTint()
-        isUnknownContact && customUri == null && !isGroup -> unknownGrey
+        isUnknownContact && photoUri == null && !isGroup -> unknownGrey
         else -> avatarBackground
     }
     Box(
@@ -100,14 +117,15 @@ fun RelayAvatar(
                 tint = onNoteTint(),
                 modifier = Modifier.size(size * 0.55f),
             )
-        } else if (customUri != null) {
-            // The custom image covers the tint in CircleShape + crop. The tint stays as a
-            // backdrop while Coil loads and if the URI fails (revoked, file deleted) — the
-            // user never sees an empty bubble.
+        } else if (photoUri != null) {
+            // The photo covers the tint in CircleShape + crop. The tint stays as a
+            // backdrop while Coil loads; a failed URI demotes to the fallback
+            // photo, then to initials — never an empty bubble.
             coil.compose.AsyncImage(
-                model = customUri,
+                model = photoUri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onError = { failedUri = photoUri },
                 modifier = Modifier
                     .size(size)
                     .clip(CircleShape),
@@ -247,3 +265,16 @@ private fun GroupMiniAvatar(
         )
     }
 }
+
+/**
+ * Which photo URI an avatar renders: [customUri] first,
+ * then [fallbackUri], skipping whichever one already
+ * failed to load ([failedUri]) and any blank. Null means
+ * initials / glyph. Pure, so plain-JVM testable.
+ */
+internal fun avatarPhotoSource(
+    customUri: String?,
+    fallbackUri: String?,
+    failedUri: String?,
+): String? = listOf(customUri, fallbackUri)
+    .firstOrNull { !it.isNullOrBlank() && it != failedUri }

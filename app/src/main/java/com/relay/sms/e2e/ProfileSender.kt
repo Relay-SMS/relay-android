@@ -80,15 +80,27 @@ class ProfileSender @Inject constructor(
      * profile packets) was never delivered, and no edit or
      * reboot may ever come to retry it; establishment is the
      * moment both sides prove Relay, so the profile goes out
-     * then. No-op when there is no name and no avatar to send.
+     * then. An EMPTY profile (no name, no avatar) still
+     * sends: it is the clear that removes a stale avatar the
+     * peer stored from an earlier install or a removed photo
+     * — skipping it left the old face showing forever when
+     * the removal announce was lost and the session later
+     * re-established. A never-edited profile stamps 0, which
+     * would lose last-writer-wins against that stale record,
+     * so the clear is stamped now (the owner having no
+     * avatar is the current truth either way).
      */
     suspend fun sendCurrentProfile(address: String, subId: Int?): Boolean {
         val state = runCatching { peerRepository.state(address) }.getOrNull()
         if (state != E2ePeerState.ENCRYPTED) return false
         val snapshot = runCatching { ownProfileRepository.snapshot() }.getOrNull()
             ?: return false
-        if (snapshot.displayName == null && snapshot.avatarHashHex == null) return false
-        return sendProfile(address, subId, snapshot)
+        val sendable = if (snapshot.updatedAtMs == 0L) {
+            snapshot.copy(updatedAtMs = System.currentTimeMillis())
+        } else {
+            snapshot
+        }
+        return sendProfile(address, subId, sendable)
     }
 
     /**

@@ -225,7 +225,7 @@ class ConversationsContactPhotosTest {
     }
 
     @Test
-    fun `a group with a custom avatar is skipped`() {
+    fun `a group with a custom avatar still resolves member photos`() {
         runTest(dispatcher) {
             val scope = this
             val contacts = FakeContacts(
@@ -237,11 +237,16 @@ class ConversationsContactPhotosTest {
             )
             val vm = viewModel(contacts, conversations, backgroundScope)
             vm.groupMemberPhotos.test {
-                assertThat(awaitItem()).isEqualTo(emptyMap<Long, List<String?>>())
+                // The custom photo still wins in the row, but
+                // member photos resolve behind it: a dead
+                // custom URI falls through to them instead of
+                // an empty circle. First item is already the
+                // resolved map (see the note above).
+                assertThat(awaitItem()).isEqualTo(
+                    mapOf(GROUP_ID to listOf(PHOTO_URI, PHOTO_B)),
+                )
                 scope.advanceUntilIdle()
-                // The custom photo wins in the row, so the members are
-                // never looked up at all.
-                assertThat(contacts.lookupCalls).isEqualTo(0)
+                assertThat(contacts.lookupCalls).isEqualTo(2)
             }
         }
     }
@@ -331,6 +336,7 @@ class ConversationsContactPhotosTest {
                 customCategoryRepo = null,
                 scheduledRepo = null,
                 peerProfileStore = null,
+                probeManager = null,
             ),
         )
     }

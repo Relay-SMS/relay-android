@@ -408,6 +408,16 @@ class E2eProbeManager @Inject constructor(
                         hasAvatarFile = hasAvatarFile,
                     )
                 }.getOrDefault(false)
+                // PII-free diagnostic: whether the repair
+                // request left the phone, and what shape of
+                // record it was repairing (never the address,
+                // name, or hash).
+                Timber.i(
+                    "E2E: profile refresh request accepted=%s record=%s avatarFile=%s",
+                    accepted,
+                    record != null,
+                    hasAvatarFile,
+                )
                 if (accepted) {
                     synchronized(profileRequestedAtMs) {
                         profileRequestedAtMs[canonical] = now
@@ -497,6 +507,31 @@ class E2eProbeManager @Inject constructor(
                 runCatching { requestMissingProfile(conversationId, address) }
                     .onFailure {
                         Timber.w(it, "E2E: profile request on thread visible failed")
+                    }
+            }
+        }
+    }
+
+    /**
+     * Conversation-list re-fire of the profile self-heal:
+     * the list is where a stale avatar is SEEN, but the
+     * repair only ever fired on thread open — a peer whose
+     * profile changed (or was removed) while this phone
+     * only ever showed the list kept the old face
+     * indefinitely. On list resume the caller passes its
+     * ENCRYPTED 1:1 conversations (id to raw address); each
+     * is asked through the same throttled
+     * [requestMissingProfile], so an unchanged profile
+     * costs one small packet each way at most once per
+     * throttle window. Hub-only gating is the caller's.
+     */
+    fun onConversationListVisible(conversations: List<Pair<Long, String>>) {
+        if (conversations.isEmpty()) return
+        scope.launch {
+            conversations.forEach { (conversationId, address) ->
+                runCatching { requestMissingProfile(conversationId, address) }
+                    .onFailure {
+                        Timber.w(it, "E2E: profile request on list visible failed")
                     }
             }
         }

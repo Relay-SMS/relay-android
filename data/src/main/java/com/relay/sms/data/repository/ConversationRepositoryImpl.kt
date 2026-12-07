@@ -388,7 +388,7 @@ class ConversationRepositoryImpl @Inject constructor(
                 when (spec) {
                     is MessageWindowSpec.Tail ->
                         messageDao.observeWindowForConversation(conversationId, spec.limit)
-                            .map { rows -> WindowRows(rows, hasMoreOlder = null) }
+                            .map { rows -> WindowRows(rows, hasMoreOlder = null, limit = spec.limit) }
                     is MessageWindowSpec.EndingAt ->
                         messageDao.observeWindowEndingAt(
                             conversationId,
@@ -398,7 +398,7 @@ class ConversationRepositoryImpl @Inject constructor(
                         ).map { rows ->
                             val hasMoreOlder = rows.size > spec.limit
                             val trimmed = if (hasMoreOlder) rows.drop(1) else rows
-                            WindowRows(trimmed, hasMoreOlder)
+                            WindowRows(trimmed, hasMoreOlder, limit = spec.limit)
                         }
                 }
             }
@@ -406,26 +406,21 @@ class ConversationRepositoryImpl @Inject constructor(
         // tous deux invalidés par la table `messages`, donc les réunir ici ferait tourner le
         // bulk-fetch des pièces jointes et le mapping des 200 lignes DEUX fois par message reçu —
         // annulant la moitié du gain visé. Ici on ne garde que le travail lourd.
-        val mapped = combine(inVaultFlow, rowsFlow) { inVault, (rows, hasMoreOlder) ->
-            val needAttachments = rows.any { it.attachmentsCount > 0 }
-            // Feedback round 6 — attachments are fetched for the WINDOW only,
-            // not the whole conversation: `findForConversation` re-ran a
-            // SQLCipher query over the entire history on every emission (new
-            // message, delivery report, read change), and its cost grew with
-            // the thread. Ids are chunked: a window grown by repeated "load
-            // older" pages can exceed SQLite's bound-variable cap.
-            val attachmentsByMessage: Map<Long, List<Attachment>> =
-                if (needAttachments) {
-                    rows.map { it.id }
-                        .chunked(ATTACHMENT_FETCH_BATCH_SIZE)
-                        .flatMap { batch -> attachmentDao.findForMessages(batch) }
-                        .groupBy { it.messageId }
-                        .mapValues { (_, list) -> list.map { it.toDomain() } }
-                } else emptyMap()
-            val messages = rows.map { entity ->
-                entity.toDomain(attachmentsByMessage[entity.id].orEmpty())
+        // The limit counts VISIBLE units, not rows: chunked transfers
+        // store one row per part, so a raw 50-row window cuts a
+        // 64-part HD video in half — it rendered still-receiving at
+        // the parts that fit and the media before it never loaded
+        // until a scroll paged older rows in (Kristin 2026-12-06).
+        // Expansion widens backwards until the window holds enough
+        // visible units and does not slice a transfer.
+        val expandedFlow = rowsFlow.map { window ->
+            expandWindowRows(conversationId, window)
+        }
+        val mapped = combine(inVaultFlow, expandedFlow) { inVault, window ->
+            val messages = window.rows.map { entity ->
+                entity.toDomain(window.attachmentsByMessage[entity.id].orEmpty())
             }
-            Triple(inVault, messages, hasMoreOlder)
+            Triple(inVault, messages, window.hasMoreOlder)
         }.flowOn(io)
 
         // Assemblage seulement : une ré-émission des stats ne coûte plus qu'une data class.
@@ -447,6 +442,132 @@ class ConversationRepositoryImpl @Inject constructor(
                     lastMessageAt = stats.lastAt,
                 )
             }
+        }
+    }
+
+    /**
+     * Widens [window] backwards until it holds [WindowRows.limit]
+     * visible units and its oldest row does not cut a chunked
+     * transfer (see [MessageWindowExpansion]), then trims whole
+     * visible units from the front. Attachments are fetched once
+     * per candidate batch and carried on the result, so the
+     * mapping step does not re-query them. A window that is not
+     * full already reaches the thread start (or the anchor's
+     * oldest context), so it never expands.
+     */
+    private suspend fun expandWindowRows(
+        conversationId: Long,
+        window: WindowRows,
+    ): WindowRows {
+        var rows = window.rows
+        var attachments = fetchAttachments(rows)
+        if (rows.size < window.limit) {
+            return window.copy(attachmentsByMessage = attachments)
+        }
+        var refs = windowRowRefs(rows, attachments)
+        var fetchedOlder = false
+        var exhausted = false
+        while (
+            !exhausted &&
+            MessageWindowExpansion.needsOlder(refs, window.limit) &&
+            rows.size < window.limit + MAX_WINDOW_EXPANSION_ROWS
+        ) {
+            val oldest = rows.first()
+            val batch = messageDao.findWindowBefore(
+                conversationId,
+                oldest.date,
+                oldest.id,
+                WINDOW_EXPANSION_BATCH,
+            )
+            fetchedOlder = true
+            if (batch.isEmpty()) {
+                exhausted = true
+            } else {
+                attachments = fetchAttachments(batch) + attachments
+                rows = batch + rows
+                if (batch.size < WINDOW_EXPANSION_BATCH) exhausted = true
+                refs = windowRowRefs(rows, attachments)
+            }
+        }
+        if (!fetchedOlder) {
+            return window.copy(attachmentsByMessage = attachments)
+        }
+        val start = MessageWindowExpansion.trimStart(refs, window.limit)
+        val kept = rows.drop(start)
+        return WindowRows(
+            rows = kept,
+            // Older messages exist past the kept window when the
+            // fetch stopped before the thread start, or trimming
+            // dropped fetched rows older than the kept ones.
+            hasMoreOlder = !exhausted || start > 0,
+            limit = window.limit,
+            attachmentsByMessage = attachments,
+        )
+    }
+
+    /**
+     * Attachments for [rows] only — feedback round 6: fetching the
+     * whole conversation re-ran a SQLCipher query over the entire
+     * history on every emission. Ids are chunked: an expanded
+     * window can exceed SQLite's bound-variable cap.
+     */
+    private suspend fun fetchAttachments(
+        rows: List<MessageEntity>,
+    ): Map<Long, List<Attachment>> {
+        if (rows.none { it.attachmentsCount > 0 }) return emptyMap()
+        return rows.map { it.id }
+            .chunked(ATTACHMENT_FETCH_BATCH_SIZE)
+            .flatMap { batch -> attachmentDao.findForMessages(batch) }
+            .groupBy { it.messageId }
+            .mapValues { (_, list) -> list.map { it.toDomain() } }
+    }
+
+    /**
+     * Classifies [rows] into visible units for window expansion.
+     * An incoming encrypted chunk stores only its relay-media part
+     * name; the chunk wire name resolves through the media-key row
+     * (the same join the chunk-recovery scan uses). A part whose
+     * key has not landed is unknown — the boundary may be cutting
+     * its transfer.
+     */
+    private suspend fun windowRowRefs(
+        rows: List<MessageEntity>,
+        attachmentsByMessage: Map<Long, List<Attachment>>,
+    ): List<WindowRowRef> {
+        val fileIds = attachmentsByMessage.values
+            .flatten()
+            .mapNotNull { RelayMediaFilename.parse(it.fileName) }
+            .distinct()
+        val keyNames: Map<String, String?> = if (fileIds.isEmpty()) {
+            emptyMap()
+        } else {
+            database.e2eMediaKeyDao().findByFileIds(fileIds)
+                .associate { it.fileId to it.name }
+        }
+        return rows.map { row ->
+            attachmentsByMessage[row.id].orEmpty().firstNotNullOfOrNull { attachment ->
+                val fileId = RelayMediaFilename.parse(attachment.fileName)
+                val effectiveName = when {
+                    fileId == null -> attachment.fileName
+                    keyNames.containsKey(fileId) -> keyNames[fileId]
+                    else -> null
+                }
+                val chunk = parseChunkTransfer(effectiveName)
+                when {
+                    chunk != null -> WindowRowRef(
+                        id = row.id,
+                        logicalKey = "t:${row.direction}:${row.address}:" +
+                            "${chunk.kindKey}:${chunk.transferId}",
+                        chunkIndex = chunk.index,
+                    )
+                    fileId != null && !keyNames.containsKey(fileId) -> WindowRowRef(
+                        id = row.id,
+                        logicalKey = "m:${row.id}",
+                        unknownChunkLike = true,
+                    )
+                    else -> null
+                }
+            } ?: WindowRowRef(id = row.id, logicalKey = "m:${row.id}")
         }
     }
 
@@ -689,6 +810,17 @@ class ConversationRepositoryImpl @Inject constructor(
          * 500 stays safely under the cap with room for the rest of the query.
          */
         private const val ATTACHMENT_FETCH_BATCH_SIZE: Int = 500
+
+        /** Rows fetched per window-expansion step (see [expandWindowRows]). */
+        private const val WINDOW_EXPANSION_BATCH: Int = 128
+
+        /**
+         * Cap on rows expansion may add past the window limit, so a
+         * history of nothing but chunked transfers cannot pull the
+         * whole thread into the first paint. 2048 rows cover 32
+         * full HD videos — far past any realistic visible window.
+         */
+        private const val MAX_WINDOW_EXPANSION_ROWS: Int = 2048
         /**
          * Rapprochement d'une conversation 1-to-1 par la clé numérique canonique [blockKey]
          * (9 chiffres significatifs). Extrait ici en fonction pure (aucune dépendance Room)
@@ -1516,6 +1648,9 @@ class ConversationRepositoryImpl @Inject constructor(
 private data class WindowRows(
     val rows: List<MessageEntity>,
     val hasMoreOlder: Boolean?,
+    /** Visible units the window should hold (the spec's limit). */
+    val limit: Int,
+    val attachmentsByMessage: Map<Long, List<Attachment>> = emptyMap(),
 )
 
 /**

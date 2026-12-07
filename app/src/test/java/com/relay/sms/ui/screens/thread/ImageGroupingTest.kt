@@ -258,30 +258,13 @@ class ImageGroupingTest {
     }
 
     @Test
-    fun `leader slot interpolates collapsed to natural height`() {
-        // Portrait MMS photo: collapsed stack tile clamps to
-        // 325dp, natural height at tile width is 480dp. The
-        // first expanded frame must keep the collapsed height
-        // (no one-frame leader jump displacing the next bubble),
-        // then grow to natural across the spill.
-        assertThat(imageGroupLeaderExpandFraction(0f, 325f, 480f))
-            .isWithin(0.001f).of(325f / 480f)
-        assertThat(imageGroupLeaderExpandFraction(1f, 325f, 480f)).isEqualTo(1f)
-        val mid = imageGroupLeaderExpandFraction(0.5f, 325f, 480f)
-        assertThat(mid).isGreaterThan(325f / 480f)
-        assertThat(mid).isLessThan(1f)
-        // Landscape first photo: slot shrinks from the clamped
-        // stack height down to natural, never jumps either.
-        assertThat(imageGroupLeaderExpandFraction(0f, 200f, 120f))
-            .isWithin(0.001f).of(200f / 120f)
-        // Unknown dimensions / E2E HD: both heights are the
-        // uniform tile, fraction stays 1 (no change).
-        assertThat(imageGroupLeaderExpandFraction(0f, 325f, 325f)).isEqualTo(1f)
-        assertThat(imageGroupLeaderExpandFraction(0.5f, 325f, 325f)).isEqualTo(1f)
-    }
-
-    @Test
-    fun `multi-photo leader fraction starts at collapsed height`() {
+    fun `first photo is fully out from the first expanded frame`() {
+        // Round 3 (Kristin 2026-12-06): expansion is
+        // final-height with a transform grow/slide. The first
+        // photo never interpolates its slot and no departing
+        // captions duplicate the members' own — heights are
+        // final in the first expanded frame, so the pin holds
+        // and the texts above never jitter or come down.
         val portrait = { id: Long ->
             attachment(id, 1, width = 1000, height = 2000)
         }
@@ -289,6 +272,7 @@ class ImageGroupingTest {
             1,
             at(10),
             attachments = listOf(portrait(10), portrait(11), portrait(12)),
+            body = "caption",
         )
         val group = computeImageGroups(listOf(multi)).getValue(1L)
         val folded = imageGroupAttachmentExpandFractions(
@@ -296,8 +280,7 @@ class ImageGroupingTest {
             group,
             multi,
         )
-        assertThat(folded[0]).isWithin(0.001f).of(325f / 480f)
-        assertThat(folded.drop(1)).containsExactly(0f, 0f).inOrder()
+        assertThat(folded).containsExactly(1f, 0f, 0f).inOrder()
         val done = imageGroupAttachmentExpandFractions(
             androidx.compose.runtime.mutableStateOf(1f),
             group,
@@ -307,42 +290,52 @@ class ImageGroupingTest {
     }
 
     @Test
-    fun `departing captions are the non-leader captions only`() {
-        // Collapsed, every caption renders below the stack inside
-        // the leader item; expanded, each rejoins its own photo.
-        // Only the non-leader captions leave the leader item, so
-        // only they need the shrink-away continuity slot — the
-        // leader's own caption stays put either way.
-        val leader = msg(1, at(10), body = "first")
-        val second = msg(2, at(10), body = "second")
-        val third = msg(3, at(10))
-        val fourth = msg(4, at(10), body = "fourth")
-        val group = computeImageGroups(
-            listOf(leader, second, third, fourth),
-        ).getValue(1L)
-        assertThat(imageGroupDepartingCaptions(group, leader).map { it.id })
-            .containsExactly(2L, 4L)
-            .inOrder()
-        // A non-leader member never carries departing captions.
-        assertThat(imageGroupDepartingCaptions(group, second)).isEmpty()
-        // A captionless group departs nothing.
-        val plain = computeImageGroups(
-            listOf(msg(5, at(10)), msg(6, at(10))),
-        ).getValue(5L)
-        assertThat(imageGroupDepartingCaptions(plain, plain.first)).isEmpty()
-    }
-
-    @Test
-    fun `departing caption fraction shrinks across the spill`() {
-        // Full height in the first expanded frame (the leader
-        // item matches its collapsed height exactly), gone when
-        // the spill lands, linear between — never a one-frame
-        // drop of the whole caption block.
-        assertThat(imageGroupDepartingCaptionFraction(0f)).isEqualTo(1f)
-        assertThat(imageGroupDepartingCaptionFraction(0.5f)).isEqualTo(0.5f)
-        assertThat(imageGroupDepartingCaptionFraction(1f)).isEqualTo(0f)
-        assertThat(imageGroupDepartingCaptionFraction(1.05f)).isEqualTo(0f)
-        assertThat(imageGroupDepartingCaptionFraction(-0.1f)).isEqualTo(1f)
+    fun `reveal transform grows and slides out of the deck`() {
+        // Kristin 2026-12-06: keep the grow/slide animation.
+        // The motion is transform-only at final layout height
+        // (desktop keyframes), so a 9/16-photo spill cannot
+        // displace the leader or the texts above it.
+        val start = com.relay.sms.ui.components.imageGroupRevealTransform(
+            fraction = 0f,
+            outgoing = false,
+        )
+        assertThat(start.alpha).isWithin(0.001f).of(0.55f)
+        assertThat(start.translationYFraction).isWithin(0.001f).of(-0.72f)
+        assertThat(start.rotationDegrees).isWithin(0.001f).of(2.2f)
+        assertThat(start.scale).isWithin(0.001f).of(0.96f)
+        val mid = com.relay.sms.ui.components.imageGroupRevealTransform(
+            fraction = 0.6f,
+            outgoing = false,
+        )
+        assertThat(mid.alpha).isWithin(0.001f).of(0.92f)
+        assertThat(mid.translationYFraction).isWithin(0.001f).of(-0.18f)
+        assertThat(mid.rotationDegrees).isWithin(0.001f).of(0.8f)
+        assertThat(mid.scale).isWithin(0.001f).of(0.985f)
+        val done = com.relay.sms.ui.components.imageGroupRevealTransform(
+            fraction = 1f,
+            outgoing = false,
+        )
+        assertThat(done.alpha).isWithin(0.001f).of(1f)
+        assertThat(done.translationYFraction).isWithin(0.001f).of(0f)
+        assertThat(done.rotationDegrees).isWithin(0.001f).of(0f)
+        assertThat(done.scale).isWithin(0.001f).of(1f)
+        // A sent stack mirrors the deck tilt.
+        val sent = com.relay.sms.ui.components.imageGroupRevealTransform(
+            fraction = 0f,
+            outgoing = true,
+        )
+        assertThat(sent.rotationDegrees).isWithin(0.001f).of(-2.2f)
+        // Monotonic slide/grow: never jumps back up the deck.
+        val fractions = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+        val transforms = fractions.map { fraction ->
+            com.relay.sms.ui.components.imageGroupRevealTransform(
+                fraction = fraction,
+                outgoing = false,
+            )
+        }
+        assertThat(transforms.map { it.translationYFraction })
+            .isInOrder()
+        assertThat(transforms.map { it.scale }).isInOrder()
     }
 
     @Test

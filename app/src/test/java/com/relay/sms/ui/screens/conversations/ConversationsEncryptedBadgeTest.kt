@@ -154,6 +154,7 @@ class ConversationsEncryptedBadgeTest {
                 customCategoryRepo = null,
                 scheduledRepo = null,
                 peerProfileStore = null,
+                probeManager = null,
             ),
         )
     }

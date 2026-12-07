@@ -297,6 +297,7 @@ class ConversationsImportProgressTest {
                 customCategoryRepo = null,
                 scheduledRepo = null,
                 peerProfileStore = null,
+                probeManager = null,
             ),
         )
     }

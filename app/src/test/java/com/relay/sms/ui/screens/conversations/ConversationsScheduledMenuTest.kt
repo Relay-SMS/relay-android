@@ -167,6 +167,7 @@ class ConversationsScheduledMenuTest {
                 customCategoryRepo = null,
                 scheduledRepo = scheduledRepo,
                 peerProfileStore = null,
+                probeManager = null,
             ),
         )
     }

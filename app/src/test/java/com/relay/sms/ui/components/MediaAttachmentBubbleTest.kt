@@ -144,6 +144,12 @@ class MediaAttachmentBubbleTest {
         ).isFalse()
     }
 
+    @Test
+    fun `separate caption uses normal bubble width`() {
+        assertThat(MEDIA_CAPTION_MAX_WIDTH).isEqualTo(320.dp)
+        assertThat(MEDIA_CAPTION_MAX_WIDTH).isGreaterThan(MEDIA_IMAGE_WIDTH)
+    }
+
     /**
      * Group-caption fix — a group caption's timestamp drops to
      * its own row below the caption (the inset row put it beside

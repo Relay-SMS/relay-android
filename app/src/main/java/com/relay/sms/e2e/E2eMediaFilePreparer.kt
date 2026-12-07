@@ -126,7 +126,7 @@ class E2eMediaFilePreparer @Inject constructor(
                             // the grey Receiving card. Best-effort:
                             // no preview file / decode failure just
                             // omits the field (old behavior).
-                            val thumbB64 = chunkLeaderThumbJpeg(input.file.name)
+                            val thumbB64 = chunkLeaderThumbJpeg(input.file.name, plaintext)
                                 ?.let { thumb ->
                                     E2eMediaKeyMessage.encryptThumb(
                                         cipher,
@@ -178,33 +178,65 @@ class E2eMediaFilePreparer @Inject constructor(
     }
 
     /**
-     * Tiny preview JPEG for an HD media chunk leader, from the
-     * sender preview copy (`chunked_media/<tid>.<ext>`, written
-     * before chunk 1 sends). Null for non-leader / non-media
-     * chunks and any decode failure. Longest side 48px, quality
-     * stepped down until under the wire cap.
+     * Tiny preview JPEG for an HD media chunk leader. Sources,
+     * in order: the sender preview copy
+     * (`chunked_media/<tid>.<ext>`, written before chunk 1 sends
+     * on the phone), the retained source
+     * (`chunked_retained/<tid>.<ext>`, survives a cache clear),
+     * an already-materialized `<tid>.thumb.jpg`, and finally a
+     * partial decode of the leader chunk's own bytes — the
+     * linked-device send path, where the hub only ever sees one
+     * chunk at a time and no preview copy exists on it. A
+     * truncated JPEG/WebP/GIF still decodes its top rows, which
+     * at 48px is a usable blurry preview; video has no partial
+     * fallback. Null for non-leader / non-media chunks and any
+     * decode failure. Longest side 48px, quality stepped down
+     * until under the wire cap. The image decode is sampled:
+     * decoding a full HD photo just to shrink it to 48px could
+     * OOM and silently drop the preview (grey card for the
+     * whole transfer, Kristin 2026-12-06).
      */
-    private fun chunkLeaderThumbJpeg(chunkFileName: String): ByteArray? =
+    private fun chunkLeaderThumbJpeg(
+        chunkFileName: String,
+        leaderChunkBytes: ByteArray,
+    ): ByteArray? =
         runCatching {
             val chunk = com.relay.sms.data.stickers.parseMediaChunk(chunkFileName)
                 ?: return@runCatching null
             if (chunk.index != 1) return@runCatching null
-            val preview = File(
-                context.cacheDir,
-                "chunked_media/${chunk.transferId}.${chunk.extension}",
-            ).takeIf { it.exists() && it.length() > 0L } ?: return@runCatching null
-            val bitmap = if (chunk.isVideo) {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    retriever.setDataSource(preview.absolutePath)
-                    retriever.getFrameAtTime(0)
-                } finally {
-                    runCatching { retriever.release() }
+            val source = listOf(
+                File(
+                    context.cacheDir,
+                    "chunked_media/${chunk.transferId}.${chunk.extension}",
+                ),
+                File(
+                    context.filesDir,
+                    "chunked_retained/${chunk.transferId}.${chunk.extension}",
+                ),
+            ).firstOrNull { it.exists() && it.length() > 0L }
+            if (source == null) {
+                val existingThumb = File(
+                    context.cacheDir,
+                    "chunked_media/${chunk.transferId}.thumb.jpg",
+                ).takeIf { it.exists() && it.length() in 1..E2eMediaKeyMessage.MAX_THUMB_BYTES.toLong() }
+                if (existingThumb != null) return@runCatching existingThumb.readBytes()
+                if (chunk.isVideo) return@runCatching null
+            }
+            val bitmap = when {
+                chunk.isVideo -> {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(source!!.absolutePath)
+                        retriever.getFrameAtTime(0)
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
                 }
-            } else {
-                BitmapFactory.decodeFile(preview.absolutePath)
+                source != null -> decodeSampled(source)
+                else -> decodeSampled(leaderChunkBytes)
             } ?: return@runCatching null
-            val scale = 48f / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
+            val scale = THUMB_MAX_SIDE_PX.toFloat() /
+                maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
             val scaled = if (scale < 1f) {
                 Bitmap.createScaledBitmap(
                     bitmap,
@@ -226,6 +258,26 @@ class E2eMediaFilePreparer @Inject constructor(
             bytes.takeIf { it.size <= E2eMediaKeyMessage.MAX_THUMB_BYTES }
         }.getOrNull()
 
+    /** Sampled decode of an image file toward [THUMB_MAX_SIDE_PX]; null on failure. */
+    private fun decodeSampled(file: File): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = thumbSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeFile(file.absolutePath, options)
+    }
+
+    /** Sampled decode of (possibly truncated) image bytes; null on failure. */
+    private fun decodeSampled(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = thumbSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
@@ -237,5 +289,26 @@ class E2eMediaFilePreparer @Inject constructor(
 
         /** A ciphertext temp file older than this is a leaked one (pruned on prepare). */
         const val STALE_CIPHER_MS = 24 * 60 * 60 * 1000L
+
+        /** Longest side of the tiny HD leader preview, in pixels. */
+        const val THUMB_MAX_SIDE_PX = 48
     }
+}
+
+/**
+ * Power-of-two decode sample that brings the longest side to
+ * at most twice [E2eMediaFilePreparer.THUMB_MAX_SIDE_PX] (the
+ * exact scale-down happens on the sampled bitmap). Unknown
+ * bounds (a truncated header) sample by 8 — still far cheaper
+ * than a full decode, and the partial rows that do decode are
+ * the preview.
+ */
+internal fun thumbSampleSize(width: Int, height: Int): Int {
+    val longest = maxOf(width, height)
+    if (longest <= 0) return 8
+    var sample = 1
+    while (longest / (sample * 2) >= E2eMediaFilePreparer.THUMB_MAX_SIDE_PX) {
+        sample *= 2
+    }
+    return sample
 }

@@ -522,6 +522,16 @@ internal class E2eHandshakeSignalHandler(
                     packet.avatarHashHex,
                 )
             }.getOrDefault(false)
+            // PII-free diagnostic: whether the packet won
+            // last-writer-wins and whether it carried an
+            // avatar (a winning no-avatar packet is the
+            // stale-avatar clear) — never address/name/hash.
+            Timber.i(
+                "E2E: profile received won=%s avatar=%s name=%s",
+                won,
+                packet.avatarHashHex != null,
+                packet.displayName != null,
+            )
             // Chunks can complete before this packet lands
             // (data SMS order is not guaranteed): a buffered
             // thumbnail matching this profile is stored now.

@@ -98,12 +98,16 @@ fun memberDisplayName(canonicalAddress: String, memberNames: Map<String, String>
  * or after the last message when it is newer than everything loaded.
  *
  * The merge is deliberately window-friendly, so it never disturbs the
- * bounded-window paging: a notice older than the first loaded message
- * renders above it (at the top of the window) instead of vanishing, and
- * settles into its true position as older pages load; a notice newer
- * than the window's last message renders after it. [messages] must be
- * in display order (ascending by date, as the window query returns);
- * [notices] are sorted by date here, so the caller need not sort them.
+ * bounded-window paging. When older messages exist past the loaded
+ * window ([hasOlderMessages]), a notice older than the first loaded
+ * message stays unplaced until its page loads — piling every older
+ * notice above the window's first message put the whole encryption
+ * history at the bottom of the thread on open (Kristin 2026-12-06).
+ * At the thread start it renders above the first message, its true
+ * position. A notice newer than the window's last message renders
+ * after it. [messages] must be in display order (ascending by date,
+ * as the window query returns); [notices] are sorted by date here,
+ * so the caller need not sort them.
  *
  * Pure Kotlin, no Android APIs — fully unit testable.
  */
@@ -112,11 +116,18 @@ object E2eThreadNotices {
     fun place(
         messages: List<Message>,
         notices: List<E2eNoticeUi>,
+        hasOlderMessages: Boolean = false,
     ): E2eNoticePlacement {
         val before = Array(messages.size) { mutableListOf<E2eNoticeUi>() }
         val trailing = mutableListOf<E2eNoticeUi>()
         var messageIndex = 0
         for (notice in notices.sortedBy { it.date }) {
+            // Older than the loaded window: its page has not
+            // loaded yet, so it renders nowhere for now instead
+            // of piling above the window's first message.
+            if (hasOlderMessages && messages.isNotEmpty() && notice.date < messages.first().date) {
+                continue
+            }
             while (messageIndex < messages.size && messages[messageIndex].date < notice.date) {
                 messageIndex++
             }

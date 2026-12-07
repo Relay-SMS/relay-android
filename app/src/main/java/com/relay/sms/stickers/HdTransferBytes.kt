@@ -86,6 +86,79 @@ internal fun hdTransferBytes(
     return HdTransferBytes(transferredBytes = transferred, totalBytes = total)
 }
 
+/** Which loader a chunked transfer may show. */
+internal enum class HdProgressKind { Determinate, Indeterminate, None }
+
+/**
+ * A completed transfer never shows a loader again: reassembly
+ * after the final chunk is not transfer progress, and an
+ * indeterminate sweep there read as the app still checking
+ * after the video had finished (Kristin 2026-12-06). Failed
+ * chunks keep the determinate card so retry stays visible.
+ */
+internal fun hdProgressKind(
+    complete: Boolean,
+    failedChunkCount: Int = 0,
+    knownFraction: Boolean = true,
+): HdProgressKind = when {
+    complete && failedChunkCount == 0 -> HdProgressKind.None
+    knownFraction -> HdProgressKind.Determinate
+    else -> HdProgressKind.Indeterminate
+}
+
+/** What a chunked transfer renders while its file materializes. */
+internal enum class HdTransferRender { Media, Nothing, Progress, Retry }
+
+/**
+ * Completed HD media is just the clickable image/video: no
+ * shimmer, placeholder or loader while reassembly finishes in
+ * the background (Kristin 2026-12-06). With no preview to show
+ * yet, render nothing rather than a placeholder tile.
+ * Incomplete transfers keep progress; failed chunks keep retry.
+ */
+internal fun hdTransferRender(
+    complete: Boolean,
+    failedChunkCount: Int = 0,
+    hasPreview: Boolean,
+): HdTransferRender = when {
+    failedChunkCount > 0 -> HdTransferRender.Retry
+    !complete -> HdTransferRender.Progress
+    hasPreview -> HdTransferRender.Media
+    else -> HdTransferRender.Nothing
+}
+
+/**
+ * True when the loaded thread window cuts this transfer: its
+ * first part is not among [partIndices], so the rows on screen
+ * are only the tail of the transfer. Classification over a
+ * sliced window reads a delivered send as partial (50 of 64
+ * parts = 10.7/13.7 MB) whose "last chunk" is an old row, so
+ * the stall timer fired and a video the recipient had already
+ * received showed "Couldn't send" + Retry until a scroll paged
+ * the rest in (Kristin 2026-12-06). The window expansion keeps
+ * this from happening on thread open; this guard covers every
+ * other slicing (expansion cap, search-jump windows).
+ */
+internal fun hdTransferWindowSliced(partIndices: List<Int>): Boolean =
+    (partIndices.minOrNull() ?: 1) > 1
+
+/**
+ * Whether an outgoing chunked transfer may show the failure +
+ * retry overlay: a genuinely failed chunk, or no new chunk row
+ * for [stallMs]. Never for a window-sliced transfer — its
+ * missing parts and old "last chunk" are artifacts of what is
+ * loaded, not of the send, and retrying would re-send media
+ * that may already have arrived.
+ */
+internal fun hdSendingFailureVisible(
+    partIndices: List<Int>,
+    failedChunkCount: Int,
+    lastChunkDateMs: Long,
+    nowMs: Long,
+    stallMs: Long,
+): Boolean = !hdTransferWindowSliced(partIndices) &&
+    (failedChunkCount > 0 || nowMs - lastChunkDateMs > stallMs)
+
 /** "0.3/1.0 MB" — one decimal, like the desktop size labels. */
 internal fun formatHdTransferMb(bytes: HdTransferBytes): String {
     val mib = 1024.0 * 1024.0
@@ -96,6 +169,21 @@ internal fun formatHdTransferMb(bytes: HdTransferBytes): String {
         bytes.totalBytes / mib,
     )
 }
+
+/**
+ * The widest text the pill will show for this transfer — the
+ * final total/total. The pill reserves this width from the
+ * first chunk: proportional digits made the pill's left edge
+ * jump a few dp on every chunk arrival, a slight flash at the
+ * tile's bottom (Kristin 2026-12-06).
+ */
+internal fun hdTransferPillReserveText(bytes: HdTransferBytes): String =
+    formatHdTransferMb(
+        HdTransferBytes(
+            transferredBytes = bytes.totalBytes,
+            totalBytes = bytes.totalBytes,
+        ),
+    )
 
 /**
  * The chunk-transfer loader: a 10dp rounded bar, light fill on a
@@ -286,11 +374,29 @@ internal fun HdTransferStatusPill(
                 modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.width(4.dp))
-            Text(
-                text = mbText,
-                color = Color.White,
-                style = RelayText.BubbleMeta,
+            // Fixed width: an invisible total/total reserves the
+            // pill's final width, tabular digits keep every
+            // chunk's update inside it — the pill never resizes
+            // or flashes as chunks arrive.
+            val pillTextStyle = RelayText.BubbleMeta.copy(
+                fontFeatureSettings = "tnum",
             )
+            Box {
+                Text(
+                    text = hdTransferPillReserveText(bytes),
+                    color = Color.White,
+                    style = pillTextStyle,
+                    maxLines = 1,
+                    modifier = Modifier.alpha(0f),
+                )
+                Text(
+                    text = mbText,
+                    color = Color.White,
+                    style = pillTextStyle,
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
         }
     }
 }

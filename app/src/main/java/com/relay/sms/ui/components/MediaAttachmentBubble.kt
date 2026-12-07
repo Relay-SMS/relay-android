@@ -49,20 +49,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -103,74 +100,98 @@ internal val MEDIA_IMAGE_WIDTH = 240.dp
 internal val MEDIA_IMAGE_HEIGHT = 325.dp
 
 /**
- * The photo-stack unfold on one slot (a member item, or one
- * photo inside a multi-photo message): while the tap's phased
- * spill runs, the slot reports [fraction] of its natural
- * height (the staggered share from the grouping rule), clipped
- * so the photo reveals as the slot grows instead of painting
- * over the messages below, sliding down into its slot and
- * fading in as it comes — a card sliding out of the deck. An
- * explicit fraction, not animateContentSize: a slot first
- * composed mid-unfold starts at the fraction's height and
- * grows with the spill, instead of appearing full-height in
- * one frame.
+ * A separate media caption is a regular text bubble, so it
+ * uses the normal bubble cap rather than squeezing into the
+ * 240dp photo width (Kristin 2026-12-06). A joined
+ * single-image caption remains image-width as one bubble.
  */
-internal fun Modifier.imageGroupUnfold(
-    fraction: Float?,
-): Modifier = if (fraction != null && fraction != 1f) {
-    this
-        .graphicsLayer {
-            alpha = 0.35f + 0.65f * fraction.coerceIn(0f, 1f)
-        }
-        .clipToBounds()
-        .layout { measurable, constraints ->
-            val placeable = measurable.measure(
-                constraints.copy(maxHeight = Constraints.Infinity),
-            )
-            val height = (placeable.height * fraction)
-                .roundToInt()
-                .coerceAtLeast(0)
-            layout(placeable.width, height) {
-                val slidePx = (
-                    (1f - fraction.coerceIn(0f, 1f)) *
-                        IMAGE_GROUP_UNFOLD_SLIDE_DP.dp.toPx()
-                    ).roundToInt()
-                placeable.placeRelative(0, -slidePx)
-            }
-        }
-} else {
-    this
-}
-
-/** How far an unfolding photo slides down into its slot, in dp. */
-private const val IMAGE_GROUP_UNFOLD_SLIDE_DP = 48
+internal val MEDIA_CAPTION_MAX_WIDTH = 320.dp
 
 /**
- * The FIRST photo's slot during a stack spill: height-only
- * interpolation from the collapsed stack height to the natural
- * height (the fraction comes from the grouping rule), with no
- * fade and no slide — the front card was already fully visible
- * collapsed, so dimming or sliding it would itself flash. The
- * photo is clipped to the slot while it grows/shrinks into its
- * natural height, keeping the leader item's height continuous
- * so neighbouring bubbles never jump in the first frame.
+ * One slot's grow/slide transform during a photo-stack
+ * expansion: [translationYFraction] of the slot's own height,
+ * [rotationDegrees] toward the thread centre, uniform [scale]
+ * and [alpha]. Pure so the deck motion is unit-testable.
  */
-internal fun Modifier.imageGroupLeaderExpand(
+internal data class ImageGroupRevealTransform(
+    val alpha: Float,
+    val translationYFraction: Float,
+    val rotationDegrees: Float,
+    val scale: Float,
+)
+
+/**
+ * The deck grow/slide at [fraction] (0 = still in the stack,
+ * 1 = settled in its slot), mirroring the desktop keyframes:
+ * the photo starts up at the stack's position, fanned at the
+ * peek layers' tilt and slightly small, then slides down and
+ * grows into place. A sent stack mirrors the tilt.
+ */
+internal fun imageGroupRevealTransform(
+    fraction: Float,
+    outgoing: Boolean,
+): ImageGroupRevealTransform {
+    val f = fraction.coerceIn(0f, 1f)
+    // Desktop keyframe stops: 0% / 60% / 100%.
+    val stop = if (f <= 0.6f) {
+        val t = f / 0.6f
+        ImageGroupRevealTransform(
+            alpha = 0.55f + 0.37f * t,
+            translationYFraction = -0.72f + 0.54f * t,
+            rotationDegrees = 2.2f - 1.4f * t,
+            scale = 0.96f + 0.025f * t,
+        )
+    } else {
+        val t = (f - 0.6f) / 0.4f
+        ImageGroupRevealTransform(
+            alpha = 0.92f + 0.08f * t,
+            translationYFraction = -0.18f + 0.18f * t,
+            rotationDegrees = 0.8f - 0.8f * t,
+            scale = 0.985f + 0.015f * t,
+        )
+    }
+    return ImageGroupRevealTransform(
+        alpha = stop.alpha,
+        translationYFraction = stop.translationYFraction,
+        rotationDegrees = if (outgoing) {
+            -stop.rotationDegrees
+        } else {
+            stop.rotationDegrees
+        },
+        scale = stop.scale,
+    )
+}
+
+/**
+ * The photo-stack reveal on one slot (a member item, or one
+ * photo inside a multi-photo message): while the tap's
+ * staggered reveal runs, the slot grows/slides out of the
+ * deck into its place (Kristin 2026-12-06 — she likes the
+ * grow/slide and does not want to lose it). The motion is
+ * transform-only at FINAL layout height: animating the
+ * layout height displaced the leader in the reversed list
+ * every frame and the anchor correction landed a frame
+ * behind, so the texts above the group jittered and came
+ * down beside the first photo — worst on large groups
+ * (9/16 photos), where the total growth is biggest. With
+ * heights final from the first expanded frame the pin holds
+ * exactly, nothing above the group moves however many
+ * photos spill, and each caption rides its own photo (one
+ * copy, never a departing duplicate).
+ */
+internal fun Modifier.imageGroupReveal(
     fraction: Float?,
-): Modifier = if (fraction != null && fraction != 1f) {
-    this
-        .clipToBounds()
-        .layout { measurable, constraints ->
-            val placeable = measurable.measure(
-                constraints.copy(maxHeight = Constraints.Infinity),
-            )
-            val height = (placeable.height * fraction)
-                .roundToInt()
-                .coerceAtLeast(0)
-            layout(placeable.width, height) {
-                placeable.placeRelative(0, 0)
-            }
-        }
+    outgoing: Boolean = false,
+): Modifier = if (fraction != null && fraction < 1f) {
+    val transform = imageGroupRevealTransform(fraction, outgoing)
+    this.graphicsLayer {
+        alpha = transform.alpha
+        translationY = transform.translationYFraction * size.height
+        rotationZ = transform.rotationDegrees
+        scaleX = transform.scale
+        scaleY = transform.scale
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+    }
 } else {
     this
 }
@@ -534,7 +555,7 @@ fun MediaAttachmentBubble(
             // keeps it too.
             val separateCaption = hasCaption && !joinedCaption
             val previewsContent: @Composable () -> Unit = {
-                Box(Modifier.imageGroupLeaderExpand(groupExpandFractions.getOrNull(0))) {
+                Box {
                     MediaPreviewRow(
                         attachment = attachment,
                         previewShape = if (joinedCaption) joinedMediaShape() else shape,
@@ -563,8 +584,9 @@ fun MediaAttachmentBubble(
                         } else {
                             Alignment.Start
                         },
-                        modifier = Modifier.imageGroupUnfold(
+                        modifier = Modifier.imageGroupReveal(
                             groupExpandFractions.getOrNull(index + 1),
+                            outgoing = isOut,
                         ),
                     ) {
                         if (!joinedCaption) {
@@ -1140,11 +1162,11 @@ internal fun StackCaptionBubble(
     val textColor = if (bigEmoji || !isOutgoing) cs.onSurface else colors.text
     Column(
         modifier = Modifier
-            // Cap at the IMAGE width, never image + save disc
-            // (Kristin 2026-12-03: the 320dp caption spanned
-            // past the photo, floating the heart reaction far
-            // right until expansion narrowed it to the photo).
-            .widthIn(max = MEDIA_IMAGE_WIDTH)
+            // Regular text-bubble width: long captions wrap
+            // like ordinary messages instead of squeezing into
+            // the photo width. The reaction overlay wraps this
+            // caption, so its badge follows the caption edge.
+            .widthIn(max = MEDIA_CAPTION_MAX_WIDTH)
             .clip(RoundedCornerShape(24.dp))
             .then(if (bigEmoji) Modifier else Modifier.background(colors.background))
             .combinedClickable(onClick = onExpand, onLongClick = onLongClick)
@@ -1629,14 +1651,13 @@ private fun MediaCaptionBar(
         .then(
             // Joined: exactly the image width (one bubble with
             // the photo). Separate: hug the caption + timestamp
-            // row, capped at the image width — a short caption
-            // (Kristin's emoji under an expanded group) must not
-            // stretch to the full 240dp; the timestamp row's own
-            // width pushes the bubble only as wide as it needs.
+            // row up to the regular text-bubble cap — a short
+            // caption still hugs its content, while a long one
+            // wraps like an ordinary message.
             if (joinedCaption) {
                 Modifier.width(MEDIA_IMAGE_WIDTH)
             } else {
-                Modifier.widthIn(max = MEDIA_IMAGE_WIDTH)
+                Modifier.widthIn(max = MEDIA_CAPTION_MAX_WIDTH)
             },
         )
         .clip(if (joinedCaption) joinedCaptionShape() else shape)

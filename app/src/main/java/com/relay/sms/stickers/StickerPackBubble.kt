@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -85,8 +87,10 @@ import com.relay.sms.ui.components.BubbleReactionOverlay
 import com.relay.sms.ui.components.BubbleTimestamp
 import com.relay.sms.ui.components.GroupMessageAvatar
 import com.relay.sms.ui.components.QuickReactionConfig
+import com.relay.sms.ui.components.SmartActionPill
 import com.relay.sms.ui.components.groupMessageRowStartPadding
 import com.relay.sms.ui.components.jumpHighlightRing
+import com.relay.sms.ui.components.rememberAttachmentOpener
 import com.relay.sms.ui.screens.thread.E2eMediaResolverEntryPoint
 import com.relay.sms.ui.screens.thread.isLastOfGroupSenderRun
 import com.relay.sms.ui.screens.thread.isLastOfSenderRun
@@ -126,11 +130,86 @@ private const val SENDING_STALL_MS = 10L * 60 * 1000
  */
 private const val CHUNK_RECOVERY_RECHECK_MS = 60_000L
 
+/**
+ * Whether an unclassified incoming encrypted-media row is a
+ * pending chunk of an already-visible HD transfer (the caller
+ * checks an incomplete transfer from the same sender exists):
+ * its stored name is a relay-media part and its key — which
+ * carries the chunk name — has not landed yet.
+ */
+internal fun shouldSuppressPendingChunkRow(
+    incoming: Boolean,
+    encrypted: Boolean,
+    soleStoredFileName: String?,
+    keyNameKnown: Boolean,
+): Boolean = incoming && encrypted && !keyNameKnown &&
+    RelayMediaFilename.parse(soleStoredFileName) != null
+
+/** The transfer-map key for a chunk wire name, or null when not a chunk. */
+internal fun chunkTransferKey(fileName: String?): String? {
+    val packChunk = parseStickerPackChunk(fileName)
+    val singleChunk = if (packChunk == null) parseSingleStickerChunk(fileName) else null
+    val mediaChunk = if (packChunk == null && singleChunk == null) {
+        parseMediaChunk(fileName)
+    } else {
+        null
+    }
+    return packChunk?.transferId
+        ?: singleChunk?.let { "${it.transferId}:s:${it.extension}" }
+        ?: mediaChunk?.let { "${it.transferId}:m:${it.extension}" }
+}
+
+/** The latest incomplete incoming HD media transfer from [address], if any. */
+internal fun activeIncomingMediaTransfer(
+    transfers: List<StickerPackTransfer>,
+    leaderAddress: (StickerPackTransfer) -> String?,
+    address: String,
+): StickerPackTransfer? = transfers.lastOrNull { transfer ->
+    transfer.incoming &&
+        !transfer.complete &&
+        transfer.mediaExtension != null &&
+        leaderAddress(transfer) == address
+}
+
+/**
+ * The active transfer an unclassified pending part belongs to,
+ * or null when the row must render on its own (see
+ * [shouldSuppressPendingChunkRow]).
+ */
+internal fun pendingChunkActiveTransfer(
+    transfers: List<StickerPackTransfer>,
+    messagesById: Map<Long, Message>,
+    offerMessage: StickerPackOfferMessage,
+    keyFileName: String?,
+): StickerPackTransfer? {
+    val message = messagesById[offerMessage.messageId]
+    val sole = message?.attachments?.singleOrNull()
+    val suppress = shouldSuppressPendingChunkRow(
+        incoming = offerMessage.incoming,
+        encrypted = message?.encrypted == true,
+        soleStoredFileName = sole?.fileName,
+        keyNameKnown = keyFileName != null,
+    )
+    return if (suppress) {
+        activeIncomingMediaTransfer(
+            transfers,
+            { messagesById[it.leaderMessageId]?.address },
+            offerMessage.address,
+        )
+    } else {
+        null
+    }
+}
+
 data class StickerPackTransferUi(
     val transfer: StickerPackTransfer,
     /** The present chunks' attachments, in chunk order. */
     val chunkAttachments: List<Attachment>,
-    val isLeader: Boolean,
+    /** This chunk row is the transfer's anchor — it renders the
+     * one bubble (see StickerPackTransfer.anchorMessageId). */
+    val isAnchor: Boolean,
+    /** First chunk: caption/reaction identity, wherever it sits. */
+    val leaderMessage: Message,
     val lastMessage: Message,
     val showTimestamp: Boolean,
     val showStatus: Boolean,
@@ -263,14 +342,22 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
                     totalParts = transfer.total,
                     exactTotalBytes = senderPreviewBytes,
                 ),
-                isLeader = false,
+                isAnchor = false,
+                leaderMessage = messagesById.getValue(transfer.leaderMessageId),
                 lastMessage = lastMessage,
                 showTimestamp = isLastOfSenderRun(lastMessage, nextAfterLast),
                 showStatus = isLastOutgoingOfRun(lastMessage, nextAfterLast),
                 showSenderAvatar = isLastOfGroupSenderRun(lastMessage, nextAfterLast),
                 // Parts are latest-copy-per-index, so a re-sent
-                // chunk's fresh row clears its failure here.
-                failedChunkCount = if (transfer.incoming) {
+                // chunk's fresh row clears its failure here. A
+                // window-sliced transfer (first part not loaded)
+                // never counts failures: a re-sent copy may sit
+                // outside the window, and the tail alone must not
+                // brand a delivered send as failed.
+                failedChunkCount = if (
+                    transfer.incoming ||
+                    hdTransferWindowSliced(transfer.parts.map { it.index })
+                ) {
                     0
                 } else {
                     transfer.parts.count {
@@ -296,20 +383,7 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
         buildMap {
             for (offerMessage in offerMessages) {
                 for (attachment in offerMessage.attachments) {
-                    val packChunk = parseStickerPackChunk(attachment.fileName)
-                    val singleChunk = if (packChunk == null) {
-                        parseSingleStickerChunk(attachment.fileName)
-                    } else {
-                        null
-                    }
-                    val mediaChunk = if (packChunk == null && singleChunk == null) {
-                        parseMediaChunk(attachment.fileName)
-                    } else {
-                        null
-                    }
-                    val chunkKey = packChunk?.transferId
-                        ?: singleChunk?.let { "${it.transferId}:s:${it.extension}" }
-                        ?: mediaChunk?.let { "${it.transferId}:m:${it.extension}" }
+                    val chunkKey = chunkTransferKey(attachment.fileName)
                     if (chunkKey != null) {
                         val transfer = byKey[
                             Triple(chunkKey, offerMessage.incoming, offerMessage.address),
@@ -318,8 +392,37 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
                             put(
                                 offerMessage.messageId,
                                 uiByTransfer.getValue(transfer).copy(
-                                    isLeader = offerMessage.messageId == transfer.leaderMessageId,
+                                    isAnchor = offerMessage.messageId == transfer.anchorMessageId,
                                 ),
+                            )
+                        }
+                    } else {
+                        // A chunk whose key has not landed yet is
+                        // unclassified for a few frames: without
+                        // this it flashed its own full-height
+                        // pending card below the transfer card
+                        // (and auto-scrolled to it), jumping the
+                        // thread on every chunk (Kristin
+                        // 2026-12-06). While an incomplete
+                        // incoming HD transfer from the same
+                        // sender is on screen, the pending part
+                        // is that transfer's next chunk with
+                        // overwhelming probability — hide it as a
+                        // non-leader member until its key lands
+                        // and real classification takes over. A
+                        // genuinely separate photo is only hidden
+                        // until its key arrives or the transfer
+                        // completes, whichever is first.
+                        val active = pendingChunkActiveTransfer(
+                            transfers,
+                            messagesById,
+                            offerMessage,
+                            attachment.fileName,
+                        )
+                        if (active != null) {
+                            put(
+                                offerMessage.messageId,
+                                uiByTransfer.getValue(active).copy(isAnchor = false),
                             )
                         }
                     }
@@ -332,7 +435,7 @@ fun rememberStickerPackTransfers(messages: List<Message>): Map<Long, StickerPack
     // that file; the chunk bubble that used to write it may never
     // compose). The sender's preview copy already sits there.
     val completeMedia = result.values
-        .filter { it.isLeader && it.transfer.complete && it.transfer.mediaExtension != null }
+        .filter { it.isAnchor && it.transfer.complete && it.transfer.mediaExtension != null }
         .distinctBy { it.transfer.transferId }
     // Bumped when a reassembled file lands: the stack front
     // reads the cache file at compose time, so without a state
@@ -539,7 +642,7 @@ fun StickerPackBubble(
                 )
             }
             BubbleReactionOverlay(
-                reactionEmoji = message.reactionEmoji,
+                reactionEmoji = ui.leaderMessage.reactionEmoji,
                 isOutgoing = isOut,
                 bubbleColor = bubbleColors.background,
                 onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
@@ -649,7 +752,7 @@ fun StickerPackBubble(
                 onReply = onReply,
                 onReact = onReact,
                 quickReactions = quickReactions,
-                currentReaction = message.reactionEmoji.takeIf { message.reactionIsOwn },
+                currentReaction = ui.leaderMessage.reactionEmoji.takeIf { ui.leaderMessage.reactionIsOwn },
                 toggles = toggles,
                 onDelete = onDelete,
             )
@@ -921,7 +1024,7 @@ private fun SingleStickerChunkBubble(
                 )
             }
             BubbleReactionOverlay(
-                reactionEmoji = message.reactionEmoji,
+                reactionEmoji = ui.leaderMessage.reactionEmoji,
                 isOutgoing = isOut,
                 bubbleColor = cs.surfaceContainerHigh,
                 onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
@@ -960,9 +1063,9 @@ private fun SingleStickerChunkBubble(
                                     contentDescription = null,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .alpha(0.5f),
+                                        .alpha(if (transfer.complete) 1f else 0.5f),
                                 )
-                            } else {
+                            } else if (!transfer.complete) {
                                 TransferShimmerBackground(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -972,19 +1075,25 @@ private fun SingleStickerChunkBubble(
                             // Kristin's loader mockup: smaller bar
                             // across the middle of the dimmed
                             // sticker, white fill on black track.
-                            Box(modifier = Modifier.align(Alignment.Center)) {
-                                ChunkTransferProgress(
-                                    parts = transfer.parts.size,
-                                    total = transfer.total,
-                                    contentDescription = stringResource(
-                                        R.string.sending_sticker,
-                                    ),
-                                    barWidth = 120.dp,
-                                )
+                            if (!transfer.complete) {
+                                Box(modifier = Modifier.align(Alignment.Center)) {
+                                    ChunkTransferProgress(
+                                        parts = transfer.parts.size,
+                                        total = transfer.total,
+                                        contentDescription = stringResource(
+                                            R.string.sending_sticker,
+                                        ),
+                                        barWidth = 120.dp,
+                                    )
+                                }
                             }
-                            if (ui.failedChunkCount > 0 ||
-                                System.currentTimeMillis() - ui.lastMessage.date >
-                                SENDING_STALL_MS
+                            if (hdSendingFailureVisible(
+                                    partIndices = transfer.parts.map { it.index },
+                                    failedChunkCount = ui.failedChunkCount,
+                                    lastChunkDateMs = ui.lastMessage.date,
+                                    nowMs = System.currentTimeMillis(),
+                                    stallMs = SENDING_STALL_MS,
+                                )
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1009,24 +1118,29 @@ private fun SingleStickerChunkBubble(
                         // Smaller sibling of the HD media card:
                         // sticker-sized (180dp, its render size),
                         // grey shimmer and the centred bar only —
-                        // no centre icon or receiving text.
+                        // no centre icon or receiving text. Once
+                        // complete, no shimmer while bytes load.
                         Box(
                             modifier = Modifier
                                 .size(180.dp)
                                 .clip(RoundedCornerShape(24.dp)),
                         ) {
-                            TransferShimmerBackground(
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            Box(modifier = Modifier.align(Alignment.Center)) {
-                                ChunkTransferProgress(
-                                    parts = transfer.parts.size,
-                                    total = transfer.total,
-                                    contentDescription = stringResource(
-                                        R.string.receiving_sticker,
-                                    ),
-                                    barWidth = 120.dp,
+                            if (!transfer.complete) {
+                                TransferShimmerBackground(
+                                    modifier = Modifier.fillMaxSize(),
                                 )
+                            }
+                            if (!transfer.complete) {
+                                Box(modifier = Modifier.align(Alignment.Center)) {
+                                    ChunkTransferProgress(
+                                        parts = transfer.parts.size,
+                                        total = transfer.total,
+                                        contentDescription = stringResource(
+                                            R.string.receiving_sticker,
+                                        ),
+                                        barWidth = 120.dp,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1047,7 +1161,7 @@ private fun SingleStickerChunkBubble(
                 onReply = onReply,
                 onReact = onReact,
                 quickReactions = quickReactions,
-                currentReaction = message.reactionEmoji.takeIf { message.reactionIsOwn },
+                currentReaction = ui.leaderMessage.reactionEmoji.takeIf { ui.leaderMessage.reactionIsOwn },
                 toggles = toggles,
                 onDelete = onDelete,
             )
@@ -1058,7 +1172,10 @@ private fun SingleStickerChunkBubble(
 /**
  * A stalled outgoing transfer: failure label + Retry pill over
  * the dimmed preview. Retry re-sends from the sender's preview
- * copy as a fresh transfer.
+ * copy as a fresh transfer. The pill is the standard message
+ * retry affordance ([SmartActionPill], transparent with a
+ * surface-coloured border and label) — Kristin 2026-12-06: no
+ * filled pink/red button introducing a new colour here.
  */
 @Composable
 private fun TransferFailureOverlay(onRetry: (() -> Unit)?) {
@@ -1073,19 +1190,15 @@ private fun TransferFailureOverlay(onRetry: (() -> Unit)?) {
         Text(
             text = stringResource(R.string.transfer_send_failed),
             style = MaterialTheme.typography.bodyMedium,
-            color = cs.error,
+            color = cs.onSurface,
         )
         if (onRetry != null) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.transfer_retry),
-                style = MaterialTheme.typography.labelLarge,
-                color = cs.onPrimary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(cs.primary)
-                    .clickable { onRetry() }
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            SmartActionPill(
+                icon = Icons.Outlined.Refresh,
+                labelRes = R.string.transfer_retry,
+                onClick = onRetry,
+                contentColor = cs.onSurface,
             )
         }
     }
@@ -1279,13 +1392,15 @@ fun ChunkedGroupCard(
     )
 }
 
-/** Complete HD transfer, first reassembly: neutral tile, no Receiving flash. */
+/** Complete HD transfer, first reassembly: the media itself, clickable. */
 @Composable
 @Suppress("LongParameterList")
 private fun ChunkedCompletePlaceholder(
     message: Message,
+    ui: StickerPackTransferUi,
     isIncomingGroup: Boolean,
     ext: String,
+    videoImageLoader: ImageLoader,
     senderAvatar: GroupMessageAvatar?,
     onDelete: (() -> Unit)?,
     onReply: (() -> Unit)?,
@@ -1295,10 +1410,29 @@ private fun ChunkedCompletePlaceholder(
     toggles: BubbleMenuToggles?,
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val openAttachment = rememberAttachmentOpener()
     var menuExpanded by remember { mutableStateOf(false) }
-    // Complete but not yet reassembled (first view): a
-    // neutral tile, never the Receiving/progress card —
-    // that flash on scroll was Kristin 2026-12-04.
+    // Complete but not yet reassembled (first view): show the
+    // preview/first frame itself at full opacity, clickable to
+    // the full file — no shimmer, placeholder or loader while
+    // reassembly finishes in the background (Kristin
+    // 2026-12-06). No preview yet: render nothing.
+    val fullFile = File(
+        context.cacheDir,
+        "chunked_media/${ui.transfer.transferId}.$ext",
+    )
+    val preview = fullFile.takeIf { it.exists() && it.length() > 0L }
+        ?: thumbFile(context, ui.transfer.transferId)
+            .takeIf { it.exists() && it.length() > 0L }
+    if (hdTransferRender(
+            complete = true,
+            failedChunkCount = ui.failedChunkCount,
+            hasPreview = preview != null,
+        ) != HdTransferRender.Media
+    ) {
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1315,7 +1449,7 @@ private fun ChunkedCompletePlaceholder(
         },
     ) {
         BubbleReactionOverlay(
-            reactionEmoji = message.reactionEmoji,
+            reactionEmoji = ui.leaderMessage.reactionEmoji,
             isOutgoing = message.isOutgoing,
             bubbleColor = cs.surfaceContainerHigh,
             onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
@@ -1327,27 +1461,66 @@ private fun ChunkedCompletePlaceholder(
                     .height(325.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .combinedClickable(
-                        onClick = { menuExpanded = true },
+                        onClick = {
+                            openAttachment(
+                                Attachment(
+                                    id = ui.chunkAttachments.first().id,
+                                    messageId = message.id,
+                                    mimeType = when (ext) {
+                                        "jpg", "jpeg" -> "image/jpeg"
+                                        "png" -> "image/png"
+                                        "webp" -> "image/webp"
+                                        "gif" -> "image/gif"
+                                        "heic" -> "image/heic"
+                                        "heif" -> "image/heif"
+                                        "mp4" -> "video/mp4"
+                                        "mov" -> "video/quicktime"
+                                        "webm" -> "video/webm"
+                                        "3gp" -> "video/3gpp"
+                                        "mkv" -> "video/x-matroska"
+                                        else -> "application/octet-stream"
+                                    },
+                                    fileName = fullFile.name,
+                                    sizeBytes = fullFile.length(),
+                                    localUri = fullFile.absolutePath,
+                                    width = null,
+                                    height = null,
+                                    durationMs = null,
+                                ),
+                            )
+                        },
                         onLongClick = { menuExpanded = true },
                     ),
             ) {
-                TransferShimmerBackground(modifier = Modifier.fillMaxSize())
-                Box(modifier = Modifier.align(Alignment.Center)) {
-                    IndeterminateTransferProgress(
-                        contentDescription = stringResource(
-                            when {
-                                message.isOutgoing &&
-                                    ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS ->
-                                    R.string.sending_hd_video
-                                message.isOutgoing -> R.string.sending_hd_image
-                                ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS ->
-                                    R.string.receiving_hd_video
-                                else -> R.string.receiving_hd_image
-                            },
-                        ),
-                        barWidth = 160.dp,
+                coil.compose.AsyncImage(
+                    model = preview,
+                    imageLoader = videoImageLoader,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_play_circle),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(56.dp),
                     )
                 }
+                BubbleTimestamp(
+                    message = ui.lastMessage,
+                    showTimestamp = ui.showTimestamp,
+                    showStatus = ui.showStatus,
+                    textColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.5f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
         }
         BubbleMenu(
@@ -1358,7 +1531,7 @@ private fun ChunkedCompletePlaceholder(
             onReply = onReply,
             onReact = onReact,
             quickReactions = quickReactions,
-            currentReaction = message.reactionEmoji.takeIf { message.reactionIsOwn },
+            currentReaction = ui.leaderMessage.reactionEmoji.takeIf { ui.leaderMessage.reactionIsOwn },
             toggles = toggles,
             onDelete = onDelete,
         )
@@ -1367,6 +1540,33 @@ private fun ChunkedCompletePlaceholder(
 
 private fun thumbFile(context: Context, transferId: String): File =
     File(context.cacheDir, "chunked_media/$transferId.thumb.jpg")
+
+/**
+ * Whether the receiving preview thumbnail has landed. Checked
+ * as state, not just at compose time: the thumbnail file is
+ * written outside composition (key arrival / sync), and a
+ * compose-time-only check left the grey shimmer up until the
+ * next chunk happened to recompose the card. Polls briefly
+ * while absent; the grey shimmer is only the temporary state
+ * until the blurry preview is available (Kristin 2026-12-06).
+ */
+@Composable
+private fun rememberThumbPresent(transferId: String, enabled: Boolean): Boolean {
+    val context = LocalContext.current
+    var present by remember(transferId) {
+        mutableStateOf(
+            thumbFile(context, transferId).let { it.exists() && it.length() > 0L },
+        )
+    }
+    LaunchedEffect(transferId, present, enabled) {
+        while (enabled && !present) {
+            delay(500)
+            present = thumbFile(context, transferId)
+                .let { it.exists() && it.length() > 0L }
+        }
+    }
+    return present
+}
 
 /** Tiny blurry preview at 50% + centered progress (receiving HD). */
 @Composable
@@ -1377,6 +1577,20 @@ private fun ChunkedReceivingThumbBox(
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
+    // Remembered across chunk arrivals: rebuilding the request
+    // on every recomposition restarted the preview load and
+    // flashed the tile as each chunk landed.
+    val thumbRequest = remember(thumb.absolutePath, thumb.length()) {
+        ImageRequest.Builder(context)
+            .data(thumb)
+            .memoryCacheKey(
+                "${thumb.absolutePath}:${thumb.length()}",
+            )
+            .diskCacheKey(
+                "${thumb.absolutePath}:${thumb.length()}",
+            )
+            .build()
+    }
     Box(
         modifier = Modifier
             .width(240.dp)
@@ -1385,15 +1599,7 @@ private fun ChunkedReceivingThumbBox(
             .background(cs.surfaceContainerHigh),
     ) {
         coil.compose.AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(thumb)
-                .memoryCacheKey(
-                    "${thumb.absolutePath}:${thumb.length()}",
-                )
-                .diskCacheKey(
-                    "${thumb.absolutePath}:${thumb.length()}",
-                )
-                .build(),
+            model = thumbRequest,
             contentDescription = null,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier.fillMaxSize().alpha(0.5f),
@@ -1502,9 +1708,13 @@ private fun ChunkedSendingCard(
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 8.dp),
         )
-        if (ui.failedChunkCount > 0 ||
-            System.currentTimeMillis() - ui.lastMessage.date >
-            SENDING_STALL_MS
+        if (hdSendingFailureVisible(
+                partIndices = transfer.parts.map { it.index },
+                failedChunkCount = ui.failedChunkCount,
+                lastChunkDateMs = ui.lastMessage.date,
+                nowMs = System.currentTimeMillis(),
+                stallMs = SENDING_STALL_MS,
+            )
         ) {
             Box(
                 modifier = Modifier.align(Alignment.Center),
@@ -1548,6 +1758,7 @@ private fun ChunkedMediaProgressCard(
     val cs = MaterialTheme.colorScheme
     val transfer = ui.transfer
     var menuExpanded by remember { mutableStateOf(false) }
+    val thumbPresent = rememberThumbPresent(transfer.transferId, transfer.incoming)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1584,7 +1795,7 @@ private fun ChunkedMediaProgressCard(
                 )
             }
             BubbleReactionOverlay(
-                reactionEmoji = message.reactionEmoji,
+                reactionEmoji = ui.leaderMessage.reactionEmoji,
                 isOutgoing = message.isOutgoing,
                 bubbleColor = cs.surfaceContainerHigh,
                 onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
@@ -1619,10 +1830,7 @@ private fun ChunkedMediaProgressCard(
                                 videoImageLoader,
                                 onRetryChunkedTransfer,
                             )
-                        } else if (
-                            thumbFile(context, transfer.transferId)
-                                .let { it.exists() && it.length() > 0L }
-                        ) {
+                        } else if (thumbPresent) {
                             ChunkedReceivingThumbBox(
                                 thumbFile(context, transfer.transferId),
                                 transfer,
@@ -1677,7 +1885,7 @@ private fun ChunkedMediaProgressCard(
                 onReply = onReply,
                 onReact = onReact,
                 quickReactions = quickReactions,
-                currentReaction = message.reactionEmoji
+                currentReaction = ui.leaderMessage.reactionEmoji
                     .takeIf { message.reactionIsOwn },
                 toggles = toggles,
                 onDelete = onDelete,
@@ -1819,12 +2027,15 @@ private fun ChunkedMediaBubble(
         )
     }
     if (fileState is ChunkedMediaFileState.Loading &&
-        transfer.complete && ui.failedChunkCount == 0
+        hdProgressKind(transfer.complete, ui.failedChunkCount) ==
+        HdProgressKind.None
     ) {
         ChunkedCompletePlaceholder(
             message = message,
+            ui = ui,
             isIncomingGroup = isIncomingGroup,
             ext = ext,
+            videoImageLoader = videoImageLoader,
             senderAvatar = senderAvatar,
             onDelete = onDelete,
             onReply = onReply,
@@ -1871,7 +2082,7 @@ private fun ChunkedMediaBubble(
         else -> "application/octet-stream"
     }
     com.relay.sms.ui.components.MediaAttachmentBubble(
-        message = chunkedMediaDisplayMessage(message, ui.lastMessage),
+        message = chunkedMediaDisplayMessage(ui.leaderMessage, ui.lastMessage),
         attachment = Attachment(
             id = ui.chunkAttachments.first().id,
             messageId = message.id,

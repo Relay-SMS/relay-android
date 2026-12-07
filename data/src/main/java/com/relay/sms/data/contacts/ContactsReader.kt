@@ -10,6 +10,7 @@ package com.relay.sms.data.contacts
 
 import android.Manifest
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import timber.log.Timber
+import java.io.File
 import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -177,7 +179,32 @@ class ContactsReader @Inject constructor(
                 }
             }
         }
-        val resolved = best
+        // Photo-less strict hit: PhoneLookup's photo columns
+        // can be null while the contact DOES carry a photo —
+        // some sync adapters store only the aggregate display
+        // photo, or only the raw Photo blob, and never fill
+        // PHOTO_THUMBNAIL_URI / PHOTO_URI. The address book
+        // shows that image; Relay showed initials. Ask the
+        // provider the other two ways before believing
+        // "no photo" (see [fallbackPhotoUri]).
+        val photoLess = best
+        val resolved = if (photoLess != null && photoLess.photoUri == null) {
+            val fallback = photoLess.id?.let { fallbackPhotoUri(it) }
+            if (fallback == null) {
+                photoLess
+            } else {
+                photoLess.copy(photoUri = fallback, photoFullUri = fallback)
+            }
+        } else {
+            photoLess
+        }
+        // PII-free diagnostic: found/photo shape only, never
+        // the number, name, or URI.
+        Timber.i(
+            "ContactsReader: lookup found=%s photo=%s",
+            resolved != null,
+            resolved?.photoUri != null,
+        )
         if (resolved != null) {
             cache.put(key, CachedContact(resolved, now))
         } else if (!sawRow && hasContactsPermission()) {
@@ -192,6 +219,82 @@ class ContactsReader @Inject constructor(
             negativeCache.put(key, now)
         }
         return resolved
+    }
+
+    /**
+     * The photo PhoneLookup did not surface for [contactId],
+     * or null. Two provider shapes, in order:
+     *
+     * 1. The aggregate display photo
+     *    (`Contacts/<id>/photo`): some sync adapters store
+     *    only this, leaving both PHOTO columns null. The URI
+     *    is only returned after a stream actually opens —
+     *    handing the UI a dead URI would swap initials for
+     *    an empty circle.
+     * 2. The raw Photo blob on a Data row: materialized to
+     *    a cache file the image loader can read. Bounded
+     *    size; anything larger is not a contact photo.
+     *
+     * Never throws: a provider refusal reads as no photo.
+     */
+    private fun fallbackPhotoUri(contactId: Long): String? {
+        val displayUri = Uri.withAppendedPath(
+            ContentUris.withAppendedId(
+                ContactsContract.Contacts.CONTENT_URI,
+                contactId,
+            ),
+            ContactsContract.Contacts.Photo.CONTENT_DIRECTORY,
+        )
+        val displayOpens = try {
+            resolver.openInputStream(displayUri)?.use { it.read() >= 0 } == true
+        } catch (e: Exception) {
+            Timber.d(
+                "ContactsReader: display photo unreadable (%s)",
+                e.javaClass.simpleName,
+            )
+            false
+        }
+        if (displayOpens) return displayUri.toString()
+        return try {
+            var blob: ByteArray? = null
+            resolver.query(
+                ContactsContract.Data.CONTENT_URI,
+                arrayOf(ContactsContract.CommonDataKinds.Photo.PHOTO),
+                "${ContactsContract.Data.CONTACT_ID} = ? AND " +
+                    "${ContactsContract.Data.MIMETYPE} = ?",
+                arrayOf(
+                    contactId.toString(),
+                    ContactsContract.CommonDataKinds.Photo.CONTENT_ITEM_TYPE,
+                ),
+                null,
+            )?.use { c ->
+                while (blob == null && c.moveToNext()) {
+                    val bytes = c.getBlob(0)
+                    if (bytes != null && bytes.isNotEmpty() &&
+                        bytes.size <= MAX_CONTACT_PHOTO_BLOB_BYTES
+                    ) {
+                        blob = bytes
+                    }
+                }
+            }
+            val bytes = blob ?: return null
+            val dir = File(context.cacheDir, "contact-photos")
+            if (!dir.exists()) dir.mkdirs()
+            val file = File(dir, "$contactId.jpg")
+            val tmp = File(dir, "$contactId.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                return null
+            }
+            Uri.fromFile(file).toString()
+        } catch (e: Exception) {
+            Timber.d(
+                "ContactsReader: photo blob unreadable (%s)",
+                e.javaClass.simpleName,
+            )
+            null
+        }
     }
 
     /** Read all visible contacts that have at least one phone number. Used by the new-message picker. */
@@ -271,8 +374,27 @@ class ContactsReader @Inject constructor(
             }
         }
         return listAll().map { contact ->
-            val updatedAt = contact.id?.let { timestamps[it] }
-            if (updatedAt == null) contact else contact.copy(photoUpdatedAt = updatedAt)
+            // Same display-photo / blob fallback as the
+            // lookup: the snapshot's hasPhoto drives the
+            // desktop avatar, and a photo PhoneLookup's
+            // columns miss must not read as photo-less there
+            // either. Only photo-less contacts pay the query.
+            val withPhoto = if (contact.photoUri == null) {
+                val fallback = contact.id?.let { fallbackPhotoUri(it) }
+                if (fallback == null) {
+                    contact
+                } else {
+                    contact.copy(photoUri = fallback, photoFullUri = fallback)
+                }
+            } else {
+                contact
+            }
+            val updatedAt = withPhoto.id?.let { timestamps[it] }
+            if (updatedAt == null) {
+                withPhoto
+            } else {
+                withPhoto.copy(photoUpdatedAt = updatedAt)
+            }
         }
     }
 
@@ -460,6 +582,9 @@ class ContactsReader @Inject constructor(
          * back to initials on a TTL boundary.
          */
         const val STALE_CACHE_TTL_MS: Long = 5 * 60 * 1000L
+
+        /** Largest raw Photo blob materialized as a contact photo. */
+        const val MAX_CONTACT_PHOTO_BLOB_BYTES: Int = 2 * 1024 * 1024
 
         /** Whether a cached [contact] must be revalidated at [nowMs]. Pure. */
         fun isStale(contact: Contact, cachedAtMs: Long, nowMs: Long): Boolean =

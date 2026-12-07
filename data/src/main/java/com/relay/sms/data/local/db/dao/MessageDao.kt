@@ -171,6 +171,34 @@ interface MessageDao {
         limit: Int,
     ): Flow<List<MessageEntity>>
 
+    /**
+     * One-shot page of the [limit] messages strictly older than
+     * ([beforeDate], [beforeId]), oldest first — the window
+     * expansion fetch ([MessageWindowExpansion]): chunked
+     * transfers store one row per part, so the bounded window
+     * widens backwards until it holds enough VISIBLE units and
+     * does not cut a transfer in half. Same exclusion predicate
+     * and total order as [observeWindowForConversation].
+     */
+    @Query(
+        """
+        SELECT * FROM (
+            SELECT * FROM messages
+            WHERE conversation_id = :conversationId
+              AND hidden = 0
+              AND (date < :beforeDate OR (date = :beforeDate AND id < :beforeId))
+            ORDER BY date DESC, id DESC
+            LIMIT :limit
+        ) ORDER BY date ASC, id ASC
+        """
+    )
+    suspend fun findWindowBefore(
+        conversationId: Long,
+        beforeDate: Long,
+        beforeId: Long,
+        limit: Int,
+    ): List<MessageEntity>
+
     @Query("SELECT * FROM messages WHERE id = :id")
     suspend fun findById(id: Long): MessageEntity?
 

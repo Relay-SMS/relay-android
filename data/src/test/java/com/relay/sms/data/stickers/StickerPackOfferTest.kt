@@ -140,6 +140,34 @@ class StickerPackOfferTest {
     }
 
     @Test
+    fun `incoming transfer anchors at last chunk, outgoing at first`() {
+        // Kristin 2026-12-06 (Kozo HD image): the incoming bubble
+        // sat at the bottom on entry, then jumped a few messages
+        // earlier once paging loaded the early chunks — the
+        // leader (first chunk in the loaded window) moved. The
+        // anchor is the last chunk incoming (completion), the
+        // first outgoing (send initiation), so paging older
+        // rows never moves the bubble.
+        val incoming = listOf(
+            message(1, body = "hi", attachments = listOf(10L to mediaChunkFileName(transfer, 1, 3, "jpg"))),
+            message(2, attachments = listOf(11L to mediaChunkFileName(transfer, 2, 3, "jpg"))),
+            message(3, attachments = listOf(12L to mediaChunkFileName(transfer, 3, 3, "jpg"))),
+        )
+        val received = stickerPackTransfers(incoming).single()
+        assertThat(received.leaderMessageId).isEqualTo(1L)
+        assertThat(received.anchorMessageId).isEqualTo(3L)
+        // A window cut that only holds the later chunks anchors
+        // at the same row as the full thread.
+        val windowed = stickerPackTransfers(incoming.drop(1)).single()
+        assertThat(windowed.anchorMessageId).isEqualTo(3L)
+
+        val outgoing = incoming.map { it.copy(incoming = false) }
+        val sent = stickerPackTransfers(outgoing).single()
+        assertThat(sent.leaderMessageId).isEqualTo(1L)
+        assertThat(sent.anchorMessageId).isEqualTo(1L)
+    }
+
+    @Test
     fun `a complete incoming chunk set is an offer, in chunk order`() {
         val messages = listOf(
             message(1, attachments = listOf(11L to stickerPackChunkFileName(transfer, 2, 2))),

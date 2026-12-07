@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test
 /**
  * Profile self-heal: [ProfileSender.sendCurrentProfile] is the
  * establishment/rescue trigger — it sends only to an ENCRYPTED
- * peer and only when there is a name or avatar to send.
+ * peer, and an empty profile still sends: it is the clear
+ * that removes a stale avatar the peer stored earlier.
  */
 class ProfileSenderTest {
 
@@ -120,10 +121,30 @@ class ProfileSenderTest {
     }
 
     @Test
-    fun `empty profile sends nothing`() = runTest {
+    fun `empty profile sends the clear stamped now`() = runTest {
         val recording = RecordingSender()
         val sender = senderWith(
             E2ePeerState.ENCRYPTED,
+            OwnProfileRepository.Snapshot(null, 0L, null, null),
+            recording,
+        )
+        val before = System.currentTimeMillis()
+        assertThat(sender.sendCurrentProfile("5551234567", null)).isTrue()
+        assertThat(recording.sent).hasSize(1)
+        val packet = ProfilePacket.decode(recording.sent.single())
+        assertThat(packet?.displayName).isNull()
+        assertThat(packet?.avatarHashHex).isNull()
+        // Stamped now, not 0: a 0 stamp would lose
+        // last-writer-wins against the stale record this
+        // clear exists to remove.
+        assertThat(packet?.updatedAtMs).isAtLeast(before)
+    }
+
+    @Test
+    fun `empty profile is not sent to a plain peer`() = runTest {
+        val recording = RecordingSender()
+        val sender = senderWith(
+            E2ePeerState.UNKNOWN,
             OwnProfileRepository.Snapshot(null, 0L, null, null),
             recording,
         )

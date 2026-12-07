@@ -74,6 +74,135 @@ class HdTransferStatusTest {
     }
 
     @Test
+    fun `completed transfer shows no loader during reassembly`() {
+        assertThat(hdProgressKind(complete = true))
+            .isEqualTo(HdProgressKind.None)
+        assertThat(
+            hdProgressKind(complete = true, knownFraction = false),
+        ).isEqualTo(HdProgressKind.None)
+    }
+
+    @Test
+    fun `completed transfer renders media or nothing, never a placeholder`() {
+        assertThat(
+            hdTransferRender(complete = true, hasPreview = true),
+        ).isEqualTo(HdTransferRender.Media)
+        assertThat(
+            hdTransferRender(complete = true, hasPreview = false),
+        ).isEqualTo(HdTransferRender.Nothing)
+        assertThat(
+            hdTransferRender(complete = false, hasPreview = true),
+        ).isEqualTo(HdTransferRender.Progress)
+        assertThat(
+            hdTransferRender(
+                complete = true,
+                failedChunkCount = 1,
+                hasPreview = true,
+            ),
+        ).isEqualTo(HdTransferRender.Retry)
+    }
+
+    @Test
+    fun `incomplete and failed transfers keep their loader`() {
+        assertThat(hdProgressKind(complete = false))
+            .isEqualTo(HdProgressKind.Determinate)
+        assertThat(
+            hdProgressKind(complete = false, knownFraction = false),
+        ).isEqualTo(HdProgressKind.Indeterminate)
+        assertThat(
+            hdProgressKind(complete = true, failedChunkCount = 1),
+        ).isEqualTo(HdProgressKind.Determinate)
+    }
+
+    @Test
+    fun `pill reserves its final total over total width`() {
+        // The pill must not resize as chunks arrive: it reserves
+        // the widest text it will ever show from the first chunk.
+        val early = HdTransferBytes(
+            transferredBytes = 3L * 1024 * 1024,
+            totalBytes = 14L * 1024 * 1024,
+        )
+        assertThat(hdTransferPillReserveText(early))
+            .isEqualTo("14.0/14.0 MB")
+        val late = HdTransferBytes(
+            transferredBytes = 14L * 1024 * 1024,
+            totalBytes = 14L * 1024 * 1024,
+        )
+        assertThat(hdTransferPillReserveText(late))
+            .isEqualTo(formatHdTransferMb(late))
+    }
+
+    @Test
+    fun `window-sliced send never shows failure or retry`() {
+        // Kristin 2026-12-06: a delivered 64-part HD video in a
+        // 50-row window classified as parts 15..64 — partial
+        // MB, an old "last chunk", stall timer fired, and
+        // "Couldn't send" + Retry showed until a scroll paged
+        // the rest in. A sliced tail is not a failed send.
+        val sliced = (15..64).toList()
+        assertThat(hdTransferWindowSliced(sliced)).isTrue()
+        assertThat(hdTransferWindowSliced((1..64).toList())).isFalse()
+        assertThat(hdTransferWindowSliced(emptyList())).isFalse()
+        val stallMs = 10L * 60 * 1000
+        val now = 100L * stallMs
+        assertThat(
+            hdSendingFailureVisible(
+                partIndices = sliced,
+                failedChunkCount = 0,
+                lastChunkDateMs = now - 2 * stallMs,
+                nowMs = now,
+                stallMs = stallMs,
+            ),
+        ).isFalse()
+        assertThat(
+            hdSendingFailureVisible(
+                partIndices = sliced,
+                failedChunkCount = 1,
+                lastChunkDateMs = now,
+                nowMs = now,
+                stallMs = stallMs,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `genuinely failed or stalled send still shows retry`() {
+        val stallMs = 10L * 60 * 1000
+        val now = 100L * stallMs
+        // Failed chunk, fully loaded transfer.
+        assertThat(
+            hdSendingFailureVisible(
+                partIndices = (1..64).toList(),
+                failedChunkCount = 1,
+                lastChunkDateMs = now,
+                nowMs = now,
+                stallMs = stallMs,
+            ),
+        ).isTrue()
+        // Stalled mid-send: first part present, later parts
+        // never created, no new chunk past the stall timer.
+        assertThat(
+            hdSendingFailureVisible(
+                partIndices = (1..20).toList(),
+                failedChunkCount = 0,
+                lastChunkDateMs = now - stallMs - 1,
+                nowMs = now,
+                stallMs = stallMs,
+            ),
+        ).isTrue()
+        // Still dispatching: recent chunk, no failure.
+        assertThat(
+            hdSendingFailureVisible(
+                partIndices = (1..20).toList(),
+                failedChunkCount = 0,
+                lastChunkDateMs = now - 1000,
+                nowMs = now,
+                stallMs = stallMs,
+            ),
+        ).isFalse()
+    }
+
+    @Test
     fun `one decimal on both sides`() {
         val bytes = HdTransferBytes(
             transferredBytes = 300L * 1024,
