@@ -5859,7 +5859,6 @@ internal fun expansionScrollOffsetPx(
 ): Int = bottomContentPaddingPx + topBarHeightPx + leaderSizePx -
     viewportHeightPx
 
-
 /**
  * Decides where a message sits inside its burst (a run of consecutive messages from the same
  * sender, within [BURST_GAP_MS] of one another, not crossing a calendar day).

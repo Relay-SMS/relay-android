@@ -9,9 +9,9 @@ package com.relay.sms.ui.screens.details
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.ui.screens.compose.ComposeViewModel
+import org.junit.jupiter.api.Test
 import java.io.File
 import kotlin.math.abs
-import org.junit.jupiter.api.Test
 
 /** Details action row — states, shared vCard, group preselection. */
 class DetailsActionsTest {
