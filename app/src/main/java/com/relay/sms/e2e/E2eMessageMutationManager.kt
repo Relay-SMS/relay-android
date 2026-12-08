@@ -9,12 +9,14 @@ package com.relay.sms.e2e
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.domain.e2e.E2eGroupSendGate
 import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.e2e.E2eSendGate
+import com.relay.sms.domain.mms.chunkedTransferMessageId
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.MessageType
@@ -29,16 +31,17 @@ import javax.inject.Singleton
  * texts everywhere it went.
  *
  * A message qualifies only when it is ours, encrypted, identified
- * (it carries the stable UUID only a capable peer — or a group
- * whose every member is capable — ever received), and SENT or
- * DELIVERED. An edit requires a text with no attachments. A
- * delete may name identified media too: since flags bit 5 the
- * media key message carries the message UUID (`mid`), shared by
- * every file/chunk of one visible message, so grouped images,
- * HD transfers and stickers delete as one. Media sent before
- * both sides updated carries no UUID and refuses instead of
- * guessing. There is no edit window. Delete is cooperative: it
- * removes Relay's copies, never screenshots or exports.
+ * (it carries the stable UUID its key messages carried), and SENT
+ * or DELIVERED. An edit requires a text with no attachments. A
+ * delete may name identified media too: the media key message
+ * carries the message UUID (`mid`), shared by every file/chunk
+ * of one visible message, so grouped images, HD transfers and
+ * stickers delete as one. An unstamped chunked transfer heals
+ * its stamp from the chunk wire name ([healedRow]); ordinary
+ * media sent before the UUID existed carries none and refuses
+ * instead of guessing. There is no edit window. Delete is
+ * cooperative: it removes Relay's copies, never screenshots
+ * or exports.
  *
  * The mutation is dispatched FIRST — 1:1 over the pairwise
  * session, group as one sender-key fragment set fanned out to
@@ -62,6 +65,10 @@ class E2eMessageMutationManager @Inject constructor(
     private val groupSessions: E2eGroupSessionManager,
     private val applier: E2eMessageMutationApplier,
     private val blockedRepo: BlockedNumberRepository,
+    // Chunked-transfer stamp heal (see [healedRow]). Nullable
+    // with a null default so hand-constructed manager tests
+    // keep compiling; Hilt always provides the real DAO.
+    private val attachmentDao: AttachmentDao? = null,
 ) {
 
     /**
@@ -83,7 +90,26 @@ class E2eMessageMutationManager @Inject constructor(
     suspend fun deleteForEveryone(messageId: Long): Outcome<Unit> {
         val row = messageDao.findById(messageId)
             ?: return Outcome.Failure(AppError.NotFound("message"))
-        return mutate(row, isDelete = true, newBody = null)
+        return mutate(healedRow(row), isDelete = true, newBody = null)
+    }
+
+    /**
+     * A chunked-transfer row sent before its UUID was stamped
+     * (the peer's media-delete declaration had not landed at
+     * send time) heals here: the shared UUID derives from the
+     * transfer id in the chunk wire name — the same derivation
+     * the receiver stamps from the key message — so the row
+     * stamps itself and the delete can name it. Anything else
+     * returns unchanged.
+     */
+    private suspend fun healedRow(row: MessageEntity): MessageEntity {
+        if (!row.e2eMessageId.isNullOrBlank()) return row
+        val dao = attachmentDao ?: return row
+        val chunkName = runCatching { dao.chunkNameForMessage(row.id) }
+            .getOrNull()
+        val derived = chunkedTransferMessageId(chunkName) ?: return row
+        runCatching { messageDao.setE2eMessageId(row.id, derived) }
+        return row.copy(e2eMessageId = derived)
     }
 
     /**
@@ -98,8 +124,9 @@ class E2eMessageMutationManager @Inject constructor(
     suspend fun deleteManyForEveryone(messageIds: List<Long>): Outcome<Unit> {
         val rows = mutableListOf<MessageEntity>()
         for (messageId in messageIds.distinct()) {
-            val row = messageDao.findById(messageId)
+            val found = messageDao.findById(messageId)
                 ?: return Outcome.Failure(AppError.NotFound("message"))
+            val row = healedRow(found)
             if (validate(row, isDelete = true) == null) {
                 return Outcome.Failure(
                     AppError.Validation("this message cannot be edited or deleted for everyone"),

@@ -73,9 +73,10 @@ interface E2eMediaGate {
             /**
              * Media delete-for-everyone — the stable UUID
              * carried in every key message of this send, to
-             * stamp on the mirror row. Null when the peer
-             * never declared bit 5: the media went out with
-             * no UUID and cannot be deleted for everyone.
+             * stamp on the mirror row. Always minted on an
+             * encrypted send, declared bit 5 or not, so media
+             * sent while the declaration was in flight stays
+             * deletable once it lands.
              */
             val messageId: String? = null,
         ) : PrepareResult
@@ -128,9 +129,8 @@ interface E2eMediaGate {
         /**
          * Media delete-for-everyone — a caller-supplied stable
          * UUID to reuse (retry of an identified send). Null
-         * mints one when the peer declared bit 5; a chunked
-         * transfer always derives its shared UUID from the
-         * transfer id instead.
+         * mints one; a chunked transfer always derives its
+         * shared UUID from the transfer id instead.
          */
         messageId: String? = null,
     ): PrepareResult

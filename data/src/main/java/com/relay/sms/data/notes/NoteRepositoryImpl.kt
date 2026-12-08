@@ -329,8 +329,22 @@ class NoteRepositoryImpl @Inject constructor(
         noteDao.setDraft(noteId, draft)
     }
 
-    override suspend fun setBubbleColor(noteId: Long, colorArgb: Int?) = withContext(io) {
-        noteDao.setBubbleColor(noteId, colorArgb, System.currentTimeMillis())
+    override suspend fun setBubbleColor(noteId: Long, colorArgb: Int?) {
+        withContext(io) {
+            // Client mode: optimistic local colour, then the
+            // `set_note_color` frame; the sender reverts on
+            // `ok:false` (the setArchived pattern). Before this the
+            // tablet's note colour never reached the hub.
+            if (clientActions.isClientMode()) {
+                val previous = noteDao.findById(noteId)?.bubbleColorArgb
+                noteDao.setBubbleColor(noteId, colorArgb, System.currentTimeMillis())
+                clientActions.sendAction(ClientAction.SetNoteColor(noteId, colorArgb)) {
+                    noteDao.setBubbleColor(noteId, previous, System.currentTimeMillis())
+                }
+            } else {
+                noteDao.setBubbleColor(noteId, colorArgb, System.currentTimeMillis())
+            }
+        }
     }
 
     override suspend fun setInVault(noteId: Long, inVault: Boolean) {

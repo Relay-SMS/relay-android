@@ -68,6 +68,17 @@ class SyncServerTest {
         coVerify(exactly = 1) { server.broadcastHubStatus(false) }
     }
 
+    @Test fun `refreshHubStatus force broadcasts even when the role did not change`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.isDefaultSms = false
+        val server = spyk(serverWith(source))
+        server.refreshHubStatus()
+        // A session connecting after the change missed the first push;
+        // the forced re-push is how it learns the warning state.
+        server.refreshHubStatus(force = true)
+        coVerify(exactly = 2) { server.broadcastHubStatus(false) }
+    }
+
     @Test fun `refreshTunnelAdvertisement is a no-op when the server never started`() = runTest {
         val provider = mockk<VpnAddressProvider>()
         val server = serverWith(FakeSyncMessageSource(), provider)

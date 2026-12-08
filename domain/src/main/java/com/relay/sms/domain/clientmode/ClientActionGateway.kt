@@ -117,6 +117,9 @@ sealed interface ClientAction {
         val customCategoryId: Long?,
     ) : ClientAction
 
+    /** Sets a note's bubble colour (`set_note_color`); null clears. */
+    data class SetNoteColor(val localNoteId: Long, val colorArgb: Int?) : ClientAction
+
     /** Phase 2 — renames a note (`rename_note`). */
     data class RenameNote(val localNoteId: Long, val title: String) : ClientAction
 

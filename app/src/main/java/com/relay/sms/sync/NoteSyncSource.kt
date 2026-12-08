@@ -152,6 +152,12 @@ interface NoteSyncSource {
         customCategoryId: Long?,
     ): ActionResult
 
+    /**
+     * Applies `set_note_color`: [color] is `#RRGGBB`, null clears.
+     * A malformed colour is `invalid_request`, like `set_chat_color`.
+     */
+    suspend fun setNoteColor(noteId: Long, color: String?): ActionResult
+
     /** Every entry id of [noteId], ascending (the `note_message_ids` set). */
     suspend fun noteMessageIds(noteId: Long): List<Long>
 

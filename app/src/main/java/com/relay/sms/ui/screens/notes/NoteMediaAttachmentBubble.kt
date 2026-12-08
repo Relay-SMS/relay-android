@@ -176,3 +176,62 @@ internal fun extractVideoFrame(file: File, maxPx: Int = 480): Bitmap? = runCatch
         runCatching { retriever.release() }
     }
 }.getOrNull()
+
+/**
+ * Notes — the collapsed photo stack for a grouped run of note
+ * entries (Kristin 2026-12-08: desktop notes group images, mobile
+ * notes did not). The thread's [ImageGroupStackBubble] with the
+ * decrypted-model seam: every member photo decrypts to memory
+ * first, exactly like [NoteMediaAttachmentBubble], so the stack
+ * front/peeks never load ciphertext. Tap expands (the screen
+ * flips the group open and the entries render normally below);
+ * long-press opens the leader entry's menu.
+ */
+@Suppress("LongParameterList")
+@Composable
+internal fun NoteImageGroupStackBubble(
+    group: com.relay.sms.ui.screens.thread.ImageGroup,
+    memberEntries: List<NoteMessage>,
+    resolver: NoteAttachmentResolver,
+    onOpenAttachment: (Attachment) -> Unit,
+    showTimestamp: Boolean,
+    customBubbleColorArgb: Int? = null,
+    onExpand: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+    onReply: (() -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
+    toggles: BubbleMenuToggles? = null,
+    onPhoneClick: (String) -> Unit = {},
+) {
+    val attachments = memberEntries.flatMap { it.attachments }
+    val models = remember { mutableStateMapOf<Long, Any?>() }
+    LaunchedEffect(group.key, attachments) {
+        for (attachment in attachments) {
+            if (models.containsKey(attachment.id)) continue
+            models[attachment.id] = when (val res = resolver.decryptToMemory(attachment)) {
+                is Outcome.Success -> res.value
+                is Outcome.Failure -> null
+            }
+        }
+    }
+    val overrides = remember(onOpenAttachment) {
+        MediaPreviewOverrides(
+            imageModel = { attachment -> models[attachment.id] },
+            onOpen = onOpenAttachment,
+        )
+    }
+    com.relay.sms.ui.components.ImageGroupStackBubble(
+        members = group.members,
+        imageCount = group.imageCount,
+        customBubbleColorArgb = customBubbleColorArgb,
+        showTimestamp = showTimestamp,
+        showStatus = false,
+        onExpand = onExpand,
+        onDelete = onDelete,
+        onReply = onReply,
+        onForward = onForward,
+        toggles = toggles,
+        onPhoneClick = onPhoneClick,
+        previewOverrides = overrides,
+    )
+}

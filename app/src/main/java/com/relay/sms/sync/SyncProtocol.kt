@@ -2548,6 +2548,19 @@ object SyncProtocol {
         @SerialName("title") val title: String,
     )
 
+    /**
+     * Client → server: set a note's bubble colour (`#RRGGBB`, null
+     * clears to the default blue). Notes carry a solid colour only —
+     * no gradient, no background (the mobile picker's rule).
+     * Answered by `action_result`; the `note_updated` broadcast
+     * carries the new colour to every device.
+     */
+    @Serializable
+    data class SetNoteColor(
+        @SerialName("note_id") val noteId: String,
+        @SerialName("color") val color: String? = null,
+    )
+
     /** Client → server: delete a note. Answered by `action_result`. */
     @Serializable
     data class DeleteNote(
@@ -3357,6 +3370,7 @@ object SyncProtocol {
         data class SetNoteArchived(val value: SyncProtocol.SetNoteArchived) : NotesCommand
         data class SetNoteVault(val value: SyncProtocol.SetNoteVault) : NotesCommand
         data class SetNoteCategory(val value: SyncProtocol.SetNoteCategory) : NotesCommand
+        data class SetNoteColor(val value: SyncProtocol.SetNoteColor) : NotesCommand
         data class NoteMessagesRequest(val value: SyncProtocol.NoteMessagesRequest) : NotesCommand
 
         /**
@@ -3521,6 +3535,7 @@ object SyncProtocol {
         "set_note_archived" -> decode<SetNoteArchived>(obj)?.let(Parsed::SetNoteArchived) ?: Parsed.Malformed
         "set_note_vault" -> decode<SetNoteVault>(obj)?.let(Parsed::SetNoteVault) ?: Parsed.Malformed
         "set_note_category" -> decode<SetNoteCategory>(obj)?.let(Parsed::SetNoteCategory) ?: Parsed.Malformed
+        "set_note_color" -> decode<SetNoteColor>(obj)?.let(Parsed::SetNoteColor) ?: Parsed.Malformed
         "note_messages_request" -> decode<NoteMessagesRequest>(obj)
             ?.let(Parsed::NoteMessagesRequest) ?: Parsed.Malformed
         else -> parseE2eFrames(type, obj)

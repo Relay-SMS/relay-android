@@ -70,6 +70,12 @@ class SyncProtocolNotesTest {
         assertThat(note?.get("title")?.jsonPrimitive?.content).isEqualTo("Groceries")
         assertThat(note?.get("pinned")?.jsonPrimitive?.content).isEqualTo("true")
         assertThat(note?.get("message_count")?.jsonPrimitive?.content).isEqualTo("3")
+        // Placement defaults are always encoded: a note moved out
+        // of the Vault (or out of a category) must say so on the
+        // wire, or a stored desktop placement never clears.
+        assertThat(note?.get("in_vault")?.jsonPrimitive?.content).isEqualTo("false")
+        assertThat(note?.containsKey("category")).isTrue()
+        assertThat(note?.containsKey("custom_category_id")).isTrue()
         // No bubble color crosses the wire — it does not sync (§4.1).
         assertThat(encoded).doesNotContain("bubble")
     }

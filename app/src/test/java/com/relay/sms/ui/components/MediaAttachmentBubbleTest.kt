@@ -353,6 +353,45 @@ class MediaAttachmentBubbleTest {
         assertThat(gifTileHeight(0, 270)).isEqualTo(180.dp)
     }
 
+    /**
+     * Kristin 2026-12-08 — long generated file names trim to
+     * head + ellipsis + extension on the file card, and the
+     * download icon shows only when bytes are saveable (never
+     * ciphertext behind an override with no decrypted bytes).
+     */
+    @Test
+    fun `file card trims long names and gates the download icon`() {
+        assertThat(trimFileNameForDisplay("report.pdf")).isEqualTo("report.pdf")
+        assertThat(trimFileNameForDisplay("out-1796144215323-1c6b1ae5.txt"))
+            .isEqualTo("out-1796144215...txt")
+        assertThat(trimFileNameForDisplay("a-very-long-name-without-extension"))
+            .isEqualTo("a-very-long-name-...")
+
+        fun attachment(uri: String) = Attachment(
+            id = 1L,
+            messageId = 1L,
+            mimeType = "text/plain",
+            fileName = "out-1796144215323-1c6b1ae5.txt",
+            sizeBytes = 10L,
+            localUri = uri,
+            width = null,
+            height = null,
+            durationMs = null,
+        )
+        assertThat(fileCardShowsDownload(attachment("file"), null)).isTrue()
+        assertThat(fileCardShowsDownload(attachment(""), null)).isFalse()
+        val noBytes = MediaPreviewOverrides(
+            imageModel = { null },
+            onOpen = {},
+        )
+        assertThat(fileCardShowsDownload(attachment("file"), noBytes)).isFalse()
+        val withBytes = MediaPreviewOverrides(
+            imageModel = { ByteArray(1) },
+            onOpen = {},
+        )
+        assertThat(fileCardShowsDownload(attachment("file"), withBytes)).isTrue()
+    }
+
     @Test
     fun `joined shapes round only the outer corners`() {
         val media = joinedMediaShape()

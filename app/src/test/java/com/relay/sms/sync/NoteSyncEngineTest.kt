@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -141,6 +143,11 @@ class NoteSyncEngineTest {
 
         override suspend fun renameNote(noteId: Long, title: String): ActionResult {
             calls += "renameNote:$noteId"
+            return actionResult
+        }
+
+        override suspend fun setNoteColor(noteId: Long, color: String?): ActionResult {
+            calls += "setNoteColor:$noteId:$color"
             return actionResult
         }
 
@@ -551,6 +558,26 @@ class NoteSyncEngineTest {
         }
     }
 
+    @Test fun `set_note_color answers action_result`() = runTest {
+        val source = FakeNoteSyncSource()
+        runNoteEngine(source) { engine, sent ->
+            engine.onSetNoteColor(SyncProtocol.SetNoteColor("7", "#C2185B"))
+            engine.onSetNoteColor(SyncProtocol.SetNoteColor("7", null))
+            advanceUntilIdle()
+
+            assertThat(sent).hasSize(2)
+            sent.forEach {
+                assertThat(it.asObject()["action"]?.jsonPrimitive?.content)
+                    .isEqualTo("set_note_color")
+                assertThat(it.asObject()["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            }
+            assertThat(source.calls).containsExactly(
+                "setNoteColor:7:#C2185B",
+                "setNoteColor:7:null",
+            ).inOrder()
+        }
+    }
+
     @Test fun `set_note_vault and set_note_category answer action_result`() = runTest {
         val source = FakeNoteSyncSource()
         source.notesFlow.value = listOf(sampleNote(7))
@@ -865,3 +892,7 @@ private fun sampleNoteMessage(
     attachments = emptyList(),
     edited = edited,
 )
+
+private fun String.asObject(): JsonObject = Json.parseToJsonElement(this).jsonObject
+
+private fun String.frameType(): String? = asObject()["type"]?.jsonPrimitive?.content

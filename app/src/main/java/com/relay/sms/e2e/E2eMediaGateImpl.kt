@@ -145,23 +145,23 @@ class E2eMediaGateImpl @Inject constructor(
         caption: String?,
         messageId: String?,
     ): E2eMediaGate.PrepareResult {
-        // Media delete-for-everyone — the stable UUID rides the
-        // key messages only when the peer declared bit 5 (it
-        // stores the UUID; an older build would ignore it and
-        // the delete could never match). A chunked transfer
-        // derives its shared UUID from the transfer id so every
-        // chunk row carries the same one; a retry reuses the
-        // caller's; anything else mints fresh.
-        val mediaMessageId = if (
-            runCatching { peers.laterCapabilityFlags(address).mediaDeleteCapable }
-                .getOrDefault(false)
-        ) {
-            files.firstNotNullOfOrNull {
-                chunkedTransferMessageId(it.file.name)
-            } ?: messageId ?: java.util.UUID.randomUUID().toString()
-        } else {
-            null
-        }
+        // Media delete-for-everyone — the stable UUID always
+        // rides the key messages and stamps our row, whether or
+        // not the peer has declared bit 5 yet. Gating the mint
+        // on the declaration stranded media sent while the
+        // declaration was still in flight (or lost) on
+        // delete-for-me forever, even after both sides updated
+        // (Kristin 2026-12-08, E2E sticker). A peer that can
+        // store the UUID does; an older build ignores the
+        // unknown field, and the mutation manager still
+        // re-checks bit 5 at delete time before dispatching.
+        // A chunked transfer derives its shared UUID from the
+        // transfer id so every chunk row carries the same one;
+        // a retry reuses the caller's; anything else mints
+        // fresh.
+        val mediaMessageId = files.firstNotNullOfOrNull {
+            chunkedTransferMessageId(it.file.name)
+        } ?: messageId ?: java.util.UUID.randomUUID().toString()
         // Round 69 — a caption too long to ride the key message
         // (99 fragments × 106 bytes) refuses the send visibly:
         // it must never fall back to plain, which would leak

@@ -806,6 +806,10 @@ object ClientFrames {
     fun encodeSetNoteCategory(value: SyncProtocol.SetNoteCategory): String =
         withType(value, "set_note_category").toString()
 
+    /** Encodes a `set_note_color`. */
+    fun encodeSetNoteColor(value: SyncProtocol.SetNoteColor): String =
+        withType(value, "set_note_color").toString()
+
     /** Encodes a `note_messages_request` (one page of one note's entries). */
     fun encodeNoteMessagesRequest(value: SyncProtocol.NoteMessagesRequest): String =
         withType(value, "note_messages_request").toString()

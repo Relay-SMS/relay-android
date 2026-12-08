@@ -1113,6 +1113,14 @@ class SyncEngine(
         engineJob.cancel()
     }
 
+    /** Pushes the current default-SMS role status to this session. */
+    private suspend fun sendHubStatus() {
+        val current = runCatching { source.isDefaultSmsApp() }.getOrNull() ?: return
+        runCatching {
+            send(SyncProtocol.encodeHubStatus(SyncProtocol.HubStatus(current)))
+        }
+    }
+
     private suspend fun runStream(request: SyncProtocol.SyncRequest) {
         if (request.mode != SyncProtocol.SyncRequest.FULL &&
             request.mode != SyncProtocol.SyncRequest.NEW_ONLY
@@ -1122,10 +1130,24 @@ class SyncEngine(
         }
         when (source.readiness()) {
             Readiness.NoSmsPermission -> {
+                // Losing the default-SMS role can also lose READ_SMS,
+                // so this error path is exactly when the desktop most
+                // needs the role status — `sync_started` (its usual
+                // carrier) never sends. Push it first.
+                sendHubStatus()
+                // Profiles need neither SMS permission nor the mirror:
+                // a linked device that just restarted holds peer
+                // avatars only in memory (desktop) until a snapshot
+                // lands, so readiness must not strand them.
+                sendOwnProfileSnapshot()
+                sendPeerProfilesSnapshot()
                 send(noSmsAccessError())
                 return
             }
             Readiness.MirrorEmpty -> {
+                sendHubStatus()
+                sendOwnProfileSnapshot()
+                sendPeerProfilesSnapshot()
                 send(mirrorEmptyError())
                 return
             }

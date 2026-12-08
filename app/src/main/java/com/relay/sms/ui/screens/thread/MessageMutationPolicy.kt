@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.thread
 
+import com.relay.sms.domain.mms.chunkedTransferMessageId
 import com.relay.sms.domain.model.Message
 
 /**
@@ -28,21 +29,29 @@ internal fun Message.isE2eEditEligible(): Boolean =
  * E2E delete-for-everyone — the user's own SENT/DELIVERED
  * encrypted text OR identified media (image/video/GIF/file/
  * voice, grouped images, one HD/sticker transfer leader). Media
- * qualifies only when it carries the stable UUID its key
- * messages carried (flags bit 5): media sent before both sides
- * updated has none and keeps Delete for me only. Mirrors the
- * mutation manager's delete validation.
+ * qualifies when it carries the stable UUID its key messages
+ * carried. A chunked transfer also qualifies unstamped: its
+ * shared UUID derives from the transfer id in the chunk wire
+ * name, and the mutation manager heals the stamp from that
+ * name when the delete lands — media sent before the peer's
+ * media-delete declaration arrived no longer strands on
+ * Delete for me (Kristin 2026-12-08, E2E sticker). Mirrors
+ * the mutation manager's delete validation.
  */
-internal fun Message.isE2eDeleteForEveryoneEligible(): Boolean =
-    isE2eIdentifiedOwn() &&
-        (
-            (type == Message.Type.SMS && attachmentsCount == 0 && attachments.isEmpty()) ||
-                (type == Message.Type.MMS && (attachmentsCount > 0 || attachments.isNotEmpty()))
-            )
+internal fun Message.isE2eDeleteForEveryoneEligible(): Boolean {
+    val shapeOk =
+        (type == Message.Type.SMS && attachmentsCount == 0 && attachments.isEmpty()) ||
+            (type == Message.Type.MMS && (attachmentsCount > 0 || attachments.isNotEmpty()))
+    if (!shapeOk || !isE2eOwnSent()) return false
+    return !e2eMessageId.isNullOrBlank() ||
+        attachments.any { chunkedTransferMessageId(it.fileName) != null }
+}
 
 private fun Message.isE2eIdentifiedOwn(): Boolean =
+    isE2eOwnSent() && !e2eMessageId.isNullOrBlank()
+
+private fun Message.isE2eOwnSent(): Boolean =
     direction == Message.Direction.OUTGOING &&
         encrypted &&
         !decryptFailed &&
-        !e2eMessageId.isNullOrBlank() &&
         (status == Message.Status.SENT || status == Message.Status.DELIVERED)

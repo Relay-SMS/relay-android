@@ -183,9 +183,9 @@ object E2eMediaKeyMessage {
         /**
          * Media delete-for-everyone — the stable UUID of the
          * visible media message this file belongs to (JSON
-         * `mid`), shared across its files/chunks. Null when
-         * the peer never declared bit 5 or the sender predates
-         * it: such media cannot be deleted for everyone.
+         * `mid`), shared across its files/chunks. Null only
+         * when the sender predates it: chunked transfers then
+         * derive the same UUID from the transfer id instead.
          */
         val messageId: String? = null,
     ) {

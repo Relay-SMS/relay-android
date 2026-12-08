@@ -582,13 +582,17 @@ class SyncServer @Inject constructor(
                         runCatching { handler.drop("silent too long") }
                     }
                 }
-                refreshHubStatus()
+                // Each step is guarded on its own: an exception in
+                // one must never kill the watchdog loop, or every
+                // later role/tunnel/contacts change stays stale on
+                // linked devices until a reconnect.
+                runCatching { refreshHubStatus() }
                 // The tunnel safety net: a missed network callback
                 // converges within 30 s.
-                refreshTunnelAdvertisement()
+                runCatching { refreshTunnelAdvertisement() }
                 // Slice 5 — the contacts safety net: a missed
                 // observer notification converges within 30 s.
-                recheckContacts()
+                runCatching { recheckContacts() }
             }
         }
     }
@@ -609,9 +613,9 @@ class SyncServer @Inject constructor(
      * (lastHubStatus starts null), which establishes the status for
      * sessions that connected before any sync ran.
      */
-    suspend fun refreshHubStatus() {
+    suspend fun refreshHubStatus(force: Boolean = false) {
         val current = runCatching { messageSource.isDefaultSmsApp() }.getOrNull() ?: return
-        if (current != lastHubStatus) {
+        if (force || current != lastHubStatus) {
             lastHubStatus = current
             runCatching { broadcastHubStatus(current) }
         }
@@ -699,6 +703,13 @@ class SyncServer @Inject constructor(
                     if (!wasAuthenticated && handler.isAuthenticated) {
                         authTimeout.cancel()
                         refreshConnected()
+                        // A session that connects after the role
+                        // changed missed the change push, and its
+                        // sync may fail before `sync_started` (losing
+                        // the role can also lose READ_SMS) — force the
+                        // current status out so its warning is right
+                        // from connect, not only after a clean sync.
+                        refreshHubStatus(force = true)
                     }
                 }
             }

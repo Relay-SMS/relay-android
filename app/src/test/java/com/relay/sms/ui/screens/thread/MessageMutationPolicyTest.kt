@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.thread
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import org.junit.jupiter.api.Test
 
@@ -29,6 +30,7 @@ class MessageMutationPolicyTest {
         attachmentsCount: Int = 0,
         body: String = "hello",
         e2eMessageId: String? = "e2e-uuid",
+        attachments: List<Attachment> = emptyList(),
     ): Message = Message(
         id = 1L,
         conversationId = 2L,
@@ -48,6 +50,7 @@ class MessageMutationPolicyTest {
         encrypted = encrypted,
         decryptFailed = decryptFailed,
         e2eMessageId = e2eMessageId,
+        attachments = attachments,
     )
 
     @Test fun `own delivered encrypted identified text is eligible`() {
@@ -92,6 +95,43 @@ class MessageMutationPolicyTest {
         ).isFalse()
         // Identified text deletes for everyone too.
         assertThat(message().isE2eDeleteForEveryoneEligible()).isTrue()
+    }
+
+    @Test fun `unstamped chunked sticker leader deletes for everyone`() {
+        // Sent before the peer's media-delete declaration
+        // landed: no stamped UUID, but the chunk wire name
+        // derives the shared one (Kristin 2026-12-08).
+        val chunk = Attachment(
+            id = 7L,
+            messageId = 1L,
+            mimeType = "application/octet-stream",
+            fileName =
+            "relay-sticker-0123456789abcdef0123456789abcdef-1-of-3.webp.part",
+            sizeBytes = 1L,
+            localUri = "file:///tmp/chunk.part",
+            width = null,
+            height = null,
+            durationMs = null,
+        )
+        val sticker = message(
+            type = Message.Type.MMS,
+            attachmentsCount = 1,
+            body = "",
+            e2eMessageId = null,
+            attachments = listOf(chunk),
+        )
+        assertThat(sticker.isE2eDeleteForEveryoneEligible()).isTrue()
+        assertThat(sticker.isE2eEditEligible()).isFalse()
+        assertThat(
+            message(
+                direction = Message.Direction.INCOMING,
+                type = Message.Type.MMS,
+                attachmentsCount = 1,
+                body = "",
+                e2eMessageId = null,
+                attachments = listOf(chunk),
+            ).isE2eDeleteForEveryoneEligible(),
+        ).isFalse()
     }
 
     @Test fun `pending failed and scheduled messages are not eligible`() {

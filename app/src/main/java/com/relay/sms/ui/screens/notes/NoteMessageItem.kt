@@ -40,6 +40,7 @@ import com.relay.sms.ui.components.BurstPosition
 import com.relay.sms.ui.components.LocalJumpHighlightAlpha
 import com.relay.sms.ui.components.MessageBubble
 import com.relay.sms.ui.components.ReplyQuotePreview
+import com.relay.sms.ui.screens.thread.ImageGroup
 import com.relay.sms.ui.screens.thread.isLastOfSenderRun
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
@@ -84,7 +85,7 @@ import com.relay.sms.ui.theme.RelayText
 // thread bubbles ([MessageBubble], [MediaAttachmentBubble]).
 @Suppress("LongParameterList")
 @Composable
-fun NoteMessageItem(
+internal fun NoteMessageItem(
     noteMessage: NoteMessage,
     prev: NoteMessage?,
     next: NoteMessage?,
@@ -153,6 +154,18 @@ fun NoteMessageItem(
      */
     isJumpHighlighted: Boolean = false,
     linkPreviewsEnabled: Boolean = true,
+    /**
+     * Grouped photos (Kristin 2026-12-08): non-null when this entry
+     * leads a COLLAPSED photo stack — the stack renders in place of
+     * the media bubble, [groupMemberEntries] are its entries, and
+     * [onExpandImageGroup] flips it open. The screen renders the
+     * hidden members as nothing while collapsed.
+     */
+    collapsedImageGroup: ImageGroup? = null,
+    groupMemberEntries: List<NoteMessage> = emptyList(),
+    onExpandImageGroup: (() -> Unit)? = null,
+    /** The stack's run timestamp, judged from its last photo. */
+    groupShowTimestamp: Boolean = false,
 ) {
     val display = remember(noteMessage) {
         // An exact Signal pack offer pasted into a note shows
@@ -186,6 +199,21 @@ fun NoteMessageItem(
         val audio = noteMessage.attachments.singleOrNull()?.takeIf { it.isAudio }
         CompositionLocalProvider(LocalJumpHighlightAlpha provides if (isJumpHighlighted) 1f else 0f) {
             when {
+                collapsedImageGroup != null -> NoteImageGroupStackBubble(
+                    group = collapsedImageGroup,
+                    memberEntries = groupMemberEntries,
+                    resolver = resolver,
+                    onOpenAttachment = onOpenAttachment,
+                    showTimestamp = groupShowTimestamp,
+                    customBubbleColorArgb = customBubbleColorArgb,
+                    onExpand = { onExpandImageGroup?.invoke() },
+                    onDelete = onDelete,
+                    onReply = onReply,
+                    onForward = onForward,
+                    toggles = toggles,
+                    onPhoneClick = onPhoneClick,
+                )
+
                 audio != null -> AudioMessageBubble(
                     message = display,
                     audio = audio,
@@ -326,4 +354,38 @@ private fun NoteDateSeparator(label: String) {
             }
         }
     }
+}
+
+/** Grouped-photo row args for one note entry (see NoteThreadScreen). */
+internal class NoteGroupArgs(
+    val group: ImageGroup?,
+    val memberEntries: List<NoteMessage>,
+    val showTimestamp: Boolean,
+    val hiddenMember: Boolean,
+)
+
+internal fun noteGroupArgs(
+    msg: NoteMessage,
+    chronoIndex: Int,
+    messages: List<NoteMessage>,
+    imageGroups: Map<Long, ImageGroup>,
+    expandedImageGroups: Set<Long>,
+): NoteGroupArgs {
+    val imageGroup = imageGroups[msg.id]
+    val collapsed = imageGroup != null && imageGroup.key !in expandedImageGroups
+    if (!collapsed) return NoteGroupArgs(null, emptyList(), false, false)
+    return NoteGroupArgs(
+        group = imageGroup,
+        memberEntries = messages.subList(
+            chronoIndex,
+            chronoIndex + imageGroup.members.size,
+        ),
+        showTimestamp = isLastOfSenderRun(
+            imageGroup.last,
+            messages.getOrNull(
+                chronoIndex + imageGroup.members.size,
+            )?.toDisplayMessage(),
+        ),
+        hiddenMember = msg.id != imageGroup.key,
+    )
 }

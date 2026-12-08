@@ -2046,8 +2046,11 @@ Wire shapes (per `notes-feature-design.md` §4.1):
   At most one of `category` / `custom_category_id` is set; both
   absent/null = the default Personal filing. Older hubs omit all
   three, which reads as not-in-Vault / Personal; older clients
-  ignore them. NOTE: unlike vault conversations (excluded from
-  sync entirely), vault notes DO sync, flagged `in_vault` — a
+  ignore them. Current hubs always encode all three (defaults
+  included), so moving a note out of the Vault or a category is
+  explicit on snapshot and `note_updated` alike. NOTE: unlike
+  vault conversations (excluded from sync entirely), vault notes
+  DO sync, flagged `in_vault` — a
   linked device files them in its Vault view (tablet) or hides
   them from the main list (desktop Vault list).
 - `SyncedNoteMessage`: `id`, `note_id`, `body`, `date`,
@@ -2085,6 +2088,7 @@ Wire shapes (per `notes-feature-design.md` §4.1):
 | Client → server | `set_note_archived` | `{"type":"set_note_archived","note_id":"7","value":true}` |
 | Client → server | `set_note_vault` | `{"type":"set_note_vault","note_id":"7","value":true}` |
 | Client → server | `set_note_category` | `{"type":"set_note_category","note_id":"7","category":"transactions"}` or `{"type":"set_note_category","note_id":"7","custom_category_id":"3"}` (both absent/null clears to Personal) |
+| Client → server | `set_note_color` | `{"type":"set_note_color","note_id":"7","color":"#C2185B"}` (null/absent clears; solid only — notes have no gradient/background) |
 | Client → server | `note_messages_request` | `{"type":"note_messages_request","note_id":"7","before_id":"42","limit":200}` |
 
 ### Stream order + cursors
@@ -2149,7 +2153,7 @@ codes: `unknown_note`, `unknown_message`, `message_too_long`,
 
 `rename_note`, `delete_note`, `delete_note_message`,
 `set_note_pin`, `set_note_pinned_message`, `set_note_archived`,
-`set_note_vault`, `set_note_category` are answered by
+`set_note_vault`, `set_note_category`, `set_note_color` are answered by
 `action_result` (the hub note id echoed in the
 `conversation_id` slot, the hub entry id in `message_id`).
 `set_note_category` with an unknown built-in key or an

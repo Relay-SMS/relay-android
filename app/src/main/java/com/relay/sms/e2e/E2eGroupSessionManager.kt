@@ -469,22 +469,18 @@ class E2eGroupSessionManager @Inject constructor(
                 "caption too long to encrypt ($captionBytes bytes)",
             )
         }
-        // Media delete-for-everyone — the stable UUID rides
-        // the key messages only when EVERY member declared
-        // bit 5; one older member means no UUID (its copy
-        // could never be named by a delete).
-        val mediaMessageId = if (
-            memberAddresses.all { address ->
-                runCatching { peers.laterCapabilityFlags(address).mediaDeleteCapable }
-                    .getOrDefault(false)
-            }
-        ) {
-            files.firstNotNullOfOrNull {
-                chunkedTransferMessageId(it.file.name)
-            } ?: messageId ?: java.util.UUID.randomUUID().toString()
-        } else {
-            null
-        }
+        // Media delete-for-everyone — the stable UUID always
+        // rides the key messages and stamps our row, like the
+        // 1:1 gate: gating the mint on every member having
+        // declared bit 5 stranded media sent while a
+        // declaration was still in flight on delete-for-me
+        // forever. Members that can store the UUID do; older
+        // builds ignore the unknown field, and the mutation
+        // manager still re-checks bit 5 for every member at
+        // delete time before dispatching.
+        val mediaMessageId = files.firstNotNullOfOrNull {
+            chunkedTransferMessageId(it.file.name)
+        } ?: messageId ?: java.util.UUID.randomUUID().toString()
         preparer.pruneStaleCiphertext()
         val dir = preparer.cipherDir()
         val prepared = mutableListOf<PreparedMediaFile>()

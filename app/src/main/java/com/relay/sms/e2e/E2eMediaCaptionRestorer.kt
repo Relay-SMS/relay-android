@@ -15,6 +15,7 @@ import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.stickers.gifPreviewLabel
 import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.data.stickers.stickerPreviewLabel
+import com.relay.sms.domain.mms.chunkedTransferMessageId
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -203,7 +204,13 @@ class E2eMediaCaptionRestorer @Inject constructor(
             val attachments = bestEffort { attachmentDao.findForMessage(messageId) }.orEmpty()
             val stamped = attachments.firstNotNullOfOrNull { attachment ->
                 val fileId = RelayMediaFilename.parse(attachment.fileName)
-                fileId?.let { bestEffort { mediaKeys.get(it) }?.messageId }
+                val key = fileId?.let { bestEffort { mediaKeys.get(it) } }
+                // A key sent before the sender stamped `mid`
+                // (media-delete declaration still in flight)
+                // still names its chunk wire name — the shared
+                // UUID derives from the transfer id, matching
+                // the sender's heal, so the delete can land.
+                key?.messageId ?: chunkedTransferMessageId(key?.fileName)
             }
             if (stamped != null) {
                 bestEffort { messageDao.setE2eMessageId(messageId, stamped) }

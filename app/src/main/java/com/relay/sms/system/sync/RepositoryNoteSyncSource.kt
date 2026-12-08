@@ -32,6 +32,7 @@ import com.relay.sms.sync.SyncProtocol
 import com.relay.sms.sync.SyncedAttachment
 import com.relay.sms.sync.SyncedNote
 import com.relay.sms.sync.SyncedNoteMessage
+import com.relay.sms.sync.parseChatColorArgb
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -300,6 +301,24 @@ class RepositoryNoteSyncSource @Inject constructor(
             return noteActionResult(false, SyncProtocol.NoteMessageFailed.UNKNOWN_NOTE)
         }
         noteRepository.renameNote(noteId, title)
+        return noteActionResult(true)
+    }
+
+    override suspend fun setNoteColor(noteId: Long, color: String?): ActionResult {
+        if (noteRepository.findNoteById(noteId) == null) {
+            return noteActionResult(false, SyncProtocol.NoteMessageFailed.UNKNOWN_NOTE)
+        }
+        // A present-but-malformed colour is a client bug
+        // (`invalid_request`, the `set_chat_color` rule); null clears.
+        val argb = if (color == null) {
+            null
+        } else {
+            color.parseChatColorArgb() ?: return noteActionResult(
+                false,
+                SyncProtocol.MessageFailed.INVALID_REQUEST,
+            )
+        }
+        noteRepository.setBubbleColor(noteId, argb)
         return noteActionResult(true)
     }
 

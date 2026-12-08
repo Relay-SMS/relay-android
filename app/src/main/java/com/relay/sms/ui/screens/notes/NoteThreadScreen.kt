@@ -83,6 +83,7 @@ import com.relay.sms.R
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.model.NoteMessage
+import com.relay.sms.domain.model.toDisplayMessage
 import com.relay.sms.domain.settings.MapsProvider
 import com.relay.sms.domain.smartactions.SmartAction
 import com.relay.sms.smartactions.SmartActionIntents
@@ -114,6 +115,8 @@ import com.relay.sms.ui.components.ReplyQuotePreview
 import com.relay.sms.ui.components.shouldShowMapProviderSheet
 import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.screens.details.NoteDetailsPanel
+import com.relay.sms.ui.screens.thread.ImageGroup
+import com.relay.sms.ui.screens.thread.computeImageGroups
 import com.relay.sms.ui.security.copyToClipboardSensitive
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.util.ChatFormatters
@@ -190,29 +193,7 @@ fun NoteThreadScreen(
         if (!state.isLoading && state.note == null) onBack()
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.events.collect { e ->
-            when (e) {
-                is NoteThreadViewModel.Event.ShowSnackbar ->
-                    snackbarHost.showSnackbar(
-                        RelaySnackbarVisuals(message = e.message, isError = e.isError),
-                    )
-
-                is NoteThreadViewModel.Event.PdfReady -> {
-                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, Uri.parse(e.shareUri))
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "PDF")) }
-                    snackbarHost.showSnackbar(exportSuccessFmt.format(e.pages))
-                }
-                // The state-based pop above handles the exit; the
-                // event exists for the ViewModel test, not the screen.
-                NoteThreadViewModel.Event.NoteDeleted -> Unit
-            }
-        }
-    }
+    NoteThreadEvents(viewModel, snackbarHost, context, exportSuccessFmt)
 
     val listState = rememberLazyListState()
     val messages = state.messages
@@ -221,56 +202,16 @@ fun NoteThreadScreen(
     // to its chronological index for separators and neighbours (the
     // thread's round-43 shape).
     val reversedMessages = remember(messages) { messages.asReversed() }
-    // Day labels, precomputed outside the item lambda (the thread's
-    // PERF-04 pattern: one pass over the messages, not 3 Calendar
-    // allocations per visible item per recomposition).
-    val formatters = rememberChatFormatters()
-    val todayLabel = stringResource(R.string.date_today)
-    val yesterdayLabel = stringResource(R.string.date_yesterday)
-    val daySeparatorLabels: List<String?> = remember(messages, todayLabel, yesterdayLabel) {
-        noteDaySeparatorLabels(messages, formatters, todayLabel, yesterdayLabel)
-    }
-
-    // Round 71 item 18 — the reply-quote lookup: each entry
-    // resolves its quoted target in O(1) by local id (the
-    // thread's `messageById` pattern). Every entry is the user's
-    // own, so the quote's sender is always "You" ([youLabel]).
-    val youLabel = stringResource(R.string.chat_you)
-    val deletedLabel = stringResource(R.string.thread_reply_deleted)
-    val messageById = remember(messages) { messages.associateBy { it.id } }
-    fun previewFor(msg: NoteMessage): ReplyQuotePreview? =
-        noteReplyPreviewFor(msg, messageById, youLabel, deletedLabel)
-
-    // Round 72 — tap-to-jump for reply quotes (see
-    // [rememberNoteQuoteJump]): the quote tap scrolls to the
-    // quoted entry when it is in the loaded list and flashes it.
+    val (imageGroups, expandedImageGroupsState) = rememberNoteImageGroups(messages)
+    var expandedImageGroups by expandedImageGroupsState
+    val daySeparatorLabels = rememberNoteDaySeparatorLabels(messages)
+    val previewFor = rememberNoteQuotePreview(messages)
     val noteQuoteJump = rememberNoteQuoteJump(messages, listState)
 
-    // — Scroll bookkeeping (the thread's shape, simplified: no search
-    // anchor, no sticky date pill) —
-    //
-    // Round 36 — the picker state (see [rememberNotePickerState]):
-    // the bottom bar opens the panel, and the top-bar height is
-    // measured for the panel's full-height stop. Round 70 — the
-    // scroll effects no longer read the panel state: the reversed
-    // list is bottom-anchored by layout, so the tail stays visible
-    // on its own as the panel grows (the thread's round-43 shape).
-    val picker = rememberNotePickerState()
-    // Round A — back closes the picker before it leaves the screen
-    // (same gap as the thread: there was no BackHandler on the
-    // picker before this).
-    androidx.activity.compose.BackHandler(enabled = picker.isOpen) { picker.onClose() }
-    var topBarHeightPx by remember { mutableStateOf(0) }
-    // The floating bottom bar overlays the list, so the list's bottom
-    // content padding is its measured height (the thread's shape).
-    var bottomBarHeightPx by remember { mutableStateOf(0) }
-    NoteThreadScrollEffects(
-        listState = listState,
-        messages = messages,
-        hasMore = state.hasMore,
-        isLoadingOlder = state.isLoadingOlder,
-        onLoadOlder = viewModel::loadOlder,
-    )
+    val chrome = rememberNoteThreadChrome(listState, messages, state, viewModel)
+    val picker = chrome.picker
+    var topBarHeightPx by chrome.topBarHeight
+    var bottomBarHeightPx by chrome.bottomBarHeight
 
     // — Composer + attachments —
 
@@ -452,6 +393,17 @@ fun NoteThreadScreen(
                         // the chronological index (the thread's
                         // round-43 shape).
                         val chronoIndex = messages.lastIndex - index
+                        // Grouped photos: a collapsed stack's
+                        // non-leader members render nothing; the
+                        // leader carries the stack.
+                        val groupArgs = noteGroupArgs(
+                            msg,
+                            chronoIndex,
+                            messages,
+                            imageGroups,
+                            expandedImageGroups,
+                        )
+                        if (groupArgs.hiddenMember) return@itemsIndexed
                         NoteMessageItem(
                             noteMessage = msg,
                             prev = messages.getOrNull(chronoIndex - 1),
@@ -516,9 +468,28 @@ fun NoteThreadScreen(
                             // the quoted entry. The flash marks the
                             // landing row while [NoteQuoteJump.highlightId]
                             // names it.
-                            onQuoteClick = noteQuoteJump.onQuoteClick,
+                            onQuoteClick = { targetId ->
+                                // A quoted photo inside a collapsed
+                                // stack: open the stack first, like
+                                // the thread, or the jump lands on
+                                // a hidden entry.
+                                imageGroups[targetId]?.let { group ->
+                                    expandedImageGroups =
+                                        expandedImageGroups + group.key
+                                }
+                                noteQuoteJump.onQuoteClick(targetId)
+                            },
                             isJumpHighlighted = msg.id == noteQuoteJump.highlightId,
                             linkPreviewsEnabled = state.linkPreviewsEnabled,
+                            collapsedImageGroup = groupArgs.group,
+                            groupMemberEntries = groupArgs.memberEntries,
+                            onExpandImageGroup = groupArgs.group?.let { group ->
+                                {
+                                    expandedImageGroups =
+                                        expandedImageGroups + group.key
+                                }
+                            },
+                            groupShowTimestamp = groupArgs.showTimestamp,
                             downloadStates = state.noteDownloads,
                             onRequestDownload = if (state.isClientMode) {
                                 { id -> viewModel.requestNoteDownload(id) }
@@ -547,7 +518,7 @@ fun NoteThreadScreen(
                     pinnedOutsideWindow = state.pinnedOutsideWindow,
                     note = note,
                     viewModel = viewModel,
-                    formatters = formatters,
+                    formatters = rememberChatFormatters(),
                 )
             }
         }
@@ -1482,5 +1453,127 @@ private fun noteDaySeparatorLabels(
         )
     } else {
         null
+    }
+}
+
+/**
+ * Grouped photos (Kristin 2026-12-08): desktop notes stack
+ * consecutive photos, mobile notes did not. The thread's own
+ * grouping rule over the entries' display messages (same-day,
+ * caption-compatible photo runs; replies/GIFs/stickers stay
+ * out). A collapsed stack renders at its leader; the other
+ * members render nothing until a tap expands the group.
+ */
+@Composable
+private fun rememberNoteImageGroups(
+    messages: List<NoteMessage>,
+): Pair<Map<Long, ImageGroup>, androidx.compose.runtime.MutableState<Set<Long>>> {
+    val imageGroups = remember(messages) {
+        computeImageGroups(messages.map { it.toDisplayMessage() })
+    }
+    val expanded = remember { mutableStateOf<Set<Long>>(emptySet()) }
+    return imageGroups to expanded
+}
+
+/** Day labels, precomputed outside the item lambda (PERF-04). */
+@Composable
+private fun rememberNoteDaySeparatorLabels(
+    messages: List<NoteMessage>,
+): List<String?> {
+    val formatters = rememberChatFormatters()
+    val todayLabel = stringResource(R.string.date_today)
+    val yesterdayLabel = stringResource(R.string.date_yesterday)
+    return remember(messages, todayLabel, yesterdayLabel) {
+        noteDaySeparatorLabels(messages, formatters, todayLabel, yesterdayLabel)
+    }
+}
+
+/** Picker + bar-height + scroll bookkeeping for [NoteThreadScreen]. */
+@Composable
+private fun rememberNoteThreadChrome(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    messages: List<NoteMessage>,
+    state: NoteThreadViewModel.UiState,
+    viewModel: NoteThreadViewModel,
+): NoteThreadChrome {
+    // — Scroll bookkeeping (the thread's shape, simplified: no search
+    // anchor, no sticky date pill) —
+    //
+    // Round 36 — the picker state (see [rememberNotePickerState]):
+    // the bottom bar opens the panel, and the top-bar height is
+    // measured for the panel's full-height stop. Round 70 — the
+    // scroll effects no longer read the panel state: the reversed
+    // list is bottom-anchored by layout, so the tail stays visible
+    // on its own as the panel grows (the thread's round-43 shape).
+    val picker = rememberNotePickerState()
+    // Round A — back closes the picker before it leaves the screen
+    // (same gap as the thread: there was no BackHandler on the
+    // picker before this).
+    androidx.activity.compose.BackHandler(enabled = picker.isOpen) { picker.onClose() }
+    val topBarHeightState = remember { mutableStateOf(0) }
+    // The floating bottom bar overlays the list, so the list's bottom
+    // content padding is its measured height (the thread's shape).
+    val bottomBarHeightState = remember { mutableStateOf(0) }
+    NoteThreadScrollEffects(
+        listState = listState,
+        messages = messages,
+        hasMore = state.hasMore,
+        isLoadingOlder = state.isLoadingOlder,
+        onLoadOlder = viewModel::loadOlder,
+    )
+    return NoteThreadChrome(picker, topBarHeightState, bottomBarHeightState)
+}
+
+/**
+ * Round 71 item 18 — the reply-quote lookup: each entry resolves
+ * its quoted target in O(1) by local id (the thread's
+ * `messageById` pattern). Every entry is the user's own, so the
+ * quote's sender is always "You".
+ */
+@Composable
+private fun rememberNoteQuotePreview(
+    messages: List<NoteMessage>,
+): (NoteMessage) -> ReplyQuotePreview? {
+    val youLabel = stringResource(R.string.chat_you)
+    val deletedLabel = stringResource(R.string.thread_reply_deleted)
+    val messageById = remember(messages) { messages.associateBy { it.id } }
+    return { msg -> noteReplyPreviewFor(msg, messageById, youLabel, deletedLabel) }
+}
+
+private class NoteThreadChrome(
+    val picker: NotePickerState,
+    val topBarHeight: androidx.compose.runtime.MutableState<Int>,
+    val bottomBarHeight: androidx.compose.runtime.MutableState<Int>,
+)
+
+@Composable
+private fun NoteThreadEvents(
+    viewModel: NoteThreadViewModel,
+    snackbarHost: SnackbarHostState,
+    context: android.content.Context,
+    exportSuccessFmt: String,
+) {
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { e ->
+            when (e) {
+                is NoteThreadViewModel.Event.ShowSnackbar ->
+                    snackbarHost.showSnackbar(
+                        RelaySnackbarVisuals(message = e.message, isError = e.isError),
+                    )
+
+                is NoteThreadViewModel.Event.PdfReady -> {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, Uri.parse(e.shareUri))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { context.startActivity(Intent.createChooser(shareIntent, "PDF")) }
+                    snackbarHost.showSnackbar(exportSuccessFmt.format(e.pages))
+                }
+                // The state-based pop above handles the exit; the
+                // event exists for the ViewModel test, not the screen.
+                NoteThreadViewModel.Event.NoteDeleted -> Unit
+            }
+        }
     }
 }

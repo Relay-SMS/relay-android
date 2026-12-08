@@ -285,6 +285,7 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetNoteArchived -> onSetNoteArchived(parsed.value)
             is SyncProtocol.Parsed.SetNoteVault -> onSetNoteVault(parsed.value)
             is SyncProtocol.Parsed.SetNoteCategory -> onSetNoteCategory(parsed.value)
+            is SyncProtocol.Parsed.SetNoteColor -> onSetNoteColor(parsed.value)
             is SyncProtocol.Parsed.NoteMessagesRequest -> onNoteMessagesRequest(parsed.value)
         }
     }
@@ -679,6 +680,10 @@ class SyncSessionHandler(
 
     private suspend fun onSetNoteCategory(request: SyncProtocol.SetNoteCategory) {
         withEngine { it.noteEngine?.onSetNoteCategory(request) }
+    }
+
+    private suspend fun onSetNoteColor(request: SyncProtocol.SetNoteColor) {
+        withEngine { it.noteEngine?.onSetNoteColor(request) }
     }
 
     private suspend fun onNoteMessagesRequest(request: SyncProtocol.NoteMessagesRequest) {

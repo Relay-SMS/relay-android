@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
@@ -253,6 +254,17 @@ fun AboutScreen(
                         chevron = true,
                     )
                 }
+                // Help Center: the support ticket page, matching desktop
+                // Settings → About. A public help page reveals nothing, so
+                // the row stays visible in a panic-decoy session.
+                item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL))) }) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.HelpOutline,
+                        title = stringResource(R.string.about_help_center),
+                        subtitle = SUPPORT_URL,
+                        chevron = true,
+                    )
+                }
                 item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL))) }) {
                     RelaySettingRow(
                         icon = Icons.Outlined.Download,
@@ -458,6 +470,7 @@ private const val RELEASES_URL = "https://github.com/relay-sms/relay-android/rel
 
 // Round 36 — Relay has its own website now.
 private const val WEBSITE_URL = "https://getrelaysms.com"
+private const val SUPPORT_URL = "https://getrelaysms.com/support"
 private const val DOWNLOAD_URL = "https://getrelaysms.com/download/"
 
 // Donate row (restored 2026-11-24): no donations page exists yet, so the row

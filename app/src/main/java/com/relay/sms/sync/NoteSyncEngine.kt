@@ -40,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap
  * children of it, so a dead socket takes the engine with it.
  * @param send carries one outbound text frame to the client.
  */
+@Suppress("TooManyFunctions") // one handler per note frame type
 class NoteSyncEngine(
     private val source: NoteSyncSource,
     parentScope: CoroutineScope,
@@ -421,6 +422,15 @@ class NoteSyncEngine(
         scope.launch {
             runNoteAction("set_note_vault", request.noteId, null) { noteId ->
                 source.setNoteInVault(noteId, request.value)
+            }
+        }
+    }
+
+    /** Handles a `set_note_color`, answered with `action_result`. */
+    fun onSetNoteColor(request: SyncProtocol.SetNoteColor) {
+        scope.launch {
+            runNoteAction("set_note_color", request.noteId, null) { noteId ->
+                source.setNoteColor(noteId, request.color)
             }
         }
     }

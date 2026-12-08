@@ -8,6 +8,7 @@
 package com.relay.sms.sync
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -1046,8 +1047,12 @@ data class SyncedNote(
      * vault conversation (excluded from sync entirely), a vault note
      * syncs WITH this flag: the tablet lists it in its Vault screen,
      * the desktop (no Vault view) hides it from the list. Defaults
-     * false so a frame from an older hub still parses.
+     * false so a frame from an older hub still parses, but always
+     * encoded: with `encodeDefaults = false` a moved-out note
+     * otherwise arrives with no key, and a receiver keeping a
+     * stored placement (the desktop sidecar) never clears it.
      */
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     @SerialName("in_vault") val inVault: Boolean = false,
     /**
      * Note category/Vault — the built-in category as its wire key
@@ -1055,13 +1060,18 @@ data class SyncedNote(
      * `"other"`, the `custom_categories` builtin alphabet), or null
      * for no explicit built-in (Personal default, or a custom
      * category). Unknown strings are dropped at apply time.
+     * Always encoded (null included) for the same reason as
+     * [inVault]: clearing a category must be visible on the wire.
      */
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     @SerialName("category") val category: String? = null,
     /**
      * Note category/Vault — the custom category id as a decimal
      * string (the hub's `custom_categories.id`; a tablet mirrors hub
      * category ids verbatim, so it lands as-is), or null.
+     * Always encoded (null included), like [category].
      */
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     @SerialName("custom_category_id") val customCategoryId: String? = null,
 )
 

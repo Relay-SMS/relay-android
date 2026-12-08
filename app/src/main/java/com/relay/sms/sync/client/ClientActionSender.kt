@@ -844,6 +844,11 @@ class ClientActionSender @Inject constructor(
                 ActionKey(ACTION_SET_PINNED_MESSAGE, hubConvId.toString(), hubMsgId?.toString()),
             )
         }
+        else -> encodeNoteAction(action)
+    }
+
+    /** The note half of [encodeAction] — split out for Detekt complexity. */
+    private suspend fun encodeNoteAction(action: ClientAction): EncodedAction? = when (action) {
         is ClientAction.SetNotePin -> flagNoteAction(
             action.localNoteId,
             action.value,
@@ -889,6 +894,18 @@ class ClientActionSender @Inject constructor(
                 ActionKey(ACTION_SET_NOTE_CATEGORY, hubNoteId.toString(), null),
             )
         }
+        is ClientAction.SetNoteColor -> {
+            val hubNoteId = hubNoteId(action.localNoteId) ?: return null
+            EncodedAction(
+                ClientFrames.encodeSetNoteColor(
+                    SyncProtocol.SetNoteColor(
+                        hubNoteId.toString(),
+                        action.colorArgb?.let { "#%06X".format(it and 0xFFFFFF) },
+                    ),
+                ),
+                ActionKey(ACTION_SET_NOTE_COLOR, hubNoteId.toString(), null),
+            )
+        }
         is ClientAction.RenameNote -> {
             val hubNoteId = hubNoteId(action.localNoteId) ?: return null
             EncodedAction(
@@ -916,6 +933,7 @@ class ClientActionSender @Inject constructor(
                 ),
             )
         }
+        else -> null
     }
 
     private suspend fun flagAction(
@@ -983,6 +1001,7 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_SET_NOTE_ARCHIVED = "set_note_archived"
         private const val ACTION_SET_NOTE_VAULT = "set_note_vault"
         private const val ACTION_SET_NOTE_CATEGORY = "set_note_category"
+        private const val ACTION_SET_NOTE_COLOR = "set_note_color"
         private const val ACTION_RENAME_NOTE = "rename_note"
         private const val ACTION_EDIT_NOTE_MESSAGE = "edit_note_message"
         private const val ACTION_EDIT_MESSAGE = "edit_message"

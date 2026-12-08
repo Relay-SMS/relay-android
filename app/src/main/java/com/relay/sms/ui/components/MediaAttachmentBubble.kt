@@ -929,6 +929,13 @@ fun ImageGroupStackBubble(
      * stack scrolling into view stays still.
      */
     arrivalKey: Int = 0,
+    /**
+     * Notes — decrypted Coil models for the stack's photos (see
+     * [MediaPreviewOverrides]); null = load from each attachment's
+     * own URI, as in threads. A note's stored file is ciphertext,
+     * so its stack must never hand that URI to Coil.
+     */
+    previewOverrides: MediaPreviewOverrides? = null,
 ) {
     val first = members.first()
     val isOut = first.isOutgoing
@@ -1098,6 +1105,8 @@ fun ImageGroupStackBubble(
                             ) {
                                 ImagePreview(
                                     attachment = peek,
+                                    modelOverride = previewOverrides?.imageModel?.invoke(peek),
+                                    hasOverride = previewOverrides != null,
                                     shape = shape,
                                     bgColor = bubbleColors.background,
                                     onLongClick = { menuExpanded = true },
@@ -1125,6 +1134,8 @@ fun ImageGroupStackBubble(
                         ) {
                             ImagePreview(
                                 attachment = front,
+                                modelOverride = previewOverrides?.imageModel?.invoke(front),
+                                hasOverride = previewOverrides != null,
                                 shape = shape,
                                 bgColor = bubbleColors.background,
                                 onLongClick = { menuExpanded = true },
@@ -1402,6 +1413,7 @@ private fun MediaPreviewRow(
             downloadState = downloadState,
             onRequestDownload = onRequestDownload,
             imageModel = previewOverrides?.imageModel,
+            previewOverrides = previewOverrides,
             outgoingTextColor = outgoingTextColor,
             naturalImageAspect = naturalImageAspect,
         )
@@ -1429,6 +1441,11 @@ private fun MediaPreview(
      * previews load from the attachment's own URI, as before.
      */
     imageModel: ((Attachment) -> Any?)? = null,
+    /**
+     * The full override seam, for the file card's download icon:
+     * saving needs the decrypted bytes, not just the model.
+     */
+    previewOverrides: MediaPreviewOverrides? = null,
     /**
      * Notes — the text colour on an outgoing tile: the bubble's
      * resolved text colour ([resolveBubbleColors] — [onBrandBlue]
@@ -1494,6 +1511,7 @@ private fun MediaPreview(
             onLongClick = onLongClick,
             onClick = onClick,
             outgoingTextColor = outgoingTextColor,
+            previewOverrides = previewOverrides,
         )
     }
 }
@@ -2204,6 +2222,8 @@ private fun VideoPreview(
             onLongClick = onLongClick,
             onClick = onClick,
             outgoingTextColor = outgoingTextColor,
+            // An override video's stored file is ciphertext.
+            showDownload = !hasOverride,
         )
     } else {
         Box(
@@ -2399,6 +2419,10 @@ private fun IconAttachment(
     onClick: () -> Unit,
     /** Notes — the text colour on an outgoing tile (white on a custom bubble colour). */
     outgoingTextColor: androidx.compose.ui.graphics.Color,
+    /** Decrypted-bytes seam for the download icon; null = plain stored file. */
+    previewOverrides: MediaPreviewOverrides? = null,
+    /** False where the stored bytes must never be saved as-is (encrypted video). */
+    showDownload: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     // Round 47 — the bubble's resolved text colour (see [bgColor] above):
@@ -2412,7 +2436,9 @@ private fun IconAttachment(
     // bordered shell looks like a hollow white blob. Filling with the bubble colour
     // (text in the resolved colour, see above) keeps all outgoing bubble types coherent.
     Row(
-        verticalAlignment = Alignment.CenterVertically,
+        // Top-aligned so the enlarged icon spans the filename +
+        // size lines (Kristin 2026-12-08), not the Open pill below.
+        verticalAlignment = Alignment.Top,
         modifier = Modifier
             .widthIn(min = 160.dp, max = 280.dp)
             .clip(shape)
@@ -2420,14 +2446,23 @@ private fun IconAttachment(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Icon(painter = icon, contentDescription = stringResource(iconLabelRes), tint = textColor)
+        // With a size line the icon box is 40dp: the document
+        // glyphs are inset in their viewBox, so the visible glyph
+        // spans the filename line's top to the size line's bottom.
+        Icon(
+            painter = icon,
+            contentDescription = stringResource(iconLabelRes),
+            tint = textColor,
+            modifier = Modifier.size(if (attachment.sizeBytes > 0) 40.dp else 28.dp),
+        )
         Spacer(Modifier.size(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = attachment.fileName ?: stringResource(iconLabelRes),
+                text = attachment.fileName?.let(::trimFileNameForDisplay)
+                    ?: stringResource(iconLabelRes),
                 style = MaterialTheme.typography.bodyMedium,
                 color = textColor,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (attachment.sizeBytes > 0) {
@@ -2462,6 +2497,16 @@ private fun IconAttachment(
                 onClick = onClick,
                 contentColor = textColor,
                 modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        // The download icon at the right edge, like desktop
+        // (Kristin 2026-12-08): saves a copy, never opens.
+        if (showDownload && fileCardShowsDownload(attachment, previewOverrides)) {
+            Spacer(Modifier.size(4.dp))
+            FileCardDownloadButton(
+                attachment = attachment,
+                previewOverrides = previewOverrides,
+                tint = textColor,
             )
         }
     }
