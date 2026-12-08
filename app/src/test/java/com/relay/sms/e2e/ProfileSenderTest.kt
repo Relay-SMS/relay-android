@@ -228,7 +228,7 @@ class ProfileSenderTest {
     }
 
     @Test
-    fun `unacked profile retries in full and ack clears it`() = runTest {
+    fun `unacked profile retries packet-only and ack clears it`() = runTest {
         val recording = RecordingSender()
         val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
         val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
@@ -239,13 +239,13 @@ class ProfileSenderTest {
         assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
         assertThat(sender.hasPendingAck("5551234567", 456L)).isTrue()
         val afterFirst = recording.sent.size
-        // No ack: the retry re-sends packet + chunks + repeat,
-        // forced past the burst dedupe.
+        // No ack: EVERY retry is packet-only — never another
+        // chunk burst (99+ blank notifications + carrier
+        // message blocking, 2026-12-07).
         sender.retryPendingAck("5551234567")
-        assertThat(recording.sent.size).isGreaterThan(afterFirst)
+        assertThat(recording.sent).hasSize(afterFirst + 1)
+        assertThat(ProfilePacket.decode(recording.sent.last())).isNotNull()
         assertThat(sender.hasPendingAck("5551234567", 456L)).isTrue()
-        // Later retries are packet-only — never another chunk
-        // burst (the 99+ blank-notification flood).
         val afterRetry = recording.sent.size
         sender.retryPendingAck("5551234567")
         assertThat(recording.sent).hasSize(afterRetry + 1)

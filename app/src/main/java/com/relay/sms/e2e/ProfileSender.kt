@@ -101,6 +101,9 @@ class ProfileSender @Inject constructor(
     /** Last chunk burst per canonical peer: hash + profile stamp + when it ran. */
     private val lastBurstByPeer = mutableMapOf<String, Triple<String, Long, Long>>()
 
+    /** Last missing-chunk repair send per canonical peer (rate limit). */
+    private val lastRepairByPeer = mutableMapOf<String, Long>()
+
     /** Last profile stamp announced (packet + chunks) per canonical peer, this process. */
     private val lastAnnouncedByPeer = mutableMapOf<String, Long>()
 
@@ -303,22 +306,22 @@ class ProfileSender @Inject constructor(
         }
         val state = runCatching { peerRepository.state(address) }.getOrNull()
         if (state == E2ePeerState.ENCRYPTED) {
-            // Only the FIRST retry re-bursts chunks. Later retries
-            // are packet-only: repeated full bursts flooded the
-            // peer (99+ blank notifications, 2026-12-07) while the
-            // receiver's missing-chunk repair already asks for
-            // exactly the chunks it lacks.
-            val firstRetry = pending.attempts == 1
+            // Retries are ALWAYS packet-only, never a chunk
+            // re-burst: repeated full bursts flooded the peer
+            // (99+ blank notifications and carrier message
+            // blocking, 2026-12-07). The receiver's
+            // missing-chunk repair asks for exactly the chunks
+            // it lacks; a wholly lost burst is re-asked via its
+            // profile request, gated by the burst dedupe below.
             recorder?.recordEvent(
                 "avatar-profile-retry",
-                "Profile ack retry; attempt=${pending.attempts + 1}; chunks=$firstRetry.",
+                "Profile ack retry; attempt=${pending.attempts + 1}; chunks=false.",
             )
             sendProfile(
                 address,
                 pending.subId,
                 snapshot,
-                includeChunks = firstRetry,
-                forceChunks = firstRetry,
+                includeChunks = false,
             )
         }
     }
@@ -687,6 +690,15 @@ class ProfileSender @Inject constructor(
             it.avatarHashHex == request.avatarHashHex && chunkCount == request.chunkCount
         }?.let { encodePacket(it) }
         if (thumbnail == null || packet == null) return false
+        // Strict repair rate limit: at most one repair send per
+        // peer per window, however often the receiver re-asks.
+        // A repair naming most chunks is a full burst by another
+        // name; carrier blocking (2026-12-07) is the failure.
+        val canonical = address.canonicalPhone()
+        val now = nowMs()
+        val lastRepair = synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] }
+        if (lastRepair != null && now - lastRepair < REPAIR_MIN_INTERVAL_MS) return false
+        synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] = now }
         return withContext(Dispatchers.IO) {
             burstMutex.withLock {
                 sendThumbnailChunks(
@@ -704,14 +716,17 @@ class ProfileSender @Inject constructor(
 
     companion object {
         /** Spacing between avatar chunk data SMS in one burst. */
-        const val CHUNK_PACING_MS: Long = 400L
+        const val CHUNK_PACING_MS: Long = 1_000L
 
         /** Duplicate-burst coalescing window per peer + avatar. */
-        const val BURST_DEDUPE_MS: Long = 2 * 60 * 1000L
+        const val BURST_DEDUPE_MS: Long = 6 * 60 * 60 * 1000L
 
-        /** Ack-retry backoff: 45 s, 3 m, 10 m, 30 m, then the cycle ends. */
+        /** Ack-retry backoff (packet-only): 5 m, 30 m, 2 h, then the cycle ends. */
         val ACK_RETRY_DELAYS_MS: List<Long> =
-            listOf(45_000L, 180_000L, 600_000L, 1_800_000L)
+            listOf(300_000L, 1_800_000L, 7_200_000L)
+
+        /** Minimum spacing between missing-chunk repair sends to one peer. */
+        const val REPAIR_MIN_INTERVAL_MS: Long = 10 * 60 * 1000L
 
         /** Edit fan-out chunk bursts go only to peers talked to within this window. */
         const val RECENT_PEER_WINDOW_MS: Long = 30L * 24 * 60 * 60 * 1000L
@@ -727,7 +742,6 @@ private fun isDuplicateBurst(
 ): Boolean =
     last != null &&
         last.first == hash &&
-        last.second == updatedAtMs &&
         nowMs - last.third < ProfileSender.BURST_DEDUPE_MS
 
 /** One sent profile awaiting the peer's acknowledgment. */
