@@ -425,7 +425,7 @@ class ProfileSender @Inject constructor(
             val canonical = address.canonicalPhone()
             val now = System.currentTimeMillis()
             val last = synchronized(lastBurstByPeer) { lastBurstByPeer[canonical] }
-            if (!force && isDuplicateBurst(last, hash, snapshot.updatedAtMs, now)) {
+            if (!force && isDuplicateBurst(last, hash, now)) {
                 return
             }
             synchronized(lastBurstByPeer) {
@@ -737,7 +737,6 @@ class ProfileSender @Inject constructor(
 private fun isDuplicateBurst(
     last: Triple<String, Long, Long>?,
     hash: String,
-    updatedAtMs: Long,
     nowMs: Long,
 ): Boolean =
     last != null &&
