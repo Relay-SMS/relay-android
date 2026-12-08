@@ -1,44 +1,44 @@
-Relay is an ad-free, tracker-free SMS / MMS app for Android. It replaces the stock messaging app while keeping every message on your device — no cloud, no analytics, no third-party SDK shipping your data anywhere.
+Relay is an ad-free, tracker-free SMS / MMS app for Android. It replaces the stock messaging app while keeping messages on your device — no cloud, analytics, or third-party SDK shipping your data anywhere.
 
 <b>End-to-end encrypted messaging</b>
 
-Messages between two Relay users are end-to-end encrypted with vodozemac — text, reactions, photos, videos and voice messages, and texts in groups — sent directly between phones with no central server and no account. Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Keys never leave your phone. Safety numbers let you verify a contact's identity if you want to; verification is optional. Messages to people who don't use Relay stay plain SMS/MMS over the carrier.
+Messages between Relay users are end-to-end encrypted with vodozemac — text, reactions, photos, videos, voice messages, and group texts — directly between phones, with no central server or account. Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Keys never leave your phone. Safety numbers let you verify a contact if you want; verification is optional. Messages to non-Relay users stay plain SMS/MMS over the carrier.
 
 <b>Your messages on every device</b>
 
-Link a desktop or tablet over your local network and read, search and send from there — the link itself is end-to-end encrypted, and it works with no internet connection. Or pair a second phone as a client: it mirrors your conversations without taking over the SIM.
+Link a desktop or tablet over your local network to read, search and send — the link itself is end-to-end encrypted and needs no internet. Or pair a second phone as a client: it mirrors conversations without taking over the SIM.
 
 <b>Features</b>
 
 <ul>
 <li>SMS and MMS — full default-SMS-app support on Android 8 (API 26) through 15+</li>
-<li>Voice messages — push-to-talk recording sent as a real MMS, capped at 120 s / 280 KB so every carrier accepts it</li>
-<li>Notes — private local-only threads for text, photos, files and voice, never sent as SMS, with their own passphrase-protected backup</li>
-<li>Encrypted vault — hide sensitive conversations behind SQLCipher, with the key wrapped in the Android Keystore. Toggle "Lock vault on leave" to re-lock it every time the app goes to background</li>
-<li>Decoy PIN — a second PIN that opens the app in a decoy view where the vault stays invisible and inaccessible</li>
-<li>Emergency mode — hold the button for 3 s to send an alert SMS to your Safety Call contacts, with your location if you allow it. Quick access to the emergency numbers of the country your phone is connected to</li>
-<li>Biometric unlock — fingerprint or face, with a PIN fallback you set yourself</li>
-<li>Contextual reply — long-press a message, pick "Reply" and your composer shows a mini-quote so the recipient sees what you are answering</li>
-<li>Delegated translation — long-press a message and pick "Translate" to hand the text to whichever translation app you have installed. No translation model is bundled, and Relay itself sends nothing anywhere</li>
-<li>Scheduled messages — write an SMS, pick a date and time, and it is sent at that moment even if the app is closed</li>
-<li>OS-wide blocked numbers — Relay mirrors the system blocklist (Phone app, Samsung Messages) and deletes the conversations that match</li>
-<li>Attachment picker — Photo, Video, File, Contact card. Photos are automatically re-encoded as JPEG to fit MMS carrier caps</li>
+<li>Voice messages — push-to-talk recording sent as a real MMS, capped at 120 s / 280 KB so carriers accept it</li>
+<li>Notes — private local-only threads for text, photos, files and voice, never sent as SMS, with passphrase-protected backup</li>
+<li>Encrypted vault — hide sensitive conversations behind SQLCipher, key wrapped in the Android Keystore. Optional re-lock whenever the app goes to background</li>
+<li>Decoy PIN — a second PIN opens a decoy view where the vault stays invisible and inaccessible</li>
+<li>Emergency mode — hold the button for 3 s to send an alert SMS to Safety Call contacts, with location if allowed, plus quick access to local emergency numbers</li>
+<li>Biometric unlock — fingerprint or face, with a PIN fallback you set</li>
+<li>Contextual reply — long-press, pick "Reply", and a mini-quote shows what you are answering</li>
+<li>Delegated translation — hand text to your installed translation app; no model is bundled and Relay sends nothing anywhere</li>
+<li>Scheduled messages — sent at the chosen date and time even if the app is closed</li>
+<li>OS-wide blocked numbers — mirrors the system blocklist and deletes matching conversations</li>
+<li>Attachment picker — Photo, Video, File, Contact card. Photos are re-encoded as JPEG to fit MMS carrier caps</li>
 <li>Full-text search across every conversation, with FTS4 indexing</li>
-<li>Export a conversation as a PDF for archival</li>
-<li>Encrypted local backup using a passphrase distinct from your unlock PIN</li>
+<li>Export a conversation as a PDF</li>
+<li>Encrypted local backup with a passphrase distinct from your unlock PIN</li>
 <li>Themes — Light / Dark / AMOLED / "Dark Tech" slate-blue accent</li>
 <li>English, French, German, Italian and Spanish UI</li>
-<li>Confirmation toggle in Settings → Send requires a confirmation dialog before any SMS, MMS or attachment is dispatched</li>
+<li>Optional confirmation dialog before any SMS, MMS or attachment is dispatched</li>
 </ul>
 
 <b>Privacy</b>
 
 <ul>
-<li>No analytics, no crash reporters, no third-party tracking SDK</li>
-<li>No account, no server: Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Multi-device linking works over your local network with no internet connection. Only two features touch the internet, and only when you use them: GIF search (Klipy) and link previews</li>
-<li>Location and phone-call permissions serve Emergency mode only. Both are opt-in, neither is ever used in the background, and the app works without granting either</li>
-<li>Open source — source code at https://github.com/relay-sms/relay-android</li>
-<li>Security model documented at https://github.com/relay-sms/relay-android/blob/main/SECURITY.md</li>
+<li>No analytics, crash reporters, or third-party tracking SDK</li>
+<li>No account, no server: Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Multi-device linking uses your local network, no internet. Only GIF search (Klipy) and link previews touch the internet, and only when used</li>
+<li>Location and phone-call permissions serve Emergency mode only, are opt-in, are never used in the background, and the app works without either</li>
+<li>Open source — https://github.com/relay-sms/relay-android</li>
+<li>Security model — https://github.com/relay-sms/relay-android/blob/main/SECURITY.md</li>
 </ul>
 
 Project home: https://getrelaysms.com
