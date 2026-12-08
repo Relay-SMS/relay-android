@@ -18,6 +18,7 @@ import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.repository.GroupConversationRepair
 import com.relay.sms.data.repository.MissingMmsRepair
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.notification.ConversationNotificationCanceller
 import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import com.relay.sms.domain.settings.AdvancedSettings
 import com.relay.sms.domain.settings.DeviceMode
@@ -72,6 +73,10 @@ class StartupMigrations @Inject constructor(
     private val defaultSmsAppChecker: DefaultSmsAppChecker,
     @ApplicationContext private val context: Context,
     @IoDispatcher private val io: CoroutineDispatcher,
+    // Cancels notifications for conversations the blank-SMS
+    // purge touches. Nullable default keeps hand-constructed
+    // tests compiling; Hilt provides the real canceller.
+    private val notificationCanceller: Lazy<ConversationNotificationCanceller>? = null,
 ) {
 
     /**
@@ -207,6 +212,12 @@ class StartupMigrations @Inject constructor(
         // must not block startup.
         runCatching { markDecryptFailedPlaceholdersReadV68(advanced) }
             .onFailure { Timber.w(it, "decrypt-failed placeholder read pass failed") }
+
+        // 2026-12-07 — blank incoming SMS purge (see
+        // [purgeBlankIncomingSms]). Before the short-circuit:
+        // affected installs have every old flag set.
+        runCatching { purgeBlankIncomingSms(advanced) }
+            .onFailure { Timber.w(it, "blank incoming SMS purge failed") }
 
         // Global short-circuit: an up-to-date install does no migration work and never opens the
         // database. This is the whole point of the consolidation.
@@ -453,6 +464,38 @@ class StartupMigrations @Inject constructor(
      * gate: the rows exist on the phone either way, and the
      * purge holds no E2E identity.
      */
+    /**
+     * 2026-12-07 — one-shot purge of blank incoming SMS rows:
+     * binary protocol packets stripped to an empty body became
+     * bubbles, unread badges, and notifications (99+ flood).
+     * Scope is exact (see MessageDao.findBlankIncomingSmsRows):
+     * hidden sentinels, encrypted/decrypt-failed rows, media,
+     * and starred rows are excluded. Room rows only; previews
+     * and unread counts recomputed, notifications cancelled.
+     */
+    private suspend fun purgeBlankIncomingSms(advanced: AdvancedSettings) {
+        if (advanced.blankIncomingSmsPurged20261207) return
+        val rows = messageDao.get().findBlankIncomingSmsRows()
+        val touched = HashSet<Long>()
+        for (row in rows) {
+            messageDao.get().delete(row.id)
+            touched += row.conversationId
+        }
+        for (conversationId in touched) {
+            messageDao.get().refreshConversationPreview(conversationId)
+            conversationDao.get().recomputeUnreadCount(conversationId)
+            runCatching {
+                notificationCanceller?.get()?.cancelAllForConversation(conversationId)
+            }
+        }
+        settings.update { s ->
+            s.copy(advanced = s.advanced.copy(blankIncomingSmsPurged20261207 = true))
+        }
+        if (rows.isNotEmpty()) {
+            Timber.i("blank incoming SMS purge: %d row(s) removed", rows.size)
+        }
+    }
+
     private suspend fun purgeDecryptFailedPlaceholdersV63(advanced: AdvancedSettings) {
         if (advanced.decryptFailedPlaceholdersPurgedV63) return
         val now = System.currentTimeMillis()

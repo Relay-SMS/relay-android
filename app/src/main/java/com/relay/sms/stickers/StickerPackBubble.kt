@@ -263,7 +263,29 @@ data class StickerPackTransferUi(
 data class StickerPackTransferState(
     val transfers: Map<Long, StickerPackTransferUi>,
     val pendingEncryptedMediaIds: Set<Long>,
+    /**
+     * True while the key-names flow has not made its first
+     * read and some encrypted part's name is still unknown:
+     * those rows are not yet classified, so they must render
+     * nothing rather than flash a grey receiving card each
+     * on thread open (Kristin 2026-12-07). Once the flow
+     * emits, a genuinely keyless part shows its card.
+     */
+    val classificationPending: Boolean = false,
 )
+
+/**
+ * Whether transfer classification is still waiting on its
+ * first key-names read: the flow has not emitted and at
+ * least one encrypted part's name is not already known
+ * (from the process cache). Pure for tests.
+ */
+internal fun hdClassificationPending(
+    relayFileIds: List<String>,
+    knownNames: Map<String, String?>,
+    namesFlowEmitted: Boolean,
+): Boolean = !namesFlowEmitted &&
+    relayFileIds.any { it !in knownNames }
 
 /**
  * Recognises every sticker-pack chunk transfer in this thread,
@@ -307,8 +329,18 @@ fun rememberStickerPackTransferState(
     val keyNamesFlow = remember(resolver, relayFileIds) {
         resolver.observeKeyNames(relayFileIds)
     }
+    // Null until the flow's first Room read lands: an empty
+    // map read as "every key missing", so each encrypted HD
+    // chunk flashed its grey receiving card on thread open
+    // before classification claimed it (Kristin 2026-12-07).
+    // Names read earlier this process seed classification
+    // synchronously, so a reopen classifies in the first
+    // frame; the pending flag covers the first open.
+    val cachedKeyNames = remember(resolver, relayFileIds) {
+        resolver.cachedKeyNames(relayFileIds)
+    }
     val collectedKeyNames by keyNamesFlow.collectAsStateWithLifecycle(
-        initialValue = emptyMap(),
+        initialValue = null,
     )
     // Accumulate across flow recreations: each chunk arrival
     // changes relayFileIds, recreating the flow, whose initial
@@ -320,14 +352,20 @@ fun rememberStickerPackTransferState(
         mutableStateOf<Map<String, String?>>(emptyMap())
     }
     LaunchedEffect(collectedKeyNames) {
-        if (collectedKeyNames.isNotEmpty()) {
-            accumulatedKeyNames = accumulatedKeyNames + collectedKeyNames
+        val collected = collectedKeyNames
+        if (!collected.isNullOrEmpty()) {
+            accumulatedKeyNames = accumulatedKeyNames + collected
         }
     }
-    val keyNames = remember(accumulatedKeyNames, collectedKeyNames) {
-        accumulatedKeyNames + collectedKeyNames
+    val keyNames = remember(accumulatedKeyNames, collectedKeyNames, cachedKeyNames) {
+        cachedKeyNames + accumulatedKeyNames + collectedKeyNames.orEmpty()
     }
-    val result = remember(messages, keyNames) {
+    val classificationPending = hdClassificationPending(
+        relayFileIds = relayFileIds,
+        knownNames = keyNames,
+        namesFlowEmitted = collectedKeyNames != null,
+    )
+    val result = remember(messages, keyNames, classificationPending) {
         val offerMessages = messages.map { message ->
             val sole = message.attachments.singleOrNull()
             // Body may carry the caption (HD media leader chunk);
@@ -375,6 +413,7 @@ fun rememberStickerPackTransferState(
             return@remember StickerPackTransferState(
                 transfers = emptyMap(),
                 pendingEncryptedMediaIds = pendingEncryptedMediaIds,
+                classificationPending = classificationPending,
             )
         }
         val messagesById = messages.associateBy { it.id }
@@ -517,6 +556,7 @@ fun rememberStickerPackTransferState(
         StickerPackTransferState(
             transfers = transfersByMessageId,
             pendingEncryptedMediaIds = pendingEncryptedMediaIds,
+            classificationPending = classificationPending,
         )
     }
     // A completed HD media transfer reassembles to its cache file

@@ -2047,7 +2047,15 @@ class ConversationMirror @Inject constructor(
             // `E2eHandshakeSms.MAGIC`, which live in `:app` and are
             // unreachable from `:data`.
             val unmarked = group.filterNot {
-                it.body.startsWith(E2E_FRAGMENT_PREFIX) || it.body.startsWith(E2E_HANDSHAKE_PREFIX)
+                it.body.startsWith(E2E_FRAGMENT_PREFIX) ||
+                    it.body.startsWith(E2E_HANDSHAKE_PREFIX) ||
+                    // Blank incoming SMS rows (binary protocol
+                    // packets stripped to empty) are not messages.
+                    (
+                        it.direction == MessageDirection.INCOMING &&
+                            it.type == MessageType.SMS &&
+                            it.body.isBlank()
+                        )
             }
             if (unmarked.isEmpty()) return
             // First-text marker / invite evidence: an incoming row

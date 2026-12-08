@@ -106,6 +106,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -1127,21 +1128,44 @@ fun ThreadScreen(
             expandingImageGroupKey = key
             expandingImageGroupProgress = progress
             expandedImageGroups = expandedImageGroups + key
+            // Closed-loop anchor: re-pin whenever the leader's
+            // measured top drifts from where phase 1 put it,
+            // not only when the progress ticks. The old
+            // progress-only anchor was cancelled the moment
+            // the spill finished, so the last growth below
+            // the leader — and the member captions coming
+            // back when the progress clears (they stay hidden
+            // while it runs) — pushed the whole group up
+            // uncompensated in the reversed list (Kristin
+            // 2026-12-07: group SMS groups jumped up once
+            // fully expanded; E2E 1:1, whose leader height
+            // never changes, was already perfect). Watching
+            // the offset itself absorbs that final layout
+            // change in the frame it lands; pinning to the
+            // same desired top is a no-op when nothing moved.
             val anchorJob = scope.launch {
-                snapshotFlow { progress.value }.collect {
-                    val leaderSize = listState.layoutInfo.visibleItemsInfo
+                snapshotFlow {
+                    val leader = listState.layoutInfo.visibleItemsInfo
                         .firstOrNull { item -> item.key == key }
-                        ?.size ?: collapsedLeaderSize
-                    runCatching {
-                        listState.scrollToItem(
-                            lazyIndex,
-                            expansionScrollOffsetPx(
-                                topBarHeightPx = topBarHeightPx,
-                                bottomContentPaddingPx = bottomContentPaddingPx,
-                                leaderSizePx = leaderSize,
-                                viewportHeightPx = viewportHeightPx,
-                            ) + (desiredLeaderTopPx - topBarHeightPx),
+                    Triple(progress.value, leader?.offset, leader?.size)
+                }.collect { (_, leaderOffset, leaderSize) ->
+                    if (
+                        expansionAnchorNeedsPin(
+                            leaderOffsetPx = leaderOffset,
+                            desiredLeaderTopPx = desiredLeaderTopPx,
                         )
+                    ) {
+                        runCatching {
+                            listState.scrollToItem(
+                                lazyIndex,
+                                expansionScrollOffsetPx(
+                                    topBarHeightPx = topBarHeightPx,
+                                    bottomContentPaddingPx = bottomContentPaddingPx,
+                                    leaderSizePx = leaderSize ?: collapsedLeaderSize,
+                                    viewportHeightPx = viewportHeightPx,
+                                ) + (desiredLeaderTopPx - topBarHeightPx),
+                            )
+                        }
                     }
                 }
             }
@@ -1152,11 +1176,17 @@ fun ThreadScreen(
                     easing = FastOutSlowInEasing,
                 ),
             )
-            anchorJob.cancel()
             if (expandingImageGroupKey == key) {
                 expandingImageGroupKey = null
                 expandingImageGroupProgress = null
             }
+            // Keep the anchor alive through the settle: the
+            // captions restoring above and the reveal
+            // modifiers dropping land a frame or two after
+            // the progress clears, and the anchor must still
+            // be there to absorb them.
+            repeat(EXPAND_SETTLE_FRAMES) { withFrameNanos { } }
+            anchorJob.cancel()
         }
     }
     // The LazyColumn feed, newest first: `asReversed` is a view, not
@@ -2557,6 +2587,8 @@ fun ThreadScreen(
                 // renders the one pack bubble, members nothing.
                 stickerPack = stickerPack,
                 chunkedGroupProgress = imageGroup?.let { chunkedGroupProgress[it.key] },
+                classificationPending =
+                stickerPackTransferState.classificationPending,
             )
         }
             }
@@ -5678,6 +5710,13 @@ private const val EXPAND_PHASE_ONE_MS: Long = 450L
 /** Phase 2 spill duration: slow and fluid, no snap. */
 private const val EXPAND_SPILL_MS: Int = 1150
 
+/**
+ * Frames the expansion anchor stays alive after the spill
+ * settles, absorbing the caption restoration and reveal
+ * modifiers dropping (Kristin 2026-12-07 group jump-up).
+ */
+private const val EXPAND_SETTLE_FRAMES: Int = 3
+
 /** True when [a] and [b] fall on the same calendar day. */
 private fun sameDay(a: Long, b: Long): Boolean {
     val ca = java.util.Calendar.getInstance().apply { timeInMillis = a }
@@ -5819,6 +5858,7 @@ internal fun expansionScrollOffsetPx(
     viewportHeightPx: Int,
 ): Int = bottomContentPaddingPx + topBarHeightPx + leaderSizePx -
     viewportHeightPx
+
 
 /**
  * Decides where a message sits inside its burst (a run of consecutive messages from the same
@@ -6305,6 +6345,14 @@ private fun ThreadMessageItem(
      */
     stickerPack: StickerPackTransferUi? = null,
     chunkedGroupProgress: ChunkedGroupProgress? = null,
+    /**
+     * Transfer classification has not made its first
+     * key-names read yet: an unclassified encrypted part
+     * renders nothing for that split second instead of
+     * flashing a grey receiving card on thread open
+     * (Kristin 2026-12-07).
+     */
+    classificationPending: Boolean = false,
 ) {
     // Taille du texte des messages : tout l'élément (séparateur, bulle, citation, horodatage).
     MessageTextSize {
@@ -6576,6 +6624,18 @@ private fun ThreadMessageItem(
                             toggles = menuToggles,
                         )
                     }
+                    // Classification still making its first
+                    // key-names read: render nothing for this
+                    // split second rather than a grey receiving
+                    // card per chunk on thread open (Kristin
+                    // 2026-12-07). A genuinely keyless part
+                    // shows its card once the read lands.
+                    classificationPending && stickerPack == null &&
+                        msg.isIncoming && msg.encrypted &&
+                        msg.attachments.any {
+                            com.relay.sms.data.mms.RelayMediaFilename
+                                .isEncryptedPart(it.mimeType, it.fileName)
+                        } -> Unit
                     // Round 48 — an incoming encrypted-media MMS: the
                     // wrapper renders the pending row while any part's
                     // key is missing, else the decrypted bubble. BEFORE

@@ -1172,6 +1172,17 @@ internal fun shouldLeaveForVaultGate(hiddenAtResume: Boolean): Boolean = hiddenA
  * relock hid. Every content-reveal condition must hold; a locked,
  * unresolved, covered, or already-reopened gate never navigates.
  */
+/**
+ * The reopen target still pending for this Vault entry: once
+ * consumed (the thread reopened, or the user intentionally
+ * backed from it to the Vault list), the entry's argument must
+ * never force the thread open again or keep the list hidden.
+ */
+internal fun effectiveVaultReopenId(
+    reopenConversationId: Long?,
+    consumed: Boolean,
+): Long? = if (consumed) null else reopenConversationId
+
 internal fun shouldReopenVaultThread(
     reopenConversationId: Long?,
     gateResolved: Boolean,

@@ -170,6 +170,16 @@ class E2eMediaResolver @Inject constructor(
         mediaKeys.observeNames(fileIds)
 
     /**
+     * Original names already read this process, synchronously —
+     * seeds transfer classification on thread open so encrypted
+     * HD chunks never flash grey receiving cards while the
+     * names flow makes its first Room read (Kristin
+     * 2026-12-07). Absent = unknown, not keyless.
+     */
+    fun cachedKeyNames(fileIds: List<String>): Map<String, String?> =
+        mediaKeys.cachedNames(fileIds)
+
+    /**
      * Decrypts the attachment fully into memory. For images and
      * thumbnails (feed the bytes to Coil) and for the sync path
      * (streamed to the linked device). Plaintext never touches

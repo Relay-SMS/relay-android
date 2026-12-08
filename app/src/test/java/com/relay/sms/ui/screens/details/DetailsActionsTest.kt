@@ -9,6 +9,8 @@ package com.relay.sms.ui.screens.details
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.ui.screens.compose.ComposeViewModel
+import java.io.File
+import kotlin.math.abs
 import org.junit.jupiter.api.Test
 
 /** Details action row — states, shared vCard, group preselection. */
@@ -86,6 +88,40 @@ class DetailsActionsTest {
         )
         assertThat(contactShareFileName("Marie/Curie", "+15551234567"))
             .isEqualTo("MarieCurie.vcf")
+    }
+
+    @Test fun `Details Call stroke matches Email and Share at 24dp`() {
+        // Effective stroke in the row's 24dp icon slot:
+        // Call 1.19 in a 19 viewBox, Email 1.625 in 26, Share 1.5
+        // in 24 — all 1.50dp. The thread header keeps the heavier
+        // ic_call_outline (1.71).
+        fun strokeWidth(name: String): Double {
+            val text = drawableFile(name).readText()
+            return Regex("""android:strokeWidth="([0-9.]+)"""")
+                .find(text)!!.groupValues[1].toDouble()
+        }
+        assertThat(abs(strokeWidth("ic_call_outline_details.xml") * 24 / 19 - 1.5))
+            .isLessThan(0.01)
+        assertThat(abs(strokeWidth("ic_mail_outline.xml") * 24 / 26 - 1.5))
+            .isLessThan(0.01)
+        assertThat(strokeWidth("ic_share_contact_outline.xml")).isEqualTo(1.5)
+        assertThat(strokeWidth("ic_call_outline.xml")).isEqualTo(1.71)
+    }
+
+    private fun drawableFile(name: String): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            for (candidate in listOf(
+                File(dir, "src/main/res/drawable/$name"),
+                File(dir, "app/src/main/res/drawable/$name"),
+                File(dir, "relay-rename/app/src/main/res/drawable/$name"),
+                File(dir, "workspace/relay-rename/app/src/main/res/drawable/$name"),
+            )) {
+                if (candidate.isFile) return candidate
+            }
+            dir = dir.parentFile
+        }
+        throw AssertionError("drawable $name not found from ${System.getProperty("user.dir")}")
     }
 
     @Test fun `group preselection dedupes and needs two members`() {

@@ -235,7 +235,7 @@ class ProfileSenderTest {
         val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
         val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
         sender.chunkPacingMs = 0
-        sender.ackRetryDelaysMs = listOf(60_000L)
+        sender.ackRetryDelaysMs = listOf(60_000L, 60_000L)
         assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
         assertThat(sender.hasPendingAck("5551234567", 456L)).isTrue()
         val afterFirst = recording.sent.size
@@ -243,6 +243,15 @@ class ProfileSenderTest {
         // forced past the burst dedupe.
         sender.retryPendingAck("5551234567")
         assertThat(recording.sent.size).isGreaterThan(afterFirst)
+        assertThat(sender.hasPendingAck("5551234567", 456L)).isTrue()
+        // Later retries are packet-only — never another chunk
+        // burst (the 99+ blank-notification flood).
+        val afterRetry = recording.sent.size
+        sender.retryPendingAck("5551234567")
+        assertThat(recording.sent).hasSize(afterRetry + 1)
+        assertThat(ProfilePacket.decode(recording.sent.last())).isNotNull()
+        // A stale ack does not clear the pending retry.
+        sender.onProfileAck("5551234567", ProfileAckPacket.Decoded(455L, hash))
         assertThat(sender.hasPendingAck("5551234567", 456L)).isTrue()
         // Ack lands: pending clears.
         sender.onProfileAck(

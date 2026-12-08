@@ -70,6 +70,24 @@ class E2eMediaKeyStore @Inject constructor(
 
     private val _keyArrivals = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 64)
 
+    /**
+     * Process-wide cache of known original file names, by file
+     * id. Names never change (first key wins), so a name read
+     * once can seed the next thread open synchronously —
+     * without it, classification started from an empty map on
+     * every open and each encrypted HD chunk flashed its grey
+     * receiving card before the transfer card claimed it
+     * (Kristin 2026-12-07). Only names are cached, never key
+     * bytes; an absent entry means "not read yet or no key",
+     * never "no key".
+     */
+    private val cachedNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Known original names for [fileIds], synchronously; absent = unknown. */
+    fun cachedNames(fileIds: List<String>): Map<String, String?> =
+        fileIds.mapNotNull { fileId -> cachedNames[fileId]?.let { fileId to it } }
+            .toMap()
+
     /** The file ids of newly stored keys, in arrival order. */
     val keyArrivals: Flow<String> = _keyArrivals.asSharedFlow()
 
@@ -121,6 +139,7 @@ class E2eMediaKeyStore @Inject constructor(
                 receivedAt = now,
             ),
         ) != -1L
+        if (inserted) key.fileName?.let { cachedNames[key.id] = it }
         if (inserted && emitArrival) _keyArrivals.tryEmit(key.id)
         return inserted
     }
@@ -154,6 +173,11 @@ class E2eMediaKeyStore @Inject constructor(
                 batches.map { batch -> dao.observeByFileIds(batch) },
             ) { rowsByBatch ->
                 rowsByBatch.flatMap { it }.associate { it.fileId to it.name }
+                    .also { names ->
+                        names.forEach { (fileId, name) ->
+                            if (name != null) cachedNames[fileId] = name
+                        }
+                    }
             }
         }
 
@@ -162,6 +186,11 @@ class E2eMediaKeyStore @Inject constructor(
         fileIds.chunked(OBSERVE_NAMES_BATCH).flatMap { batch ->
             dao.findByFileIds(batch)
         }.associate { it.fileId to it.name }
+            .also { names ->
+                names.forEach { (fileId, name) ->
+                    if (name != null) cachedNames[fileId] = name
+                }
+            }
 
     /**
      * File ids of keys older than [cutoff] (epoch ms) — the prune
@@ -172,6 +201,7 @@ class E2eMediaKeyStore @Inject constructor(
 
     /** Deletes one key row (its message was deleted — the key has served). */
     suspend fun delete(fileId: String) {
+        cachedNames.remove(fileId)
         dao.deleteByFileId(fileId)
     }
 
@@ -181,6 +211,7 @@ class E2eMediaKeyStore @Inject constructor(
 
     /** Drops every key naming one message UUID (its message was deleted). */
     suspend fun deleteForMessageId(e2eMessageId: String) {
+        keysForMessageId(e2eMessageId).forEach { cachedNames.remove(it.id) }
         dao.deleteByE2eMessageId(e2eMessageId)
     }
 

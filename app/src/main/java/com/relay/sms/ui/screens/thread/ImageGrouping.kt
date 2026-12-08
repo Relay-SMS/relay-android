@@ -484,3 +484,20 @@ internal fun expansionDesiredLeaderTopPx(
         topBarHeightPx,
     )
 }
+
+/**
+ * Whether the expansion anchor must re-pin: the leader's
+ * measured top has drifted from the top phase 1 chose.
+ * Growth below the leader in the reversed list pushes it
+ * up (a smaller offset), including the final growth and
+ * caption restoration after the spill settles — the old
+ * progress-only anchor missed those and the group jumped
+ * up once fully expanded (Kristin 2026-12-07). A leader
+ * that is not laid out yet needs no pin; one already at
+ * the desired top must not be pinned again, so the
+ * correction terminates instead of fighting the scroll.
+ */
+internal fun expansionAnchorNeedsPin(
+    leaderOffsetPx: Int?,
+    desiredLeaderTopPx: Int,
+): Boolean = leaderOffsetPx != null && leaderOffsetPx != desiredLeaderTopPx

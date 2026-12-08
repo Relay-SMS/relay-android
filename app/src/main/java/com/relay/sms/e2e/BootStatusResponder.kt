@@ -219,7 +219,10 @@ class BootStatusResponder @Inject constructor(
         val chunksNeeded = !unchanged ||
             (snapshot.avatarHashHex != null && !request.hasAvatarFile)
         val subId = (settings.hydratedOrNull() ?: AppSettings()).sending.defaultSubId
-        sender.sendProfile(address, subId, snapshot, includeChunks = chunksNeeded)
+        // Async: a paced chunk burst must not hold the
+        // data-SMS receiver's goAsync broadcast open.
+        sender.sendProfileAsync(address, subId, snapshot, includeChunks = chunksNeeded)
+        true
     }.getOrDefault(false)
 
     /**
@@ -276,7 +279,8 @@ class BootStatusResponder @Inject constructor(
             val sender = profileSender
             val repository = ownProfileRepository
             if (sender != null && repository != null) {
-                sender.sendProfile(address, subId, repository.snapshot())
+                sender.sendProfileAsync(address, subId, repository.snapshot())
+                true
             } else {
                 false
             }
@@ -354,7 +358,8 @@ class BootStatusResponder @Inject constructor(
             val sender = profileSender
             val repository = ownProfileRepository
             if (sender != null && repository != null) {
-                sender.sendProfile(address, subId, repository.snapshot())
+                sender.sendProfileAsync(address, subId, repository.snapshot())
+                true
             } else {
                 false
             }

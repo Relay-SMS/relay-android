@@ -246,4 +246,24 @@ class ConversationMirrorE2eImportTest {
         coVerify(exactly = 0) { messageDao.insertAll(any()) }
         coVerify(exactly = 0) { conversationDao.update(any()) }
     }
+
+    @Test
+    fun `blank incoming SMS are skipped and plain rows import`() = runTest {
+        stubConversation()
+        val inserted = slot<List<MessageEntity>>()
+        coEvery { messageDao.insertAll(capture(inserted)) } answers {
+            List(firstArg<List<*>>().size) { it + 1L }
+        }
+
+        mirror().bulkImportFromTelephony(
+            listOf(
+                row("hello", date = 1000L),
+                row("", date = 1500L),
+                row("   ", date = 1600L),
+                row("reply", date = 2000L, direction = MessageDirection.OUTGOING),
+            ),
+        )
+
+        assertThat(inserted.captured.map { it.body }).containsExactly("hello", "reply")
+    }
 }

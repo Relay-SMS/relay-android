@@ -495,16 +495,21 @@ private fun DetailsContactActionRow(
         hasEmail = !actions.contactEmail.isNullOrBlank(),
     )
     if (visible.isEmpty()) return
+    // Breathing room around the squares (Kristin, screenshot
+    // 2026-12-07): the avatar block's 8dp bottom + 24dp here =
+    // 32dp above the squares; 8dp here + the action rows' 24dp
+    // top = 32dp from the labels to the encryption box. Same
+    // panel on tablet, so both get it.
     RoundedSquareActionRow(
         actionCount = visible.size,
-        modifier = Modifier.padding(top = 16.dp),
+        modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
     ) {
         visible.forEach { action ->
             when (action) {
                 DetailsContactAction.Call -> RoundedSquareActionButton(
                     label = stringResource(R.string.action_call),
                     onClick = actions.onCall,
-                    iconPainter = painterResource(R.drawable.ic_call_outline),
+                    iconPainter = painterResource(R.drawable.ic_call_outline_details),
                 )
                 DetailsContactAction.Email -> RoundedSquareActionButton(
                     label = stringResource(R.string.details_action_email),

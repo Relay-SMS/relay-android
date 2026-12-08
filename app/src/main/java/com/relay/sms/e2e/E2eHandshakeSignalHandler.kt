@@ -436,7 +436,7 @@ internal class E2eHandshakeSignalHandler(
         subId: Int?,
     ): Boolean {
         if (isBlocked(address)) return false
-        optionalStores.profileSender?.resendMissingChunks(address, subId, request)
+        optionalStores.profileSender?.resendMissingChunksAsync(address, subId, request)
         return true
     }
 
@@ -605,19 +605,33 @@ internal class E2eHandshakeSignalHandler(
         // packet (before any chunk) finds no partial transfer
         // and asks for nothing.
         val hash = packet.avatarHashHex
+        var missingCount = -1
+        var repairAsked = false
         if (hash != null && store.avatarFile(sender, hash) == null) {
             val missing = avatarReassembler.missingIndices(sender, packet.updatedAtMs)
-            if (missing != null && chunkRepairDue(sender, hash)) {
-                optionalStores.profileSender?.sendAvatarChunkRequest(
-                    address = address,
-                    subId = subId,
-                    updatedAtMs = packet.updatedAtMs,
-                    avatarHashHex = hash,
-                    chunkCount = missing.first,
-                    missingIndices = missing.second,
-                )
+            if (missing != null) {
+                missingCount = missing.second.size
+                if (chunkRepairDue(sender, hash)) {
+                    repairAsked = optionalStores.profileSender?.sendAvatarChunkRequest(
+                        address = address,
+                        subId = subId,
+                        updatedAtMs = packet.updatedAtMs,
+                        avatarHashHex = hash,
+                        chunkCount = missing.first,
+                        missingIndices = missing.second,
+                    ) == true
+                }
             }
         }
+        // PII-free avatar diagnostic (exportable error log):
+        // separates "name packet landed, chunks missing" from
+        // "profile lost last-writer-wins" from "complete, acked".
+        // Counts/states only — no address, name, hash, or bytes.
+        recorder.recordEvent(
+            "avatar-profile-received",
+            "Profile received; avatar=${hash != null}; complete=$complete; " +
+                "missingChunks=$missingCount; repairAsked=$repairAsked.",
+        )
         return true
     }
 
@@ -675,6 +689,11 @@ internal class E2eHandshakeSignalHandler(
         if (!ProfileAvatarCodec.isValidImageBytes(reassembled) ||
             reassembled.size > DataStorePeerProfileStore.MAX_AVATAR_BYTES
         ) {
+            recorder.recordEvent(
+                "avatar-chunks-complete",
+                "Avatar chunks complete; stored=false; reason=invalid-image; " +
+                    "bytes=${reassembled.size}.",
+            )
             return
         }
         val hash = ProfileAvatarCodec.avatarHashHex(reassembled)
@@ -697,6 +716,11 @@ internal class E2eHandshakeSignalHandler(
                 // already superseded by the stored record or
                 // by a newer buffered one: a late-finishing
                 // old burst must never evict the new face.
+                recorder.recordEvent(
+                    "avatar-chunks-complete",
+                    "Avatar chunks complete; stored=false; reason=awaiting-profile; " +
+                        "bytes=${reassembled.size}.",
+                )
                 pendingAvatars.offer(
                     sender,
                     ProfilePendingAvatarBuffer.Entry(
@@ -712,6 +736,10 @@ internal class E2eHandshakeSignalHandler(
             }
             val saved = runCatching { store.saveAvatar(sender, reassembled) }
                 .getOrNull()
+            recorder.recordEvent(
+                "avatar-chunks-complete",
+                "Avatar chunks complete; stored=${saved != null}; bytes=${reassembled.size}.",
+            )
             if (saved != null) {
                 optionalStores.profileSender?.sendProfileAck(
                     address,

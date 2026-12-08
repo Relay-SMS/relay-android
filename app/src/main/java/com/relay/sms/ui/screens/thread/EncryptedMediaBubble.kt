@@ -213,15 +213,23 @@ fun EncryptedMediaBubble(
     // The keys flow is remembered: `observeKeys` builds a new
     // Flow per call, and collecting a fresh instance on every
     // recomposition would restart the collection each time.
-    // Initial `emptyMap()` reads as "no keys yet" — the same as
-    // the pending row — until the Room Flow emits its first map
-    // (which carries every file id, null-valued when keyless).
+    // Initial null = keys not read yet, distinct from a
+    // keyless part: an empty-map initial read as "no keys
+    // yet", so every encrypted HD part flashed its grey
+    // receiving card on thread open before the Room Flow's
+    // first map landed (Kristin 2026-12-07). Until that first
+    // map, render nothing; a genuinely keyless part shows
+    // its card once the read lands.
     val keysFlow = remember(resolver, relayFileIds) { resolver.observeKeys(relayFileIds) }
-    val keys by keysFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
-    val anyPending = relayFileIds.any { keys[it] == null }
+    val keys by keysFlow.collectAsStateWithLifecycle(initialValue = null)
+    val anyPending = keys != null && relayFileIds.any { keys?.get(it) == null }
     // The keyless file ids, for the round-67 recovery request below.
     val pendingFileIds = remember(relayFileIds, keys) {
-        relayFileIds.filter { keys[it] == null }
+        if (keys == null) {
+            emptyList()
+        } else {
+            relayFileIds.filter { keys?.get(it) == null }
+        }
     }
     // Round 69 — the caption to display: the first decrypted
     // caption among this message's keys (only the first file's
@@ -230,11 +238,13 @@ fun EncryptedMediaBubble(
     // downstream bubble (caption, copy, forward) so none of
     // them ever reads the stored body directly.
     val effectiveCaption = remember(keys, relayFileIds, message.body) {
-        resolver.effectiveCaption(message.body, relayFileIds.map { keys[it] })
+        resolver.effectiveCaption(message.body, relayFileIds.map { keys?.get(it) })
     }
     val displayMessage = remember(message, effectiveCaption) {
         if (effectiveCaption != null) message.copy(body = effectiveCaption) else message
     }
+    // Keys not read yet: no placeholder flash (see above).
+    if (keys == null) return
     if (anyPending) {
         // Round 67 — key recovery: the first render of a pending
         // part asks its sender to re-send the retained key for
@@ -292,7 +302,7 @@ fun EncryptedMediaBubble(
     val effective = remember(attachments, keys) {
         attachments.map { attachment ->
             val fileId = RelayMediaFilename.parse(attachment.fileName)
-            val key = fileId?.let { keys[it] }
+            val key = fileId?.let { keys?.get(it) }
             if (key != null) attachment.withMediaKey(key) else attachment
         }
     }

@@ -138,6 +138,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             var salvageTs = 0L
             var persistedToSystem = false
             var droppedByBlocklist = false
+            var droppedBlank = false
             try {
                 // v1.27.2 (audit externe 2026-08-04 #2) — le PDU est décodé AVANT la résolution
                 // des collaborateurs : le décodage ne touche ni Hilt ni la base. Si la
@@ -177,6 +178,21 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 salvageAddress = address
                 salvageBody = body
                 salvageTs = ts
+                // Blank/invisible-only SMS (2026-12-07 flood):
+                // binary protocol packets stripped to an empty
+                // body by the carrier must never become bubbles
+                // or notifications. No content exists to lose.
+                if (body.isBlank()) {
+                    droppedBlank = true
+                    runCatching {
+                        failureRecorderLazy.get().recordEvent(
+                            "blank-sms-dropped",
+                            "Blank incoming SMS dropped before storage/notification; " +
+                                "rawChars=${rawBody.length}.",
+                        )
+                    }
+                    return@launch
+                }
                 // Résolution ici, DANS le `try` : un échec doit passer par le `finally` qui appelle
                 // `pending.finish()`, sinon le broadcast n'est jamais libéré (ANR) et l'exception
                 // remonte au scope applicatif. Et sur le dispatcher IO : c'est `mirrorLazy` qui
@@ -378,7 +394,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 //
                 // C'est le compromis VOULU : un doublon se voit et s'efface, une perte est
                 // définitive. Mais il devait être écrit tel qu'il est, pas nié.
-                if (!persistedToSystem && !droppedByBlocklist) {
+                if (!persistedToSystem && !droppedByBlocklist && !droppedBlank) {
                     val addr = salvageAddress
                     val text = salvageBody
                     if (addr != null && text != null) {

@@ -84,6 +84,9 @@ class ProfileSender @Inject constructor(
     // Nullable with a null default so hand-constructed
     // senders in tests keep compiling; Hilt provides the DAO.
     private val conversationDao: ConversationDao? = null,
+    // PII-free avatar diagnostics in the exportable error log
+    // (counts/states only — never address, name, hash, or bytes).
+    private val recorder: E2eFailureRecorder? = null,
 ) {
 
     /**
@@ -187,6 +190,33 @@ class ProfileSender @Inject constructor(
     }
 
     /**
+     * Fire-and-forget [sendProfile] for data-SMS receiver paths:
+     * a paced avatar burst takes ~10 s and must never hold the
+     * receiver's goAsync broadcast open (60 s ANR 2026-12-07).
+     */
+    fun sendProfileAsync(
+        address: String,
+        subId: Int?,
+        snapshot: OwnProfileRepository.Snapshot,
+        includeChunks: Boolean = true,
+    ) {
+        retryScope.launch {
+            runCatching { sendProfile(address, subId, snapshot, includeChunks) }
+        }
+    }
+
+    /** Fire-and-forget [resendMissingChunks]; see [sendProfileAsync]. */
+    fun resendMissingChunksAsync(
+        address: String,
+        subId: Int?,
+        request: ProfileAvatarChunkRequestPacket.Decoded,
+    ) {
+        retryScope.launch {
+            runCatching { resendMissingChunks(address, subId, request) }
+        }
+    }
+
+    /**
      * Records [snapshot] as awaiting [address]'s ack and arms
      * the retry backoff. A newer profile replaces the pending
      * entry; the same profile re-sent keeps its attempt count
@@ -216,8 +246,19 @@ class ProfileSender @Inject constructor(
                 lastSentAtMs = nowMs(),
             )
         }
+        recorder?.recordEvent(
+            "avatar-profile-send",
+            "Profile sent; attempt=${pendingAttempt(address)}; " +
+                "avatar=${snapshot.avatarHashHex != null}; " +
+                "thumbnailBytes=${snapshot.thumbnailBytes?.size ?: 0}.",
+        )
         scheduleAckRetry(address)
     }
+
+    private fun pendingAttempt(address: String): Int =
+        synchronized(pendingAckByPeer) {
+            pendingAckByPeer[address.canonicalPhone()]?.attempts ?: 0
+        }
 
     /** Arms one delayed retry for [address]'s pending profile, replacing any prior job. */
     private fun scheduleAckRetry(address: String) {
@@ -262,7 +303,23 @@ class ProfileSender @Inject constructor(
         }
         val state = runCatching { peerRepository.state(address) }.getOrNull()
         if (state == E2ePeerState.ENCRYPTED) {
-            sendProfile(address, pending.subId, snapshot, forceChunks = true)
+            // Only the FIRST retry re-bursts chunks. Later retries
+            // are packet-only: repeated full bursts flooded the
+            // peer (99+ blank notifications, 2026-12-07) while the
+            // receiver's missing-chunk repair already asks for
+            // exactly the chunks it lacks.
+            val firstRetry = pending.attempts == 1
+            recorder?.recordEvent(
+                "avatar-profile-retry",
+                "Profile ack retry; attempt=${pending.attempts + 1}; chunks=$firstRetry.",
+            )
+            sendProfile(
+                address,
+                pending.subId,
+                snapshot,
+                includeChunks = firstRetry,
+                forceChunks = firstRetry,
+            )
         }
     }
 
@@ -273,13 +330,23 @@ class ProfileSender @Inject constructor(
      */
     fun onProfileAck(address: String, ack: ProfileAckPacket.Decoded) {
         val canonical = address.canonicalPhone()
-        synchronized(pendingAckByPeer) {
-            val pending = pendingAckByPeer[canonical] ?: return
-            if (ack.updatedAtMs >= pending.updatedAtMs) {
+        val cleared = synchronized(pendingAckByPeer) {
+            val pending = pendingAckByPeer[canonical]
+            if (pending != null && ack.updatedAtMs >= pending.updatedAtMs) {
                 pendingAckByPeer.remove(canonical)
+                true
+            } else {
+                false
             }
         }
-        synchronized(retryJobs) { retryJobs.remove(canonical)?.cancel() }
+        // A stale ack must not cancel the live retry job.
+        if (cleared) {
+            synchronized(retryJobs) { retryJobs.remove(canonical)?.cancel() }
+        }
+        recorder?.recordEvent(
+            "avatar-profile-ack",
+            "Profile ack received; clearedPending=$cleared; avatar=${ack.avatarHashHex != null}.",
+        )
     }
 
     /** Sends one profile ack to [address] (the receiver half). */
@@ -536,7 +603,9 @@ class ProfileSender @Inject constructor(
                 null
             }
             if (retryDue && state == E2ePeerState.ENCRYPTED) {
-                sendProfile(address, subId, snapshot, forceChunks = true)
+                // Packet-only: re-entering a thread must never
+                // re-burst avatar chunks (see retryPendingAck).
+                sendProfile(address, subId, snapshot, includeChunks = false)
             } else {
                 false
             }

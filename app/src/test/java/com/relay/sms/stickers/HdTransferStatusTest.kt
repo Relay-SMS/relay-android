@@ -22,6 +22,29 @@ class HdTransferStatusTest {
     private val chunk = 220L * 1024
 
     @Test
+    fun `classification pending only until first names read`() {
+        // Kristin 2026-12-07: opening an E2E thread flashed
+        // a grey receiving card per HD chunk before the
+        // key-names flow's first read classified them.
+        val ids = listOf("file-a", "file-b")
+        // First open, nothing known, flow not emitted: pending.
+        assertThat(hdClassificationPending(ids, emptyMap(), false)).isTrue()
+        // Reopen with names cached this process: classify now.
+        assertThat(
+            hdClassificationPending(
+                ids,
+                mapOf("file-a" to "relay-media-x-1-of-2.jpg.part", "file-b" to "photo.jpg"),
+                false,
+            ),
+        ).isFalse()
+        // Flow emitted (genuinely keyless parts included):
+        // no longer pending, their receiving cards may show.
+        assertThat(hdClassificationPending(ids, emptyMap(), true)).isFalse()
+        // No encrypted parts: never pending (tablet/plain).
+        assertThat(hdClassificationPending(emptyList(), emptyMap(), false)).isFalse()
+    }
+
+    @Test
     fun `missing chunks estimate at full chunk size`() {
         val bytes = hdTransferBytes(
             presentBytes = 2 * chunk,

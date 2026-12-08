@@ -817,4 +817,34 @@ class StartupMigrationsTest {
 
         assertThat(state.first().advanced.decryptFailedPlaceholdersReadV68).isFalse()
     }
+
+    @Test
+    fun blankIncomingSmsPurge_removesRows_andRecordsItsFlag() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { messageDao.findBlankIncomingSmsRows() } returns listOf(
+            MessageEntity(
+                id = 201L,
+                conversationId = 21L,
+                telephonyUri = "content://sms/201",
+                address = "+15551234567",
+                body = "",
+                type = MessageType.SMS,
+                direction = MessageDirection.INCOMING,
+                date = 1_700_000_000_000L,
+                dateSent = null,
+            ),
+        )
+        val (settings, state) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(startupDbMigrationsDone = true),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { messageDao.delete(201L) }
+        coVerify(exactly = 1) { messageDao.refreshConversationPreview(21L) }
+        coVerify(exactly = 1) { conversationDao.recomputeUnreadCount(21L) }
+        assertThat(state.first().advanced.blankIncomingSmsPurged20261207).isTrue()
+    }
 }

@@ -1003,6 +1003,12 @@ data class AdvancedSettings(
      */
     val decryptFailedPlaceholdersReadV68: Boolean = false,
     /**
+     * 2026-12-07 — one-shot purge of blank incoming SMS rows
+     * (binary protocol packets stripped to an empty body became
+     * bubbles + notifications). Set only after a complete pass.
+     */
+    val blankIncomingSmsPurged20261207: Boolean = false,
+    /**
      * v1.3.10 — **opt-in** : démarre [com.relay.sms.system.service.KeepAliveService]
      * qui maintient le processus Relay vivant via une notification persistante
      * discrète (canal `IMPORTANCE_MIN`, ne fait ni son ni vibration). Indispensable pour

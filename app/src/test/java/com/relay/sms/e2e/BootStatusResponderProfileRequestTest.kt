@@ -16,6 +16,7 @@ import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.profile.OwnProfileRepository
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.flow.Flow
@@ -89,9 +90,9 @@ class BootStatusResponderProfileRequestTest {
         val sender = mockk<ProfileSender>()
         val sentSnapshot = slot<OwnProfileRepository.Snapshot>()
         val sentChunks = slot<Boolean>()
-        coEvery {
-            sender.sendProfile(any(), any(), capture(sentSnapshot), capture(sentChunks))
-        } returns true
+        every {
+            sender.sendProfileAsync(any(), any(), capture(sentSnapshot), capture(sentChunks))
+        } returns Unit
         val peers = mockk<E2ePeerRepository>()
         coEvery { peers.state(any()) } returns E2ePeerState.ENCRYPTED
 

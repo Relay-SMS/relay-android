@@ -819,6 +819,18 @@ interface MessageDao {
     suspend fun findDecryptFailedTextPlaceholders(before: Long): List<MessageEntity>
 
     /**
+     * 2026-12-07 — blank incoming SMS rows for the one-shot purge:
+     * no content, no attachments, not hidden sentinels, not
+     * encrypted/decrypt-failed placeholders, not starred.
+     */
+    @Query(
+        "SELECT * FROM messages WHERE TRIM(body) = '' AND direction = 0 AND type = 0 " +
+            "AND hidden = 0 AND encrypted = 0 AND decrypt_failed = 0 " +
+            "AND attachments_count = 0 AND starred = 0 ORDER BY date ASC",
+    )
+    suspend fun findBlankIncomingSmsRows(): List<MessageEntity>
+
+    /**
      * E2E (round 47) — the date of the earliest OUTGOING encrypted message in
      * [conversationId] dated at or after [since] (the peer's establishment time,
      * approximated by the peer row's `updated_at`), or null when no encrypted

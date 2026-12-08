@@ -338,6 +338,27 @@ class ThreadTimestampRuleTest {
     }
 
     @Test
+    fun `expansion anchor re-pins only when the leader drifts`() {
+        // Kristin 2026-12-07: a group SMS group jumped up
+        // once fully expanded — the final growth below the
+        // leader and the captions restoring after the
+        // spill pushed it up after the old progress-only
+        // anchor had already been cancelled. The anchor
+        // now watches the leader's measured top through
+        // the settle and re-pins on any drift.
+        val desiredTop = 180
+        // Pushed up by growth below: pin.
+        assertThat(expansionAnchorNeedsPin(desiredTop - 42, desiredTop)).isTrue()
+        // Slid down: pin back.
+        assertThat(expansionAnchorNeedsPin(desiredTop + 42, desiredTop)).isTrue()
+        // Already at the desired top: no pin, so the
+        // correction terminates (E2E 1:1 stays untouched).
+        assertThat(expansionAnchorNeedsPin(desiredTop, desiredTop)).isFalse()
+        // Not laid out yet: nothing to pin.
+        assertThat(expansionAnchorNeedsPin(null, desiredTop)).isFalse()
+    }
+
+    @Test
     fun `separate member leader keeps one pin offset through the spill`() {
         // Kristin 2026-12-05: an E2E HD group is separate
         // member items below a constant-height leader, unlike

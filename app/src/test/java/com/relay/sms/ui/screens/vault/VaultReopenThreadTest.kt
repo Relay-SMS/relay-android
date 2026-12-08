@@ -60,6 +60,15 @@ class VaultReopenThreadTest {
     }
 
     @Test
+    fun `consumed reopen never forces the thread again`() {
+        // Intentional Back from the reopened thread: the entry
+        // argument is consumed, so the Vault list reveals.
+        assertThat(effectiveVaultReopenId(7L, consumed = false)).isEqualTo(7L)
+        assertThat(effectiveVaultReopenId(7L, consumed = true)).isNull()
+        assertThat(effectiveVaultReopenId(null, consumed = false)).isNull()
+    }
+
+    @Test
     fun `never reopens from under another screen or twice`() {
         assertThat(shouldReopen(resumed = false)).isFalse()
         assertThat(shouldReopen(alreadyReopened = true)).isFalse()

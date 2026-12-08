@@ -89,6 +89,7 @@ import com.relay.sms.ui.screens.settings.SettingsScreen
 import com.relay.sms.ui.screens.splash.SplashScreen
 import com.relay.sms.ui.screens.thread.ThreadScreen
 import com.relay.sms.ui.screens.vault.VaultScreen
+import com.relay.sms.ui.screens.vault.effectiveVaultReopenId
 
 @androidx.compose.runtime.Composable
 fun AppRoot() {
@@ -1126,15 +1127,32 @@ private fun NavGraphBuilder.vaultDestination(nav: NavController) {
         },
     ) { backStackEntry ->
         val args = backStackEntry.toRoute<Vault>()
+        // One-shot reopen: the consumed flag lives on THIS
+        // back-stack entry, so returning from the reopened
+        // thread (intentional Back) reveals the Vault list
+        // instead of forcing the thread open again — the
+        // argument alone outlives the reopen and looped.
+        val reopenConsumed by backStackEntry.savedStateHandle
+            .getStateFlow("vault-reopen-consumed", false)
+            .collectAsStateWithLifecycle()
         VaultScreen(
-            reopenConversationId = args.reopenConversationId, onBack = { nav.popBackStack() },
+            reopenConversationId = effectiveVaultReopenId(
+                args.reopenConversationId,
+                reopenConsumed,
+            ),
+            onBack = { nav.popBackStack() },
             // v1.23.2 — aligné sur la liste principale : le Coffre partage le même
             // composant `ConversationRow` (`combinedClickable`, qui ne débounce pas
             // un double-tap rapide avant que la destination ne soit committée). Pas
             // de swipe ici, donc risque plus faible, mais la garde doit être la même
             // des deux côtés — un doublon `Thread(id)` en backstack coûte à l'user un
             // appui « retour » supplémentaire.
-            onOpenThread = { id -> nav.navigate(Thread(id)) { launchSingleTop = true } },
+            onOpenThread = { id ->
+                if (id == args.reopenConversationId) {
+                    backStackEntry.savedStateHandle["vault-reopen-consumed"] = true
+                }
+                nav.navigate(Thread(id)) { launchSingleTop = true }
+            },
             onOpenMessages = { nav.navigateToTopLevel(Conversations()) },
             onOpenScheduledMessages = { nav.navigateToTopLevel(ScheduledMessages) },
             onComposeGroup = { nav.navigate(Compose(groupe = true)) },
