@@ -663,11 +663,19 @@ fun StickerPackBubble(
     onForward: (() -> Unit)?,
     toggles: BubbleMenuToggles?,
     onRetryChunkedTransfer: ((String, String, Boolean) -> Unit)? = null,
+    onCancelChunkedTransfer: ((ChunkedTransferCancelRequest) -> Unit)? = null,
     viewModel: StickerPackViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val resolver = rememberMediaResolver(context)
     val scope = rememberCoroutineScope()
+    // Cancelled: the card is gone even if a chunk already in
+    // flight lands after the rows were deleted.
+    if (rememberHdCancelStore()
+            ?.isCancelled(ui.transfer.transferId) == true
+    ) {
+        return
+    }
     val cs = MaterialTheme.colorScheme
     val isOut = message.isOutgoing
     val bubbleColors = resolveBubbleColors(
@@ -752,6 +760,7 @@ fun StickerPackBubble(
             onForward = onForward,
             toggles = toggles,
             onRetryChunkedTransfer = onRetryChunkedTransfer,
+            onCancelChunkedTransfer = onCancelChunkedTransfer,
         )
         return
     }
@@ -769,6 +778,7 @@ fun StickerPackBubble(
             onForward = onForward,
             toggles = toggles,
             onRetryChunkedTransfer = onRetryChunkedTransfer,
+            onCancelChunkedTransfer = onCancelChunkedTransfer,
         )
         return
     }
@@ -859,6 +869,11 @@ fun StickerPackBubble(
                             )
                         }
                     }
+                    PackTransferCancelButton(
+                        ui = ui,
+                        onCancelChunkedTransfer = onCancelChunkedTransfer,
+                        modifier = Modifier.align(Alignment.End),
+                    )
                     if (transfer.incoming) {
                         AddStickersPill(
                             label = stringResource(
@@ -1144,6 +1159,7 @@ private fun SingleStickerChunkBubble(
     onForward: (() -> Unit)?,
     toggles: BubbleMenuToggles?,
     onRetryChunkedTransfer: ((String, String, Boolean) -> Unit)? = null,
+    onCancelChunkedTransfer: ((ChunkedTransferCancelRequest) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val resolver = rememberMediaResolver(context)
@@ -1251,6 +1267,26 @@ private fun SingleStickerChunkBubble(
                                     )
                                 }
                             }
+                            if (hdCancelOffered(ui) &&
+                                onCancelChunkedTransfer != null
+                            ) {
+                                HdTransferCancelButton(
+                                    onCancel = {
+                                        onCancelChunkedTransfer(
+                                            chunkedCancelRequest(
+                                                ui,
+                                                transfer
+                                                    .singleStickerExtension
+                                                    ?: "webp",
+                                                true,
+                                            ),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp),
+                                )
+                            }
                             if (hdSendingFailureVisible(
                                     partIndices = transfer.parts.map { it.index },
                                     failedChunkCount = ui.failedChunkCount,
@@ -1303,6 +1339,24 @@ private fun SingleStickerChunkBubble(
                                             R.string.receiving_sticker,
                                         ),
                                         barWidth = 120.dp,
+                                    )
+                                }
+                                if (onCancelChunkedTransfer != null) {
+                                    HdTransferCancelButton(
+                                        onCancel = {
+                                            onCancelChunkedTransfer(
+                                                chunkedCancelRequest(
+                                                    ui,
+                                                    transfer
+                                                        .singleStickerExtension
+                                                        ?: "webp",
+                                                    true,
+                                                ),
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp),
                                     )
                                 }
                             }
@@ -1428,6 +1482,8 @@ fun ChunkedGroupCard(
     quickReactions: QuickReactionConfig? = null,
     onForward: (() -> Unit)? = null,
     toggles: BubbleMenuToggles? = null,
+    /** Cancels every incomplete member transfer of the stack. */
+    onCancelGroup: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     var menuExpanded by remember { mutableStateOf(false) }
@@ -1505,13 +1561,24 @@ fun ChunkedGroupCard(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    if (onCancelGroup != null) {
+                        HdTransferCancelButton(
+                            onCancel = onCancelGroup,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp),
+                        )
+                    }
                     Text(
                         text = imageCount.toString(),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(12.dp)
+                            .padding(
+                                end = 12.dp,
+                                top = if (onCancelGroup != null) 60.dp else 12.dp,
+                            )
                             .clip(RoundedCornerShape(50))
                             .background(Color.Black.copy(alpha = 0.5f))
                             .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1752,6 +1819,7 @@ private fun ChunkedReceivingThumbBox(
     thumb: File,
     transfer: com.relay.sms.data.stickers.StickerPackTransfer,
     ui: StickerPackTransferUi,
+    onCancel: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -1806,6 +1874,14 @@ private fun ChunkedReceivingThumbBox(
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 8.dp),
         )
+        if (onCancel != null) {
+            HdTransferCancelButton(
+                onCancel = onCancel,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            )
+        }
     }
 }
 
@@ -1818,6 +1894,7 @@ private fun ChunkedSendingCard(
     isVideo: Boolean,
     videoImageLoader: ImageLoader,
     onRetryChunkedTransfer: ((String, String, Boolean) -> Unit)?,
+    onCancel: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -1886,6 +1963,14 @@ private fun ChunkedSendingCard(
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 8.dp),
         )
+        if (onCancel != null && hdCancelOffered(ui)) {
+            HdTransferCancelButton(
+                onCancel = onCancel,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            )
+        }
         if (hdSendingFailureVisible(
                 partIndices = transfer.parts.map { it.index },
                 failedChunkCount = ui.failedChunkCount,
@@ -1931,12 +2016,18 @@ private fun ChunkedMediaProgressCard(
     onForward: (() -> Unit)?,
     toggles: BubbleMenuToggles?,
     onRetryChunkedTransfer: ((String, String, Boolean) -> Unit)?,
+    onCancelChunkedTransfer: ((ChunkedTransferCancelRequest) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val transfer = ui.transfer
     var menuExpanded by remember { mutableStateOf(false) }
     val thumbPresent = rememberThumbPresent(transfer.transferId, transfer.incoming)
+    val onCancel: (() -> Unit)? = onCancelChunkedTransfer?.let { cancel ->
+        {
+            cancel(chunkedCancelRequest(ui, ext, false))
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2007,12 +2098,14 @@ private fun ChunkedMediaProgressCard(
                                 isVideo,
                                 videoImageLoader,
                                 onRetryChunkedTransfer,
+                                onCancel,
                             )
                         } else if (thumbPresent) {
                             ChunkedReceivingThumbBox(
                                 thumbFile(context, transfer.transferId),
                                 transfer,
                                 ui,
+                                onCancel,
                             )
                             Spacer(Modifier.width(23.dp))
                             PendingSaveDisc()
@@ -2048,6 +2141,14 @@ private fun ChunkedMediaProgressCard(
                                         .align(Alignment.BottomEnd)
                                         .padding(end = 16.dp, bottom = 8.dp),
                                 )
+                                if (onCancel != null) {
+                                    HdTransferCancelButton(
+                                        onCancel = onCancel,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp),
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(23.dp))
                             PendingSaveDisc()
@@ -2127,6 +2228,7 @@ private fun ChunkedMediaBubble(
     onForward: (() -> Unit)?,
     toggles: BubbleMenuToggles?,
     onRetryChunkedTransfer: ((String, String, Boolean) -> Unit)? = null,
+    onCancelChunkedTransfer: ((ChunkedTransferCancelRequest) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val resolver = rememberMediaResolver(context)
@@ -2253,6 +2355,7 @@ private fun ChunkedMediaBubble(
             onForward = onForward,
             toggles = toggles,
             onRetryChunkedTransfer = onRetryChunkedTransfer,
+            onCancelChunkedTransfer = onCancelChunkedTransfer,
         )
         return
     }

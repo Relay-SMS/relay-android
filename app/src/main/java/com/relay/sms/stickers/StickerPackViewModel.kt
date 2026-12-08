@@ -149,6 +149,14 @@ class StickerPackViewModel @Inject constructor(
      * singleton cannot race each other.
      */
     private val chunkRetainedStore = E2eChunkRetainedStore(context)
+    private val hdCancelStore by lazy {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                com.relay.sms.sync.ChunkRecoveryEntryPoint::class.java,
+            ).hdTransferCancelStore()
+        }.getOrElse { com.relay.sms.e2e.HdTransferCancelStore(context) }
+    }
 
     /**
      * A nameless pack assembled and waiting on the name field
@@ -460,6 +468,11 @@ class StickerPackViewModel @Inject constructor(
         val dir = File(context.cacheDir, "sticker_pack_send/$transferId").apply { mkdirs() }
         try {
             for ((index, chunk) in chunks.withIndex()) {
+                // Cancelled from the pack card: remaining chunks
+                // never go out.
+                if (hdCancelStore.isCancelled(transferId)) {
+                    return@withContext PackSendResult.Failed
+                }
                 val name = stickerPackChunkFileName(transferId, index + 1, chunks.size)
                 val file = File(dir, name)
                 file.outputStream().use { it.write(chunk) }

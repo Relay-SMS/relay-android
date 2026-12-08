@@ -442,6 +442,23 @@ interface SyncMessageSource {
     )
 
     /**
+     * Chunked-transfer cancel write-back: a linked device asks
+     * the hub to stop a transfer (see
+     * [SyncProtocol.ChunkedTransferCancel]). The hub tombstones
+     * it, deletes its rows + retained source, tells the peer,
+     * and broadcasts the deletions.
+     */
+    suspend fun cancelChunkedTransfer(
+        conversationId: Long,
+        transferId: String,
+        direction: String,
+    ): ActionResult = ActionResult(
+        ok = false,
+        code = "internal",
+        message = "Transfer cancel is unavailable.",
+    )
+
+    /**
      * The hub's recorded message deletions (tombstones), newest
      * bounded — replayed as `message_deleted` frames after a
      * reconnect sync so a device that was offline while a

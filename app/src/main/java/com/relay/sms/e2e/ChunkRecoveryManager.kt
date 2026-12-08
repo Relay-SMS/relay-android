@@ -81,6 +81,10 @@ class ChunkRecoveryManager @Inject constructor(
     // in tests. Lazy: the sender graph must not cycle back here.
     private val clientActionSender:
     dagger.Lazy<com.relay.sms.sync.client.ClientActionSender>? = null,
+    // Cancelled-transfer tombstones: a cancelled transfer is
+    // never asked for again, and sendChunkCancel notifies the
+    // peer. Null in tests that do not exercise cancel.
+    private val cancelStore: HdTransferCancelStore? = null,
 ) {
 
     /** One transfer's request clock: when, how many, at what progress. */
@@ -136,6 +140,11 @@ class ChunkRecoveryManager @Inject constructor(
             // would read as hub mode.
             val mode = settings.hydratedOrNull()?.mode
             if (mode == null) return@runCatching false
+            // A cancelled transfer stays cancelled: no recovery
+            // request (hub or write-back) ever revives it.
+            if (cancelStore?.isCancelled(tid) == true) {
+                return@runCatching false
+            }
             val present = presentIndices.filter { it in 1..total }.distinct()
             val clockKey = listOf(sender.canonicalPhone(), tid.lowercase(), kind, ext.lowercase())
             if (mode == DeviceMode.CLIENT) {
@@ -195,6 +204,60 @@ class ChunkRecoveryManager @Inject constructor(
         }.onFailure { Timber.w(it, "E2E: chunk recovery request failed") }
             .getOrDefault(false)
     }
+
+    /**
+     * Tells each address in [addresses] that transfer [tid]
+     * was cancelled here, so the other side stops too (see
+     * [E2eChunkCancelMessage] — the v2 shape of the chunk
+     * request payload, silently dropped by older builds).
+     * Same gates as a chunk request: encrypted peer that
+     * declared chunk-recovery capability, hub mode only (a
+     * linked device routes its cancel through the hub, which
+     * calls this). Fire-and-forget, never throws; returns how
+     * many peers were notified.
+     */
+    suspend fun sendChunkCancel(
+        addresses: List<String>,
+        tid: String,
+        kind: String,
+        ext: String,
+        total: Int,
+        now: Long = System.currentTimeMillis(),
+    ): Int {
+        val cancel = E2eChunkCancelMessage.Cancel(
+            tid = tid.lowercase(),
+            kind = kind,
+            ext = ext.lowercase(),
+            total = total,
+        )
+        if (!E2eChunkCancelMessage.isValid(cancel)) return 0
+        if (settings.hydratedOrNull()?.mode == DeviceMode.CLIENT) return 0
+        var notified = 0
+        for (address in addresses.distinctBy { it.canonicalPhone() }) {
+            val sent = runCatching {
+                if (peers.state(address) != E2ePeerState.ENCRYPTED) {
+                    return@runCatching false
+                }
+                if (!peers.laterCapabilityFlags(address)
+                        .chunkRecoveryCapable
+                ) {
+                    return@runCatching false
+                }
+                sendManager.sendChunkRequest(
+                    address.canonicalPhone(),
+                    E2eChunkCancelMessage.encode(cancel),
+                    now,
+                    null,
+                ) is Outcome.Success
+            }.getOrDefault(false)
+            if (sent) notified++
+        }
+        return notified
+    }
+
+    /** True when [tid] carries a cancel tombstone. */
+    fun isTransferCancelled(tid: String): Boolean =
+        cancelStore?.isCancelled(tid) == true
 
     /**
      * Claims this transfer's next request slot under the

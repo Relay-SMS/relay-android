@@ -335,6 +335,32 @@ class ClientActionSender @Inject constructor(
     }
 
     /**
+     * Chunked-transfer cancel write-back: ask the hub to stop
+     * the transfer there (dispatch, rows, retained source, peer
+     * notice) and await its `action_result`, like a delete.
+     * [direction] is the frame's outgoing/incoming tag.
+     */
+    suspend fun cancelChunkTransfer(
+        localConversationId: Long,
+        transferId: String,
+        direction: String,
+    ): Outcome<Unit> {
+        val hubId = hubConversationId(localConversationId)
+            ?: return Outcome.Failure(AppError.ClientOffline)
+        return awaitDelete(
+            ActionKey(ACTION_CHUNKED_TRANSFER_CANCEL, hubId.toString(), transferId),
+        ) {
+            ClientFrames.encodeChunkedTransferCancel(
+                SyncProtocol.ChunkedTransferCancel(
+                    hubId.toString(),
+                    transferId,
+                    direction,
+                ),
+            )
+        }
+    }
+
+    /**
      * Round 36 phase 2 — the awaited-delete shape: one deferred
      * per key, the frame sent once, the `action_result` completing
      * it. A second caller for the same key awaits the same
@@ -948,6 +974,8 @@ class ClientActionSender @Inject constructor(
         private const val ACTION_SET_PINNED_MESSAGE = "set_pinned_message"
         private const val ACTION_CREATE_CONVERSATION = "create_conversation"
         private const val ACTION_CREATE_NOTE = "create_note"
+        private const val ACTION_CHUNKED_TRANSFER_CANCEL =
+            "chunked_transfer_cancel"
         private const val ACTION_DELETE_NOTE = "delete_note"
         private const val ACTION_DELETE_NOTE_MESSAGE = "delete_note_message"
         private const val ACTION_SET_NOTE_PIN = "set_note_pin"

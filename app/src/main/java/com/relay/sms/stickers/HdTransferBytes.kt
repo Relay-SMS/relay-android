@@ -27,13 +27,21 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -470,5 +478,126 @@ internal fun CompressingVideoTile(
                 }
             }
         }
+    }
+}
+
+/**
+ * One in-flight chunked transfer the user asked to cancel:
+ * everything the thread needs to stop it locally and tell the
+ * other side. [extension] is the chunk wire extension (`zip`
+ * for a sticker pack), [leaderMessageId] the transfer's anchor
+ * row (deleting it expands to the whole transfer).
+ */
+data class ChunkedTransferCancelRequest(
+    val transferId: String,
+    val extension: String,
+    val isSticker: Boolean,
+    val incoming: Boolean,
+    val leaderMessageId: Long,
+    val total: Int,
+)
+
+/**
+ * Kristin 2026-12-08 — the cancel button on a sending /
+ * receiving HD card: her close-circle-outline icon (27dp,
+ * white stroke), tapping it asks first, and only the confirm
+ * stops the transfer. [onCancel] is the confirmed action.
+ */
+@Composable
+internal fun HdTransferCancelButton(
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var confirming by remember {
+        mutableStateOf(false)
+    }
+    IconButton(
+        onClick = { confirming = true },
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.35f)),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_hd_transfer_cancel),
+            contentDescription = stringResource(R.string.hd_cancel_transfer),
+            tint = Color.White,
+            modifier = Modifier.size(27.dp),
+        )
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.hd_cancel_transfer)) },
+            text = { Text(stringResource(R.string.hd_cancel_transfer_body)) },
+            confirmButton = {
+                Button(
+                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        confirming = false
+                        onCancel()
+                    },
+                ) {
+                    Text(stringResource(R.string.hd_cancel_transfer))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirming = false },
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(stringResource(R.string.hd_keep_transfer))
+                }
+            },
+        )
+    }
+}
+
+/** The cancel request for one transfer card (see [HdTransferCancelButton]). */
+fun chunkedCancelRequest(
+    ui: StickerPackTransferUi,
+    extension: String,
+    isSticker: Boolean,
+): ChunkedTransferCancelRequest = ChunkedTransferCancelRequest(
+    transferId = ui.transfer.transferId,
+    extension = extension,
+    isSticker = isSticker,
+    incoming = ui.transfer.incoming,
+    leaderMessageId = ui.transfer.leaderMessageId,
+    total = ui.transfer.total,
+)
+
+/** Whether a transfer card may offer cancel: in flight, or failed. */
+internal fun hdCancelOffered(ui: StickerPackTransferUi): Boolean =
+    !ui.transfer.complete || ui.failedChunkCount > 0
+
+/** The shared cancel-tombstone store, or null where Hilt cannot serve it. */
+@Composable
+internal fun rememberHdCancelStore(): com.relay.sms.e2e.HdTransferCancelStore? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(context) {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                com.relay.sms.sync.ChunkRecoveryEntryPoint::class.java,
+            ).hdTransferCancelStore()
+        }.getOrNull()
+    }
+}
+
+/** Pack-card cancel button, shown while the pack is still arriving. */
+@Composable
+internal fun PackTransferCancelButton(
+    ui: StickerPackTransferUi,
+    onCancelChunkedTransfer: ((ChunkedTransferCancelRequest) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (!ui.transfer.complete && onCancelChunkedTransfer != null) {
+        HdTransferCancelButton(
+            onCancel = {
+                onCancelChunkedTransfer(chunkedCancelRequest(ui, "zip", true))
+            },
+            modifier = modifier,
+        )
     }
 }

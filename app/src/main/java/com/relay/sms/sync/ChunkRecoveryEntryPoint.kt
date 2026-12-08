@@ -9,6 +9,7 @@ package com.relay.sms.sync
 
 import com.relay.sms.e2e.ChunkRecoveryManager
 import com.relay.sms.e2e.E2eChunkRetainedStore
+import com.relay.sms.e2e.HdTransferCancelStore
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
@@ -33,4 +34,7 @@ interface ChunkRecoveryEntryPoint {
 
     /** The missing-chunk request manager. */
     fun chunkRecoveryManager(): ChunkRecoveryManager
+
+    /** Cancelled-transfer tombstones. */
+    fun hdTransferCancelStore(): HdTransferCancelStore
 }

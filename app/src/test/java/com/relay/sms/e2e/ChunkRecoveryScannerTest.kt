@@ -119,7 +119,7 @@ class ChunkRecoveryScannerTest {
     @Test
     fun `scan reports each stalled transfer to the manager`() = runTest {
         val attachmentDao: AttachmentDao = mockk()
-        val manager: ChunkRecoveryManager = mockk()
+        val manager: ChunkRecoveryManager = mockk(relaxed = true)
         coEvery {
             attachmentDao.findChunkRecoveryCandidates(NOW - ChunkRecoveryScanner.SCAN_WINDOW_MS)
         } returns listOf(
@@ -166,7 +166,7 @@ class ChunkRecoveryScannerTest {
     @Test
     fun `a still-progressing transfer keeps the chain alive without a request`() = runTest {
         val attachmentDao: AttachmentDao = mockk()
-        val manager: ChunkRecoveryManager = mockk()
+        val manager: ChunkRecoveryManager = mockk(relaxed = true)
         coEvery {
             attachmentDao.findChunkRecoveryCandidates(NOW - ChunkRecoveryScanner.SCAN_WINDOW_MS)
         } returns listOf(
@@ -203,7 +203,7 @@ class ChunkRecoveryScannerTest {
     @Test
     fun `no incomplete transfers stops the chain`() = runTest {
         val attachmentDao: AttachmentDao = mockk()
-        val manager: ChunkRecoveryManager = mockk()
+        val manager: ChunkRecoveryManager = mockk(relaxed = true)
         coEvery {
             attachmentDao.findChunkRecoveryCandidates(NOW - ChunkRecoveryScanner.SCAN_WINDOW_MS)
         } returns listOf(

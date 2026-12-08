@@ -902,6 +902,18 @@ fun ThreadScreen(
                 members = memberUis.map { ui ->
                     ui.transfer.leaderMessageId to setOf(ui.transfer.transferId)
                 },
+                cancelRequests = memberUis
+                    .filter { ui ->
+                        ui.transfer.mediaExtension != null &&
+                            (!ui.transfer.complete || ui.failedChunkCount > 0)
+                    }
+                    .map { ui ->
+                        com.relay.sms.stickers.chunkedCancelRequest(
+                            ui,
+                            ui.transfer.mediaExtension ?: "jpg",
+                            false,
+                        )
+                    },
                 lastMessage = memberUis.last().lastMessage,
             )
         }.toMap()
@@ -2147,6 +2159,9 @@ fun ThreadScreen(
                 },
                 onRetryChunkedTransfer = { transferId, ext, isSticker ->
                     viewModel.retryChunkedTransfer(transferId, ext, isSticker)
+                },
+                onCancelChunkedTransfers = { requests ->
+                    viewModel.cancelChunkedTransfers(requests)
                 },
             )
         }
@@ -3958,6 +3973,33 @@ fun ThreadScreen(
     // v1.28.3 (F30) — troisième dialogue, celui que le commentaire du haut promettait déjà.
     // Annuler ne supprime AUCUN fichier : les pièces jointes restent dans la bande de staging,
     // exactement comme après un échec d'envoi, pour que refuser ne coûte pas de les rechoisir.
+    // Kristin 2026-12-08 — a picked file over 64 MB warns
+    // instead of refusing: Cancel drops it, Proceed stages it
+    // and the usual compression/transcode fits it to the caps.
+    if (state.pendingLargeAttachmentSize != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.cancelLargeAttachment() },
+            title = { Text(stringResource(R.string.large_file_warning_title)) },
+            text = { Text(stringResource(R.string.large_file_warning_body)) },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    shape = RoundedCornerShape(50),
+                    onClick = { viewModel.confirmLargeAttachment() },
+                ) {
+                    Text(stringResource(R.string.large_file_proceed))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.cancelLargeAttachment() },
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
     if (state.pendingAttachmentSend) {
         val sendFocus = remember { androidx.compose.ui.focus.FocusRequester() }
         androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -6042,10 +6084,14 @@ private data class ChunkedGroupProgress(
     val expired: Boolean,
     /** Member leader message ids + transfer ids, for whole-group delete. */
     val members: List<Pair<Long, Set<String>>>,
+    /** Cancel requests for the incomplete members only. */
+    val cancelRequests:
+    List<com.relay.sms.stickers.ChunkedTransferCancelRequest> = emptyList(),
     /** Last member transfer's last chunk: the card's time/status. */
     val lastMessage: Message,
 )
 
+@Suppress("LongParameterList")
 private class ThreadMessageItemActions(
     val onTogglePlayback: (com.relay.sms.domain.model.Attachment) -> Unit,
     // Position en millisecondes ; aligné sur la signature [ThreadViewModel.seekPlaybackTo].
@@ -6088,6 +6134,9 @@ private class ThreadMessageItemActions(
     val onE2eNoticeVerify: () -> Unit,
     /** Re-send a stalled chunked HD/sticker transfer from its preview copy. */
     val onRetryChunkedTransfer: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    /** Cancel in-flight chunked transfers (one card or a whole stack). */
+    val onCancelChunkedTransfers:
+    (List<com.relay.sms.stickers.ChunkedTransferCancelRequest>) -> Unit = {},
 )
 
 /**
@@ -6168,6 +6217,17 @@ private fun CollapsedImageGroupBranch(
                         msg,
                         chunkedGroupProgress.members,
                     )
+                },
+                onCancelGroup = if (
+                    chunkedGroupProgress.cancelRequests.isEmpty()
+                ) {
+                    null
+                } else {
+                    {
+                        actions.onCancelChunkedTransfers(
+                            chunkedGroupProgress.cancelRequests,
+                        )
+                    }
                 },
             )
         }
@@ -6601,6 +6661,14 @@ private fun ThreadMessageItem(
                                 null
                             } else {
                                 actions.onRetryChunkedTransfer
+                            },
+                            // Cancel is wired on a linked device
+                            // too: it routes to the hub, which
+                            // stops the transfer there.
+                            onCancelChunkedTransfer = { request ->
+                                actions.onCancelChunkedTransfers(
+                                    listOf(request),
+                                )
                             },
                         )
                     }

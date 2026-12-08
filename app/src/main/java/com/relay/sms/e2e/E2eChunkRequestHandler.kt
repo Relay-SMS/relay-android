@@ -66,4 +66,19 @@ interface E2eChunkRequestHandler {
         subId: Int?,
         now: Long,
     )
+
+    /**
+     * Handles one transfer cancel from [address] (see
+     * [E2eChunkCancelMessage]): the peer stopped the transfer,
+     * so this side stops too — no more dispatch / re-send /
+     * recovery for it, and its incomplete rows are removed.
+     * Validated against local rows / retained metadata before
+     * anything is deleted; never throws.
+     */
+    suspend fun onChunkCancel(
+        address: String,
+        cancel: E2eChunkCancelMessage.Cancel,
+        now: Long,
+    ) {
+    }
 }

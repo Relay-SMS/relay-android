@@ -132,6 +132,7 @@ class ChunkRecoveryScanner @Inject constructor(
     suspend fun scan(now: Long = System.currentTimeMillis()): ChunkRecoveryScanResult {
         val rows = attachmentDao.findChunkRecoveryCandidates(now - SCAN_WINDOW_MS)
         val incomplete = chunkRecoveryTransfers(rows, now, includeRecent = true)
+            .filter { !chunkRecoveryManager.isTransferCancelled(it.transferId) }
         var sent = 0
         for (transfer in incomplete) {
             if (now - transfer.lastChunkAtMs < ChunkRecoveryManager.STALL_MS) continue

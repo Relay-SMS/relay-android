@@ -10,7 +10,9 @@ package com.relay.sms.e2e
 import android.content.Context
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.stickers.mediaChunkFileName
+import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.parseSingleStickerChunk
 import com.relay.sms.data.stickers.parseStickerPackChunk
@@ -49,6 +51,7 @@ internal suspend fun resendRetainedChunks(
     indices: List<Int>,
     conversationId: Long?,
     subId: Int? = null,
+    isCancelled: (String) -> Boolean = { false },
 ): Boolean {
     val bytes = runCatching { retained.file.readBytes() }.getOrNull()
     val chunks = bytes?.let { splitRetained(retained, it) }
@@ -58,7 +61,8 @@ internal suspend fun resendRetainedChunks(
         .apply { mkdirs() }
     var ok = true
     try {
-        for (index in indices) {
+        // Cancelled mid-resend: remaining indices never go out.
+        for (index in indices.takeWhile { ok && !isCancelled(retained.transferId) }) {
             val name = retainedChunkFileName(retained, index)
             val file = File(dir, name)
             file.outputStream().use { it.write(chunks[index - 1]) }
@@ -156,6 +160,10 @@ class E2eChunkResender internal constructor(
     private val repo: ConversationRepository,
     private val mediaKeys: E2eMediaKeyStore,
     private val sendManager: E2eSendManager,
+    private val cancelStore: HdTransferCancelStore? = null,
+    private val attachmentDao: AttachmentDao? = null,
+    private val deletionForwarder:
+    com.relay.sms.sync.MessageMutationSyncForwarder? = null,
 ) : E2eChunkRequestHandler {
 
     @Inject
@@ -166,7 +174,20 @@ class E2eChunkResender internal constructor(
         repo: ConversationRepository,
         mediaKeys: E2eMediaKeyStore,
         sendManager: E2eSendManager,
-    ) : this(context.cacheDir, retainedStore, envoyer, repo, mediaKeys, sendManager)
+        cancelStore: HdTransferCancelStore,
+        attachmentDao: AttachmentDao,
+        deletionForwarder: com.relay.sms.sync.MessageMutationSyncForwarder,
+    ) : this(
+        context.cacheDir,
+        retainedStore,
+        envoyer,
+        repo,
+        mediaKeys,
+        sendManager,
+        cancelStore,
+        attachmentDao,
+        deletionForwarder,
+    )
 
     private data class ResendClock(val lastAt: Long, val count: Int)
 
@@ -210,6 +231,9 @@ class E2eChunkResender internal constructor(
                         indices = validated.missing,
                         conversationId = conversationId,
                         subId = subId,
+                        isCancelled = {
+                            cancelStore?.isCancelled(it) == true
+                        },
                     )
                 } else {
                     // Linked-device send still assembling on the
@@ -231,11 +255,85 @@ class E2eChunkResender internal constructor(
         }.onFailure { Timber.w(it, "E2E: chunk re-send failed") }
     }
 
+    /**
+     * The peer cancelled this transfer: stop this side too.
+     * Validated before anything is touched — the cancel must
+     * name a transfer this peer actually takes part in: an
+     * incoming transfer FROM them, or an outgoing retained
+     * transfer TO them, with matching kind/ext/total. Then the
+     * tombstone lands first (dispatch / re-send / recovery all
+     * check it), the retained source is dropped, and the
+     * transfer's rows delete whole and forward to linked
+     * devices. A completed transfer is left alone: cancel only
+     * ever stops an in-flight one, it is not delete-for-everyone.
+     */
+    override suspend fun onChunkCancel(
+        address: String,
+        cancel: E2eChunkCancelMessage.Cancel,
+        now: Long,
+    ) {
+        runCatching {
+            val peer = address.canonicalPhone()
+            val rows = attachmentDao?.findChunkTransferRows(cancel.tid)
+                .orEmpty()
+                .filter { row ->
+                    parseChunkTransfer(row.fileName)?.let { ref ->
+                        ref.transferId == cancel.tid &&
+                            ref.total == cancel.total &&
+                            chunkKindMatches(ref.kindKey, cancel)
+                    } == true
+                }
+            val retained = retainedStore.getMeta(cancel.tid, now)
+            val incomingFromPeer = rows.any { row ->
+                row.direction == 0 &&
+                    row.address.canonicalPhone() == peer
+            }
+            val outgoingToPeer = retained != null &&
+                retained.addresses.any { it.canonicalPhone() == peer } &&
+                retained.total == cancel.total
+            if (!incomingFromPeer && !outgoingToPeer) {
+                return@runCatching
+            }
+            // Complete = every index present: not cancellable.
+            val present = rows.mapNotNull { row ->
+                parseChunkTransfer(row.fileName)?.index
+            }.distinct()
+            if (rows.isNotEmpty() && present.size >= cancel.total) {
+                return@runCatching
+            }
+            cancelStore?.cancel(cancel.tid, now)
+            retainedStore.delete(cancel.tid)
+            val leader = rows.firstOrNull() ?: return@runCatching
+            val erased = repo.deleteMessage(
+                leader.messageId,
+                setOf(cancel.tid),
+            )
+            deletionForwarder?.onMessagesDeleted(
+                erased.map { it to leader.conversationId },
+            )
+        }.onFailure { Timber.w(it, "E2E: chunk cancel failed") }
+    }
+
+    /** Wire kind/ext of [cancel] against a chunk row's kind key. */
+    private fun chunkKindMatches(
+        kindKey: String,
+        cancel: E2eChunkCancelMessage.Cancel,
+    ): Boolean = when (cancel.kind) {
+        E2eChunkRequestMessage.KIND_MEDIA -> kindKey == "m:${cancel.ext}"
+        else -> if (cancel.ext == "zip") {
+            kindKey == "pack"
+        } else {
+            kindKey == "s:${cancel.ext}"
+        }
+    }
+
     private fun validate(
         requester: String,
         request: E2eChunkRequest,
         now: Long,
     ): Validated? {
+        // A cancelled transfer is never re-sent, whatever asks.
+        if (cancelStore?.isCancelled(request.tid) == true) return null
         val retained = retainedStore.getMeta(request.tid, now) ?: return null
         val missing = request.missing.distinct().sorted()
         val keyIds = request.key.distinct()
@@ -271,7 +369,9 @@ class E2eChunkResender internal constructor(
                 retainedStore.partBytes(retained.transferId, index)
                     ?.let { bytes -> index to bytes }
             }
-            for ((index, bytes) in available) {
+            for ((index, bytes) in available.takeWhile {
+                cancelStore?.isCancelled(retained.transferId) != true
+            }) {
                 val name = retainedChunkFileName(retained, index)
                 val file = File(dir, name)
                 file.outputStream().use { it.write(bytes) }

@@ -1285,6 +1285,18 @@ class E2eReceiveManager @Inject constructor(
         subId: Int?,
         now: Long,
     ) {
+        // The v2 shape of this payload is a transfer cancel
+        // (see E2eChunkCancelMessage); older builds decode it
+        // as malformed and drop it silently, like here.
+        val cancel = E2eChunkCancelMessage.decode(plaintext)
+        if (cancel != null) {
+            activityDeps.chunkRequestHandler?.get()?.onChunkCancel(
+                address,
+                cancel,
+                now,
+            )
+            return
+        }
         val request = E2eChunkRequestMessage.decode(plaintext)
         if (request == null) {
             Timber.i("E2E: malformed chunk request dropped")

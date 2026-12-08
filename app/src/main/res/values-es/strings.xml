@@ -553,8 +553,6 @@
     <string name="settings_theme_system">Sistema</string>
     <string name="settings_theme_light">Claro</string>
     <string name="settings_theme_dark">Oscuro</string>
-    <string name="settings_theme_dark_tech">Dark Tech</string>
-    <string name="settings_theme_dark_tech_desc">Paleta oscura pensada para quien programa. Tiene prioridad sobre los colores dinámicos y sobre AMOLED.</string>
     <string name="settings_dynamic_colors">Colores dinámicos</string>
     <string name="settings_amoled">Negro absoluto AMOLED</string>
     <string name="settings_text_scale">Tamaño del texto de los mensajes</string>
@@ -1279,7 +1277,7 @@
     <string name="sticker_pack_bubble_waiting">Esperando el resto de este paquete…</string>
     <string name="sticker_chunk_waiting">Esperando el resto de esta pegatina…</string>
     <string name="settings_chunked_hd_title">Envío HD a contactos de Relay</string>
-    <string name="settings_chunked_hd_desc">Cuando envías una pegatina, foto o vídeo grande a alguien con Relay, Relay lo divide en varios mensajes MMS y lo vuelve a unir en su teléfono, para que llegue con toda la calidad. Solo funciona de Relay a Relay. Usa varios mensajes MMS, así que si tu plan tiene SMS/MMS limitados, quizá quieras desactivarlo: los archivos grandes se comprimirán o se rechazarán como antes. HD requiere MMS/datos del operador y no recurre a SMS de datos.</string>
+    <string name="settings_chunked_hd_desc">Cuando envías una pegatina, foto, GIF o vídeo grande a alguien con Relay, Relay lo divide en varios mensajes MMS y lo vuelve a unir en su teléfono. Los límites de calidad completa son unos 3,5 MB para una pegatina, 7 MB para una foto o GIF y 14 MB para un vídeo. Las fotos más grandes se comprimen automáticamente y los vídeos más grandes se transcodifican para ajustarse; las pegatinas y GIF demasiado grandes se rechazan. Los archivos de más de 64 MB muestran primero una advertencia y luego se comprimen o transcodifican para ajustarse cuando es posible; no se pueden seleccionar archivos de más de 512 MB. Solo funciona de Relay a Relay y usa varios mensajes MMS, así que si tu plan tiene SMS/MMS limitados, quizá quieras desactivarlo: los archivos grandes se comprimirán o se rechazarán como antes. HD requiere MMS/datos del operador y no recurre a SMS de datos.</string>
     <string name="chunked_hd_off">El envío HD está desactivado (Ajustes → Envío).</string>
     <string name="chunked_encrypt_failed">No se pudo cifrar esto para enviarlo, así que no se envió. Inténtalo de nuevo.</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
@@ -1298,6 +1296,13 @@
     <string name="hd_transfer_status_description">%1$s %2$s</string>
     <string name="transfer_send_failed">No se pudo enviar</string>
     <string name="transfer_retry">Reintentar</string>
+    <string name="large_file_warning_title">Archivo grande</string>
+    <string name="large_file_warning_body">Este archivo supera los 64 MB. Prepararlo puede tardar un rato y puede fallar. Relay lo comprimirá o transcodificará para ajustarlo cuando sea posible.</string>
+    <string name="large_file_proceed">Continuar</string>
+    <string name="large_file_too_large">Este archivo supera los 512 MB y no se puede seleccionar.</string>
+    <string name="hd_cancel_transfer">Cancelar transferencia</string>
+    <string name="hd_cancel_transfer_body">¿Detener esta transferencia? Se eliminarán las partes ya enviadas o recibidas.</string>
+    <string name="hd_keep_transfer">Mantener transferencia</string>
     <string name="sticker_invite_action">Invitar a Relay</string>
     <string name="thread_schedule_action">Programar…</string>
     <string name="thread_schedule_message_title">Programar un mensaje</string>
@@ -1360,7 +1365,7 @@
     <string name="about_feat_backup_label">Copia de seguridad cifrada</string>
     <string name="about_feat_backup_desc">Copia local AES-256-GCM con una frase de contraseña distinta del PIN.</string>
     <string name="about_feat_themes_label">Temas</string>
-    <string name="about_feat_themes_desc">Claro, oscuro, AMOLED, Dark Tech (azul pizarra + acento azul). Esquinas redondeadas personalizables.</string>
+    <string name="about_feat_themes_desc">Claro, oscuro y AMOLED. Esquinas redondeadas personalizables.</string>
     <string name="about_feat_ui_label">Interfaz fluida</string>
     <string name="about_feat_ui_desc">Compose + recomposición aislada por globo. Ordenación de las conversaciones en el menú de tres puntos.</string>
     <string name="about_feat_noads_label">Cero publicidad, cero rastreadores</string>
@@ -1747,7 +1752,7 @@
     <string name="about_feat_e2e_label">Cifrado automático de extremo a extremo</string>
     <string name="about_feat_e2e_desc">Relay descubre a otros usuarios de Relay y cifra mensajes, fotos y vídeos por SMS/MMS, sin servidor central de mensajería.</string>
     <string name="about_feat_hd_label">Medios HD y stickers</string>
-    <string name="about_feat_hd_desc">Fotos, vídeos y stickers grandes pueden llegar en calidad completa de Relay a Relay, además de paquetes propios e importados. HD requiere MMS/datos del operador y no recurre a SMS de datos.</string>
+    <string name="about_feat_hd_desc">Las fotos y GIF pueden llegar de Relay a Relay con calidad completa hasta unos 7 MB, los vídeos hasta unos 14 MB y las pegatinas hasta unos 3,5 MB, además de paquetes propios e importados. Las fotos más grandes se comprimen automáticamente y los vídeos más grandes se transcodifican para ajustarse; los archivos de más de 64 MB muestran primero una advertencia y luego se comprimen o transcodifican para ajustarse cuando es posible; no se pueden seleccionar archivos de más de 512 MB. HD requiere MMS/datos del operador y no recurre a SMS de datos.</string>
     <string name="about_feat_linked_label">Dispositivos vinculados</string>
     <string name="about_feat_linked_desc">Escribe desde una tableta u ordenador mientras tu teléfono sigue siendo el dispositivo de mensajería.</string>
     <string name="about_help_encryption_title">Cómo se conecta el cifrado</string>
@@ -1761,7 +1766,7 @@
     <string name="about_help_stickers_step3">Cuando alguien te envíe un paquete, toca «Añadir stickers» para instalarlo</string>
     <string name="about_help_stickers_step4">Abre el menú de un paquete para renombrarlo, compartirlo, enviarlo o eliminarlo</string>
     <string name="about_help_hd_title">Enviar fotos y vídeos HD</string>
-    <string name="about_help_hd_step1">A otro usuario de Relay, fotos, vídeos y stickers grandes pueden dividirse entre MMS y reconstruirse en calidad completa. HD requiere MMS/datos del operador y no recurre a SMS de datos.</string>
+    <string name="about_help_hd_step1">A otro usuario de Relay, las fotos y GIF grandes de hasta unos 7 MB, los vídeos de hasta unos 14 MB y las pegatinas de hasta unos 3,5 MB pueden dividirse entre MMS y reconstruirse en calidad completa. Las fotos más grandes se comprimen automáticamente y los vídeos más grandes se transcodifican para ajustarse; las pegatinas y GIF demasiado grandes se rechazan, y los archivos de más de 64 MB muestran primero una advertencia y luego se comprimen o transcodifican para ajustarse cuando es posible; no se pueden seleccionar archivos de más de 512 MB. HD requiere MMS/datos del operador y no recurre a SMS de datos.</string>
     <string name="about_help_hd_step2">El progreso muestra las partes que llegan; Relay vuelve a pedir automáticamente las que faltan</string>
     <string name="about_help_hd_step3">Ajustes → Envío → «Envío HD a contactos Relay» puede desactivarlo si tu plan limita los MMS</string>
     <string name="about_help_edit_delete_title">Editar o eliminar un mensaje</string>

@@ -1,0 +1,21 @@
+<!-- Kristin's supplied close-circle-outline.svg (27x27, white stroke
+     circle + X), converted 1:1 for the HD transfer cancel button. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="27dp"
+    android:height="27dp"
+    android:viewportWidth="27"
+    android:viewportHeight="27">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M23.625,13.5 C23.625,7.91016 19.0898,3.375 13.5,3.375 C7.91016,3.375 3.375,7.91016 3.375,13.5 C3.375,19.0898 7.91016,23.625 13.5,23.625 C19.0898,23.625 23.625,19.0898 23.625,13.5 Z"
+        android:strokeWidth="1.6875"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeMiterLimit="10" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M16.875,16.875 L10.125,10.125 M10.125,16.875 L16.875,10.125"
+        android:strokeWidth="1.6875"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

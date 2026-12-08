@@ -559,6 +559,11 @@ object ClientFrames {
     fun encodeChunkRecoveryRequest(value: SyncProtocol.ChunkRecoveryRequest): String =
         withType(value, "chunk_recovery_request").toString()
 
+    /** Encodes a `chunked_transfer_cancel` write-back. */
+    fun encodeChunkedTransferCancel(
+        value: SyncProtocol.ChunkedTransferCancel,
+    ): String = withType(value, "chunked_transfer_cancel").toString()
+
     /** Client mode C3 — encodes a `create_conversation` (1:1 or group, with an optional name). */
     fun encodeCreateConversation(value: SyncProtocol.CreateConversation): String =
         withType(value, "create_conversation").toString()

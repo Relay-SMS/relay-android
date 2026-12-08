@@ -955,6 +955,36 @@ object SyncProtocol {
     }
 
     /**
+     * Client → hub: cancel an in-flight chunked transfer
+     * (Kristin 2026-12-08; desktop sends the same frame).
+     * [direction] is [DIRECTION_OUTGOING] (we are sending: stop
+     * the remaining chunk MMS, drop rows + retained source,
+     * tell the peer) or [DIRECTION_INCOMING] (we are receiving:
+     * tombstone it, drop later chunks, stop recovery, tell the
+     * sender). Only conversation + transfer id + direction ride
+     * the frame: the hub recomputes kind/ext/total/peers from
+     * its own rows, so a linked device cannot cancel a transfer
+     * the hub does not hold. Answered with `action_result`;
+     * erased rows broadcast as `messages_deleted`.
+     */
+    @Serializable
+    data class ChunkedTransferCancel(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("transfer_id") val transferId: String,
+        @SerialName("direction") val direction: String,
+    ) {
+        fun isValid(): Boolean =
+            conversationId.toLongOrNull() != null &&
+                transferId.matches(Regex("[0-9a-fA-F]{16,64}")) &&
+                direction in setOf(DIRECTION_OUTGOING, DIRECTION_INCOMING)
+
+        companion object {
+            const val DIRECTION_OUTGOING = "outgoing"
+            const val DIRECTION_INCOMING = "incoming"
+        }
+    }
+
+    /**
      * Server → client: the phone accepted and dispatched the send — the
      * ack to `send_message`, matched by [clientMessageId]. [messageId]
      * is the phone's Room id of the row the desktop shows (the sent row
@@ -3359,6 +3389,9 @@ object SyncProtocol {
         data class DeleteMessages(val value: SyncProtocol.DeleteMessages) : MessageCommand
         data class ChunkRecoveryRequest(val value: SyncProtocol.ChunkRecoveryRequest) :
             MessageCommand
+        data class ChunkedTransferCancel(
+            val value: SyncProtocol.ChunkedTransferCancel,
+        ) : MessageCommand
 
         /** Tablet pack-upload commands share one arm — the sub-interface
          * keeps this dispatch under the Detekt complexity cap (40). The
@@ -3524,6 +3557,9 @@ object SyncProtocol {
         "chunk_recovery_request" -> decode<ChunkRecoveryRequest>(obj)
             ?.takeIf { it.isValid() }?.let(Parsed::ChunkRecoveryRequest)
             ?: Parsed.Malformed
+        "chunked_transfer_cancel" -> decode<ChunkedTransferCancel>(obj)
+            ?.takeIf { it.isValid() }?.let(Parsed::ChunkedTransferCancel)
+            ?: Parsed.Malformed
         else -> parseStickerPackFrames(type, obj)
     }
 
@@ -3604,6 +3640,10 @@ object SyncProtocol {
     /** HD-send recovery — encodes a `chunk_recovery_request` frame (client → hub). */
     fun encodeChunkRecoveryRequest(value: ChunkRecoveryRequest): String =
         withType(value, "chunk_recovery_request").toString()
+
+    /** Encodes a `chunked_transfer_cancel` frame (client → hub). */
+    fun encodeChunkedTransferCancel(value: ChunkedTransferCancel): String =
+        withType(value, "chunked_transfer_cancel").toString()
 
     fun encodeConversationUpdated(value: ConversationUpdated): String =
         withType(value, "conversation_updated").toString()

@@ -173,6 +173,26 @@ class ThreadViewModel @Inject constructor(
         com.relay.sms.e2e.E2eChunkRetainedStore(context)
     }
 
+    /**
+     * Cancelled-transfer tombstones, built from the context
+     * like [chunkRetainedStore]: the dispatch loops below check
+     * it between chunk sends, so cancelling a sending card
+     * stops the remaining chunks even though the loop itself
+     * runs NonCancellable.
+     */
+    private val hdCancelStore by lazy {
+        // The injected singleton where Hilt can serve it, so the
+        // card, recovery and responder all read the same
+        // in-memory tombstones; a context-built store (same
+        // file) in JVM tests.
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                com.relay.sms.sync.ChunkRecoveryEntryPoint::class.java,
+            ).hdTransferCancelStore()
+        }.getOrElse { com.relay.sms.e2e.HdTransferCancelStore(context) }
+    }
+
     val recentReactions: StateFlow<List<String>> = recentReactionsStore.flow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
@@ -719,6 +739,13 @@ class ThreadViewModel @Inject constructor(
          * over. Null when nothing is compressing.
          */
         val compressingVideo: CompressingVideo? = null,
+        /**
+         * Kristin 2026-12-08 — a picked file over 64 MB waiting on
+         * the large-file warning (its size in bytes), or null.
+         * Proceed resumes staging it; Cancel drops it. Several
+         * large picks queue: the dialog shows one at a time.
+         */
+        val pendingLargeAttachmentSize: Long? = null,
         /** Voice MMS staged for confirmation (toggle "Confirmer avant envoi" ON). */
         val pendingVoiceConfirm: Boolean = false,
         /**
@@ -1847,6 +1874,26 @@ class ThreadViewModel @Inject constructor(
 
     /** Sticker tap awaiting the confirm-before-send dialog, if any. */
     private var pendingStickerConfirm: (() -> Unit)? = null
+
+    /**
+     * Large picks (>64 MB) waiting on the warning dialog, in
+     * pick order. An entry is either a not-yet-copied pick
+     * ([PendingLargeAttachment.uri] set — the declared size
+     * warned before any copy) or an already-copied file whose
+     * provider declared no size ([PendingLargeAttachment.file]
+     * set — it warned after the bounded copy, before staging).
+     */
+    private val pendingLargeAttachments =
+        ArrayDeque<PendingLargeAttachment>()
+
+    private data class PendingLargeAttachment(
+        val uri: android.net.Uri?,
+        val kind: com.relay.sms.ui.components.AttachmentKind,
+        val sizeBytes: Long,
+        val file: java.io.File? = null,
+        val mimeType: String? = null,
+        val displayName: String? = null,
+    )
 
     fun updateDraft(text: String) {
         // E2E edit/delete — while editing, keystrokes go to the
@@ -3615,9 +3662,148 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Large-file warning, Proceed: stage the head of the queue
+     * (copying it now when the warning preceded the copy), then
+     * show the next queued warning, if any.
+     */
+    fun confirmLargeAttachment() {
+        val pending = pendingLargeAttachments.removeFirstOrNull() ?: run {
+            _state.update { it.copy(pendingLargeAttachmentSize = null) }
+            return
+        }
+        _state.update {
+            it.copy(
+                pendingLargeAttachmentSize =
+                pendingLargeAttachments.firstOrNull()?.sizeBytes,
+            )
+        }
+        viewModelScope.launch {
+            val file = pending.file
+            if (file != null && pending.mimeType != null &&
+                pending.displayName != null
+            ) {
+                if (!stageChunkedMediaIfEligible(
+                        file,
+                        pending.mimeType,
+                        pending.displayName,
+                    )
+                ) {
+                    stageWithinCarrierBudget(
+                        file,
+                        pending.mimeType,
+                        pending.displayName,
+                    )
+                }
+            } else if (pending.uri != null) {
+                stageAttachmentPicked(pending.uri, pending.kind, true)
+            }
+        }
+    }
+
+    /** Large-file warning, Cancel: drop the head, show the next. */
+    fun cancelLargeAttachment() {
+        val pending = pendingLargeAttachments.removeFirstOrNull()
+        pending?.file?.let { runCatching { it.delete() } }
+        _state.update {
+            it.copy(
+                pendingLargeAttachmentSize =
+                pendingLargeAttachments.firstOrNull()?.sizeBytes,
+            )
+        }
+    }
+
+    /** Queues one large pick behind the warning dialog. */
+    private fun queueLargeAttachment(pending: PendingLargeAttachment) {
+        pendingLargeAttachments.addLast(pending)
+        _state.update {
+            it.copy(
+                pendingLargeAttachmentSize =
+                pendingLargeAttachments.firstOrNull()?.sizeBytes,
+            )
+        }
+    }
+
+    /**
+     * Kristin 2026-12-08 — over 64 MB warns instead of refusing
+     * (see [LargeAttachmentPolicy]): the declared size gates
+     * BEFORE any copy, so Cancel costs nothing and Proceed
+     * resumes staging. Contacts skip it (a vCard is never large;
+     * its URI declares no meaningful size). True = stage now.
+     */
+    private suspend fun largeGateAllows(
+        uri: android.net.Uri,
+        kind: com.relay.sms.ui.components.AttachmentKind,
+        source: android.net.Uri,
+        largeConfirmed: Boolean,
+    ): Boolean {
+        if (largeConfirmed ||
+            kind == com.relay.sms.ui.components.AttachmentKind.CONTACT
+        ) {
+            return true
+        }
+        val declaredSize = tailleDeclareeDe(source)
+        return when (LargeAttachmentPolicy.decision(declaredSize)) {
+            LargeAttachmentPolicy.Decision.Warn -> {
+                queueLargeAttachment(
+                    PendingLargeAttachment(
+                        uri = uri,
+                        kind = kind,
+                        sizeBytes = declaredSize ?: 0L,
+                    ),
+                )
+                false
+            }
+            LargeAttachmentPolicy.Decision.RefuseTooLarge -> {
+                _events.tryEmit(
+                    Event.ShowSnackbar(
+                        context.getString(
+                            com.relay.sms.R.string.large_file_too_large,
+                        ),
+                        isError = true,
+                    ),
+                )
+                false
+            }
+            LargeAttachmentPolicy.Decision.Proceed -> true
+        }
+    }
+
+    /**
+     * A provider that declared no size: the bounded copy already
+     * happened, but the warning still gates staging (and
+     * therefore sending) — Proceed stages this very file,
+     * Cancel deletes it. True when queued behind the dialog.
+     */
+    private fun queueLargeCopiedIfNeeded(
+        file: java.io.File,
+        kind: com.relay.sms.ui.components.AttachmentKind,
+        mime: String,
+        displayName: String,
+        largeConfirmed: Boolean,
+    ): Boolean {
+        val warn = !largeConfirmed &&
+            LargeAttachmentPolicy.decision(file.length()) ==
+            LargeAttachmentPolicy.Decision.Warn
+        if (warn) {
+            queueLargeAttachment(
+                PendingLargeAttachment(
+                    uri = null,
+                    kind = kind,
+                    sizeBytes = file.length(),
+                    file = file,
+                    mimeType = mime,
+                    displayName = displayName,
+                ),
+            )
+        }
+        return warn
+    }
+
     private suspend fun stageAttachmentPicked(
         uri: android.net.Uri,
         kind: com.relay.sms.ui.components.AttachmentKind,
+        largeConfirmed: Boolean = false,
     ) {
         if (_state.value.conversation != null) {
             val cr = context.contentResolver
@@ -3665,13 +3851,24 @@ class ThreadViewModel @Inject constructor(
             }
             val displayName = sourceName
                 ?: context.getString(com.relay.sms.R.string.attachment_generic_name)
+            if (!largeGateAllows(uri, kind, source, largeConfirmed)) return
             val file = copyAttachmentToCache(source, mime, sourceName)
             if (file == null) {
                 _events.tryEmit(Event.ShowSnackbar(snackEchecPieceJointe(kind), isError = true))
                 return
             }
-            if (stageChunkedMediaIfEligible(file, mime, displayName)) return
-            stageWithinCarrierBudget(file, mime, displayName)
+            val queued = queueLargeCopiedIfNeeded(
+                file,
+                kind,
+                mime,
+                displayName,
+                largeConfirmed,
+            )
+            if (!queued &&
+                !stageChunkedMediaIfEligible(file, mime, displayName)
+            ) {
+                stageWithinCarrierBudget(file, mime, displayName)
+            }
         }
     }
 
@@ -4195,7 +4392,11 @@ class ThreadViewModel @Inject constructor(
             // dans le cas courant, et la borne au fil de l'eau rattrape les fournisseurs qui ne
             // la declarent pas — ou qui mentent.
             val tailleDeclaree = tailleDeclareeDe(uri)
-            if (tailleDeclaree != null && tailleDeclaree > PLAFOND_COPIE_BYTES) return@withContext null
+            if (tailleDeclaree != null &&
+                tailleDeclaree > LargeAttachmentPolicy.CEILING_BYTES
+            ) {
+                return@withContext null
+            }
             // v1.28.4 (F27) — la borne vit dans `LectureBornee`, testée à l'octet ; ici on ne
             // fait que l'appliquer.
             runCatching {
@@ -4203,7 +4404,7 @@ class ThreadViewModel @Inject constructor(
                 val tenue = com.relay.sms.core.io.LectureBornee.recopier(
                     input,
                     target,
-                    PLAFOND_COPIE_BYTES,
+                    LargeAttachmentPolicy.CEILING_BYTES,
                     COPIE_TAMPON_BYTES,
                 )
                 if (tenue) target else null
@@ -5692,6 +5893,7 @@ class ThreadViewModel @Inject constructor(
             return
         }
         _state.update { it.copy(isSending = true) }
+        var cancelledByUser = false
         var lowerQualityFailed = false
         var encryptRefused = false
         val ok = try {
@@ -5782,6 +5984,12 @@ class ThreadViewModel @Inject constructor(
                 }
                 try {
                     for ((index, chunk) in chunks.withIndex()) {
+                        // Cancelled from the sending card: the
+                        // remaining chunks never go out.
+                        if (hdCancelStore.isCancelled(transferId)) {
+                            cancelledByUser = true
+                            return@withContext false
+                        }
                         val name = com.relay.sms.data.stickers.mediaChunkFileName(
                             transferId,
                             index + 1,
@@ -5821,7 +6029,13 @@ class ThreadViewModel @Inject constructor(
                 )
             }
         }
-        if (ok) {
+        if (!ok && cancelledByUser) {
+            // Cancelled by the user: no re-stage, no error — the
+            // card is already gone.
+            _state.update {
+                it.copy(pendingAttachments = it.pendingAttachments - pending)
+            }
+        } else if (ok) {
             _state.update {
                 it.copy(pendingAttachments = it.pendingAttachments - pending)
             }
@@ -5900,6 +6114,7 @@ class ThreadViewModel @Inject constructor(
         }
         viewModelScope.launch {
             var encryptRefused = false
+            var dispatchedTransferId: String? = null
             val ok = withContext(io) {
                 val source = com.relay.sms.data.stickers.StickerPackFiles
                     .stickerFile(context, packId, itemFile)
@@ -5910,6 +6125,7 @@ class ThreadViewModel @Inject constructor(
                 val extension = itemFile.substringAfterLast('.', "").lowercase()
                 if (extension !in setOf("webp", "png", "tgs")) return@withContext false
                 val transferId = java.util.UUID.randomUUID().toString().replace("-", "")
+                dispatchedTransferId = transferId
                 runCatching {
                     val previewDir = File(context.cacheDir, "chunked_media")
                         .apply { mkdirs() }
@@ -5934,6 +6150,9 @@ class ThreadViewModel @Inject constructor(
                     .apply { mkdirs() }
                 try {
                     for ((index, chunk) in chunks.withIndex()) {
+                        if (hdCancelStore.isCancelled(transferId)) {
+                            return@withContext false
+                        }
                         val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
                             transferId,
                             index + 1,
@@ -5964,7 +6183,9 @@ class ThreadViewModel @Inject constructor(
                     runCatching { dir.deleteRecursively() }
                 }
             }
-            if (!ok) {
+            val cancelled = dispatchedTransferId
+                ?.let { hdCancelStore.isCancelled(it) } == true
+            if (!ok && !cancelled) {
                 val message = if (encryptRefused) {
                     context.getString(com.relay.sms.R.string.chunked_encrypt_failed)
                 } else {
@@ -5972,6 +6193,94 @@ class ThreadViewModel @Inject constructor(
                 }
                 _events.tryEmit(Event.ShowSnackbar(message, isError = true))
             }
+        }
+    }
+
+    /**
+     * Kristin 2026-12-08 — cancels in-flight chunked transfers
+     * (one card, or every incomplete member of a grouped card).
+     * The tombstone lands first, so a dispatch loop already
+     * running stops before its next chunk and recovery never
+     * revives the transfer; then the rows delete whole (linked
+     * devices follow), the retained source drops, and the peer
+     * is told to stop their side too. Client mode routes the
+     * whole thing to the hub, which does the same there; the
+     * local tombstone hides the card here meanwhile.
+     */
+    fun cancelChunkedTransfers(
+        requests: List<com.relay.sms.stickers.ChunkedTransferCancelRequest>,
+    ) {
+        if (requests.isEmpty()) return
+        viewModelScope.launch {
+            requests.forEach { hdCancelStore.cancel(it.transferId) }
+            if (_state.value.isClientMode) {
+                val sender = clientActionSenderOrNull()
+                var failed = sender == null
+                if (sender != null) {
+                    for (request in requests) {
+                        val outcome = sender.cancelChunkTransfer(
+                            conversationId,
+                            request.transferId,
+                            if (request.incoming) {
+                                SyncProtocol.ChunkedTransferCancel
+                                    .DIRECTION_INCOMING
+                            } else {
+                                SyncProtocol.ChunkedTransferCancel
+                                    .DIRECTION_OUTGOING
+                            },
+                        )
+                        if (outcome is Outcome.Failure) failed = true
+                    }
+                }
+                if (failed) showDeleteFailed()
+                return@launch
+            }
+            val erased = repo.deleteMessages(
+                requests.map { it.leaderMessageId },
+                requests.map { it.transferId }.toSet(),
+            )
+            mutationEntryPointOrNull()?.mutationForwarder()
+                ?.onMessagesDeleted(erased.map { it to conversationId })
+            requests.forEach { chunkRetainedStore.delete(it.transferId) }
+            notifyChunkCancel(requests)
+        }
+    }
+
+    /** Tells the peer(s) to stop their side of cancelled transfers. */
+    private suspend fun notifyChunkCancel(
+        requests: List<com.relay.sms.stickers.ChunkedTransferCancelRequest>,
+    ) {
+        val manager = runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                com.relay.sms.sync.ChunkRecoveryEntryPoint::class.java,
+            ).chunkRecoveryManager()
+        }.getOrNull() ?: return
+        val convAddresses = _state.value.conversation?.addresses
+            ?.map { it.raw }.orEmpty()
+        for (request in requests) {
+            // Incoming: only the sender needs telling. Outgoing:
+            // every recipient (a group member each).
+            val addresses = if (request.incoming) {
+                listOfNotNull(
+                    _state.value.messages
+                        .firstOrNull { it.id == request.leaderMessageId }
+                        ?.address,
+                )
+            } else {
+                convAddresses
+            }
+            manager.sendChunkCancel(
+                addresses = addresses,
+                tid = request.transferId,
+                kind = if (request.isSticker) {
+                    com.relay.sms.e2e.E2eChunkRequestMessage.KIND_STICKER
+                } else {
+                    com.relay.sms.e2e.E2eChunkRequestMessage.KIND_MEDIA
+                },
+                ext = request.extension,
+                total = request.total,
+            )
         }
     }
 
@@ -6011,6 +6320,7 @@ class ThreadViewModel @Inject constructor(
                         retained = retained,
                         indices = indices,
                         conversationId = conversationId,
+                        isCancelled = { hdCancelStore.isCancelled(it) },
                     )
                 }
                 if (!ok) {
@@ -6087,6 +6397,9 @@ class ThreadViewModel @Inject constructor(
                     .apply { mkdirs() }
                 try {
                     for ((index, chunk) in chunks.withIndex()) {
+                        if (hdCancelStore.isCancelled(newTransferId)) {
+                            return@withContext false
+                        }
                         val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
                             newTransferId,
                             index + 1,
@@ -6250,18 +6563,8 @@ class ThreadViewModel @Inject constructor(
         // Avant : `280L * 1024L` dupliqué ici ET dans `VoiceRecorder.MAX_SIZE_BYTES`.
         const val CARRIER_PAYLOAD_CAP_BYTES: Long = com.relay.sms.core.mms.MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
 
-        /**
-         * v1.28.3 (F27) — plafond de ce qu'on accepte de RECOPIER depuis le selecteur.
-         *
-         * Tres au-dessus du plafond operateur de 280 Ko, et c'est voulu : une photo de 4 Mo est
-         * une entree parfaitement legitime, que la compression ramenera sous le plafond reel.
-         * Ce qu'on refuse ici, c'est ce qui n'a aucune chance d'etre un MMS — une video de
-         * plusieurs gigaoctets — et qu'on recopiait integralement avant de le refuser.
-         * Chunked HD raised it 25 → 64 MB: an over-cap original is now
-         * recompressed/transcoded down to the chunk cap, so a larger
-         * source is legitimate input, not a guaranteed refusal.
-         */
-        const val PLAFOND_COPIE_BYTES: Long = 64L * 1024 * 1024
+        // The picker copy ceiling lives in [LargeAttachmentPolicy]:
+        // over 64 MB warns (Kristin 2026-12-08), over 512 MB refuses.
 
         private const val COPIE_TAMPON_BYTES = 64 * 1024
 

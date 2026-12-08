@@ -596,6 +596,18 @@ class SyncEngine(
                         command.value.transferId,
                     )
                 }
+
+                is SyncProtocol.Parsed.ChunkedTransferCancel -> runAction(
+                    "chunked_transfer_cancel",
+                    command.value.conversationId,
+                    command.value.transferId,
+                ) { conversationId ->
+                    source.cancelChunkedTransfer(
+                        conversationId,
+                        command.value.transferId,
+                        command.value.direction,
+                    )
+                }
             }
         }
     }

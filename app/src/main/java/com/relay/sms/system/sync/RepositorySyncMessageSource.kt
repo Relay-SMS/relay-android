@@ -2265,6 +2265,99 @@ class RepositorySyncMessageSource @Inject constructor(
         return ActionResult(ok = true)
     }
 
+    /**
+     * Chunked-transfer cancel from a linked device (desktop /
+     * tablet `chunked_transfer_cancel` frame): the hub
+     * tombstones the transfer first — its own dispatch loops,
+     * the re-send responder and recovery all check the
+     * tombstone, so remaining chunks stop and later chunks /
+     * requests never revive it — then deletes the rows whole
+     * (broadcast to every linked device, tombstoned for offline
+     * ones), drops the retained source, and tells the peer to
+     * stop their side. A transfer the hub does not hold, or a
+     * direction that does not match its rows, refuses; a
+     * completed transfer is not cancellable.
+     */
+    override suspend fun cancelChunkedTransfer(
+        conversationId: Long,
+        transferId: String,
+        direction: String,
+    ): ActionResult {
+        val tid = transferId.lowercase()
+        val incoming = direction ==
+            SyncProtocol.ChunkedTransferCancel.DIRECTION_INCOMING
+        val messages = repository.observeMessages(conversationId).first()
+        val chunkRows = messages.mapNotNull { message ->
+            val ref = message.attachments.firstNotNullOfOrNull {
+                parseChunkTransfer(it.fileName)
+            }?.takeIf { it.transferId == tid } ?: return@mapNotNull null
+            message to ref
+        }.filter { (message, _) ->
+            (message.direction == Message.Direction.INCOMING) == incoming
+        }
+        if (chunkRows.isEmpty()) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
+                message = "Transfer not found.",
+            )
+        }
+        val ref = chunkRows.first().second
+        val present = chunkRows.map { it.second.index }.distinct()
+        if (present.size >= ref.total) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INTERNAL,
+                message = "Transfer already complete.",
+            )
+        }
+        val entryPoint = runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ChunkRecoveryEntryPoint::class.java,
+            )
+        }.getOrNull()
+        entryPoint?.hdTransferCancelStore()?.cancel(tid)
+        chunkRetainedStore?.delete(tid)
+        val erased = repository.deleteMessages(
+            listOf(chunkRows.first().first.id),
+            setOf(tid),
+        )
+        for (id in erased) runCatching { tombstones.record(id, conversationId) }
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                MessageMutationEntryPoint::class.java,
+            ).mutationForwarder()
+                .onMessagesDeleted(erased.map { it to conversationId })
+        }
+        // Tell the peer: incoming = the sender; outgoing = every
+        // conversation recipient.
+        val addresses = if (incoming) {
+            listOf(chunkRows.first().first.address)
+        } else {
+            repository.findById(conversationId)?.addresses
+                ?.map { it.raw }.orEmpty()
+        }
+        val (kind, extension) = when {
+            ref.kindKey.startsWith("m:") ->
+                E2eChunkRequestMessage.KIND_MEDIA to
+                    ref.kindKey.removePrefix("m:")
+            ref.kindKey.startsWith("s:") ->
+                E2eChunkRequestMessage.KIND_STICKER to
+                    ref.kindKey.removePrefix("s:")
+            else -> E2eChunkRequestMessage.KIND_STICKER to "zip"
+        }
+        chunkRecoveryManager?.sendChunkCancel(
+            addresses = addresses,
+            tid = tid,
+            kind = kind,
+            ext = extension,
+            total = ref.total,
+        )
+        return ActionResult(ok = true)
+    }
+
     override suspend fun deleteMessage(messageId: Long, scope: String): MessageMutationResult =
         deleteMessages(listOf(messageId), scope)
 

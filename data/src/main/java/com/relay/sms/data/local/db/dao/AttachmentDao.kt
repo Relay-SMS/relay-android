@@ -355,4 +355,40 @@ interface AttachmentDao {
         """,
     )
     suspend fun earliestChunkTransferDate(conversationId: Long, transferId: String): Long?
+
+    /** One chunk row of a transfer, either direction (see below). */
+    data class ChunkTransferRow(
+        val messageId: Long,
+        val conversationId: Long,
+        val address: String,
+        val direction: Int,
+        val fileName: String?,
+    )
+
+    /**
+     * Every row of chunked transfer [transferId], either
+     * direction — the peer-cancel handler resolves the transfer
+     * from its id alone (no leader row is named on the wire),
+     * validates it against the sender, then deletes it whole.
+     * [transferId] is hex, so the LIKE pattern carries no
+     * wildcards of its own; the caller re-parses each effective
+     * name and keeps only exact transfer-id matches.
+     */
+    @Query(
+        """
+        SELECT a.message_id AS messageId,
+               m.conversation_id AS conversationId,
+               m.address AS address,
+               m.direction AS direction,
+               COALESCE(k.name, a.file_name) AS fileName
+        FROM attachments a
+        JOIN messages m ON m.id = a.message_id
+        LEFT JOIN e2e_media_keys k
+          ON a.file_name LIKE 'relay-media-%.bin'
+         AND k.file_id = substr(a.file_name, 13, 16)
+        WHERE COALESCE(k.name, a.file_name) LIKE '%-' || :transferId || '-%'
+        ORDER BY m.date ASC, m.id ASC
+        """,
+    )
+    suspend fun findChunkTransferRows(transferId: String): List<ChunkTransferRow>
 }
