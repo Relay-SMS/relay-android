@@ -19,6 +19,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -127,5 +128,88 @@ class BootStatusResponderProfileRequestTest {
         assertThat(restampTarget.captured).isGreaterThan(knownMs)
         assertThat(sentSnapshot.captured.updatedAtMs).isEqualTo(restampTarget.captured)
         assertThat(sentChunks.captured).isTrue()
+    }
+
+    /** A responder whose profile sender/repository are recording mocks. */
+    private fun responderWithProfile(
+        sender: ProfileSender,
+        repository: OwnProfileRepository,
+    ): BootStatusResponder {
+        val peers = mockk<E2ePeerRepository>()
+        coEvery { peers.state(any()) } returns E2ePeerState.ENCRYPTED
+        val conversationRepo = mockk<ConversationRepository>()
+        coEvery { conversationRepo.findOneToOneConversationId(any()) } returns 11L
+        return BootStatusResponder(
+            presenceSender = mockk(relaxed = true),
+            readReceiptSender = mockk(relaxed = true),
+            conversationRepo = conversationRepo,
+            peers = peers,
+            messageDao = mockk<MessageDao>(relaxed = true),
+            settings = FakeSettings(),
+            groupSessions = mockk(relaxed = true),
+            groupStateProvider = mockk(relaxed = true),
+            lastViewedStore = mockk<LastViewedStore>(relaxed = true),
+            lastViewedSender = mockk(relaxed = true),
+            profileSender = sender,
+            ownProfileRepository = repository,
+        )
+    }
+
+    @Test fun `a matching profile request earns silence`() = runTest {
+        val ours = OwnProfileRepository.Snapshot(
+            displayName = "Kristin",
+            updatedAtMs = 5_000L,
+            avatarHashHex = "aaaaaaaaaaaaaaaa",
+            thumbnailBytes = byteArrayOf(1, 2, 3),
+        )
+        val repository = mockk<OwnProfileRepository>()
+        coEvery { repository.snapshot() } returns ours
+        val sender = mockk<ProfileSender>(relaxed = true)
+
+        val answered = responderWithProfile(sender, repository).onProfileRequest(
+            address = "5551234567",
+            request = ProfileRequestPacket.Decoded(
+                knownUpdatedAtMs = 5_000L,
+                knownAvatarHashHex = "aaaaaaaaaaaaaaaa",
+                hasAvatarFile = true,
+            ),
+        )
+
+        assertThat(answered).isFalse()
+        verify(exactly = 0) { sender.sendProfileAsync(any(), any(), any(), any()) }
+    }
+
+    @Test fun `a plain boot answer sends no profile, a flagged ask does`() = runTest {
+        val ours = OwnProfileRepository.Snapshot(
+            displayName = "Kristin",
+            updatedAtMs = 5_000L,
+            avatarHashHex = "aaaaaaaaaaaaaaaa",
+            thumbnailBytes = byteArrayOf(1, 2, 3),
+        )
+        val repository = mockk<OwnProfileRepository>()
+        coEvery { repository.snapshot() } returns ours
+        val sender = mockk<ProfileSender>(relaxed = true)
+        val responder = responderWithProfile(sender, repository)
+
+        responder.onStatusRequest(
+            address = "5551234567",
+            request = BootStatusRequestPacket.Decoded(
+                presenceRequested = true,
+                readRequested = true,
+            ),
+        )
+        verify(exactly = 0) { sender.sendProfileAsync(any(), any(), any(), any()) }
+
+        responder.onStatusRequest(
+            address = "5551234567",
+            request = BootStatusRequestPacket.Decoded(
+                presenceRequested = true,
+                readRequested = false,
+                profileRequested = true,
+            ),
+        )
+        verify(exactly = 1) {
+            sender.sendProfileAsync("5551234567", any(), ours, false)
+        }
     }
 }

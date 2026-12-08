@@ -29,8 +29,8 @@ import java.nio.ByteBuffer
  * [ProfileAvatarCodec.MAX_THUMBNAIL_BYTES] bytes, so a
  * transfer is at most [MAX_CHUNKS] chunks of
  * [MAX_CHUNK_BYTES] bytes each — at most 71 data-SMS
- * segments, one per chunk, sent once per profile change (and
- * once per boot answer) to each ENCRYPTED peer. Chunks arrive
+ * segments, one per chunk, sent once per profile change (or
+ * explicit profile request) to each ENCRYPTED peer. Chunks arrive
  * in any order (and a duplicate chunk is harmless — the
  * reassembler keeps the first copy); the transfer completes
  * when every index 0..count-1 has arrived, and only then is

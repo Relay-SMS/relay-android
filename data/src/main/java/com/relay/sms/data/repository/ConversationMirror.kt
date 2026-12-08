@@ -1588,15 +1588,47 @@ class ConversationMirror @Inject constructor(
             // BEFORE the touch, for the store's newest-wins guard.
             // Item 7 — the filed caption is the STRIPPED reply text.
             stickyCategories.onIncomingMessage(convId, reply.body, PhoneAddress.of(address), date)
-            // Round 62 — a new incoming MMS un-archives the thread,
-            // like an incoming SMS (see [upsertIncomingSms]).
-            touchConversation(
-                convId,
-                previewDateForMessage(msgId, convId, date),
-                previewLabel,
-                deltaUnread = +1,
-                unarchive = true,
-            )
+            // Chunked-transfer rows are internal parts, not
+            // messages the user can open: only the completing
+            // chunk earns the one unread + preview (mirroring
+            // ChunkNotificationGate). Incomplete/duplicate
+            // chunks touch nothing — 2026-12-08 one incomplete
+            // transfer grew a paperclip preview to 19 unreads
+            // while the thread showed nothing.
+            val chunkRef = parseChunkTransfer(attachmentDao.chunkNameForMessage(msgId))
+            if (chunkRef == null) {
+                // Round 62 — a new incoming MMS un-archives the thread,
+                // like an incoming SMS (see [upsertIncomingSms]).
+                touchConversation(
+                    convId,
+                    previewDateForMessage(msgId, convId, date),
+                    previewLabel,
+                    deltaUnread = +1,
+                    unarchive = true,
+                )
+            } else {
+                val rows = attachmentDao.chunkNamesForConversation(convId)
+                    .mapNotNull { row ->
+                        parseChunkTransfer(row.name)?.let { row.messageId to it }
+                    }
+                    .filter {
+                        it.second.transferId == chunkRef.transferId &&
+                            it.second.kindKey == chunkRef.kindKey
+                    }
+                val duplicate = rows.any {
+                    it.first != msgId && it.second.index == chunkRef.index
+                }
+                val present = rows.map { it.second.index }.toSet()
+                if (!duplicate && present.size >= chunkRef.total) {
+                    touchConversation(
+                        convId,
+                        previewDateForMessage(msgId, convId, date),
+                        chunkRef.label,
+                        deltaUnread = +1,
+                        unarchive = true,
+                    )
+                }
+            }
             InscriptionMmsRecu(msgId, nouveau = true)
         }
     }

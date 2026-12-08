@@ -51,6 +51,30 @@ class BootStatusRequestPacketTest {
     }
 
     @Test
+    fun `profile flag round-trips and defaults off`() {
+        val decoded = BootStatusRequestPacket.decode(
+            BootStatusRequestPacket.encode(
+                presenceRequested = true,
+                readRequested = false,
+                profileRequested = true,
+            ),
+        )
+
+        assertThat(decoded).isEqualTo(
+            BootStatusRequestPacket.Decoded(
+                presenceRequested = true,
+                readRequested = false,
+                profileRequested = true,
+            ),
+        )
+        // A plain boot ping never asks for the profile.
+        val boot = BootStatusRequestPacket.decode(
+            BootStatusRequestPacket.encode(presenceRequested = true, readRequested = true),
+        )
+        assertThat(boot?.profileRequested).isFalse()
+    }
+
+    @Test
     fun `a request that asks for nothing is refused`() {
         val error = runCatching {
             BootStatusRequestPacket.encode(presenceRequested = false, readRequested = false)

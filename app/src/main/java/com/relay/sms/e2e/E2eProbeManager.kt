@@ -375,8 +375,8 @@ class E2eProbeManager @Inject constructor(
      * Profile self-heal on thread open: an ENCRYPTED peer is
      * asked to re-send its profile when it differs from what
      * we hold ([ProfileRequestPacket] carries the known
-     * timestamp/hash, so an unchanged profile costs one small
-     * packet back, never a chunk burst), throttled per peer.
+     * timestamp/hash, so an unchanged profile earns silence,
+     * never a packet back), throttled per peer.
      * Covers a profile that never arrived AND a lost
      * profile-change burst — the stored record looked
      * healthy in that case, so the old avatar showed forever
@@ -548,7 +548,7 @@ class E2eProbeManager @Inject constructor(
      * ENCRYPTED 1:1 conversations (id to raw address); each
      * is asked through the same throttled
      * [requestMissingProfile], so an unchanged profile
-     * costs one small packet each way at most once per
+     * costs the one request packet at most once per
      * throttle window. Hub-only gating is the caller's.
      */
     fun onConversationListVisible(

@@ -10,6 +10,7 @@ package com.relay.sms.e2e
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.profile.OwnProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,8 +44,8 @@ import javax.inject.Singleton
  * to tell a stranger our display name, and the avatar chunks
  * would spend ~30. The name and avatar reach a plain peer
  * only after the handshake completes and they become
- * ENCRYPTED — the next profile push (or their boot answer)
- * delivers it then.
+ * ENCRYPTED — the next profile push (or their explicit
+ * profile request) delivers it then.
  *
  * Triggers (the profile is pushed when it changes and when a
  * peer is discovered / connected):
@@ -52,9 +53,11 @@ import javax.inject.Singleton
  *   after every profile save (name or avatar), and the hub
  *   calls it after applying a linked device's `set_profile`
  *   write-back;
- * - on peer boot: [BootStatusResponder] answers a boot
- *   request with our profile (the booting peer asked what it
- *   missed — our profile is part of the answer);
+ * - on explicit request: [BootStatusResponder] answers a
+ *   profile request (stamp/hash mismatch or missing
+ *   thumbnail) and a status request carrying FLAG_PROFILE
+ *   (thread-open self-heal with no stored record) — never
+ *   a plain boot ping (2026-12-08);
  * - on session establishment / rescue: [sendCurrentProfile]
  *   from the bundle-received and first-decrypt paths, so a
  *   profile saved before the peer was ENCRYPTED (or before
@@ -87,6 +90,10 @@ class ProfileSender @Inject constructor(
     // PII-free avatar diagnostics in the exportable error log
     // (counts/states only — never address, name, hash, or bytes).
     private val recorder: E2eFailureRecorder? = null,
+    // Blocked peers earn no automatic profile sends
+    // (2026-12-08 carrier-block notices). Nullable for
+    // hand-built tests; Hilt provides it.
+    private val blockedRepo: BlockedNumberRepository? = null,
 ) {
 
     /**
@@ -179,6 +186,16 @@ class ProfileSender @Inject constructor(
         includeChunks: Boolean = true,
         forceChunks: Boolean = false,
     ): Boolean {
+        if (isBlocked(address)) {
+            return false
+        }
+        // Hard stop (Kristin 2026-12-08): no active
+        // conversation (deleted / never started) = no
+        // automatic profile packets at all. A new 1:1 or
+        // group conversation resumes it automatically.
+        if (!hasActiveConversation(address)) {
+            return false
+        }
         val packet = encodePacket(snapshot) ?: return false
         // Off the main thread: SmsManager.sendDataMessage can
         // block, and the avatar chunks multiply that by ~30.
@@ -467,7 +484,16 @@ class ProfileSender @Inject constructor(
         val packet = encodePacket(snapshot) ?: return false
         val recent = recentPeerCanonicals()
         return withContext(Dispatchers.IO) {
-            val announced = addresses.filter { address ->
+            // Packet too, not just chunks: a deleted/stale
+            // thread's peer must not be pinged on every
+            // profile edit (2026-12-08 carrier-block notices).
+            // They re-pull the profile on next thread open.
+            val targets = if (recent == null) {
+                addresses
+            } else {
+                addresses.filter { it.canonicalPhone() in recent }
+            }
+            val announced = targets.filter { address ->
                 runCatching { sendPacket(address, subId, packet) }.getOrDefault(false)
             }
             if (shouldSendAvatarChunks(includeChunks = true, snapshot)) {
@@ -493,10 +519,14 @@ class ProfileSender @Inject constructor(
         val dao = conversationDao ?: return null
         val cutoff = System.currentTimeMillis() - RECENT_PEER_WINDOW_MS
         return runCatching {
-            dao.snapshotOneToOneConversations()
+            val oneToOne = dao.snapshotOneToOneConversations()
                 .filter { !it.inVault && it.lastMessageAt >= cutoff }
                 .map { it.addressesCsv.canonicalPhone() }
-                .toSet()
+            val groupMembers = dao.snapshotGroupConversations()
+                .filter { !it.inVault && it.lastMessageAt >= cutoff }
+                .flatMap { it.addressesCsv.split(';', ',') }
+                .map { it.trim().canonicalPhone() }
+            (oneToOne + groupMembers).toSet()
         }.getOrNull()
     }
 
@@ -511,13 +541,13 @@ class ProfileSender @Inject constructor(
      *
      * Round 74 — no caller wires this yet, deliberately: every
      * member it would reach already has an ENCRYPTED peer row,
-     * and [sendToAllEncrypted] (the profile-change trigger +
-     * the boot answer) already covers every ENCRYPTED row — so
+     * and [sendToAllEncrypted] (the profile-change trigger)
+     * already covers every ENCRYPTED row — so
      * a group member with a session gets the profile without a
      * group-specific send. This stays as the hook for a future
      * group-establishment trigger (send the profile when a
      * group session first establishes, before the next
-     * profile change or boot answer).
+     * profile change or explicit request).
      */
     suspend fun sendToGroupMembers(
         memberAddresses: List<String>,
@@ -764,6 +794,30 @@ class ProfileSender @Inject constructor(
 
         /** Edit fan-out chunk bursts go only to peers talked to within this window. */
         const val RECENT_PEER_WINDOW_MS: Long = 30L * 24 * 60 * 60 * 1000L
+    }
+
+    /** Fail-closed: a blocked-read error skips the automatic send. */
+    private suspend fun isBlocked(address: String): Boolean {
+        val repo = blockedRepo ?: return false
+        return runCatching { repo.isBlocked(address) }.getOrDefault(true)
+    }
+
+    /**
+     * Whether a non-vault 1:1 or group conversation with
+     * [address] exists. No DAO (tests) reads as active; a
+     * failed read is fail-closed for automatic sends.
+     */
+    private suspend fun hasActiveConversation(address: String): Boolean {
+        val dao = conversationDao ?: return true
+        val canonical = address.canonicalPhone()
+        return runCatching {
+            dao.snapshotOneToOneConversations().any {
+                !it.inVault && it.addressesCsv.canonicalPhone() == canonical
+            } || dao.snapshotGroupConversations().any { group ->
+                !group.inVault && group.addressesCsv.split(';', ',')
+                    .any { it.trim().canonicalPhone() == canonical }
+            }
+        }.getOrDefault(false)
     }
 }
 

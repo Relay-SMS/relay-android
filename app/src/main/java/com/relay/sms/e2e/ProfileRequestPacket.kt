@@ -29,9 +29,9 @@ import java.nio.ByteBuffer
  * (throttled): the peer answers with the full profile +
  * chunks only when its profile differs from the known
  * timestamp/hash (or the requester lacks the thumbnail
- * file), and with nothing but the small profile packet when
- * it matches — so the common case costs one data SMS each
- * way, not another chunk burst.
+ * file), and with NOTHING when it matches — so the common
+ * case costs one data SMS, not a packet each way
+ * (2026-12-08).
  *
  * An old build drops the unknown `0x11` type silently on the
  * data-SMS path, so the request degrades to no refresh

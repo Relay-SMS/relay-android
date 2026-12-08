@@ -307,6 +307,34 @@ interface AttachmentDao {
     )
     suspend fun chunkNameForMessage(messageId: Long): String?
 
+    /** One effective chunk wire name + its carrying message (see [chunkNamesForConversation]). */
+    data class ChunkNameRow(val messageId: Long, val name: String?)
+
+    /**
+     * Every effective chunk wire name in a conversation, with
+     * the carrying message id — the mirror counts distinct
+     * part indices from this so an incomplete/duplicate chunk
+     * never inflates unread or preview (2026-12-08: 19 paperclip
+     * unreads from one incomplete transfer).
+     */
+    @Query(
+        """
+        SELECT a.message_id AS messageId, COALESCE(k.name, a.file_name) AS name
+        FROM attachments a
+        JOIN messages m ON m.id = a.message_id
+        LEFT JOIN e2e_media_keys k
+          ON a.file_name LIKE 'relay-media-%.bin'
+         AND k.file_id = substr(a.file_name, 13, 16)
+        WHERE m.conversation_id = :conversationId
+          AND (
+            COALESCE(k.name, a.file_name) LIKE 'relay-media-%.part'
+            OR COALESCE(k.name, a.file_name) LIKE 'relay-sticker-%.part'
+            OR COALESCE(k.name, a.file_name) LIKE 'relay-sticker-pack-%.zippart'
+          )
+        """,
+    )
+    suspend fun chunkNamesForConversation(conversationId: Long): List<ChunkNameRow>
+
     /**
      * Preview anchoring — the earliest message date among one
      * chunked transfer's rows in a conversation: the visible

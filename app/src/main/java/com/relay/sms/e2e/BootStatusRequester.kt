@@ -11,6 +11,7 @@ import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.model.PhoneAddress
+import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
@@ -96,6 +97,9 @@ class BootStatusRequester @Inject constructor(
     // .isBootAnswer]). Required, not nullable: Hilt always
     // provides the real manager in production.
     private val presenceManager: PresenceManager,
+    // Blocked peers earn no boot ping (2026-12-08 carrier-block
+    // notices). Nullable for hand-built tests; Hilt provides it.
+    private val blockedRepo: BlockedNumberRepository? = null,
 ) {
     private val lock = Any()
 
@@ -160,15 +164,35 @@ class BootStatusRequester @Inject constructor(
             presenceRequested = presenceRequested,
             readRequested = readRequested,
         )
+        // Bound the boot fan-out (2026-12-08): only peers with
+        // a live, non-vault 1:1 thread active in the last 30
+        // days — a deleted/stale thread must not be pinged on
+        // every boot, and each ping can draw a carrier
+        // message-blocking notice from a peer who blocked us.
+        val cutoff = System.currentTimeMillis() - RECENT_WINDOW_MS
+        val recent = runCatching {
+            conversationDao.snapshotOneToOneConversations()
+                .filter { !it.inVault && it.lastMessageAt >= cutoff }
+                .associateBy { it.addressesCsv }
+        }.getOrNull()
         val targets = peers.allPeers()
             .filter { it.state == E2ePeerState.ENCRYPTED }
             .mapNotNull { peer ->
-                runCatching {
+                val conversationId = runCatching {
                     conversationRepo.findOneToOneConversationId(peer.address)
-                }.getOrNull()?.let { peer.address to it }
+                }.getOrNull() ?: return@mapNotNull null
+                if (recent != null &&
+                    recent.values.none { it.id == conversationId }
+                ) {
+                    return@mapNotNull null
+                }
+                peer.address to conversationId
             }
         var sent = 0
         for ((address, conversationId) in targets) {
+            if (isBlocked(address)) {
+                continue
+            }
             if (sendRequest(address, packet, subId)) {
                 sent++
                 // Round 73 — note the request, so a STOP
@@ -193,8 +217,9 @@ class BootStatusRequester @Inject constructor(
     ): Int {
         val groups = runCatching { conversationDao.snapshotGroupConversations() }.getOrNull()
             ?: return 0
+        val cutoff = System.currentTimeMillis() - RECENT_WINDOW_MS
         var sent = 0
-        for (group in groups) {
+        for (group in groups.filter { !it.inVault && it.lastMessageAt >= cutoff }) {
             sent += runCatching {
                 requestGroup(group, presenceRequested, readRequested, subId)
             }.getOrDefault(0)
@@ -231,6 +256,9 @@ class BootStatusRequester @Inject constructor(
         }.getOrNull() ?: return 0
         var sent = 0
         for (address in thread) {
+            if (isBlocked(address)) {
+                continue
+            }
             if (sendGroupRequest(address, packet, subId)) {
                 sent++
                 // Round 73 — note the request per member, so a
@@ -245,9 +273,12 @@ class BootStatusRequester @Inject constructor(
 
     /**
      * Profile self-heal on thread open. With no stored record
-     * ([knownUpdatedAtMs] 0) this is the old status request —
-     * the responder's answer always carries its profile, and
-     * an older peer build understands it. With a stored
+     * ([knownUpdatedAtMs] 0) this is the old status request
+     * plus [BootStatusRequestPacket.FLAG_PROFILE] — the one
+     * explicit ask that earns a profile in the answer (a
+     * plain boot ping never does), and an older peer build
+     * ignores the unknown flag and answers with its profile
+     * as before. With a stored
      * record it is a [ProfileRequestPacket] carrying what we
      * hold: a lost profile-change burst otherwise left the
      * OLD avatar showing forever, because the stored record
@@ -268,6 +299,7 @@ class BootStatusRequester @Inject constructor(
             val packet = BootStatusRequestPacket.encode(
                 presenceRequested = true,
                 readRequested = false,
+                profileRequested = true,
             )
             val sent = sendRequest(address, packet, current.sending.defaultSubId)
             if (sent) presenceManager.noteBootRequested(conversationId)
@@ -306,4 +338,15 @@ class BootStatusRequester @Inject constructor(
                 kind = DataSmsKind.GROUP_BOOT_STATUS_REQUEST,
             )
         }.getOrDefault(false)
+
+    /** Fail-closed: a blocked-read error skips the automatic ping. */
+    private suspend fun isBlocked(address: String): Boolean {
+        val repo = blockedRepo ?: return false
+        return runCatching { repo.isBlocked(address) }.getOrDefault(true)
+    }
+
+    private companion object {
+        /** Boot pings only for threads active within this window. */
+        const val RECENT_WINDOW_MS: Long = 30L * 24 * 60 * 60 * 1000L
+    }
 }

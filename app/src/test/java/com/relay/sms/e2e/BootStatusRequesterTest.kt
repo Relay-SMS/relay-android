@@ -136,6 +136,8 @@ class BootStatusRequesterTest {
             val entity = mockk<ConversationEntity>()
             every { entity.id } returns id
             every { entity.addressesCsv } returns members.joinToString(";")
+            every { entity.inVault } returns false
+            every { entity.lastMessageAt } returns System.currentTimeMillis()
             return entity
         }
     }

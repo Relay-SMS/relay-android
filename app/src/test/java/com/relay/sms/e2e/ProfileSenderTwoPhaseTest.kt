@@ -97,6 +97,7 @@ class ProfileSenderTwoPhaseTest {
             conversation("111", now),
             conversation("222", now - ProfileSender.RECENT_PEER_WINDOW_MS - 1),
         )
+        coEvery { dao.snapshotGroupConversations() } returns emptyList()
         val sender = ProfileSender(recording, peers, mockk(relaxed = true), dao)
         sender.chunkPacingMs = 0
         val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
@@ -109,12 +110,14 @@ class ProfileSenderTwoPhaseTest {
 
         assertThat(sender.sendToAllEncrypted(null, snapshot)).isTrue()
 
-        // Both peers learn the name/hash; only the recent
-        // peer gets the chunk burst.
+        // Only the recent peer is pinged at all (packet or
+        // chunks); the stale peer re-pulls on next thread open.
+        // The packet goes twice by design: announce, then the
+        // repeat after the chunk burst.
         assertThat(
             recording.sent.filter { it.second == DataSmsKind.PROFILE }
                 .map { it.first },
-        ).containsAtLeast("111", "222")
+        ).containsExactly("111", "111")
         assertThat(
             recording.sent.filter { it.second == DataSmsKind.PROFILE_AVATAR }
                 .map { it.first },

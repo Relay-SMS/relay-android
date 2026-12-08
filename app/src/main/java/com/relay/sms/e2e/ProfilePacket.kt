@@ -50,9 +50,10 @@ import java.nio.charset.StandardCharsets
  * their hash differs from the stored record — a re-sent
  * thumbnail the receiver already holds is dropped, not
  * re-written. The sender sends the chunks on every profile
- * change and on every boot answer (there is no request /
- * reply round-trip for a thumbnail — a lost chunk set is
- * repaired by the next profile push, and a receiver that
+ * change and on an explicit profile request whose stamp/hash
+ * mismatches (never on a plain boot answer — a lost chunk
+ * set is repaired by the receiver's profile/chunk request,
+ * and a receiver that
  * missed the chunks still shows the pushed NAME from this
  * packet).
  *

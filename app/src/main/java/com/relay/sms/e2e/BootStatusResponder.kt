@@ -137,15 +137,19 @@ class BootStatusResponder @Inject constructor(
     // sender for the 0x0D / 0x0E frames ([lastViewedSender]).
     private val lastViewedStore: LastViewedStore,
     private val lastViewedSender: LastViewedSender,
-    // Round 74 — the profile answer: our profile rides every
-    // boot answer (the requester asked what it missed — our
-    // display name and avatar are part of the answer). Nullable
-    // with null defaults so the existing responder tests — which
-    // construct the responder by hand — keep compiling untouched;
-    // Hilt always provides the real sender and repository. The
-    // profile is NOT gated on the request's flags or on any
-    // toggle: it is our own identity, and the requester is
-    // already ENCRYPTED (the gate at the top of [answer]).
+    // Round 74 — the profile answer. Nullable with null
+    // defaults so the existing responder tests — which
+    // construct the responder by hand — keep compiling
+    // untouched; Hilt always provides the real sender and
+    // repository. The profile goes out ONLY when asked for:
+    // the boot answer carries it solely when the request sets
+    // [BootStatusRequestPacket.FLAG_PROFILE] (the explicit
+    // thread-open self-heal), and [onProfileRequest] answers
+    // only on a stamp/hash mismatch or a missing thumbnail
+    // file. A name/avatar travels when it changes or when
+    // requested — never on every boot (2026-12-08: boot
+    // answers re-sent the profile to every peer, feeding the
+    // carrier message-blocking flood).
     private val profileSender: ProfileSender? = null,
     private val ownProfileRepository: com.relay.sms.profile.OwnProfileRepository? = null,
 ) {
@@ -180,9 +184,11 @@ class BootStatusResponder @Inject constructor(
      * current profile goes back in full — packet plus avatar
      * chunks — when it differs from what the requester
      * holds, or when the requester lacks the thumbnail file.
-     * When it matches and the file is held, only the small
-     * profile packet goes back (it also re-confirms the
-     * name), never another chunk burst. ENCRYPTED peers only,
+     * When stamp and hash match and the file is held, NOTHING
+     * goes back: the requester already has the current
+     * name/avatar, and a re-confirm packet per thread open is
+     * exactly the automatic traffic that fed carrier
+     * message blocking (2026-12-08). ENCRYPTED peers only,
      * like every profile send; no 1:1 thread is required, so
      * a group-only member refreshes too. Never throws.
      */
@@ -218,6 +224,8 @@ class BootStatusResponder @Inject constructor(
             snapshot.avatarHashHex == request.knownAvatarHashHex
         val chunksNeeded = !unchanged ||
             (snapshot.avatarHashHex != null && !request.hasAvatarFile)
+        // Match + file held: silence (see the KDoc above).
+        if (unchanged && !chunksNeeded) return@runCatching false
         val subId = (settings.hydratedOrNull() ?: AppSettings()).sending.defaultSubId
         // Async: a paced chunk burst must not hold the
         // data-SMS receiver's goAsync broadcast open.
@@ -271,20 +279,33 @@ class BootStatusResponder @Inject constructor(
                 if (sent) answered = true
             }
         }
-        // Round 74 — our profile, on every boot answer (see the
-        // constructor KDoc): the requester is ENCRYPTED, so the
-        // profile gate is already met. Best-effort — a refused
-        // profile send never fails the rest of the answer.
-        val profileSent = runCatching {
-            val sender = profileSender
-            val repository = ownProfileRepository
-            if (sender != null && repository != null) {
-                sender.sendProfileAsync(address, subId, repository.snapshot())
-                true
-            } else {
-                false
-            }
-        }.getOrDefault(false)
+        // Our profile ONLY when the request asked for it
+        // (FLAG_PROFILE — the explicit thread-open self-heal
+        // with no stored record). A plain boot ping earns
+        // presence/read state, never a profile packet: the
+        // name/avatar already travelled when it changed, and
+        // a mismatch is repaired by the profile request.
+        // Best-effort — a refused profile send never fails
+        // the rest of the answer.
+        val profileSent = if (!request.profileRequested) {
+            false
+        } else {
+            runCatching {
+                val sender = profileSender
+                val repository = ownProfileRepository
+                if (sender != null && repository != null) {
+                    sender.sendProfileAsync(
+                        address,
+                        subId,
+                        repository.snapshot(),
+                        includeChunks = false,
+                    )
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+        }
         if (profileSent) answered = true
         return answered
     }
@@ -351,20 +372,10 @@ class BootStatusResponder @Inject constructor(
                 if (sent) answered = true
             }
         }
-        // Our profile, like the 1:1 answer: the requester is
-        // an ENCRYPTED group member, so the gate is met. A
-        // group-only peer otherwise never received it.
-        val profileSent = runCatching {
-            val sender = profileSender
-            val repository = ownProfileRepository
-            if (sender != null && repository != null) {
-                sender.sendProfileAsync(address, subId, repository.snapshot())
-                true
-            } else {
-                false
-            }
-        }.getOrDefault(false)
-        if (profileSent) answered = true
+        // No profile on a group boot answer: a name/avatar
+        // travels when it changes (the edit fan-out covers
+        // group members) or when explicitly requested (the
+        // thread-open profile request), never per boot.
         return answered
     }
 

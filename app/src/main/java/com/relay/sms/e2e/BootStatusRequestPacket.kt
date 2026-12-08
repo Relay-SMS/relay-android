@@ -15,7 +15,11 @@ package com.relay.sms.e2e
  * a new type byte (`0x09`) plus one flags byte: bit 0 asks for
  * presence (the peer's current viewing / last-seen state), bit 1
  * asks for read state (a fresh 0x07 receipt with the peer's
- * current "read up to").
+ * current "read up to"), bit 2 asks for the peer's profile
+ * (name/avatar packet — set ONLY by the explicit thread-open
+ * profile self-heal when the requester holds no profile record,
+ * never by the boot pass: a profile travels when it changes or
+ * when asked for, not on every boot answer, 2026-12-08).
  *
  * The flags carry the REQUESTER's toggles, so the responder only
  * sends back the signals the requester wants: a requester with
@@ -67,6 +71,9 @@ object BootStatusRequestPacket {
     /** Flags bit: the requester wants the peer's read state. */
     const val FLAG_READ: Int = 0x02
 
+    /** Flags bit: the requester wants the peer's profile packet. */
+    const val FLAG_PROFILE: Int = 0x04
+
     private const val HEADER_SIZE: Int = 6
     private const val VERSION: Byte = 0x01
 
@@ -78,6 +85,8 @@ object BootStatusRequestPacket {
         val presenceRequested: Boolean,
         /** The requester wants the peer's read state. */
         val readRequested: Boolean,
+        /** The requester wants the peer's profile packet. */
+        val profileRequested: Boolean = false,
     )
 
     /**
@@ -86,13 +95,18 @@ object BootStatusRequestPacket {
      * request that asks for nothing is a caller bug, not a
      * packet worth sending. Data SMS only, on the handshake port.
      */
-    fun encode(presenceRequested: Boolean, readRequested: Boolean): ByteArray {
-        require(presenceRequested || readRequested) {
+    fun encode(
+        presenceRequested: Boolean,
+        readRequested: Boolean,
+        profileRequested: Boolean = false,
+    ): ByteArray {
+        require(presenceRequested || readRequested || profileRequested) {
             "a boot status request must ask for at least one signal"
         }
         var flags = 0
         if (presenceRequested) flags = flags or FLAG_PRESENCE
         if (readRequested) flags = flags or FLAG_READ
+        if (profileRequested) flags = flags or FLAG_PROFILE
         return ByteArray(BOOT_STATUS_REQUEST_SIZE).apply {
             MAGIC.copyInto(this, 0)
             this[4] = VERSION
@@ -121,6 +135,7 @@ object BootStatusRequestPacket {
         return Decoded(
             presenceRequested = flags and FLAG_PRESENCE != 0,
             readRequested = flags and FLAG_READ != 0,
+            profileRequested = flags and FLAG_PROFILE != 0,
         )
     }
 }
