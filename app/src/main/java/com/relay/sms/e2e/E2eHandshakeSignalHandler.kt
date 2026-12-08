@@ -620,6 +620,10 @@ internal class E2eHandshakeSignalHandler(
                         chunkCount = missing.first,
                         missingIndices = missing.second,
                     ) == true
+                    // A refused ask send must not burn one of the
+                    // bounded asks: refund the count (the spacing
+                    // stamp stays, so this cannot fountain).
+                    if (!repairAsked) refundChunkRepairAsk(sender, hash)
                 }
             }
         }
@@ -643,11 +647,42 @@ internal class E2eHandshakeSignalHandler(
         val key = "$sender|$hash"
         val now = System.currentTimeMillis()
         synchronized(chunkRepairAsks) {
-            val (count, lastAt) = chunkRepairAsks[key] ?: (0 to 0L)
-            if (count >= MAX_CHUNK_REPAIR_REQUESTS) return false
-            if (now - lastAt < CHUNK_REPAIR_MIN_INTERVAL_MS) return false
+            val (rawCount, lastAt) = chunkRepairAsks[key] ?: (0 to 0L)
+            // The ask budget is a window, not a lifetime cap:
+            // three lost repairs used to strand the avatar for
+            // the life of the process (repairAsked=false on
+            // every later profile packet, 2026-12-07 logs).
+            // After a quiet window the sender's packet-only ack
+            // retry re-opens repair.
+            val count = if (lastAt != 0L && now - lastAt >= CHUNK_REPAIR_RESET_MS) {
+                0
+            } else {
+                rawCount
+            }
+            if (count >= MAX_CHUNK_REPAIR_REQUESTS || now - lastAt < CHUNK_REPAIR_MIN_INTERVAL_MS) {
+                recorder.recordEvent(
+                    "avatar-repair-ask-refused",
+                    "Avatar repair ask refused; reason=" +
+                        if (count >= MAX_CHUNK_REPAIR_REQUESTS) {
+                            "max-asks"
+                        } else {
+                            "spacing"
+                        } +
+                        "; asks=$count.",
+                )
+                return false
+            }
             chunkRepairAsks[key] = (count + 1) to now
             return true
+        }
+    }
+
+    /** Refunds one ask count after a refused ask send; the spacing stamp stays. */
+    private fun refundChunkRepairAsk(sender: String, hash: String) {
+        val key = "$sender|$hash"
+        synchronized(chunkRepairAsks) {
+            val (count, lastAt) = chunkRepairAsks[key] ?: return
+            chunkRepairAsks[key] = (count - 1).coerceAtLeast(0) to lastAt
         }
     }
 
@@ -834,7 +869,15 @@ internal class E2eHandshakeSignalHandler(
         /** Missing-chunk repair asks per peer + avatar before giving up to the refresh path. */
         const val MAX_CHUNK_REPAIR_REQUESTS: Int = 3
 
-        /** Minimum spacing between missing-chunk repair asks to one peer. */
-        const val CHUNK_REPAIR_MIN_INTERVAL_MS: Long = 20_000L
+        /**
+         * Minimum spacing between missing-chunk repair asks to
+         * one peer. Longer than the sender's 60 s repair rate
+         * limit, so every ask can actually be answered — at
+         * 20 s all three asks burned inside one sender window.
+         */
+        const val CHUNK_REPAIR_MIN_INTERVAL_MS: Long = 65_000L
+
+        /** Quiet window after which the repair-ask budget resets. */
+        const val CHUNK_REPAIR_RESET_MS: Long = 10 * 60 * 1000L
     }
 }

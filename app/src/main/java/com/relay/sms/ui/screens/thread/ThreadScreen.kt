@@ -957,7 +957,7 @@ fun ThreadScreen(
     // was almost perfect, so it is restored with the flash
     // fixes kept: phase 1 skipped when already at the top,
     // leader slot height interpolated, departing captions
-    // shrinking while member captions stay hidden.
+    // shrinking while the leader caption grows into place.
     //
     // Expansion sequence (Kristin 2026-12-02, reaffirmed
     // 2026-12-04): tapping a stack first scrolls it smoothly
@@ -1118,9 +1118,10 @@ fun ThreadScreen(
             // staggered below the first photo, pushing the
             // thread down; the leader slot interpolates from
             // the stack tile height; departing captions
-            // shrink under the leader while member captions
-            // stay hidden (no duplicates, no leader-height
-            // jump); and the anchor below re-pins the leader
+            // shrink under the leader while the leader
+            // caption grows into place by the complementary
+            // share (height transfer, no caption pop at
+            // settle); and the anchor below re-pins the leader
             // top every frame of the spill, which is what
             // keeps the texts above from dropping beside the
             // first photo.
@@ -1133,16 +1134,17 @@ fun ThreadScreen(
             // not only when the progress ticks. The old
             // progress-only anchor was cancelled the moment
             // the spill finished, so the last growth below
-            // the leader — and the member captions coming
-            // back when the progress clears (they stay hidden
-            // while it runs) — pushed the whole group up
+            // the leader pushed the whole group up
             // uncompensated in the reversed list (Kristin
             // 2026-12-07: group SMS groups jumped up once
-            // fully expanded; E2E 1:1, whose leader height
-            // never changes, was already perfect). Watching
-            // the offset itself absorbs that final layout
-            // change in the frame it lands; pinning to the
-            // same desired top is a no-op when nothing moved.
+            // fully expanded; E2E 1:1 was already perfect).
+            // Watching the offset itself absorbs drift as it
+            // lands; pinning to the same desired top is a
+            // no-op when nothing moved. The caption height
+            // itself now transfers during the spill (the
+            // leader caption grows as the departing captions
+            // shrink), so the frame the progress clears
+            // grows nothing and needs no correction.
             val anchorJob = scope.launch {
                 snapshotFlow {
                     val leader = listState.layoutInfo.visibleItemsInfo
@@ -1181,10 +1183,9 @@ fun ThreadScreen(
                 expandingImageGroupProgress = null
             }
             // Keep the anchor alive through the settle: the
-            // captions restoring above and the reveal
-            // modifiers dropping land a frame or two after
-            // the progress clears, and the anchor must still
-            // be there to absorb them.
+            // reveal modifiers dropping land a frame or two
+            // after the progress clears, and the anchor must
+            // still be there to absorb any drift.
             repeat(EXPAND_SETTLE_FRAMES) { withFrameNanos { } }
             anchorJob.cancel()
         }
@@ -5712,8 +5713,8 @@ private const val EXPAND_SPILL_MS: Int = 1150
 
 /**
  * Frames the expansion anchor stays alive after the spill
- * settles, absorbing the caption restoration and reveal
- * modifiers dropping (Kristin 2026-12-07 group jump-up).
+ * settles, absorbing the reveal modifiers dropping
+ * (Kristin 2026-12-07 group jump-up).
  */
 private const val EXPAND_SETTLE_FRAMES: Int = 3
 
@@ -6716,13 +6717,14 @@ private fun ThreadMessageItem(
                         )
                     }
                     mediaAttachment != null -> {
-                        // While this stack spills, member captions
-                        // stay hidden — the departing captions
-                        // under the leader carry them, shrinking
-                        // (no duplicates). A consecutive duplicate
-                        // caption (carrier-split MMS) never shows
-                        // twice expanded either.
-                        val bubbleMsg = imageGroupBubbleMessage(msg, imageGroup, imageGroupExpandProgress)
+                        // While this stack spills, the leader
+                        // caption grows into place with the
+                        // progress as the departing captions
+                        // shrink under it (height transfer — no
+                        // caption pop when the spill settles).
+                        // A consecutive duplicate caption
+                        // (carrier-split MMS) never shows twice.
+                        val bubbleMsg = imageGroupBubbleMessage(msg, imageGroup)
                         com.relay.sms.ui.components.MediaAttachmentBubble(
                             message = bubbleMsg,
                             attachment = mediaAttachment,
@@ -6773,6 +6775,11 @@ private fun ThreadMessageItem(
                             groupExpandFractions = attachmentExpandFractions,
                             groupExpandIsLeader = imageGroup != null &&
                                 msg.id == imageGroup.key,
+                            groupExpandCaptionFraction = imageGroupCaptionExpandFraction(
+                                imageGroupExpandProgress,
+                                imageGroup,
+                                msg,
+                            ),
                         )
                     }
                     else -> {

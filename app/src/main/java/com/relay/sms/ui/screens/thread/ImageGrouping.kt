@@ -320,8 +320,9 @@ internal fun imageGroupItemExpandFraction(
  * leader's first photo carries the raw progress so its slot
  * interpolates from the collapsed tile height to natural
  * aspect instead of jumping. Departing captions shrink
- * under the leader while member captions stay hidden, so
- * no caption renders twice.
+ * under the leader while the leader caption grows into
+ * place by the complementary share, so the caption height
+ * transfers with no pop when the spill settles.
  */
 internal fun imageGroupAttachmentExpandFractions(
     imageGroupExpandProgress: androidx.compose.runtime.State<Float>?,
@@ -402,8 +403,9 @@ internal fun rememberStackArrivalKey(
 
 /**
  * Departing captions: while this stack spills, the collapsed
- * captions shrink under the leader (member captions hidden
- * above, so one copy).
+ * captions shrink under the leader as the leader caption
+ * grows into its final place above (height transfer, so
+ * nothing pops when the progress clears).
  */
 @Composable
 internal fun DepartingCaptionsSlot(
@@ -440,26 +442,56 @@ internal fun showDepartingCaptions(
         imageGroupExpandProgress != null
 
 /**
- * The message a grouped member's bubble renders: caption
- * blanked while the stack spills (departing captions carry
- * it) and for a consecutive duplicate caption (carrier-split
- * MMS), so no caption ever shows twice.
+ * The message a grouped member's bubble renders: only a
+ * consecutive duplicate caption (carrier-split MMS) is
+ * blanked, so no caption ever shows twice. The leader's
+ * caption is NOT blanked while the stack spills: it grows
+ * into its final place with the spill progress
+ * ([imageGroupCaptionExpandFraction]) as the departing
+ * captions shrink under the leader, so the caption height
+ * transfers instead of vanishing and popping back at full
+ * height when the progress clears. That pop grew the
+ * thread below the leader in one frame, shoving the whole
+ * group up before the anchor could re-pin it — the
+ * one-frame refresh/flash at the end of a captioned group
+ * SMS expansion (Kristin 2026-12-07; captionless E2E 1:1
+ * groups never grew, so they never flashed).
  */
 internal fun imageGroupBubbleMessage(
     msg: Message,
     imageGroup: ImageGroup?,
-    imageGroupExpandProgress: State<Float>?,
 ): Message {
     val memberIndex = imageGroupMemberIndexOf(imageGroup, msg)
     val duplicateCaption = imageGroup != null &&
         memberIndex > 0 &&
         imageGroup.members[memberIndex - 1].body == msg.body &&
         msg.body.isNotBlank()
-    return if (duplicateCaption || (imageGroupExpandProgress != null && imageGroup != null)) {
+    return if (duplicateCaption) {
         msg.copy(body = "")
     } else {
         msg
     }
+}
+
+/**
+ * The leader caption's share of the spill: the raw progress
+ * while its stack unfolds, so the caption slot grows and
+ * fades in as the departing captions shrink by the
+ * complementary share — total caption height stays
+ * continuous and nothing grows in the frame the progress
+ * clears. Null when no spill runs or this message does not
+ * lead the spilling stack (the caption, when the group has
+ * one, always rides the leader: captions in a stack are
+ * identical, and duplicates past the leader are blanked).
+ */
+internal fun imageGroupCaptionExpandFraction(
+    imageGroupExpandProgress: State<Float>?,
+    imageGroup: ImageGroup?,
+    msg: Message,
+): Float? {
+    if (imageGroupExpandProgress == null || imageGroup == null) return null
+    val leaderCaption = msg.id == imageGroup.key && msg.body.isNotBlank()
+    return if (leaderCaption) imageGroupExpandProgress.value else null
 }
 
 /**

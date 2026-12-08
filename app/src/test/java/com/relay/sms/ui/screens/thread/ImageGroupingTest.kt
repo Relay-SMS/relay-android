@@ -9,6 +9,7 @@
 
 package com.relay.sms.ui.screens.thread
 
+import androidx.compose.runtime.mutableStateOf
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
@@ -435,5 +436,28 @@ class ImageGroupingTest {
             ),
         )
         assertThat(computeImageGroups(listOf(mixed, msg(2, at(10))))).isEmpty()
+    }
+
+    @Test
+    fun `leader caption is not blanked during the spill and grows with progress`() {
+        // Caption height transfer (Kristin 2026-12-07 group SMS
+        // flash): the leader caption grows into place with the
+        // spill progress as the departing captions shrink, so
+        // nothing pops back at full height when the progress
+        // clears and shoves the group up for a frame.
+        val leader = msg(1, at(10), body = "All ready!")
+        val member = msg(2, at(10), body = "All ready!")
+        val group = computeImageGroups(listOf(leader, member)).getValue(1L)
+        assertThat(imageGroupBubbleMessage(leader, group).body).isEqualTo("All ready!")
+        // The consecutive duplicate (carrier split) stays blank.
+        assertThat(imageGroupBubbleMessage(member, group).body).isEmpty()
+        val progress = mutableStateOf(0.4f)
+        assertThat(imageGroupCaptionExpandFraction(progress, group, leader)).isEqualTo(0.4f)
+        assertThat(imageGroupCaptionExpandFraction(progress, group, member)).isNull()
+        assertThat(imageGroupCaptionExpandFraction(null, group, leader)).isNull()
+        // A captionless leader has no caption slot to grow.
+        val bareLeader = msg(3, at(10))
+        val bareGroup = computeImageGroups(listOf(bareLeader, msg(4, at(10)))).getValue(3L)
+        assertThat(imageGroupCaptionExpandFraction(progress, bareGroup, bareLeader)).isNull()
     }
 }

@@ -237,7 +237,7 @@
     <string name="e2e_verify_verified">Verified</string>
     <string name="e2e_verify_copy">Copy</string>
     <string name="e2e_verify_load_failed">Couldn\'t load the safety number.</string>
-    <string name="e2e_settings_explainer">Relay automatically discovers other Relay users and sets up end-to-end encryption — no setup needed. Once connected, 1:1 messages, photos and videos are encrypted; a group encrypts only when every member uses Relay. The first message may be plain while Relay connects, and messages to people without Relay stay plain SMS/MMS. There is no central messaging server, and encrypted texts need no internet. MMS uses your carrier’s data service. If someone you know uses Relay but a 1:1 chat is not encrypted, open Details and tap “Retry encryption”.</string>
+    <string name="e2e_settings_explainer">Relay automatically discovers other Relay users and sets up end-to-end encryption — no setup needed. Once connected, 1:1 messages, photos and videos are encrypted; a group encrypts only when every member uses Relay. The first message may be plain while Relay connects, and messages to people without Relay stay plain SMS/MMS. There is no central messaging server. Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet. HD photos and videos require MMS/carrier data and do not fall back to data SMS. If someone you know uses Relay but a 1:1 chat is not encrypted, open Details and tap “Retry encryption”.</string>
     <string name="e2e_settings_status_subtitle">Automatic when both people use Relay</string>
     <string name="e2e_settings_fingerprint">Your fingerprint</string>
     <string name="e2e_settings_unavailable">Encryption unavailable</string>
@@ -1036,7 +1036,7 @@
     <string name="about_perm_call_phone">Emergency call tiles: call directly. Refused, they open the dialer instead.</string>
     <string name="about_permissions_title">Permissions we use</string>
     <string name="about_security_title">Security &amp; limits</string>
-    <string name="about_security_body">Between Relay users, messages, photos and videos are end-to-end encrypted with vodozemac, the open-source encryption library from Matrix, independently audited by Least Authority in 2022. There is no central messaging server, and encrypted texts need no internet; MMS uses your carrier’s data service. The first message may be plain while Relay connects. Plain SMS/MMS to people without Relay can be read by carriers.</string>
+    <string name="about_security_body">Between Relay users, messages, photos and videos are end-to-end encrypted with vodozemac, the open-source encryption library from Matrix, independently audited by Least Authority in 2022. There is no central messaging server. Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet. HD photos and videos require MMS/carrier data and do not fall back to data SMS. The first message may be plain while Relay connects. Plain SMS/MMS to people without Relay can be read by carriers.</string>
     <string name="about_credits_body">Based on SMS Tech by %1$s. Built with Kotlin, Compose, Hilt, Room and SQLCipher.</string>
     <string name="about_ui_copyright">Relay UI © 2026 Relay Messaging</string>
     <string name="about_legal_body">© %1$s %2$s. Released under the Apache License 2.0.</string>
@@ -1261,7 +1261,7 @@
     <string name="about_feat_ui_label">Smooth UI</string>
     <string name="about_feat_ui_desc">Compose + per-bubble isolated recomposition. Conversation sorting in the 3-dot menu.</string>
     <string name="about_feat_noads_label">Zero ads, zero trackers</string>
-    <string name="about_feat_noads_desc">No analytics, no Google services. Internet is used only for GIF search (Klipy), link previews, map previews, and device syncing; MMS are carried by Android\'s own MMS service.</string>
+    <string name="about_feat_noads_desc">No analytics, no Google services. Internet is used only for GIF search (Klipy), link previews, map previews, and device syncing; MMS uses your carrier’s data service.</string>
 
     <!-- Help recipes (7 titles + steps) -->
     <string name="about_help_default_title">Set as default SMS app</string>
@@ -1703,7 +1703,7 @@
     <string name="sticker_pack_bubble_waiting">Waiting for the rest of this pack…</string>
     <string name="sticker_chunk_waiting">Waiting for the rest of this sticker…</string>
     <string name="settings_chunked_hd_title">HD sending to Relay contacts</string>
-    <string name="settings_chunked_hd_desc">When you send a large sticker, photo or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone, so it arrives in full quality. This only works Relay-to-Relay. It uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before.</string>
+    <string name="settings_chunked_hd_desc">When you send a large sticker, photo or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone, so it arrives in full quality. This only works Relay-to-Relay. It uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before. HD requires MMS/carrier data and does not fall back to data SMS.</string>
     <string name="chunked_hd_off">HD sending is off (Settings → Sending).</string>
     <string name="chunked_encrypt_failed">Couldn\'t encrypt this for sending, so it wasn\'t sent. Try again.</string>
     <string name="sticker_too_large">This sticker is too large to send (over 280 KB). If they had Relay, it could send in parts.</string>
@@ -1739,7 +1739,7 @@
     <string name="about_feat_e2e_label">Automatic end-to-end encryption</string>
     <string name="about_feat_e2e_desc">Relay discovers other Relay users and encrypts messages, photos and videos over SMS/MMS, with no central messaging server.</string>
     <string name="about_feat_hd_label">HD media &amp; stickers</string>
-    <string name="about_feat_hd_desc">Large photos, videos and stickers can arrive in full quality Relay-to-Relay, plus custom and imported sticker packs.</string>
+    <string name="about_feat_hd_desc">Large photos, videos and stickers can arrive in full quality Relay-to-Relay, plus custom and imported sticker packs. HD requires MMS/carrier data and does not fall back to data SMS.</string>
     <string name="about_feat_linked_label">Linked devices</string>
     <string name="about_feat_linked_desc">Text from a tablet or computer while your phone stays the messaging device.</string>
     <string name="about_help_encryption_title">How encryption connects</string>
@@ -1753,7 +1753,7 @@
     <string name="about_help_stickers_step3">When someone sends you a pack, tap “Add Stickers” to install it</string>
     <string name="about_help_stickers_step4">Open a pack’s menu to rename, share, send or remove it</string>
     <string name="about_help_hd_title">Send HD photos and videos</string>
-    <string name="about_help_hd_step1">To another Relay user, large photos, videos and stickers can be split across MMS messages and reassembled in full quality</string>
+    <string name="about_help_hd_step1">To another Relay user, large photos, videos and stickers can be split across MMS messages and reassembled in full quality. HD requires MMS/carrier data and does not fall back to data SMS.</string>
     <string name="about_help_hd_step2">Progress shows while the parts arrive; Relay automatically asks again for missing parts</string>
     <string name="about_help_hd_step3">Settings → Sending → “HD sending to Relay contacts” can turn this off if your plan has limited MMS</string>
     <string name="about_help_edit_delete_title">Edit or delete a message</string>

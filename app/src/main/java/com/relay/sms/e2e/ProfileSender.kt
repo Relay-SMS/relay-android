@@ -689,15 +689,41 @@ class ProfileSender @Inject constructor(
         val packet = snapshot?.takeIf {
             it.avatarHashHex == request.avatarHashHex && chunkCount == request.chunkCount
         }?.let { encodePacket(it) }
-        if (thumbnail == null || packet == null) return false
-        // Strict repair rate limit: at most one repair send per
-        // peer per window, however often the receiver re-asks.
-        // A repair naming most chunks is a full burst by another
-        // name; carrier blocking (2026-12-07) is the failure.
+        if (thumbnail == null || packet == null) {
+            recorder?.recordEvent(
+                "avatar-repair-refused",
+                "Avatar repair refused; reason=" +
+                    when {
+                        state != E2ePeerState.ENCRYPTED -> "not-encrypted"
+                        thumbnail == null -> "no-thumbnail"
+                        else -> "hash-or-count-mismatch"
+                    } +
+                    "; missingChunks=${request.missingIndices.size}.",
+            )
+            return false
+        }
+        // Repair rate limit: at most one missing-only repair
+        // send per peer per window, however often the receiver
+        // re-asks. The window must stay SHORTER than the
+        // receiver's re-ask spacing: at 10 minutes the receiver
+        // burned its three asks (20 s apart) while every answer
+        // was rate-limited here, the 6-hour burst dedupe blocked
+        // a full re-burst, and the avatar never completed
+        // (2026-12-07 logs: missingChunks=4, repairAsked=true,
+        // no chunk packets sent). Missing-only paced chunks are
+        // bounded by the receiver's ask cap; carrier blocking
+        // came from repeated FULL bursts, never from repair.
         val canonical = address.canonicalPhone()
         val now = nowMs()
         val lastRepair = synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] }
-        if (lastRepair != null && now - lastRepair < REPAIR_MIN_INTERVAL_MS) return false
+        if (lastRepair != null && now - lastRepair < REPAIR_MIN_INTERVAL_MS) {
+            recorder?.recordEvent(
+                "avatar-repair-refused",
+                "Avatar repair refused; reason=rate-limited; " +
+                    "missingChunks=${request.missingIndices.size}.",
+            )
+            return false
+        }
         synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] = now }
         return withContext(Dispatchers.IO) {
             burstMutex.withLock {
@@ -710,6 +736,10 @@ class ProfileSender @Inject constructor(
                 )
                 sendPacket(address, subId, packet)
             }
+            recorder?.recordEvent(
+                "avatar-repair-sent",
+                "Avatar repair sent; missingChunks=${request.missingIndices.size}.",
+            )
             true
         }
     }
@@ -725,8 +755,12 @@ class ProfileSender @Inject constructor(
         val ACK_RETRY_DELAYS_MS: List<Long> =
             listOf(300_000L, 1_800_000L, 7_200_000L)
 
-        /** Minimum spacing between missing-chunk repair sends to one peer. */
-        const val REPAIR_MIN_INTERVAL_MS: Long = 10 * 60 * 1000L
+        /**
+         * Minimum spacing between missing-chunk repair sends to
+         * one peer. Shorter than the receiver's re-ask spacing
+         * (65 s) so an ask is never answered with silence.
+         */
+        const val REPAIR_MIN_INTERVAL_MS: Long = 60_000L
 
         /** Edit fan-out chunk bursts go only to peers talked to within this window. */
         const val RECENT_PEER_WINDOW_MS: Long = 30L * 24 * 60 * 60 * 1000L

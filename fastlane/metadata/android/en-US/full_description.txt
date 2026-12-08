@@ -2,7 +2,7 @@ Relay is an ad-free, tracker-free SMS / MMS app for Android. It replaces the sto
 
 <b>End-to-end encrypted messaging</b>
 
-Messages between two Relay users are end-to-end encrypted with vodozemac — text, reactions, photos, videos and voice messages, and texts in groups — sent as ordinary SMS/MMS directly between phones, with no server, no internet and no account. Keys never leave your phone. Safety numbers let you verify a contact's identity if you want to; verification is optional. Messages to people who don't use Relay stay plain SMS/MMS over the carrier.
+Messages between two Relay users are end-to-end encrypted with vodozemac — text, reactions, photos, videos and voice messages, and texts in groups — sent directly between phones with no central server and no account. Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Keys never leave your phone. Safety numbers let you verify a contact's identity if you want to; verification is optional. Messages to people who don't use Relay stay plain SMS/MMS over the carrier.
 
 <b>Your messages on every device</b>
 
@@ -35,7 +35,7 @@ Link a desktop or tablet over your local network and read, search and send from 
 
 <ul>
 <li>No analytics, no crash reporters, no third-party tracking SDK</li>
-<li>No account, no server: Relay-to-Relay encryption and multi-device linking work with no internet connection at all. Only two features touch the internet, and only when you use them: GIF search (Klipy) and link previews</li>
+<li>No account, no server: Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Multi-device linking works over your local network with no internet connection. Only two features touch the internet, and only when you use them: GIF search (Klipy) and link previews</li>
 <li>Location and phone-call permissions serve Emergency mode only. Both are opt-in, neither is ever used in the background, and the app works without granting either</li>
 <li>Open source — source code at https://github.com/relay-sms/relay-android</li>
 <li>Security model documented at https://github.com/relay-sms/relay-android/blob/main/SECURITY.md</li>

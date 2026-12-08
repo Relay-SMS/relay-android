@@ -233,7 +233,7 @@
     <string name="e2e_verify_verified">Vérifié</string>
     <string name="e2e_verify_copy">Copier</string>
     <string name="e2e_verify_load_failed">Impossible de charger le numéro de sécurité.</string>
-    <string name="e2e_settings_explainer">Relay détecte automatiquement les autres utilisateurs de Relay et configure le chiffrement de bout en bout, sans réglage. Une fois connecté, les messages 1:1, photos et vidéos sont chiffrés ; un groupe ne chiffre que lorsque tous ses membres utilisent Relay. Le premier message peut être ordinaire pendant la connexion, et les messages aux personnes sans Relay restent des SMS/MMS ordinaires. Il n’y a aucun serveur central de messagerie et les textes chiffrés n’ont pas besoin d’internet. Les MMS utilisent le service de données de votre opérateur. Si une personne utilise Relay mais qu’une discussion 1:1 n’est pas chiffrée, ouvrez Détails et touchez « Réessayer le chiffrement ».</string>
+    <string name="e2e_settings_explainer">Relay détecte automatiquement les autres utilisateurs de Relay et configure le chiffrement de bout en bout, sans réglage. Une fois connecté, les messages 1:1, photos et vidéos sont chiffrés ; un groupe ne chiffre que lorsque tous ses membres utilisent Relay. Le premier message peut être ordinaire pendant la connexion, et les messages aux personnes sans Relay restent des SMS/MMS ordinaires. Il n’y a aucun serveur central de messagerie. Les textes chiffrés, la présence, les indicateurs de saisie, les accusés de lecture et les avatars voyagent par SMS et n’ont besoin ni de Wi-Fi, ni de données mobiles, ni d’internet. Les photos et vidéos HD exigent les MMS/données de l’opérateur et ne basculent pas vers les SMS de données. Si une personne utilise Relay mais qu’une discussion 1:1 n’est pas chiffrée, ouvrez Détails et touchez « Réessayer le chiffrement ».</string>
     <string name="e2e_settings_status_subtitle">Automatique quand les deux personnes utilisent Relay</string>
     <string name="e2e_settings_fingerprint">Ton empreinte</string>
     <string name="e2e_settings_unavailable">Chiffrement indisponible</string>
@@ -1024,7 +1024,7 @@
     <string name="about_perm_call_phone">Tuiles d\'appel d\'urgence : appel direct. Refusée, elles ouvrent le composeur.</string>
     <string name="about_permissions_title">Permissions utilisées</string>
     <string name="about_security_title">Sécurité &amp; limites</string>
-    <string name="about_security_body">Entre utilisateurs de Relay, messages, photos et vidéos sont chiffrés de bout en bout avec vodozemac, la bibliothèque de chiffrement open source de Matrix, auditée indépendamment par Least Authority en 2022. Il n’y a aucun serveur central de messagerie et les textes chiffrés n’ont pas besoin d’internet ; les MMS utilisent le service de données de votre opérateur. Le premier message peut être ordinaire pendant la connexion. Les opérateurs peuvent lire les SMS/MMS ordinaires aux personnes sans Relay.</string>
+    <string name="about_security_body">Entre utilisateurs de Relay, messages, photos et vidéos sont chiffrés de bout en bout avec vodozemac, la bibliothèque de chiffrement open source de Matrix, auditée indépendamment par Least Authority en 2022. Il n’y a aucun serveur central de messagerie. Les textes chiffrés, la présence, les indicateurs de saisie, les accusés de lecture et les avatars voyagent par SMS et n’ont besoin ni de Wi-Fi, ni de données mobiles, ni d’internet. Les photos et vidéos HD exigent les MMS/données de l’opérateur et ne basculent pas vers les SMS de données. Le premier message peut être ordinaire pendant la connexion. Les opérateurs peuvent lire les SMS/MMS ordinaires aux personnes sans Relay.</string>
     <string name="about_credits_body">Basée sur SMS Tech par %1$s. Construite avec Kotlin, Compose, Hilt, Room et SQLCipher.</string>
     <string name="about_ui_copyright">Relay UI © 2026 Relay Messaging</string>
     <string name="about_legal_body">© %1$s %2$s. Publiée sous licence Apache 2.0.</string>
@@ -1264,7 +1264,7 @@
     <string name="sticker_pack_bubble_waiting">En attente du reste de ce pack…</string>
     <string name="sticker_chunk_waiting">En attente du reste de cet autocollant…</string>
     <string name="settings_chunked_hd_title">Envoi HD aux contacts Relay</string>
-    <string name="settings_chunked_hd_desc">Lorsque vous envoyez un autocollant, une photo ou une vidéo volumineux à une personne sur Relay, Relay le divise en plusieurs MMS et le reconstitue sur son téléphone, pour une qualité intacte. Cela ne fonctionne que de Relay à Relay. Plusieurs MMS sont utilisés : si votre forfait SMS/MMS est limité, vous voudrez peut-être désactiver cette option — les fichiers volumineux seront alors compressés ou refusés comme avant.</string>
+    <string name="settings_chunked_hd_desc">Lorsque vous envoyez un autocollant, une photo ou une vidéo volumineux à une personne sur Relay, Relay le divise en plusieurs MMS et le reconstitue sur son téléphone, pour une qualité intacte. Cela ne fonctionne que de Relay à Relay. Plusieurs MMS sont utilisés : si votre forfait SMS/MMS est limité, vous voudrez peut-être désactiver cette option — les fichiers volumineux seront alors compressés ou refusés comme avant. La HD exige les MMS/données de l’opérateur et ne bascule pas vers les SMS de données.</string>
     <string name="chunked_hd_off">L\'envoi HD est désactivé (Réglages → Envoi).</string>
     <string name="chunked_encrypt_failed">Impossible de chiffrer ceci pour l\'envoi, il n\'a donc pas été envoyé. Réessayez.</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
@@ -1349,7 +1349,7 @@
     <string name="about_feat_ui_label">UI fluide</string>
     <string name="about_feat_ui_desc">Compose + recomposition isolée par bulle. Tri des conversations dans le menu 3 points.</string>
     <string name="about_feat_noads_label">Zéro pub, zéro traceur</string>
-    <string name="about_feat_noads_desc">Aucune analytics, aucun service Google. Internet sert uniquement à la recherche de GIF (Klipy), aux aperçus de liens, aux aperçus de cartes et à la synchronisation entre appareils ; les MMS sont acheminés par le service MMS d\'Android.</string>
+    <string name="about_feat_noads_desc">Aucune analytics, aucun service Google. Internet sert uniquement à la recherche de GIF (Klipy), aux aperçus de liens, aux aperçus de cartes et à la synchronisation entre appareils ; les MMS utilisent le service de données de votre opérateur.</string>
 
     <!-- Recettes d'aide (7 titres + steps) -->
     <string name="about_help_default_title">Définir comme app SMS par défaut</string>
@@ -1722,7 +1722,7 @@
     <string name="about_feat_e2e_label">Chiffrement automatique de bout en bout</string>
     <string name="about_feat_e2e_desc">Relay détecte les autres utilisateurs de Relay et chiffre messages, photos et vidéos par SMS/MMS, sans serveur central de messagerie.</string>
     <string name="about_feat_hd_label">Médias HD et stickers</string>
-    <string name="about_feat_hd_desc">Grandes photos, vidéos et stickers peuvent arriver en pleine qualité de Relay à Relay, avec des packs personnels et importés.</string>
+    <string name="about_feat_hd_desc">Grandes photos, vidéos et stickers peuvent arriver en pleine qualité de Relay à Relay, avec des packs personnels et importés. La HD exige les MMS/données de l’opérateur et ne bascule pas vers les SMS de données.</string>
     <string name="about_feat_linked_label">Appareils liés</string>
     <string name="about_feat_linked_desc">Écrivez depuis une tablette ou un ordinateur pendant que votre téléphone reste l’appareil de messagerie.</string>
     <string name="about_help_encryption_title">Comment le chiffrement se connecte</string>
@@ -1736,7 +1736,7 @@
     <string name="about_help_stickers_step3">Quand quelqu’un vous envoie un pack, touchez « Ajouter les stickers » pour l’installer</string>
     <string name="about_help_stickers_step4">Ouvrez le menu d’un pack pour le renommer, partager, envoyer ou supprimer</string>
     <string name="about_help_hd_title">Envoyer des photos et vidéos HD</string>
-    <string name="about_help_hd_step1">Vers un autre utilisateur de Relay, grandes photos, vidéos et stickers peuvent être répartis entre MMS et reconstruits en pleine qualité</string>
+    <string name="about_help_hd_step1">Vers un autre utilisateur de Relay, grandes photos, vidéos et stickers peuvent être répartis entre MMS et reconstruits en pleine qualité. La HD exige les MMS/données de l’opérateur et ne bascule pas vers les SMS de données.</string>
     <string name="about_help_hd_step2">La progression montre les parties reçues ; Relay redemande automatiquement celles qui manquent</string>
     <string name="about_help_hd_step3">Réglages → Envoi → « Envoi HD aux contacts Relay » peut désactiver ceci si votre forfait limite les MMS</string>
     <string name="about_help_edit_delete_title">Modifier ou supprimer un message</string>

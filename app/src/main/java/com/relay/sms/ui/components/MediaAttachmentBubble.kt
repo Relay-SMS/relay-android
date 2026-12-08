@@ -245,6 +245,37 @@ internal fun Modifier.imageGroupLeaderReveal(
 }
 
 /**
+ * The leader caption's slot during a photo-stack spill: its
+ * height and alpha grow with the spill [fraction] while the
+ * departing captions shrink by the complementary share, so
+ * the caption height transfers instead of popping back at
+ * full height in the frame the progress clears (that pop
+ * shoved the whole group up for one frame — Kristin
+ * 2026-12-07). Top-anchored and clipped, like the departing
+ * captions it trades places with. At fraction 1 (or null)
+ * it is the identity, so the settled layout is untouched.
+ */
+internal fun Modifier.imageGroupCaptionReveal(
+    fraction: Float?,
+): Modifier = if (fraction != null && fraction < 1f) {
+    val f = fraction.coerceIn(0f, 1f)
+    this
+        .layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints)
+            val slotHeight = (placeable.height * f).roundToInt()
+            layout(placeable.width, slotHeight) {
+                placeable.place(0, 0)
+            }
+        }
+        .graphicsLayer {
+            alpha = f
+            clip = true
+        }
+} else {
+    this
+}
+
+/**
  * v1.3.3 bug #2 — bulle dédiée aux pièces jointes **non-audio** (image / vidéo /
  * fichier). Le tap ouvre la PJ via [Intent.ACTION_VIEW] + FileProvider URI dans
  * l'app système associée au MIME type (Galerie pour image, lecteur vidéo, etc.).
@@ -411,6 +442,19 @@ fun MediaAttachmentBubble(
     groupExpandFractions: List<Float> = emptyList(),
     /** True when this message leads its expanding stack. */
     groupExpandIsLeader: Boolean = false,
+    /**
+     * Photo-stack unfold, the leader caption's share of the
+     * spill (raw progress): the caption slot grows and fades
+     * into its final place as the departing captions shrink
+     * under the leader by the complementary share, so the
+     * caption height transfers during the spill instead of
+     * popping back at full height when the progress clears
+     * — that pop shoved the whole group up for one frame
+     * before the anchor re-pinned it (Kristin 2026-12-07,
+     * captioned group SMS flash at the end). Null when no
+     * spill runs or this bubble carries no leader caption.
+     */
+    groupExpandCaptionFraction: Float? = null,
 ) {
     val isOut = message.isOutgoing
     val cs = MaterialTheme.colorScheme
@@ -695,7 +739,6 @@ fun MediaAttachmentBubble(
                         horizontalAlignment = if (isOut) Alignment.End else Alignment.Start,
                     ) {
                         previewsContent()
-                        Spacer(Modifier.size(4.dp))
                         BubbleReactionOverlay(
                             reactionEmoji = message.reactionEmoji,
                             isOutgoing = isOut,
@@ -703,7 +746,25 @@ fun MediaAttachmentBubble(
                             onReactionBadgeTap = toggles?.onReactionBadgeTap ?: {},
                             senderAvatar = senderAvatar,
                         ) {
-                            captionContent()
+                            // The caption slot (gap included)
+                            // grows with the spill while the
+                            // departing captions shrink — height
+                            // transfer, no pop at settle. The
+                            // overlay reserve outside it stays
+                            // constant through the spill.
+                            Column(
+                                horizontalAlignment = if (isOut) {
+                                    Alignment.End
+                                } else {
+                                    Alignment.Start
+                                },
+                                modifier = Modifier.imageGroupCaptionReveal(
+                                    groupExpandCaptionFraction,
+                                ),
+                            ) {
+                                Spacer(Modifier.size(4.dp))
+                                captionContent()
+                            }
                         }
                     }
                 } else {
@@ -726,7 +787,16 @@ fun MediaAttachmentBubble(
                         ) {
                             previewsContent()
                             if (hasCaption) {
-                                captionContent()
+                                // Joined caption slot grows with
+                                // the spill (height transfer —
+                                // see the separate-caption path).
+                                Box(
+                                    modifier = Modifier.imageGroupCaptionReveal(
+                                        groupExpandCaptionFraction,
+                                    ),
+                                ) {
+                                    captionContent()
+                                }
                             }
                         }
                     }

@@ -19,7 +19,7 @@ Releases: [GitHub Releases](https://github.com/relay-sms/relay-android/releases/
   System / Light / Dark themes.
 - **End-to-end encryption between Relay users**: texts, reactions, photos, videos, voice messages
   and files in 1:1 chats, and texts, reactions, photos, videos, voice messages and files in groups where
-  every member uses Relay — automatic, with no server, no internet and no account (vodozemac). Encrypted conversations carry a lock, and safety
+  every member uses Relay — automatic, with no central server and no account (vodozemac). Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Encrypted conversations carry a lock, and safety
   numbers let you verify a contact.
 - **Link your desktop, tablet, or a second phone** over your local network: read and send from any
   linked device, with calls through the phone. The phone stays the messaging device; pairing is a
@@ -68,7 +68,7 @@ We collect **nothing**. No analytics, no crash reporting, no remote logging.
 **End-to-end encryption.** Messages between people who both use Relay are end-to-end encrypted with
 [vodozemac](https://github.com/matrix-org/vodozemac), the open-source encryption library from Matrix,
 independently audited by Least Authority in 2022. The encryption runs over SMS and MMS directly —
-there is no Relay server, no internet connection, and no account involved. Your encryption keys are
+there is no central Relay messaging server and no account involved. Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Your encryption keys are
 created on your phone and never leave it.
 
 In a 1:1 conversation, texts, reactions, photos, videos, voice messages and files are all encrypted

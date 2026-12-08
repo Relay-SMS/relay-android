@@ -26,13 +26,14 @@ import kotlin.math.roundToInt
 /**
  * The collapsed stack's captions while the stack spills
  * open: they shrink and fade under the leader photo as the
- * members grow below it, so the leader item's height is
- * continuous and the texts above the group never drop
- * beside the first photo (the SMS flash). Member captions
- * stay hidden until the spill settles, so no caption
- * renders twice (Kristin 2026-12-06: duplicate captions on
- * the 16-photo group). [fraction] is the departing share:
- * 1 at tap, 0 when settled.
+ * members grow below it and the leader caption grows into
+ * its final place by the complementary share, so the
+ * caption height transfers during the spill and nothing
+ * pops back at full height when the progress clears (that
+ * pop shoved the whole group up for one frame — Kristin
+ * 2026-12-07, captioned group SMS flash at the end).
+ * [fraction] is the departing share: 1 at tap, 0 when
+ * settled.
  */
 @Composable
 internal fun DepartingGroupCaptions(

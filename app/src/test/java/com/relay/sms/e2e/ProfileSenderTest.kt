@@ -165,6 +165,38 @@ class ProfileSenderTest {
     }
 
     @Test
+    fun `repair answers again after the rate window`() = runTest {
+        val recording = RecordingSender()
+        val thumbnail = ByteArray(400) { it.toByte() }
+        thumbnail[0] = 0xFF.toByte()
+        thumbnail[1] = 0xD8.toByte()
+        thumbnail[2] = 0xFF.toByte()
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
+        sender.chunkPacingMs = 0
+        var now = 1_000_000L
+        sender.nowMs = { now }
+        val request = ProfileAvatarChunkRequestPacket.Decoded(
+            updatedAtMs = 456L,
+            avatarHashHex = hash,
+            chunkCount = 4,
+            missingIndices = listOf(1, 3),
+        )
+        assertThat(sender.resendMissingChunks("5551234567", null, request)).isTrue()
+        // Inside the window a repeat ask is refused (bounded),
+        // but the window is short: the receiver's next ask
+        // (65 s spacing) must be answered, not silenced for
+        // 10 minutes while its ask budget burns.
+        assertThat(sender.resendMissingChunks("5551234567", null, request)).isFalse()
+        now += ProfileSender.REPAIR_MIN_INTERVAL_MS + 1
+        assertThat(sender.resendMissingChunks("5551234567", null, request)).isTrue()
+        val chunks = recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) }
+        assertThat(chunks.map { it.chunkIndex })
+            .containsExactly(1, 3, 1, 3).inOrder()
+    }
+
+    @Test
     fun `resend missing refuses a superseded avatar`() = runTest {
         val recording = RecordingSender()
         val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
