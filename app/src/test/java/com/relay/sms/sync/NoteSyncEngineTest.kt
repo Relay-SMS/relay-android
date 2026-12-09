@@ -13,8 +13,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -892,7 +890,3 @@ private fun sampleNoteMessage(
     attachments = emptyList(),
     edited = edited,
 )
-
-private fun String.asObject(): JsonObject = Json.parseToJsonElement(this).jsonObject
-
-private fun String.frameType(): String? = asObject()["type"]?.jsonPrimitive?.content
