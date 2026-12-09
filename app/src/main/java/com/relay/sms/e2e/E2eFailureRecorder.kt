@@ -10,6 +10,7 @@ package com.relay.sms.e2e
 import com.relay.sms.crashlog.CrashLogSettings
 import com.relay.sms.crashlog.CrashReportFormatter
 import com.relay.sms.crashlog.CrashReportStore
+import timber.log.Timber
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executor
@@ -18,7 +19,6 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import timber.log.Timber
 
 /**
  * Records E2E failures in the local error log (Settings →
