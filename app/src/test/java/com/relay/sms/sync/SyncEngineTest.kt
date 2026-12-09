@@ -255,11 +255,19 @@ class SyncEngineTest {
     @Test fun `no sms permission answers sync_error hub_no_sms_access`() = runTest {
         val source = FakeSyncMessageSource()
         source.readiness = Readiness.NoSmsPermission
+        source.isDefaultSms = false
         runEngine(source) { engine, sent ->
             engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
             advanceUntilIdle()
-            assertThat(sent.map { it.frameType() }).containsExactly("sync_error")
-            val error = sent.first().asObject()
+            // The role status rides first: losing the default-SMS
+            // role can lose READ_SMS too, so `sync_started` never
+            // sends on this path. Profile frames would follow it
+            // with an E2E source; this harness has none.
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("hub_status", "sync_error").inOrder()
+            val status = sent.first().asObject()
+            assertThat(status["is_default_sms"]?.jsonPrimitive?.content).isEqualTo("false")
+            val error = sent.last().asObject()
             assertThat(error["code"]?.jsonPrimitive?.content)
                 .isEqualTo(SyncProtocol.SyncError.HUB_NO_SMS_ACCESS)
         }
@@ -271,8 +279,11 @@ class SyncEngineTest {
         runEngine(source) { engine, sent ->
             engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
             advanceUntilIdle()
-            assertThat(sent.map { it.frameType() }).containsExactly("sync_error")
-            val error = sent.first().asObject()
+            // Same readiness prelude as the no-SMS path: hub status
+            // first (profiles too, with an E2E source), then error.
+            assertThat(sent.map { it.frameType() })
+                .containsExactly("hub_status", "sync_error").inOrder()
+            val error = sent.last().asObject()
             assertThat(error["code"]?.jsonPrimitive?.content)
                 .isEqualTo(SyncProtocol.SyncError.HUB_MIRROR_EMPTY)
         }
