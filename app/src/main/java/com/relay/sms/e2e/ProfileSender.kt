@@ -776,11 +776,12 @@ class ProfileSender @Inject constructor(
         val lastRequest = synchronized(lastRepairRequestByPeer) {
             lastRepairRequestByPeer[canonical]
         }
-        if (lastRequest != null &&
+        val sameRequest = lastRequest != null &&
             lastRequest.first == request.avatarHashHex &&
-            lastRequest.second == request.missingIndices &&
+            lastRequest.second == request.missingIndices
+        val withinDedupe = lastRequest != null &&
             now - lastRequest.third < REPAIR_DEDUPE_MS
-        ) {
+        if (sameRequest && withinDedupe) {
             recorder?.recordEvent(
                 "avatar-repair-refused",
                 "Avatar repair refused; reason=duplicate-request; " +

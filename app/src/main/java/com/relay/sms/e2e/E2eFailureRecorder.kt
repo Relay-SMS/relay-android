@@ -18,6 +18,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import timber.log.Timber
 
 /**
  * Records E2E failures in the local error log (Settings →
@@ -179,6 +180,7 @@ class E2eFailureRecorder @Inject constructor(
             writeExecutor.execute { runCatching(write) }
         } catch (rejected: RejectedExecutionException) {
             // Diagnostics must never stall the path they observe.
+            Timber.w(rejected, "Diagnostic write dropped (queue full)")
         }
     }
 
