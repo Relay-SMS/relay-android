@@ -139,6 +139,8 @@ fun harness(channelOnline: Boolean = true): Harness {
         // sender now; the harness drives the real one so the
         // E2E tests exercise the full awaited path.
         ClientWritebackSender(channel, conversationDao),
+        ClientActionEncoder(conversationDao, messageDao, noteDao, noteMessageDao),
+        ClientCallSender(channel, conversationDao),
     )
     return Harness(sender, channel, conversationDao, messageDao, noteDao, noteMessageDao)
 }

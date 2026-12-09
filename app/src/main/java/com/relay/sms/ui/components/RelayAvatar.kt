@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
@@ -63,6 +64,14 @@ fun RelayAvatar(
      * suppressed every other avatar source.
      */
     fallbackUri: String? = null,
+    /**
+     * Version of the photo behind [customUri] when the URI
+     * itself never changes (the own avatar always overwrites
+     * `profile_avatar.jpg`): folded into Coil's cache keys so
+     * a re-pick reloads instead of serving the cached bitmap
+     * until the composition leaves and re-enters.
+     */
+    photoVersion: String? = null,
     isGroup: Boolean = false,
     /**
      * Feedback round 10 — true for a 1-to-1 conversation with someone who
@@ -96,8 +105,23 @@ fun RelayAvatar(
     // the fallback, else initials/glyph. A load failure
     // demotes that URI for this composition (keyed by URI,
     // so a changed avatar retries).
-    var failedUri by remember(customUri, fallbackUri) { mutableStateOf<String?>(null) }
+    var failedUri by remember(customUri, fallbackUri, photoVersion) {
+        mutableStateOf<String?>(null)
+    }
     val photoUri = avatarPhotoSource(customUri, fallbackUri, failedUri)
+    // Only the custom URI is versioned; a fallback photo keeps
+    // its own URI-keyed cache entry.
+    val context = LocalContext.current
+    val photoModel: Any? = remember(photoUri, customUri, photoVersion) {
+        val uri = photoUri ?: return@remember null
+        val cacheKey = avatarPhotoCacheKey(uri, photoVersion.takeIf { uri == customUri })
+            ?: return@remember uri
+        coil.request.ImageRequest.Builder(context)
+            .data(uri)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
+            .build()
+    }
     val avatarBg = when {
         isNote -> noteTint()
         isUnknownContact && photoUri == null && !isGroup -> unknownGrey
@@ -122,7 +146,7 @@ fun RelayAvatar(
             // backdrop while Coil loads; a failed URI demotes to the fallback
             // photo, then to initials — never an empty bubble.
             coil.compose.AsyncImage(
-                model = photoUri,
+                model = photoModel,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onError = { failedUri = photoUri },
@@ -278,3 +302,12 @@ internal fun avatarPhotoSource(
     failedUri: String?,
 ): String? = listOf(customUri, fallbackUri)
     .firstOrNull { !it.isNullOrBlank() && it != failedUri }
+
+/**
+ * Coil cache key for a photo whose [uri] is stable across
+ * content changes: the URI plus its [version], so each new
+ * version misses the memory/disk cache and reloads. Null
+ * (plain URI keying) when there is no version. Pure.
+ */
+internal fun avatarPhotoCacheKey(uri: String, version: String?): String? =
+    version?.takeIf { it.isNotBlank() }?.let { "$uri#$it" }

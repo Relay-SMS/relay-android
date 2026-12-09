@@ -165,6 +165,12 @@ internal fun ProfileSection(
                 label = profile.displayName ?: ownNumber ?: "",
                 size = 96.dp,
                 customUri = avatarFilePath,
+                // The avatar file path never changes on a
+                // re-pick; the hash does. Versioning the image
+                // cache by it makes the new photo show as soon
+                // as the save lands, instead of after leaving
+                // and re-entering Settings.
+                photoVersion = profile.avatarHashHex,
             )
             if (avatarProcessing) {
                 Box(

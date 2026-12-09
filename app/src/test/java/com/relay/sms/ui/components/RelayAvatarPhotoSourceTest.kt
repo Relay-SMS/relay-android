@@ -42,4 +42,17 @@ class RelayAvatarPhotoSourceTest {
         assertThat(avatarPhotoSource(null, null, null)).isNull()
         assertThat(avatarPhotoSource("", "  ", null)).isNull()
     }
+
+    @Test
+    fun `stable uri gets a new cache key per version`() {
+        // The own avatar always overwrites the same file path;
+        // without the version in the key Coil served the old
+        // bitmap until Settings was left and re-entered.
+        val uri = "file:///files/profile_avatar.jpg"
+        assertThat(avatarPhotoCacheKey(uri, "hash-a")).isEqualTo("$uri#hash-a")
+        assertThat(avatarPhotoCacheKey(uri, "hash-b"))
+            .isNotEqualTo(avatarPhotoCacheKey(uri, "hash-a"))
+        assertThat(avatarPhotoCacheKey(uri, null)).isNull()
+        assertThat(avatarPhotoCacheKey(uri, "  ")).isNull()
+    }
 }

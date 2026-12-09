@@ -596,14 +596,11 @@ internal class E2eHandshakeSignalHandler(
         // packet after its chunk burst, so a profile packet
         // landing while a matching reassembly is incomplete
         // and no thumbnail file is stored means chunks were
-        // dropped — ask for exactly the missing indices
-        // instead of waiting for a thread-open full re-burst.
-        // Throttled per peer + avatar so the repeat packet
-        // (and a repair burst's own repeat) cannot fountain:
-        // at most [MAX_CHUNK_REPAIR_REQUESTS] asks, spaced by
-        // [CHUNK_REPAIR_MIN_INTERVAL_MS]. The first announce
-        // packet (before any chunk) finds no partial transfer
-        // and asks for nothing.
+        // dropped — ask for exactly the missing indices.
+        // The scheduler also arms one bounded delayed retry:
+        // this repeat packet can land before repair chunks,
+        // and spacing refusal alone used to strand the avatar
+        // until the sender's five-minute ack retry.
         val hash = packet.avatarHashHex
         var missingCount = -1
         var repairAsked = false
@@ -611,21 +608,30 @@ internal class E2eHandshakeSignalHandler(
             val missing = avatarReassembler.missingIndices(sender, packet.updatedAtMs)
             if (missing != null) {
                 missingCount = missing.second.size
-                if (chunkRepairDue(sender, hash)) {
-                    repairAsked = optionalStores.profileSender?.sendAvatarChunkRequest(
-                        address = address,
-                        subId = subId,
-                        updatedAtMs = packet.updatedAtMs,
-                        avatarHashHex = hash,
-                        chunkCount = missing.first,
-                        missingIndices = missing.second,
-                    ) == true
-                    // A refused ask send must not burn one of the
-                    // bounded asks: refund the count (the spacing
-                    // stamp stays, so this cannot fountain).
-                    if (!repairAsked) refundChunkRepairAsk(sender, hash)
-                }
+                repairAsked = chunkRepairScheduler.observe(
+                    key = "$sender|$hash|${packet.updatedAtMs}",
+                    attempt = AvatarChunkRepairScheduler.Attempt(
+                        missing = {
+                            avatarReassembler.missingIndices(sender, packet.updatedAtMs)
+                        },
+                        isComplete = {
+                            store.avatarFile(sender, hash) != null
+                        },
+                        send = { currentMissing ->
+                            optionalStores.profileSender?.sendAvatarChunkRequest(
+                                address = address,
+                                subId = subId,
+                                updatedAtMs = packet.updatedAtMs,
+                                avatarHashHex = hash,
+                                chunkCount = currentMissing.first,
+                                missingIndices = currentMissing.second,
+                            ) == true
+                        },
+                    ),
+                )
             }
+        } else if (hash != null) {
+            chunkRepairScheduler.cancel("$sender|$hash|${packet.updatedAtMs}")
         }
         // PII-free avatar diagnostic (exportable error log):
         // separates "name packet landed, chunks missing" from
@@ -637,53 +643,6 @@ internal class E2eHandshakeSignalHandler(
                 "missingChunks=$missingCount; repairAsked=$repairAsked.",
         )
         return true
-    }
-
-    /** Repair asks per canonical peer + avatar hash: count + last ask time. */
-    private val chunkRepairAsks = mutableMapOf<String, Pair<Int, Long>>()
-
-    /** Whether a missing-chunk ask for [sender]/[hash] is due; stamps it when it is. */
-    private fun chunkRepairDue(sender: String, hash: String): Boolean {
-        val key = "$sender|$hash"
-        val now = System.currentTimeMillis()
-        synchronized(chunkRepairAsks) {
-            val (rawCount, lastAt) = chunkRepairAsks[key] ?: (0 to 0L)
-            // The ask budget is a window, not a lifetime cap:
-            // three lost repairs used to strand the avatar for
-            // the life of the process (repairAsked=false on
-            // every later profile packet, 2026-12-07 logs).
-            // After a quiet window the sender's packet-only ack
-            // retry re-opens repair.
-            val count = if (lastAt != 0L && now - lastAt >= CHUNK_REPAIR_RESET_MS) {
-                0
-            } else {
-                rawCount
-            }
-            if (count >= MAX_CHUNK_REPAIR_REQUESTS || now - lastAt < CHUNK_REPAIR_MIN_INTERVAL_MS) {
-                recorder.recordEvent(
-                    "avatar-repair-ask-refused",
-                    "Avatar repair ask refused; reason=" +
-                        if (count >= MAX_CHUNK_REPAIR_REQUESTS) {
-                            "max-asks"
-                        } else {
-                            "spacing"
-                        } +
-                        "; asks=$count.",
-                )
-                return false
-            }
-            chunkRepairAsks[key] = (count + 1) to now
-            return true
-        }
-    }
-
-    /** Refunds one ask count after a refused ask send; the spacing stamp stays. */
-    private fun refundChunkRepairAsk(sender: String, hash: String) {
-        val key = "$sender|$hash"
-        synchronized(chunkRepairAsks) {
-            val (count, lastAt) = chunkRepairAsks[key] ?: return
-            chunkRepairAsks[key] = (count - 1).coerceAtLeast(0) to lastAt
-        }
     }
 
     /**
@@ -776,6 +735,7 @@ internal class E2eHandshakeSignalHandler(
                 "Avatar chunks complete; stored=${saved != null}; bytes=${reassembled.size}.",
             )
             if (saved != null) {
+                chunkRepairScheduler.cancel("$sender|$hash|${chunk.updatedAtMs}")
                 optionalStores.profileSender?.sendProfileAck(
                     address,
                     null,
@@ -800,6 +760,9 @@ internal class E2eHandshakeSignalHandler(
 
     /** The chunk reassembler for in-flight avatar thumbnails (one instance per handler). */
     private val avatarReassembler = ProfileAvatarReassembler()
+
+    /** Bounded delayed missing-chunk repair retries. */
+    private val chunkRepairScheduler = AvatarChunkRepairScheduler(recorder)
 
     /** One group last-viewed frame: delegate to the receiver built below. */
     suspend fun handleGroupLastViewed(
@@ -864,20 +827,4 @@ internal class E2eHandshakeSignalHandler(
      */
     private fun lastViewedReceiver(): LastViewedReceiver =
         LastViewedReceiver(blockedRepo, peerActivity, groupSessions, recorder)
-
-    private companion object {
-        /** Missing-chunk repair asks per peer + avatar before giving up to the refresh path. */
-        const val MAX_CHUNK_REPAIR_REQUESTS: Int = 3
-
-        /**
-         * Minimum spacing between missing-chunk repair asks to
-         * one peer. Longer than the sender's 60 s repair rate
-         * limit, so every ask can actually be answered — at
-         * 20 s all three asks burned inside one sender window.
-         */
-        const val CHUNK_REPAIR_MIN_INTERVAL_MS: Long = 65_000L
-
-        /** Quiet window after which the repair-ask budget resets. */
-        const val CHUNK_REPAIR_RESET_MS: Long = 10 * 60 * 1000L
-    }
 }
