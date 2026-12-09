@@ -37,7 +37,7 @@ class E2eFailureRecorderTest {
         tempDir = Files.createTempDirectory("e2e-recorder-test").toFile()
         store = CrashReportStore(File(tempDir, "crash-reports"))
         settings = mockk { every { enabled } returns true }
-        recorder = E2eFailureRecorder(store, settings)
+        recorder = E2eFailureRecorder(store, settings).apply { writeExecutor = { it.run() } }
     }
 
     @AfterEach
@@ -100,7 +100,7 @@ class E2eFailureRecorderTest {
     fun `record never throws when the store cannot write`() {
         val blocker = File(tempDir, "blocker").apply { writeText("not a directory") }
         val brokenStore = CrashReportStore(blocker)
-        val brokenRecorder = E2eFailureRecorder(brokenStore, settings)
+        val brokenRecorder = E2eFailureRecorder(brokenStore, settings).apply { writeExecutor = { it.run() } }
 
         brokenRecorder.record("e2e-fingerprint", RuntimeException("boom"))
 
@@ -142,7 +142,7 @@ class E2eFailureRecorderTest {
         // real store names files by millisecond timestamp, so two
         // back-to-back writes would collide on the file name.
         val countingStore = mockk<CrashReportStore>(relaxed = true)
-        val countingRecorder = E2eFailureRecorder(countingStore, settings)
+        val countingRecorder = E2eFailureRecorder(countingStore, settings).apply { writeExecutor = { it.run() } }
 
         countingRecorder.recordEvent("e2e-probe-received", "Probe received; replying with a bundle.")
         countingRecorder.recordEvent("e2e-probe-received", "Probe received; replying with a bundle.")
@@ -168,10 +168,28 @@ class E2eFailureRecorderTest {
     }
 
     @Test
+    fun `recordEvent queues the write instead of writing on the caller thread`() {
+        // 2026-12-08 ANR: synchronous diagnostic file writes on
+        // the main thread (sent-intent receiver, per avatar
+        // chunk) saturated the queue until SMS_DELIVER timed out.
+        val queued = mutableListOf<Runnable>()
+        val asyncRecorder = E2eFailureRecorder(store, settings).apply {
+            writeExecutor = { queued += it }
+        }
+
+        asyncRecorder.recordEvent("e2e-sms-sent-ok", "Handshake SMS sent: RESULT_OK.")
+
+        assertThat(store.listReports()).isEmpty()
+        assertThat(queued).hasSize(1)
+        queued.single().run()
+        assertThat(store.listReports()).hasSize(1)
+    }
+
+    @Test
     fun `recordEvent never throws when the store cannot write`() {
         val blocker = File(tempDir, "blocker").apply { writeText("not a directory") }
         val brokenStore = CrashReportStore(blocker)
-        val brokenRecorder = E2eFailureRecorder(brokenStore, settings)
+        val brokenRecorder = E2eFailureRecorder(brokenStore, settings).apply { writeExecutor = { it.run() } }
 
         brokenRecorder.recordEvent("e2e-probe-received", "Probe received; replying with a bundle.")
 

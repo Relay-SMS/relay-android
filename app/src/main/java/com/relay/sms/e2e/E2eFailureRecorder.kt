@@ -11,6 +11,11 @@ import com.relay.sms.crashlog.CrashLogSettings
 import com.relay.sms.crashlog.CrashReportFormatter
 import com.relay.sms.crashlog.CrashReportStore
 import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -84,12 +89,26 @@ import javax.inject.Singleton
  *
  * Never throws: a diagnostics failure must never break the
  * path it is diagnosing.
+ *
+ * Writes are ASYNC on one bounded background thread
+ * (2026-12-08 ANR): every data-SMS sent/accepted/received
+ * verdict records an event, and the sent-intent receiver runs
+ * on the main thread — formatting a stack trace, writing the
+ * file, and rotating the directory synchronously per chunk
+ * saturated the main queue during an avatar burst until an
+ * SMS_DELIVER broadcast timed out at 10 s. The timestamp is
+ * captured at the call; formatting and file I/O happen on the
+ * writer thread, in call order. A full queue drops the newest
+ * diagnostic rather than ever blocking a caller.
  */
 @Singleton
 class E2eFailureRecorder @Inject constructor(
     private val store: CrashReportStore,
     private val settings: CrashLogSettings,
 ) {
+
+    /** Writer seam: production is async; tests may pass a direct executor. */
+    internal var writeExecutor: Executor = defaultWriteExecutor()
 
     /** Root causes already recorded this process (class name + message). */
     private val recordedRootCauses: MutableSet<String> =
@@ -109,9 +128,11 @@ class E2eFailureRecorder @Inject constructor(
             val key = root.javaClass.name + "|" + (root.message ?: "")
             if (!recordedRootCauses.add(key)) return@runCatching
             val now = System.currentTimeMillis()
-            val text = CrashReportFormatter.formatDiagnostic(tag, now, throwable)
             val crashType = throwable.javaClass.simpleName.ifBlank { "Unknown" }
-            store.writeReport(text, now, crashType)
+            enqueue {
+                val text = CrashReportFormatter.formatDiagnostic(tag, now, throwable)
+                store.writeReport(text, now, crashType)
+            }
         }
     }
 
@@ -141,9 +162,41 @@ class E2eFailureRecorder @Inject constructor(
         runCatching {
             if (!settings.enabled) return@runCatching
             val now = System.currentTimeMillis()
-            val text = CrashReportFormatter.formatDiagnostic(tag, now, E2eDiagnosticEvent(message))
-            store.writeReport(text, now, tag)
+            // The marker's stack is captured HERE, on the
+            // caller's thread — it is the diagnostic payload —
+            // while formatting/writing move to the writer.
+            val event = E2eDiagnosticEvent(message)
+            enqueue {
+                val text = CrashReportFormatter.formatDiagnostic(tag, now, event)
+                store.writeReport(text, now, tag)
+            }
         }
+    }
+
+    /** Queues one write; a full queue drops it instead of blocking. */
+    private fun enqueue(write: () -> Unit) {
+        try {
+            writeExecutor.execute { runCatching(write) }
+        } catch (rejected: RejectedExecutionException) {
+            // Diagnostics must never stall the path they observe.
+        }
+    }
+
+    private companion object {
+        /** Bounded diagnostic backlog; beyond this, newest events drop. */
+        const val WRITE_QUEUE_CAPACITY: Int = 256
+
+        fun defaultWriteExecutor(): Executor = ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(WRITE_QUEUE_CAPACITY),
+            { runnable ->
+                Thread(runnable, "relay-diagnostic-writer").apply { isDaemon = true }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
     }
 }
 

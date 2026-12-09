@@ -30,15 +30,16 @@ class CrashReportStore(private val reportsDir: File) {
         /**
          * Reports kept; older ones are deleted on write (rotation).
          *
-         * 50, not 10: a single handshake now produces ~6–10 error-log
-         * events (arrival, probe, bundle, capability, …), so a 10-cap
-         * rotation would evict the first half of one handshake while
-         * the second half was still being written — the log must hold
-         * at least one full handshake plus recent crash reports for
-         * the diagnosis to be readable. Reports are small text files
-         * (a few KB each), so 50 costs negligible storage.
+         * 200, not 50: presence/read-receipt/sent-ok events fire
+         * per data SMS, so one avatar burst plus thread-open
+         * presence evicted the avatar repair events themselves
+         * before they could be read (2026-12-08 late logs held
+         * only the last ~50 events, none of them the repair
+         * sends/refusals that would explain the stall). Reports
+         * are small text files (a few KB each), so 200 costs
+         * negligible storage.
          */
-        const val MAX_REPORTS: Int = 50
+        const val MAX_REPORTS: Int = 200
     }
 
     /**

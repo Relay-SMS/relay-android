@@ -669,6 +669,27 @@ internal class E2eHandshakeSignalHandler(
         return true
     }
 
+    /**
+     * One plain-SMS repair sub-chunk part
+     * ([ProfileAvatarSubChunkPacket]): parts reassemble into a
+     * whole chunk, which then takes the exact data-SMS chunk
+     * path above. Blocked senders dropped like every branch.
+     */
+    suspend fun handleProfileAvatarSubChunk(
+        address: String,
+        part: ProfileAvatarSubChunkPacket.Decoded,
+        now: Long,
+    ): Boolean {
+        if (isBlocked(address)) return false
+        val chunk = subChunkReassembler.addPart(
+            address.canonicalPhone(),
+            part,
+            now,
+        ) ?: return true
+        storeAvatarChunk(address, chunk, now)
+        return true
+    }
+
     /** Validates and stores one reassembled thumbnail; drops it silently when stale or invalid. */
     private suspend fun storeAvatarChunk(
         address: String,
@@ -760,6 +781,9 @@ internal class E2eHandshakeSignalHandler(
 
     /** The chunk reassembler for in-flight avatar thumbnails (one instance per handler). */
     private val avatarReassembler = ProfileAvatarReassembler()
+
+    /** Plain-SMS repair parts back into whole chunks. */
+    private val subChunkReassembler = ProfileAvatarSubChunkReassembler()
 
     /** Bounded delayed missing-chunk repair retries. */
     private val chunkRepairScheduler = AvatarChunkRepairScheduler(recorder)

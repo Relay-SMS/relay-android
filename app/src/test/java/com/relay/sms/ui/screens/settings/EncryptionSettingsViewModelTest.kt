@@ -82,7 +82,7 @@ class EncryptionSettingsViewModelTest {
         tempDir = Files.createTempDirectory("encryption-vm-test").toFile()
         store = CrashReportStore(File(tempDir, "crash-reports"))
         settings = mockk { every { enabled } returns true }
-        recorder = E2eFailureRecorder(store, settings)
+        recorder = E2eFailureRecorder(store, settings).apply { writeExecutor = { it.run() } }
         peers = mockk { every { observeVerifiedPeers() } returns emptyFlow() }
         accountManager = mockk()
         contacts = mockk()

@@ -28,6 +28,17 @@ import kotlinx.coroutines.launch
  * fires, and stops when the thumbnail completes. Asks remain
  * capped and spaced; scheduled attempts are capped separately so
  * a repeatedly refused radio send cannot loop forever.
+ *
+ * The cap is on NO-PROGRESS asks (2026-12-08 late logs: one
+ * phone exhausted three asks with five chunks still missing,
+ * the other sat at seven): carriers were dropping a quarter of
+ * the burst, so three asks could all lose their repair chunks.
+ * Eight spaced asks, a budget reset whenever the missing count
+ * actually shrinks, and up to [MAX_CYCLES] quiet-reset cycles
+ * (one wake after [RESET_MS] with no ask) bound the total
+ * while giving completion a real chance. Every ask names only
+ * the missing indices, so a repair answer is at most the
+ * missing count of paced data SMS, never a full re-burst.
  */
 internal class AvatarChunkRepairScheduler(
     private val recorder: E2eFailureRecorder,
@@ -50,6 +61,8 @@ internal class AvatarChunkRepairScheduler(
         var asks: Int = 0,
         var lastAskAtMs: Long = 0L,
         var scheduledAttempts: Int = 0,
+        var cycles: Int = 0,
+        var lastMissingCount: Int = Int.MAX_VALUE,
         var job: Job? = null,
         var attempt: Attempt? = null,
     )
@@ -65,6 +78,7 @@ internal class AvatarChunkRepairScheduler(
         val missing = attempt.missing() ?: return false
         val reserved = synchronized(states) {
             val state = stateFor(key, attempt)
+            noteProgressLocked(state, missing.second.size)
             reserveAskLocked(state).also { scheduleLocked(key, state) }
         }
         if (!reserved) return false
@@ -86,9 +100,25 @@ internal class AvatarChunkRepairScheduler(
         if (state.lastAskAtMs != 0L && now - state.lastAskAtMs >= resetMs) {
             state.asks = 0
             state.scheduledAttempts = 0
+            state.cycles = 0
         }
         state.attempt = attempt
         return state
+    }
+
+    /**
+     * Caller holds [states]. A shrinking missing count is proof
+     * repair chunks are landing, so the no-progress ask budget
+     * starts over; the count can shrink only chunkCount times,
+     * which keeps the total bounded.
+     */
+    private fun noteProgressLocked(state: State, missingCount: Int) {
+        if (missingCount < state.lastMissingCount &&
+            state.lastMissingCount != Int.MAX_VALUE
+        ) {
+            state.asks = 0
+        }
+        state.lastMissingCount = missingCount
     }
 
     /** Caller holds [states]; radio send happens after reservation, outside the lock. */
@@ -123,8 +153,14 @@ internal class AvatarChunkRepairScheduler(
     /** Caller holds [states]. */
     private fun scheduleLocked(key: String, state: State) {
         if (state.job?.isActive == true) return
-        if (state.asks >= maxRequests || state.scheduledAttempts >= maxRequests) return
-        val delayMs = (state.lastAskAtMs + minIntervalMs - nowMs()).coerceAtLeast(0L)
+        // Budget exhausted: arm one quiet-reset wake instead of
+        // stranding the avatar until the sender's next packet
+        // retry (30 minutes out). Cycles cap the total.
+        val exhausted = state.asks >= maxRequests
+        if (exhausted && state.cycles >= MAX_CYCLES) return
+        if (!exhausted && state.scheduledAttempts >= maxRequests) return
+        val dueAtMs = state.lastAskAtMs + if (exhausted) resetMs else minIntervalMs
+        val delayMs = (dueAtMs - nowMs()).coerceAtLeast(0L)
         recorder.recordEvent(
             "avatar-repair-retry-scheduled",
             "Avatar repair retry scheduled; delayMs=$delayMs; asks=${state.asks}.",
@@ -157,6 +193,16 @@ internal class AvatarChunkRepairScheduler(
                 if (state == null) {
                     false
                 } else {
+                    // Quiet-reset wake: the budget refills once
+                    // per cycle, then asks resume spaced as usual.
+                    if (state.asks >= maxRequests &&
+                        nowMs() - state.lastAskAtMs >= resetMs
+                    ) {
+                        state.asks = 0
+                        state.scheduledAttempts = 0
+                        state.cycles += 1
+                    }
+                    noteProgressLocked(state, missing.second.size)
                     reserveAskLocked(state).also { scheduleLocked(key, state) }
                 }
             }
@@ -165,8 +211,12 @@ internal class AvatarChunkRepairScheduler(
     }
 
     companion object {
-        const val MAX_REQUESTS: Int = 3
+        /** No-progress asks per cycle, spaced [MIN_INTERVAL_MS] apart. */
+        const val MAX_REQUESTS: Int = 8
         const val MIN_INTERVAL_MS: Long = 65_000L
         const val RESET_MS: Long = 10 * 60 * 1000L
+
+        /** Quiet-reset cycles after the first budget is exhausted. */
+        const val MAX_CYCLES: Int = 2
     }
 }

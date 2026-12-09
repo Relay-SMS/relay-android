@@ -48,7 +48,7 @@ class E2eModuleTest {
         tempDir.deleteRecursively()
     }
 
-    private fun recorder() = E2eFailureRecorder(store, settings)
+    private fun recorder() = E2eFailureRecorder(store, settings).apply { writeExecutor = { it.run() } }
 
     @Test
     fun `provideE2eCrypto degrades to the unavailable backend when the native library cannot load`() {

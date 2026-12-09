@@ -235,6 +235,7 @@ class E2eHandshakeHandler @Inject constructor(
         val profileAvatarChunk = ProfileAvatarChunkPacket.decode(data)
         val profileRequest = ProfileRequestPacket.decode(data)
         val profileChunkRequest = ProfileAvatarChunkRequestPacket.decode(data)
+        val profileSubChunk = ProfileAvatarSubChunkPacket.decode(data)
         val profileAck = ProfileAckPacket.decode(data)
         return when {
             presence != null -> signalHandler.handlePresence(address, presence, now)
@@ -273,6 +274,11 @@ class E2eHandshakeHandler @Inject constructor(
                 address,
                 profileChunkRequest,
                 subId,
+            )
+            profileSubChunk != null -> signalHandler.handleProfileAvatarSubChunk(
+                address,
+                profileSubChunk,
+                now,
             )
             profileAck != null -> signalHandler.handleProfileAck(address, profileAck)
             else -> when (val result = E2eHandshake.decodeWithReason(data)) {
@@ -316,6 +322,14 @@ class E2eHandshakeHandler @Inject constructor(
         now: Long = System.currentTimeMillis(),
     ): Boolean {
         val bytes = E2eHandshakeSms.parse(text) ?: return false
+        // Plain-SMS avatar repair parts ride probe-sized RLYH:
+        // packets (see ProfileAvatarSubChunkPacket); decode
+        // them before the handshake codec, which would drop
+        // the unknown type like an old build does.
+        val subChunk = ProfileAvatarSubChunkPacket.decode(bytes)
+        if (subChunk != null) {
+            return signalHandler.handleProfileAvatarSubChunk(address, subChunk, now)
+        }
         val packet = when (val result = E2eHandshake.decodeWithReason(bytes)) {
             is E2eHandshake.DecodeResult.Packet -> result.packet
             is E2eHandshake.DecodeResult.Failure -> {

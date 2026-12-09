@@ -111,6 +111,19 @@ class ProfileSender @Inject constructor(
     /** Last missing-chunk repair send per canonical peer (rate limit). */
     private val lastRepairByPeer = mutableMapOf<String, Long>()
 
+    /** Last plain-SMS repair request answered per peer: hash + indices + when. */
+    private val lastRepairRequestByPeer =
+        mutableMapOf<String, Triple<String, List<Int>, Long>>()
+
+    /**
+     * Spacing between plain-SMS repair parts. Slow on purpose
+     * (Kristin: up to ~5 minutes acceptable): a typical repair
+     * is 15–21 parts, so this lands it in about 1–2 minutes
+     * without a burst carriers throttle. Internal var so tests
+     * can zero it.
+     */
+    internal var repairPacingMs: Long = REPAIR_PACING_MS
+
     /** Last profile stamp announced (packet + chunks) per canonical peer, this process. */
     private val lastAnnouncedByPeer = mutableMapOf<String, Long>()
 
@@ -754,10 +767,35 @@ class ProfileSender @Inject constructor(
             )
             return false
         }
+        // Plain-SMS repair parts take minutes to pace out; the
+        // receiver re-asks every 65 s meanwhile. An identical
+        // request inside the dedupe window is the same repair
+        // still landing, not a new one — answering it again
+        // would double the plain-SMS count for nothing. A
+        // changed index set (progress) always answers.
+        val lastRequest = synchronized(lastRepairRequestByPeer) {
+            lastRepairRequestByPeer[canonical]
+        }
+        if (lastRequest != null &&
+            lastRequest.first == request.avatarHashHex &&
+            lastRequest.second == request.missingIndices &&
+            now - lastRequest.third < REPAIR_DEDUPE_MS
+        ) {
+            recorder?.recordEvent(
+                "avatar-repair-refused",
+                "Avatar repair refused; reason=duplicate-request; " +
+                    "missingChunks=${request.missingIndices.size}.",
+            )
+            return false
+        }
         synchronized(lastRepairByPeer) { lastRepairByPeer[canonical] = now }
+        synchronized(lastRepairRequestByPeer) {
+            lastRepairRequestByPeer[canonical] =
+                Triple(request.avatarHashHex, request.missingIndices, now)
+        }
         return withContext(Dispatchers.IO) {
             burstMutex.withLock {
-                sendThumbnailChunks(
+                sendRepairPartsPlainSms(
                     address,
                     subId,
                     request.updatedAtMs,
@@ -768,15 +806,61 @@ class ProfileSender @Inject constructor(
             }
             recorder?.recordEvent(
                 "avatar-repair-sent",
-                "Avatar repair sent; missingChunks=${request.missingIndices.size}.",
+                "Avatar repair sent; missingChunks=${request.missingIndices.size}; " +
+                    "channel=plain-sms.",
             )
             true
+        }
+    }
+
+    /**
+     * The missing chunks as plain-SMS sub-chunk parts
+     * ([ProfileAvatarSubChunkPacket]), paced by
+     * [repairPacingMs]. Only the named indices, never the
+     * whole thumbnail; each part is one single-segment
+     * `RLYH:` text, hidden in Relay on new and old builds.
+     */
+    private suspend fun sendRepairPartsPlainSms(
+        address: String,
+        subId: Int?,
+        updatedAtMs: Long,
+        thumbnail: ByteArray,
+        missingIndices: List<Int>,
+    ) {
+        val chunks = runCatching { ProfileAvatarChunkPacket.chunk(thumbnail) }.getOrNull()
+            ?: return
+        var first = true
+        for (index in missingIndices.filter { it in chunks.indices }) {
+            val parts = runCatching {
+                ProfileAvatarSubChunkPacket.encodeParts(
+                    updatedAtMs,
+                    index,
+                    chunks.size,
+                    chunks[index],
+                )
+            }.getOrNull() ?: continue
+            for (part in parts) {
+                if (!first && repairPacingMs > 0) delay(repairPacingMs)
+                first = false
+                dataSmsSender.sendTextMessage(
+                    address = address,
+                    subId = subId,
+                    text = E2eHandshakeSms.encode(part),
+                    kind = DataSmsKind.PROFILE_AVATAR,
+                )
+            }
         }
     }
 
     companion object {
         /** Spacing between avatar chunk data SMS in one burst. */
         const val CHUNK_PACING_MS: Long = 1_000L
+
+        /** Spacing between plain-SMS repair parts (slow, bounded). */
+        const val REPAIR_PACING_MS: Long = 5_000L
+
+        /** Identical repair requests inside this window are duplicates. */
+        const val REPAIR_DEDUPE_MS: Long = 4 * 60 * 1000L
 
         /** Duplicate-burst coalescing window per peer + avatar. */
         const val BURST_DEDUPE_MS: Long = 6 * 60 * 60 * 1000L

@@ -67,7 +67,14 @@ object CrashReportFormatter {
      * simple name; anything filename-unsafe in it becomes '_'.
      */
     fun fileNameFor(timestampMillis: Long, crashType: String): String {
-        val safeType = crashType.replace(SAFE_TYPE, "_").ifBlank { "Unknown" }
+        // Fast path without the regex: tags and exception names
+        // are already filename-safe, and this runs per diagnostic
+        // write (the ANR stack sat in the regex matcher).
+        val safeType = if (crashType.all { it.isLetterOrDigit() || it in "._$-" }) {
+            crashType
+        } else {
+            crashType.replace(SAFE_TYPE, "_")
+        }.ifBlank { "Unknown" }
         return "crash-$timestampMillis-$safeType.txt"
     }
 

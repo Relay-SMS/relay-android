@@ -25,6 +25,7 @@ class ProfileSenderTest {
 
     private class RecordingSender : E2eDataSmsSender {
         val sent = mutableListOf<ByteArray>()
+        val sentTexts = mutableListOf<String>()
 
         override fun sendDataMessage(
             address: String,
@@ -42,7 +43,15 @@ class ProfileSenderTest {
             subId: Int?,
             text: String,
             kind: DataSmsKind,
-        ): Boolean = true
+        ): Boolean {
+            sentTexts += text
+            return true
+        }
+
+        /** Plain-SMS repair parts decoded back to their chunk indices. */
+        fun repairPartIndices(): List<Int> = sentTexts.mapNotNull { text ->
+            E2eHandshakeSms.parse(text)?.let { ProfileAvatarSubChunkPacket.decode(it) }
+        }.map { it.chunkIndex }
     }
 
     private fun senderWith(
@@ -150,7 +159,7 @@ class ProfileSenderTest {
         val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
         val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
         val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
-        sender.chunkPacingMs = 0
+        sender.repairPacingMs = 0
         val request = ProfileAvatarChunkRequestPacket.Decoded(
             updatedAtMs = 456L,
             avatarHashHex = hash,
@@ -158,9 +167,16 @@ class ProfileSenderTest {
             missingIndices = listOf(1, 3),
         )
         assertThat(sender.resendMissingChunks("5551234567", null, request)).isTrue()
-        val chunks = recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) }
-        assertThat(chunks.map { it.chunkIndex }).containsExactly(1, 3).inOrder()
-        // Repeat profile packet last (burst-end marker).
+        // Combo: missing chunks travel as plain-SMS sub-chunk
+        // parts only — no data-SMS chunk packets — and every
+        // part is one hidden single-segment RLYH: text.
+        assertThat(recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) })
+            .isEmpty()
+        assertThat(recording.repairPartIndices().distinct())
+            .containsExactly(1, 3).inOrder()
+        assertThat(recording.sentTexts.all { it.length == E2eHandshakeSms.PROBE_TEXT_LENGTH })
+            .isTrue()
+        // Repeat profile packet last (burst-end marker, data SMS).
         assertThat(ProfilePacket.decode(recording.sent.last())).isNotNull()
     }
 
@@ -174,7 +190,7 @@ class ProfileSenderTest {
         val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
         val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
         val sender = senderWith(E2ePeerState.ENCRYPTED, snapshot, recording)
-        sender.chunkPacingMs = 0
+        sender.repairPacingMs = 0
         var now = 1_000_000L
         sender.nowMs = { now }
         val request = ProfileAvatarChunkRequestPacket.Decoded(
@@ -184,16 +200,18 @@ class ProfileSenderTest {
             missingIndices = listOf(1, 3),
         )
         assertThat(sender.resendMissingChunks("5551234567", null, request)).isTrue()
-        // Inside the window a repeat ask is refused (bounded),
-        // but the window is short: the receiver's next ask
-        // (65 s spacing) must be answered, not silenced for
-        // 10 minutes while its ask budget burns.
+        // Inside the window a repeat ask is refused (bounded):
+        // first the rate limit, then the duplicate-request
+        // dedupe while the plain-SMS parts are still landing.
         assertThat(sender.resendMissingChunks("5551234567", null, request)).isFalse()
         now += ProfileSender.REPAIR_MIN_INTERVAL_MS + 1
+        assertThat(sender.resendMissingChunks("5551234567", null, request)).isFalse()
+        // After the dedupe window the same ask answers again —
+        // bounded, never silenced for good.
+        now += ProfileSender.REPAIR_DEDUPE_MS
         assertThat(sender.resendMissingChunks("5551234567", null, request)).isTrue()
-        val chunks = recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) }
-        assertThat(chunks.map { it.chunkIndex })
-            .containsExactly(1, 3, 1, 3).inOrder()
+        assertThat(recording.repairPartIndices().distinct())
+            .containsExactly(1, 3).inOrder()
     }
 
     @Test

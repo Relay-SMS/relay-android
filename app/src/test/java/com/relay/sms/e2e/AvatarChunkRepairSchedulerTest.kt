@@ -54,6 +54,7 @@ class AvatarChunkRepairSchedulerTest {
             listOf(1, 2, 3, 4, 5),
             listOf(2, 3, 4, 5, 6),
         ).inOrder()
+        scheduler.cancel("peer|hash|1")
     }
 
     @Test
@@ -82,6 +83,7 @@ class AvatarChunkRepairSchedulerTest {
         runCurrent()
 
         assertThat(sends).isEqualTo(1)
+        scheduler.cancel("peer|hash|1")
     }
 
     @Test
@@ -103,13 +105,103 @@ class AvatarChunkRepairSchedulerTest {
         )
 
         assertThat(scheduler.observe("peer|hash|1", attempt)).isFalse()
-        repeat(5) {
+        repeat(12) {
             now += 65_000L
             advanceTimeBy(65_000L)
             runCurrent()
         }
 
-        // Initial attempt plus at most three scheduled attempts.
+        // Initial attempt plus at most MAX_REQUESTS scheduled attempts.
+        assertThat(sends).isEqualTo(1 + AvatarChunkRepairScheduler.MAX_REQUESTS)
+        scheduler.cancel("peer|hash|1")
+    }
+
+    @Test
+    fun `exhausted budget wakes after quiet reset and stays bounded`() = runTest {
+        var now = 1_000L
+        var sends = 0
+        val scheduler = AvatarChunkRepairScheduler(
+            recorder = recorder(),
+            scope = TestScope(testScheduler),
+            nowMs = { now },
+            maxRequests = 2,
+        )
+        val attempt = AvatarChunkRepairScheduler.Attempt(
+            missing = { 20 to listOf(1, 2, 3, 4, 5) },
+            isComplete = { false },
+            send = {
+                sends += 1
+                true
+            },
+        )
+
+        assertThat(scheduler.observe("peer|hash|1", attempt)).isTrue()
+        // Second ask via the scheduled retry; budget now exhausted.
+        now += 65_000L
+        advanceTimeBy(65_000L)
+        runCurrent()
+        assertThat(sends).isEqualTo(2)
+        // A repeat profile packet is refused max-asks, no send.
+        assertThat(scheduler.observe("peer|hash|1", attempt)).isFalse()
+        assertThat(sends).isEqualTo(2)
+
+        // The quiet-reset wake refills the budget without any
+        // new profile packet, then asks resume spaced.
+        now += AvatarChunkRepairScheduler.RESET_MS
+        advanceTimeBy(AvatarChunkRepairScheduler.RESET_MS)
+        runCurrent()
+        assertThat(sends).isEqualTo(3)
+        now += 65_000L
+        advanceTimeBy(65_000L)
+        runCurrent()
         assertThat(sends).isEqualTo(4)
+
+        // Second quiet-reset cycle: wake, then spaced ask.
+        now += AvatarChunkRepairScheduler.RESET_MS
+        advanceTimeBy(AvatarChunkRepairScheduler.RESET_MS)
+        runCurrent()
+        assertThat(sends).isEqualTo(5)
+        now += 65_000L
+        advanceTimeBy(65_000L)
+        runCurrent()
+        assertThat(sends).isEqualTo(6)
+        // Cycles exhausted: no further wake is armed.
+        now += AvatarChunkRepairScheduler.RESET_MS
+        advanceTimeBy(AvatarChunkRepairScheduler.RESET_MS)
+        runCurrent()
+        assertThat(sends).isEqualTo(6)
+        scheduler.cancel("peer|hash|1")
+    }
+
+    @Test
+    fun `shrinking missing count resets the no-progress budget`() = runTest {
+        var now = 1_000L
+        var missingCount = 5
+        var sends = 0
+        val scheduler = AvatarChunkRepairScheduler(
+            recorder = recorder(),
+            scope = TestScope(testScheduler),
+            nowMs = { now },
+            maxRequests = 1,
+        )
+        val attempt = AvatarChunkRepairScheduler.Attempt(
+            missing = { 20 to (1..missingCount).toList() },
+            isComplete = { false },
+            send = {
+                sends += 1
+                true
+            },
+        )
+
+        assertThat(scheduler.observe("peer|hash|1", attempt)).isTrue()
+        now += 65_000L
+        // Same missing count: budget exhausted, refused.
+        assertThat(scheduler.observe("peer|hash|1", attempt)).isFalse()
+        // Repair chunks landed: progress refills the budget.
+        missingCount = 3
+        now += 65_000L
+        assertThat(scheduler.observe("peer|hash|1", attempt)).isTrue()
+        assertThat(sends).isEqualTo(2)
+        scheduler.cancel("peer|hash|1")
     }
 }
