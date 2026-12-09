@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.model.NOTE_TITLE_MAX_LENGTH
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.theme.RelayText
@@ -64,10 +65,9 @@ fun RenameNoteDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = { onConfirm(saisie) },
-                confirm = true,
                 enabled = saisie.isNotBlank(),
             )
         },

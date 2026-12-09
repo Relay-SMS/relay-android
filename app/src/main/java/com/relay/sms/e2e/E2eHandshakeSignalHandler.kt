@@ -532,6 +532,7 @@ internal class E2eHandshakeSignalHandler(
         // Serialized with chunk completion: profile and
         // chunks race on a multi-thread dispatcher, and the
         // orphan buffer lost thumbnails to that race.
+        var packetWon = false
         profileMutex.withLock {
             val won = runCatching {
                 store.applyIfNewer(
@@ -541,6 +542,7 @@ internal class E2eHandshakeSignalHandler(
                     packet.avatarHashHex,
                 )
             }.getOrDefault(false)
+            packetWon = won
             // PII-free diagnostic: whether the packet won
             // last-writer-wins and whether it carried an
             // avatar (a winning no-avatar packet is the
@@ -633,14 +635,46 @@ internal class E2eHandshakeSignalHandler(
         } else if (hash != null) {
             chunkRepairScheduler.cancel("$sender|$hash|${packet.updatedAtMs}")
         }
+        // Stranded-thumbnail self-heal: the packet is held
+        // (or lost last-writer-wins to a future-stamped
+        // record) but no thumbnail file and NO reassembly in
+        // flight — every chunk was dropped, or completed
+        // before the packet and expired from the pending
+        // buffer. The missing-chunk ask above cannot fire
+        // (nothing to name), so the old avatar showed forever
+        // (2026-12-09). Ask for the profile in full instead:
+        // the sender re-stamps past our record if needed and
+        // forces the chunks past its burst dedupe.
+        // Throttled per peer; the sender's ack-retry packets
+        // re-trigger this until it lands.
+        val stranded = hash != null && !complete && missingCount < 0 &&
+            store.avatarFile(sender, hash) == null
+        val heldDiffers = held != null &&
+            (
+                held.updatedAtMs != packet.updatedAtMs ||
+                    held.avatarHashHex != packet.avatarHashHex
+                )
+        val lostLww = !packetWon && heldDiffers
+        if ((stranded || lostLww) && profileHealDue(sender)) {
+            optionalStores.profileSender?.sendProfileRequest(
+                address = address,
+                subId = subId,
+                knownUpdatedAtMs = held?.updatedAtMs ?: packet.updatedAtMs,
+                knownAvatarHashHex = held?.avatarHashHex,
+                hasAvatarFile = held?.avatarHashHex?.let {
+                    store.avatarFile(sender, it) != null
+                } ?: false,
+            )
+        }
         // PII-free avatar diagnostic (exportable error log):
         // separates "name packet landed, chunks missing" from
         // "profile lost last-writer-wins" from "complete, acked".
         // Counts/states only — no address, name, hash, or bytes.
         recorder.recordEvent(
             "avatar-profile-received",
-            "Profile received; avatar=${hash != null}; complete=$complete; " +
-                "missingChunks=$missingCount; repairAsked=$repairAsked.",
+            "Profile received; won=$packetWon; avatar=${hash != null}; " +
+                "complete=$complete; missingChunks=$missingCount; " +
+                "repairAsked=$repairAsked.",
         )
         return true
     }
@@ -787,6 +821,28 @@ internal class E2eHandshakeSignalHandler(
 
     /** Bounded delayed missing-chunk repair retries. */
     private val chunkRepairScheduler = AvatarChunkRepairScheduler(recorder)
+
+    /** Last stranded-profile heal request per canonical peer (throttle). */
+    private val profileHealAtMs = mutableMapOf<String, Long>()
+
+    private companion object {
+        /** Minimum spacing between stranded-profile heal requests to one peer. */
+        const val PROFILE_HEAL_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L
+    }
+
+    /** True (and stamps the throttle) when a heal request may go to [sender]. */
+    private fun profileHealDue(sender: String): Boolean {
+        val now = System.currentTimeMillis()
+        return synchronized(profileHealAtMs) {
+            val last = profileHealAtMs[sender] ?: 0L
+            if (now - last < PROFILE_HEAL_MIN_INTERVAL_MS) {
+                false
+            } else {
+                profileHealAtMs[sender] = now
+                true
+            }
+        }
+    }
 
     /** One group last-viewed frame: delegate to the receiver built below. */
     suspend fun handleGroupLastViewed(

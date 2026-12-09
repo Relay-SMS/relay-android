@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -84,12 +83,18 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.TopSearchPill
 import com.relay.sms.ui.components.bottomMenuSelectAction
 import com.relay.sms.ui.components.showError
+import com.relay.sms.ui.screens.conversations.ConversationListItem
 import com.relay.sms.ui.screens.conversations.MainMenuViewModel
+import com.relay.sms.ui.screens.conversations.conversationSections
 import com.relay.sms.ui.screens.conversations.isConversationEncrypted
+import com.relay.sms.ui.screens.conversations.shouldGroupByDate
+import com.relay.sms.ui.screens.conversations.splitPinnedSections
+import com.relay.sms.ui.screens.conversations.trierListItems
 import com.relay.sms.ui.screens.notes.NoteRow
 import com.relay.sms.ui.security.StrongBiometrics
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
+import com.relay.sms.ui.util.rememberChatFormatters
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -574,6 +579,11 @@ fun VaultScreen(
     // v1.13.0 — sélection multiple bulk move-out.
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     val selectionMode by viewModel.selectionMode.collectAsStateWithLifecycle()
+    // Date labels (2026-12-09) — the Vault groups like the main
+    // list: the shared sort mode decides date grouping, and the
+    // app locale sets the week boundary.
+    val sortMode by mainMenuViewModel.sortMode.collectAsStateWithLifecycle()
+    val appLocale = rememberChatFormatters().locale
 
     /*
      * v1.25.4 — le Coffre ne réagit qu'une fois sa destination réellement au premier plan.
@@ -844,6 +854,17 @@ fun VaultScreen(
             vaultNotes.filter { it.title.contains(q, ignoreCase = true) }
         }
     }
+    // Date labels (2026-12-09) — conversations and notes merge
+    // into one list sorted like the main list, so the shared
+    // section builder can head them Pinned / Today / Yesterday /
+    // This week / This month / Older. Searching flattens the
+    // sections, exactly like the main list.
+    val vaultItems = remember(vaultSearch.visibleRows, visibleVaultNotes, sortMode) {
+        vaultListItems(vaultSearch.visibleRows, visibleVaultNotes, sortMode)
+    }
+    val (pinnedVaultItems, otherVaultItems) = remember(vaultItems, vaultSearch.query) {
+        splitPinnedSections(vaultItems, vaultSearch.query.isNotBlank())
+    }
 
     Scaffold(
         topBar = topBar@{
@@ -863,7 +884,6 @@ fun VaultScreen(
                 query = vaultSearch.query,
                 onQueryChange = vaultSearch.onQueryChange,
                 trailingMenu = {
-                    val sortMode by mainMenuViewModel.sortMode.collectAsStateWithLifecycle()
                     val menuClientMode by mainMenuViewModel.isClientMode
                         .collectAsStateWithLifecycle()
                     MainOverflowMenuButton(
@@ -943,7 +963,7 @@ fun VaultScreen(
                     )
                 }
                 else -> {
-                    if (vaultSearch.visibleRows.isEmpty() && visibleVaultNotes.isEmpty()) {
+                    if (vaultItems.isEmpty()) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.Center,
@@ -976,32 +996,26 @@ fun VaultScreen(
                             }
                         }
                     } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            items(vaultSearch.visibleRows, key = { it.id }) { c ->
-                                VaultConversationRowItem(
-                                    conversation = c,
-                                    contactPhotoUri = contactPhotos[c.id],
-                                    groupMemberPhotos = groupMemberPhotos[c.id],
-                                    isEncrypted = isConversationEncrypted(
-                                        c,
-                                        encryptedAddresses,
-                                        groupEncryptedAddresses,
-                                    ),
-                                    isSelected = selectedIds.contains(c.id),
-                                    selectionMode = selectionMode,
-                                    onOpenThread = onOpenThread,
-                                    onToggleSelection = { viewModel.toggleSelection(it) },
-                                    onShowActions = { vaultSheetTarget = it },
-                                )
-                            }
-                            items(visibleVaultNotes, key = { "n-${it.id}" }) { note ->
-                                NoteRow(
-                                    note = note,
-                                    onClick = { onOpenNote(note.id) },
-                                    onLongClick = { vaultNoteSheetTarget = note.id },
-                                )
-                            }
-                        }
+                        VaultList(
+                            pinned = pinnedVaultItems,
+                            other = otherVaultItems,
+                            groupByDate = shouldGroupByDate(
+                                vaultSearch.query.isNotBlank(),
+                                sortMode,
+                            ),
+                            locale = appLocale,
+                            contactPhotos = contactPhotos,
+                            groupMemberPhotos = groupMemberPhotos,
+                            encryptedAddresses = encryptedAddresses,
+                            groupEncryptedAddresses = groupEncryptedAddresses,
+                            selectedIds = selectedIds,
+                            selectionMode = selectionMode,
+                            onOpenThread = onOpenThread,
+                            onToggleSelection = { viewModel.toggleSelection(it) },
+                            onShowActions = { vaultSheetTarget = it },
+                            onOpenNote = onOpenNote,
+                            onShowNoteActions = { vaultNoteSheetTarget = it },
+                        )
                     }
                 }
             }
@@ -1088,6 +1102,91 @@ fun VaultScreen(
             onBulkSelect = {
                 viewModel.toggleSelection(pendingSheet)
                 vaultSheetTarget = null
+            },
+        )
+    }
+}
+
+/**
+ * Date labels (2026-12-09) — the Vault's merged rows in main-list
+ * order: conversations and notes together under the shared sort
+ * (pinned first, then recency, or unread-first), ready for the
+ * shared Pinned / Today / Yesterday section builder. Pure so the
+ * merge is unit-testable without a Compose host.
+ */
+internal fun vaultListItems(
+    conversations: List<Conversation>,
+    notes: List<Note>,
+    sortMode: com.relay.sms.domain.settings.SortMode,
+): List<ConversationListItem> = trierListItems(
+    conversations.map { ConversationListItem.ConversationItem(it) } +
+        notes.map { ConversationListItem.NoteItem(it) },
+    sortMode,
+)
+
+/**
+ * Date labels (2026-12-09) — the Vault rows under the main list's
+ * shared sections (Pinned / Today / Yesterday / This week / This
+ * month / Older), extracted from [VaultScreen] (Detekt LongMethod).
+ */
+@Composable
+private fun VaultList(
+    pinned: List<ConversationListItem>,
+    other: List<ConversationListItem>,
+    groupByDate: Boolean,
+    locale: java.util.Locale,
+    contactPhotos: Map<Long, String>,
+    groupMemberPhotos: Map<Long, List<String?>>,
+    encryptedAddresses: Set<String>,
+    groupEncryptedAddresses: Set<String>,
+    selectedIds: Set<Long>,
+    selectionMode: Boolean,
+    onOpenThread: (Long) -> Unit,
+    onToggleSelection: (Long) -> Unit,
+    onShowActions: (Long) -> Unit,
+    onOpenNote: (Long) -> Unit,
+    onShowNoteActions: (Long) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        // Same row gap as the main list, so the
+        // shared section headers sit identically.
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        conversationSections(
+            pinned = pinned,
+            other = other,
+            groupByDate = groupByDate,
+            locale = locale,
+            itemContent = { item ->
+                when (item) {
+                    is ConversationListItem.ConversationItem -> {
+                        val c = item.conversation
+                        VaultConversationRowItem(
+                            conversation = c,
+                            contactPhotoUri = contactPhotos[c.id],
+                            groupMemberPhotos = groupMemberPhotos[c.id],
+                            isEncrypted = isConversationEncrypted(
+                                c,
+                                encryptedAddresses,
+                                groupEncryptedAddresses,
+                            ),
+                            isSelected = selectedIds.contains(c.id),
+                            selectionMode = selectionMode,
+                            onOpenThread = onOpenThread,
+                            onToggleSelection = onToggleSelection,
+                            onShowActions = onShowActions,
+                        )
+                    }
+                    is ConversationListItem.NoteItem -> {
+                        val note = item.note
+                        NoteRow(
+                            note = note,
+                            onClick = { onOpenNote(note.id) },
+                            onLongClick = { onShowNoteActions(note.id) },
+                        )
+                    }
+                }
             },
         )
     }

@@ -92,7 +92,7 @@ class BootStatusResponderProfileRequestTest {
         val sentSnapshot = slot<OwnProfileRepository.Snapshot>()
         val sentChunks = slot<Boolean>()
         every {
-            sender.sendProfileAsync(any(), any(), capture(sentSnapshot), capture(sentChunks))
+            sender.sendProfileAsync(any(), any(), capture(sentSnapshot), capture(sentChunks), any())
         } returns Unit
         val peers = mockk<E2ePeerRepository>()
         coEvery { peers.state(any()) } returns E2ePeerState.ENCRYPTED
@@ -176,7 +176,7 @@ class BootStatusResponderProfileRequestTest {
         )
 
         assertThat(answered).isFalse()
-        verify(exactly = 0) { sender.sendProfileAsync(any(), any(), any(), any()) }
+        verify(exactly = 0) { sender.sendProfileAsync(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a plain boot answer sends no profile, a flagged ask does`() = runTest {
@@ -198,7 +198,7 @@ class BootStatusResponderProfileRequestTest {
                 readRequested = true,
             ),
         )
-        verify(exactly = 0) { sender.sendProfileAsync(any(), any(), any(), any()) }
+        verify(exactly = 0) { sender.sendProfileAsync(any(), any(), any(), any(), any()) }
 
         responder.onStatusRequest(
             address = "5551234567",
@@ -209,7 +209,7 @@ class BootStatusResponderProfileRequestTest {
             ),
         )
         verify(exactly = 1) {
-            sender.sendProfileAsync("5551234567", any(), ours, false)
+            sender.sendProfileAsync("5551234567", any(), ours, false, false)
         }
     }
 }

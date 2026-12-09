@@ -115,7 +115,7 @@ class ContactsReader @Inject constructor(
         val key = rawPhone.normalizePhone()
         val now = System.currentTimeMillis()
         cache.get(key)?.let { cached ->
-            if (!isStale(cached.contact, cached.cachedAtMs, now)) return cached.contact
+            if (!isStale(cached.cachedAtMs, now)) return cached.contact
             cache.remove(key)
         }
         negativeCache.get(key)?.let { cachedAtMs ->
@@ -137,6 +137,11 @@ class ContactsReader @Inject constructor(
             // number as the user entered it"): the strict check
             // reads it at index 4.
             ContactsContract.PhoneLookup.NUMBER,
+            // The photo row id (index 5): versions the photo
+            // URIs below — the URI itself is stable across a
+            // photo replacement, so the image cache served the
+            // OLD face forever (2026-12-09).
+            ContactsContract.PhoneLookup.PHOTO_ID,
         )
         // Scan EVERY strict-matching row, not just the first:
         // duplicate contacts for one number are common (a synced
@@ -160,8 +165,9 @@ class ContactsReader @Inject constructor(
                 if (storedNumber == null || !numbersMatchStrict(rawPhone, storedNumber)) {
                     continue
                 }
-                val thumbnail = c.getString(2)
-                val full = c.getString(3)
+                val photoId = if (c.isNull(5)) null else c.getLong(5)
+                val thumbnail = versionedPhotoUri(c.getString(2), photoId)
+                val full = versionedPhotoUri(c.getString(3), photoId)
                 val rank = when {
                     thumbnail != null -> 0
                     full != null -> 1
@@ -342,7 +348,13 @@ class ContactsReader @Inject constructor(
             val bytes = blob ?: return null
             val dir = File(context.cacheDir, "contact-photos")
             if (!dir.exists()) dir.mkdirs()
-            val file = File(dir, "$contactId.jpg")
+            // Hash-named: the same path overwritten with a new
+            // photo read as the cached old bitmap in the image
+            // loader (2026-12-09).
+            val hash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(bytes).take(8)
+                .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+            val file = File(dir, "$contactId-$hash.jpg")
             val tmp = File(dir, "$contactId.tmp")
             tmp.writeBytes(bytes)
             if (!tmp.renameTo(file)) {
@@ -370,6 +382,9 @@ class ContactsReader @Inject constructor(
             // a contact with only PHOTO_URI must not read as
             // photo-less in the picker / contact sync.
             ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
+            // Photo row id (index 5): versions the URIs, see
+            // the lookup projection.
+            ContactsContract.CommonDataKinds.Phone.PHOTO_ID,
         )
         val rows = mutableMapOf<Long, Contact>()
         resolver.query(
@@ -383,8 +398,9 @@ class ContactsReader @Inject constructor(
                 val id = c.getLong(0)
                 val name = c.getString(1)
                 val number = c.getString(2) ?: continue
-                val thumbnail = c.getString(3)
-                val full = c.getString(4)
+                val photoId = if (c.isNull(5)) null else c.getLong(5)
+                val thumbnail = versionedPhotoUri(c.getString(3), photoId)
+                val full = versionedPhotoUri(c.getString(4), photoId)
                 val photo = thumbnail ?: full
                 val existing = rows[id]
                 if (existing == null) {
@@ -652,10 +668,28 @@ class ContactsReader @Inject constructor(
         /** Largest raw Photo blob materialized as a contact photo. */
         const val MAX_CONTACT_PHOTO_BLOB_BYTES: Int = 2 * 1024 * 1024
 
-        /** Whether a cached [contact] must be revalidated at [nowMs]. Pure. */
-        fun isStale(contact: Contact, cachedAtMs: Long, nowMs: Long): Boolean =
-            contact.photoUri == null && contact.photoFullUri == null &&
-                nowMs - cachedAtMs >= STALE_CACHE_TTL_MS
+        /**
+         * Whether a cached contact must be revalidated at
+         * [nowMs]. Pure. Photo-bearing contacts revalidate
+         * too: the old rule cached them for the process
+         * lifetime, so a replaced address-book photo never
+         * re-read its new photo id (2026-12-09).
+         */
+        fun isStale(cachedAtMs: Long, nowMs: Long): Boolean =
+            nowMs - cachedAtMs >= STALE_CACHE_TTL_MS
+
+        /**
+         * [uri] with the photo row id as a fragment, or [uri]
+         * unchanged when either is absent. The contact photo
+         * URI (`contacts/<id>/photo`) does not change when
+         * the photo is replaced, and the image loader caches
+         * by URI — memory and disk — so the old face showed
+         * indefinitely. The fragment is ignored by the
+         * provider and changes the cache key with the photo.
+         * Pure.
+         */
+        fun versionedPhotoUri(uri: String?, photoId: Long?): String? =
+            if (uri == null || photoId == null) uri else "$uri#photo$photoId"
     }
 }
 

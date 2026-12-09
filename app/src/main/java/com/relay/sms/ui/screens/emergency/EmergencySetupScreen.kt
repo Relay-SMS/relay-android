@@ -57,6 +57,7 @@ import com.relay.sms.domain.emergency.EmergencyTemplate
 import com.relay.sms.system.safety.rememberSafetyMessageTexts
 import com.relay.sms.ui.components.BanniereRoleSmsManquant
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySection
 import com.relay.sms.ui.components.RelaySnackbarHost
@@ -480,10 +481,9 @@ private fun UnsavedChangesDialog(
             )
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.safety_call_setup_save),
                 onClick = onSave,
-                confirm = true,
             )
         },
         dismissButton = {

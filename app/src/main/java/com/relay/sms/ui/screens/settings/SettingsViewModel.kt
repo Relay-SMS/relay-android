@@ -300,7 +300,16 @@ class SettingsViewModel @Inject constructor(
             val before = runCatching { repository.snapshot() }.getOrNull()
             val result = repository.setAvatarFromUri(uri)
             if (result is OwnProfileRepository.AvatarSaveResult.Saved) {
-                pushProfileAfterEdit(before?.displayName)
+                // Push off the save's critical path: the fan-out
+                // paces chunk bursts to every recent peer, and
+                // awaiting it kept the Settings spinner up for
+                // minutes after the avatar was already saved
+                // (2026-12-09).
+                viewModelScope.launch {
+                    withContext(NonCancellable) {
+                        pushProfileAfterEdit(before?.displayName)
+                    }
+                }
             }
             result
         }
@@ -314,7 +323,11 @@ class SettingsViewModel @Inject constructor(
         val before = runCatching { repository.snapshot() }.getOrNull()
         val result = repository.setAvatarFromBitmap(bitmap)
         if (result is OwnProfileRepository.AvatarSaveResult.Saved) {
-            pushProfileAfterEdit(before?.displayName)
+            viewModelScope.launch {
+                withContext(NonCancellable) {
+                    pushProfileAfterEdit(before?.displayName)
+                }
+            }
         }
         result
     }

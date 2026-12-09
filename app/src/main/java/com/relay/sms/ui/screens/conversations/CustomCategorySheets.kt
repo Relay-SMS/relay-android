@@ -49,6 +49,7 @@ import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
@@ -301,13 +302,12 @@ fun CategoryAssignSheet(
                     text = stringResource(R.string.action_cancel),
                     onClick = onDismiss,
                 )
-                RelayTextButton(
+                RelayPillButton(
                     text = stringResource(R.string.action_save),
                     onClick = {
                         onSaveAssignment(checkedBuiltins, checkedCustoms.toList())
                         onDismiss()
                     },
-                    confirm = true,
                 )
             }
         }
@@ -397,7 +397,7 @@ fun CustomCategoryEditDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = {
                     val trimmed = name.trim()
@@ -405,7 +405,6 @@ fun CustomCategoryEditDialog(
                         onConfirm(trimmed, selectedColor?.toArgb())
                     }
                 },
-                confirm = true,
                 enabled = name.trim().isNotEmpty(),
             )
         },

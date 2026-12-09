@@ -119,6 +119,7 @@ import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPickerDialog
 import com.relay.sms.ui.components.RelayPickerOption
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
@@ -2356,7 +2357,7 @@ private fun SignatureRow(current: String?, onChange: (String?) -> Unit) {
                 }
             },
             confirmButton = {
-                RelayTextButton(
+                RelayPillButton(
                     text = stringResource(R.string.action_save),
                     onClick = {
                         dialogOpen = false
@@ -2364,7 +2365,6 @@ private fun SignatureRow(current: String?, onChange: (String?) -> Unit) {
                         // que `SendSmsUseCase` retombe sur sa branche sans suffixe.
                         onChange(value.trim().takeIf { it.isNotBlank() })
                     },
-                    confirm = true,
                 )
             },
             dismissButton = {
@@ -2516,11 +2516,10 @@ private fun MyNumberDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = { onConfirm(value) },
                 enabled = canSubmit,
-                confirm = true,
             )
         },
         dismissButton = {
@@ -2591,12 +2590,11 @@ private fun SenderNameDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = {
                     onConfirm(value.trim().takeIf { it.isNotBlank() })
                 },
-                confirm = true,
             )
         },
         dismissButton = {
@@ -3315,7 +3313,7 @@ private fun VaultPinSetupDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = {
                     submitting = true
@@ -3339,7 +3337,6 @@ private fun VaultPinSetupDialog(
                     }
                 },
                 enabled = canConfirm,
-                confirm = true,
             )
         },
         dismissButton = {

@@ -8,52 +8,46 @@
 package com.relay.sms.data.contacts
 
 import com.google.common.truth.Truth.assertThat
-import com.relay.sms.domain.model.Contact
-import com.relay.sms.domain.model.PhoneAddress
 import org.junit.jupiter.api.Test
 
 /**
  * Avatar-propagation self-heal — the contact cache TTL rule:
- * a photo-less positive entry expires and revalidates (a
- * photo added without a provider-change notification must
- * not leave initials for the process lifetime), while a
- * photo-bearing entry never expires on the TTL (it stays
- * until the provider-change invalidation).
+ * every positive entry expires and revalidates (a photo
+ * added or replaced without a provider-change notification
+ * must not leave initials, or the old face, for the process
+ * lifetime).
  */
 class ContactsReaderCacheTest {
-
-    private fun contact(photoUri: String?, photoFullUri: String? = null) = Contact(
-        id = 1L,
-        displayName = "Alice",
-        phones = listOf(PhoneAddress.of("+33612345678")),
-        photoUri = photoUri,
-        photoFullUri = photoFullUri,
-    )
 
     @Test fun `a photo-less entry is fresh inside the TTL and stale at it`() {
         val cachedAt = 1_000_000L
         val ttl = ContactsReader.STALE_CACHE_TTL_MS
-        assertThat(ContactsReader.isStale(contact(null), cachedAt, cachedAt)).isFalse()
+        assertThat(ContactsReader.isStale(cachedAt, cachedAt)).isFalse()
         assertThat(
-            ContactsReader.isStale(contact(null), cachedAt, cachedAt + ttl - 1),
+            ContactsReader.isStale(cachedAt, cachedAt + ttl - 1),
         ).isFalse()
         assertThat(
-            ContactsReader.isStale(contact(null), cachedAt, cachedAt + ttl),
+            ContactsReader.isStale(cachedAt, cachedAt + ttl),
         ).isTrue()
     }
 
-    @Test fun `a photo-bearing entry never goes stale on the TTL`() {
+    @Test fun `a photo-bearing entry revalidates at the TTL`() {
+        // A replaced address-book photo must re-read its new
+        // photo id; caching photo-bearing entries for the
+        // process lifetime kept the old face (2026-12-09).
         val cachedAt = 1_000_000L
-        val muchLater = cachedAt + ContactsReader.STALE_CACHE_TTL_MS * 100
+        val ttl = ContactsReader.STALE_CACHE_TTL_MS
         assertThat(
-            ContactsReader.isStale(contact("content://photo"), cachedAt, muchLater),
+            ContactsReader.isStale(cachedAt, cachedAt + ttl - 1),
         ).isFalse()
+        assertThat(
+            ContactsReader.isStale(cachedAt, cachedAt + ttl),
+        ).isTrue()
         assertThat(
             ContactsReader.isStale(
-                contact(null, photoFullUri = "content://full"),
                 cachedAt,
-                muchLater,
+                cachedAt + ttl,
             ),
-        ).isFalse()
+        ).isTrue()
     }
 }

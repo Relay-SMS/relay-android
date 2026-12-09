@@ -61,6 +61,7 @@ import com.relay.sms.data.local.datastore.OwnProfileStore
 import com.relay.sms.profile.OwnProfileRepository
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.theme.RelayText
@@ -343,13 +344,12 @@ internal fun ProfileSection(
                 )
             },
             confirmButton = {
-                RelayTextButton(
+                RelayPillButton(
                     text = stringResource(R.string.action_save),
                     onClick = {
                         onSaveName(nameDraft.ifBlank { null })
                         editNameOpen = false
                     },
-                    confirm = true,
                 )
             },
             dismissButton = {

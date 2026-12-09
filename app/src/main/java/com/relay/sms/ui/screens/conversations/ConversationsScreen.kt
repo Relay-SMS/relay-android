@@ -1462,7 +1462,7 @@ private fun ConversationsFab(onCompose: () -> Unit) {
  * Notes — over the merged list ([ConversationListItem]): a pinned note
  * sorts into Pinned with the pinned conversations.
  */
-private fun splitPinnedSections(
+internal fun splitPinnedSections(
     items: List<ConversationListItem>,
     searching: Boolean,
 ): Pair<List<ConversationListItem>, List<ConversationListItem>> {
@@ -1597,7 +1597,7 @@ private fun dateBucketFor(
  * date-sorted and not searching. Extracted so the `&&` does not add a
  * decision point to [ConversationsScreen] (Detekt complexity ceiling).
  */
-private fun shouldGroupByDate(
+internal fun shouldGroupByDate(
     searching: Boolean,
     sortMode: com.relay.sms.domain.settings.SortMode,
 ): Boolean {
@@ -1663,7 +1663,7 @@ private fun CategoryTabsRowIfShown(
  * empty note), and the row keys are namespaced ([listItemKey]) because
  * note and conversation Room ids can collide.
  */
-private fun LazyListScope.conversationSections(
+internal fun LazyListScope.conversationSections(
     pinned: List<ConversationListItem>,
     other: List<ConversationListItem>,
     itemContent: @Composable LazyItemScope.(ConversationListItem) -> Unit,

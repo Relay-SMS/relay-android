@@ -79,6 +79,46 @@ fun RelayPrimaryButton(
 }
 
 /**
+ * Compact pill button for popup actions (Kristin 2026-12-09): the Save button
+ * of every dialog/sheet wears this instead of plain blue text. Same fill,
+ * pressed darkening, scale, and label style as [RelayPrimaryButton], but
+ * sized to its label so it sits beside a Cancel text button in a dialog's
+ * button row. Cancel stays [RelayTextButton].
+ */
+@Composable
+fun RelayPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.99f else 1f,
+        label = "relayPillPressScale",
+    )
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .scale(pressScale),
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (pressed) brandBluePressed() else brandBlue(),
+            contentColor = onBrandBlue(),
+            disabledContainerColor = brandBlue().copy(alpha = 0.38f),
+            disabledContentColor = onBrandBlue().copy(alpha = 0.6f),
+        ),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+    ) {
+        Text(text = text, style = RelayText.ButtonText)
+    }
+}
+
+/**
  * Destructive pill button: full-width, error-red fill with
  * on-error text, fully rounded — the delete-scope choices in
  * the E2E delete dialog (Kristin 2026-12-06). Same press

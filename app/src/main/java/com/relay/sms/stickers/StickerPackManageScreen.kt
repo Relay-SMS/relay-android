@@ -85,6 +85,7 @@ import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.ui.components.PackMenu
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.RenamePackDialog
@@ -312,7 +313,7 @@ internal fun StickerPackManageScreen(
                     )
                 },
                 confirmButton = {
-                    RelayTextButton(
+                    RelayPillButton(
                         text = stringResource(R.string.action_save),
                         enabled = draft.isNotBlank(),
                         onClick = {

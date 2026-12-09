@@ -228,8 +228,20 @@ class BootStatusResponder @Inject constructor(
         if (unchanged && !chunksNeeded) return@runCatching false
         val subId = (settings.hydratedOrNull() ?: AppSettings()).sending.defaultSubId
         // Async: a paced chunk burst must not hold the
-        // data-SMS receiver's goAsync broadcast open.
-        sender.sendProfileAsync(address, subId, snapshot, includeChunks = chunksNeeded)
+        // data-SMS receiver's goAsync broadcast open. Force
+        // the chunks past the 6-hour burst dedupe when the
+        // requester lacks the thumbnail file: a wholly lost
+        // burst (every chunk dropped, no reassembly started)
+        // otherwise earned packet-only answers for hours and
+        // the avatar never landed. The requester's own
+        // 5-minute request throttle bounds this.
+        sender.sendProfileAsync(
+            address,
+            subId,
+            snapshot,
+            includeChunks = chunksNeeded,
+            forceChunks = chunksNeeded && !request.hasAvatarFile,
+        )
         true
     }.getOrDefault(false)
 

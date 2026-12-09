@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 
@@ -51,10 +52,9 @@ fun EditNoteMessageDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = { onConfirm(saisie) },
-                confirm = true,
                 enabled = saisie.isNotBlank() && saisie != current,
             )
         },

@@ -71,10 +71,9 @@ fun RenameGroupDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = { onConfirm(saisie) },
-                confirm = true,
             )
         },
         dismissButton = {

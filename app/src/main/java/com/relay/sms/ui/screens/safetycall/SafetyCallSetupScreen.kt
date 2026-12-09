@@ -75,6 +75,7 @@ import com.relay.sms.ui.components.BanniereRoleSmsManquant
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPickerDialog
 import com.relay.sms.ui.components.RelayPickerOption
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelayRow
 import com.relay.sms.ui.components.RelaySection
@@ -325,7 +326,7 @@ fun SafetyCallSetupScreen(
                 )
             },
             confirmButton = {
-                RelayTextButton(
+                RelayPillButton(
                     text = stringResource(R.string.safety_call_setup_save),
                     onClick = {
                         confirmExitOpen = false
@@ -334,7 +335,6 @@ fun SafetyCallSetupScreen(
                         // voulu : sortir alors reviendrait à perdre la saisie malgré l'avertissement.
                         viewModel.save()
                     },
-                    confirm = true,
                 )
             },
             dismissButton = {
@@ -936,11 +936,10 @@ private fun CustomDurationDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = { parsed?.let(onConfirm) },
                 enabled = parsed != null,
-                confirm = true,
             )
         },
         dismissButton = {

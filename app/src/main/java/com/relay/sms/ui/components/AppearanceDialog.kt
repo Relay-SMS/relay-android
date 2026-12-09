@@ -31,8 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,7 +58,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.relay.sms.R
@@ -325,8 +322,9 @@ fun AppearanceDialog(
         },
         confirmButton = {
             // Feedback round 7 — pill shape, non-bold label, like the other
-            // large buttons app-wide.
-            Button(
+            // large buttons app-wide. Shared popup Save pill since 2026-12-09.
+            RelayPillButton(
+                text = stringResource(R.string.action_save),
                 onClick = {
                     // Sélection BRAND_BLUE = équivalent à reset couleur côté persistance.
                     // Round 71 item 14 — the gradient wins when one is
@@ -365,17 +363,7 @@ fun AppearanceDialog(
                         onBackgroundConfirm?.invoke(choice)
                     }
                 },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = brandBlue(),
-                    contentColor = onBrandBlue(),
-                ),
-            ) {
-                Text(
-                    stringResource(R.string.action_save),
-                    fontWeight = FontWeight.Normal,
-                )
-            }
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismiss, shape = RoundedCornerShape(50)) {

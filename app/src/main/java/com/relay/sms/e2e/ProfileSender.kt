@@ -133,6 +133,12 @@ class ProfileSender @Inject constructor(
     /** Scheduled ack-retry jobs, per canonical peer. */
     private val retryJobs = mutableMapOf<String, Job>()
 
+    /** In-flight plain-SMS repair job + its profile stamp, per canonical peer. */
+    private val repairJobs = mutableMapOf<String, Pair<Job, Long>>()
+
+    /** Newest profile stamp each peer has acked holding, per canonical peer. */
+    private val ackedStampByPeer = mutableMapOf<String, Long>()
+
     /** Retry scheduler scope; internal so tests can substitute. */
     internal var retryScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -232,9 +238,12 @@ class ProfileSender @Inject constructor(
         subId: Int?,
         snapshot: OwnProfileRepository.Snapshot,
         includeChunks: Boolean = true,
+        forceChunks: Boolean = false,
     ) {
         retryScope.launch {
-            runCatching { sendProfile(address, subId, snapshot, includeChunks) }
+            runCatching {
+                sendProfile(address, subId, snapshot, includeChunks, forceChunks)
+            }
         }
     }
 
@@ -244,8 +253,17 @@ class ProfileSender @Inject constructor(
         subId: Int?,
         request: ProfileAvatarChunkRequestPacket.Decoded,
     ) {
-        retryScope.launch {
+        val canonical = address.canonicalPhone()
+        val job = retryScope.launch {
             runCatching { resendMissingChunks(address, subId, request) }
+        }
+        synchronized(repairJobs) {
+            repairJobs[canonical] = job to request.updatedAtMs
+        }
+        job.invokeOnCompletion {
+            synchronized(repairJobs) {
+                if (repairJobs[canonical]?.first == job) repairJobs.remove(canonical)
+            }
         }
     }
 
@@ -375,6 +393,22 @@ class ProfileSender @Inject constructor(
         // A stale ack must not cancel the live retry job.
         if (cleared) {
             synchronized(retryJobs) { retryJobs.remove(canonical)?.cancel() }
+        }
+        // The peer holds this profile: stop pacing out plain-SMS
+        // repair parts for it. Without this the repair ran to
+        // completion minutes after the avatar completed and was
+        // acked (~25 needless texts, 2026-12-09 logs), holding
+        // the burst mutex the whole time.
+        synchronized(ackedStampByPeer) {
+            val known = ackedStampByPeer[canonical] ?: 0L
+            if (ack.updatedAtMs > known) ackedStampByPeer[canonical] = ack.updatedAtMs
+        }
+        synchronized(repairJobs) {
+            val repair = repairJobs[canonical]
+            if (repair != null && ack.updatedAtMs >= repair.second) {
+                repairJobs.remove(canonical)
+                repair.first.cancel()
+            }
         }
         recorder?.recordEvent(
             "avatar-profile-ack",
@@ -700,6 +734,39 @@ class ProfileSender @Inject constructor(
     }
 
     /**
+     * Ask [address] to re-send its profile in full
+     * ([ProfileRequestPacket] carrying what we hold). The
+     * receiver-side self-heal for a profile packet whose
+     * thumbnail never landed and left no reassembly to
+     * repair from, or which lost last-writer-wins against a
+     * future-stamped stored record: the sender answers with
+     * packet + forced chunks (re-stamping past our record
+     * when needed). Caller throttles.
+     */
+    fun sendProfileRequest(
+        address: String,
+        subId: Int?,
+        knownUpdatedAtMs: Long,
+        knownAvatarHashHex: String?,
+        hasAvatarFile: Boolean,
+    ): Boolean {
+        val packet = runCatching {
+            ProfileRequestPacket.encode(
+                knownUpdatedAtMs,
+                knownAvatarHashHex,
+                hasAvatarFile,
+            )
+        }.getOrNull() ?: return false
+        return dataSmsSender.sendDataMessage(
+            address = address,
+            subId = subId,
+            port = E2eHandshake.E2E_DATA_SMS_PORT,
+            data = packet,
+            kind = DataSmsKind.BOOT_STATUS_REQUEST,
+        )
+    }
+
+    /**
      * The sender half of missing-chunk repair: re-send only
      * the chunks [request] names, paced and serialized like
      * a burst, then the repeat profile packet (the
@@ -803,7 +870,13 @@ class ProfileSender @Inject constructor(
                     thumbnail,
                     request.missingIndices,
                 )
-                sendPacket(address, subId, packet)
+                // Acked complete while pacing: no trailing packet.
+                val acked = synchronized(ackedStampByPeer) {
+                    ackedStampByPeer[canonical] ?: 0L
+                }
+                if (acked < request.updatedAtMs) {
+                    sendPacket(address, subId, packet)
+                }
             }
             recorder?.recordEvent(
                 "avatar-repair-sent",
@@ -841,6 +914,13 @@ class ProfileSender @Inject constructor(
                 )
             }.getOrNull() ?: continue
             for (part in parts) {
+                // Acked complete mid-repair: stop. The job
+                // cancel in onProfileAck covers the async path;
+                // this check covers a synchronous caller.
+                val acked = synchronized(ackedStampByPeer) {
+                    ackedStampByPeer[address.canonicalPhone()] ?: 0L
+                }
+                if (acked >= updatedAtMs) return
                 if (!first && repairPacingMs > 0) delay(repairPacingMs)
                 first = false
                 dataSmsSender.sendTextMessage(

@@ -419,7 +419,7 @@ internal fun RenamePackDialog(
             )
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 enabled = name.isNotBlank(),
                 onClick = { onRename(name.trim()) },

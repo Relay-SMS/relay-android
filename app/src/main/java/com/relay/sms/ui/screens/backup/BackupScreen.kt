@@ -73,6 +73,7 @@ import com.relay.sms.domain.backup.RestoreResult
 import com.relay.sms.domain.usecase.RestoreBackupUseCase
 import com.relay.sms.domain.usecase.RestoreNotesBackupUseCase
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySection
 import com.relay.sms.ui.components.RelaySnackbarHost
@@ -954,11 +955,10 @@ private fun PassphraseDialog(
             }
         },
         confirmButton = {
-            RelayTextButton(
+            RelayPillButton(
                 text = stringResource(R.string.action_save),
                 onClick = enregistrer,
                 enabled = matches,
-                confirm = true,
             )
         },
         dismissButton = {
