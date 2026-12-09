@@ -16,10 +16,11 @@ import org.junit.jupiter.api.Test
 
 /**
  * Round 67 item 14 — custom category sync: the wire shape of
- * `custom_categories`. The phone is the source of truth for the
- * custom categories + their effective membership; the client
- * replaces its own state wholesale. View-only: there is no
- * client → server write for categories.
+ * `custom_categories` plus the `set_conversation_categories`
+ * write-back. The phone is the source of truth for the custom
+ * categories + their effective membership; the client replaces
+ * its own state wholesale, and writes one conversation's whole
+ * explicit set back with the same assignment keys.
  */
 class SyncProtocolCustomCategoriesTest {
 
@@ -82,6 +83,83 @@ class SyncProtocolCustomCategoriesTest {
         assertThat(obj["type"]?.jsonPrimitive?.content).isEqualTo("custom_categories")
         assertThat(obj["categories"]!!.jsonArray).isEmpty()
         assertThat(obj["assignments"]!!.jsonArray).isEmpty()
+    }
+
+    @Test fun `set_conversation_categories parses a whole explicit set`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_conversation_categories","conversation_id":"123","""" +
+                    """categories":["builtin:otp","builtin:personal","custom:12","custom:7"]}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetConversationCategories(
+                SyncProtocol.SetConversationCategories(
+                    conversationId = "123",
+                    categories = listOf(
+                        "builtin:otp",
+                        "builtin:personal",
+                        "custom:12",
+                        "custom:7",
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test fun `set_conversation_categories parses an empty set as a clear`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_conversation_categories","conversation_id":"123","categories":[]}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetConversationCategories(
+                SyncProtocol.SetConversationCategories(
+                    conversationId = "123",
+                    categories = emptyList(),
+                ),
+            ),
+        )
+    }
+
+    @Test fun `set_conversation_categories with unknown keys still parses`() {
+        // Key validation is the apply's job (answered with
+        // `action_result` `invalid_request`, socket kept), not a
+        // protocol violation — like `set_category_muted` with an
+        // unknown category string.
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_conversation_categories","conversation_id":"123","""" +
+                    """categories":["builtin:spam","custom:99","nope"]}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetConversationCategories(
+                SyncProtocol.SetConversationCategories(
+                    conversationId = "123",
+                    categories = listOf("builtin:spam", "custom:99", "nope"),
+                ),
+            ),
+        )
+    }
+
+    @Test fun `set_conversation_categories without categories is malformed`() {
+        // The list is REQUIRED: a missing one must never read as
+        // the empty clear.
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_conversation_categories","conversation_id":"123"}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_conversation_categories","categories":[]}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_conversation_categories","conversation_id":"123","""" +
+                    """categories":"builtin:otp"}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
     }
 
     @Test fun `custom_categories from the client side is unknown`() {

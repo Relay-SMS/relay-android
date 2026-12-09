@@ -101,13 +101,17 @@ import java.util.concurrent.ConcurrentHashMap
  * mutes this is last-write-wins, not phone-wins-always: the
  * apply rule lives in the source ([SyncMessageSource]).
  *
- * Round 67 item 14 adds the custom-category sync: no handler
- * (view-only — a linked device never writes categories), plus a
- * live collector ([collectCustomCategories]) that pushes the full
- * state whenever anything in it changes on the phone, and the
- * same full state after every snapshot in [runStream]. The frame
- * carries the per-conversation EFFECTIVE membership, so the
- * client renders it verbatim and never re-derives the override.
+ * Round 67 item 14 adds the custom-category sync: the
+ * `set_conversation_categories` handler
+ * ([onSetConversationCategories]) — through [runAction], like
+ * the other flag actions, with the conversation id echoed on
+ * `action_result` — plus a live collector
+ * ([collectCustomCategories]) that pushes the full state
+ * whenever anything in it changes on the phone (an applied
+ * write-back included), and the same full state after every
+ * snapshot in [runStream]. The frame carries the
+ * per-conversation EFFECTIVE membership, so the client renders
+ * it verbatim and never re-derives the override.
  *
  * Slice 5 adds the contact-sync handlers ([onContactsRequest],
  * [onAvatarRequest]) in the same shape, plus the contact snapshot
@@ -445,6 +449,25 @@ class SyncEngine(
         scope.launch {
             runAction("set_category_muted", null, null, request.category) {
                 source.setCategoryMuted(request.category, request.muted)
+            }
+        }
+    }
+
+    /**
+     * Handles a `set_conversation_categories`, answered with
+     * `action_result` (the conversation id echoed, so the sender
+     * attributes the reply to the conversation it changed and
+     * reverts its optimistic set on refusal). The source
+     * validates the whole set before applying anything; a
+     * successful apply rides back to every session on the
+     * `custom_categories` collector's full-state broadcast —
+     * that push, not the ack, is what carries the new assignment
+     * to the other linked devices.
+     */
+    fun onSetConversationCategories(request: SyncProtocol.SetConversationCategories) {
+        scope.launch {
+            runAction("set_conversation_categories", request.conversationId, null) {
+                source.setConversationCategories(it, request.categories)
             }
         }
     }

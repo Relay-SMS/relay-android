@@ -577,6 +577,30 @@ interface SyncMessageSource {
      */
     suspend fun customCategories(): SyncProtocol.CustomCategories
 
+    /**
+     * Replaces one conversation's EXPLICIT category assignment
+     * wholesale from a linked device's
+     * `set_conversation_categories` frame: [categories] holds the
+     * `custom_categories` assignment keys (`"builtin:<wire>"` /
+     * `"custom:<id>"`), built-ins and customs together, exactly
+     * as the phone's own assignment picker saves them. An empty
+     * list clears the explicit assignment — the conversation
+     * falls back to its classifier category. The whole set is
+     * validated BEFORE anything is applied: an unknown or vault
+     * conversation answers `ok: false` with
+     * `unknown_conversation`, and a malformed key or an unknown
+     * built-in / custom category answers `invalid_request` —
+     * either way the stored assignment is untouched. A
+     * successful apply goes through the phone's category store,
+     * so every session's collector sees the change and
+     * broadcasts the updated full state back via
+     * `custom_categories`.
+     */
+    suspend fun setConversationCategories(
+        conversationId: Long,
+        categories: List<String>,
+    ): ActionResult
+
     // -- Round 57: maps provider sync --------------------------------
 
     /**

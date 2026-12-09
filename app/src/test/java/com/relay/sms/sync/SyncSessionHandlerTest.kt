@@ -478,6 +478,47 @@ class SyncSessionHandlerTest {
         assertThat(harness.closes).hasSize(1)
     }
 
+    @Test fun `an authenticated set_conversation_categories reaches the engine`() = runTest {
+        val source = FakeSyncMessageSource()
+        val engineSent = mutableListOf<String>()
+        val engine = SyncEngine(source, this, send = { engineSent += it }, wakelock = NoOpSyncWakelock)
+        val harness = Harness(mapOf(DEVICE_ID to device), engine = engine)
+        try {
+            harness.handler.onText(helloJson())
+            harness.handler.onText(authJson(harness.challengeBytes()))
+
+            harness.handler.onText(
+                """{"type":"set_conversation_categories","conversation_id":"123","""" +
+                    """categories":["builtin:otp","custom:12"]}""",
+            )
+            advanceUntilIdle()
+            assertThat(source.conversationCategorySets).containsExactly(
+                ConversationCategorySetCall(123L, listOf("builtin:otp", "custom:12")),
+            )
+            val results = engineSent.filter { it.frameType() == "action_result" }
+            assertThat(results).hasSize(1)
+            val result = Json.parseToJsonElement(results.first()).jsonObject
+            assertThat(result["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_conversation_categories")
+            assertThat(result["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            assertThat(harness.closes).isEmpty()
+        } finally {
+            engine.stop()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test fun `an unauthenticated set_conversation_categories fails with protocol and closes`() = runTest {
+        val harness = Harness(mapOf(DEVICE_ID to device))
+        harness.handler.onText(
+            """{"type":"set_conversation_categories","conversation_id":"123","categories":[]}""",
+        )
+        assertThat(harness.lastAuthFailedReason())
+            .isEqualTo(SyncProtocol.AuthFailed.PROTOCOL)
+        assertThat(harness.closes).hasSize(1)
+    }
+
     // -- Round 57: maps provider sync ---------------------------------
 
     @Test fun `an authenticated set_maps_provider reaches the engine`() = runTest {

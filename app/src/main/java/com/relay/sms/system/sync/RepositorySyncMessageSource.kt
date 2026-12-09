@@ -196,7 +196,12 @@ import com.relay.sms.domain.model.MessageState as DomainMessageState
  * assignment is absent from the payload: the client falls back to
  * its own classifier for it, so the frame carries no classifier
  * input at all. The wire keys are the storage keys
- * (`builtin:<wire>` / `custom:<id>`).
+ * (`builtin:<wire>` / `custom:<id>`). The write-back
+ * ([setConversationCategories]) takes the same keys as one whole
+ * explicit set — the phone picker's own save — validated in full
+ * before anything is applied, so a refused set leaves the stored
+ * assignment untouched; an applied set re-broadcasts through the
+ * [observeCustomCategories] collector like a phone-side change.
  *
  * Round 57 adds [observeMapsProvider], [mapsProvider] and
  * [setMapsProvider]: the phone's own AppSettings holds the maps
@@ -1931,6 +1936,46 @@ class RepositorySyncMessageSource @Inject constructor(
         )
     }
 
+    override suspend fun setConversationCategories(
+        conversationId: Long,
+        categories: List<String>,
+    ): ActionResult {
+        if (resolveActionTarget(conversationId) == null) return unknownConversation()
+        // The whole set is validated before anything is applied:
+        // one malformed key, unknown built-in, or unknown custom
+        // id refuses the frame and leaves the stored assignment
+        // exactly as it was — never a partial apply the client
+        // would have to guess at. An empty list is a real set:
+        // it clears the explicit assignment (classifier fallback).
+        val repo = customCategoryRepo
+        val parsed = parseConversationCategoryKeys(categories)
+        val knownCustomIds = if (parsed != null && parsed.second.isNotEmpty()) {
+            repo?.observeAll()?.first()?.map { it.id }?.toSet().orEmpty()
+        } else {
+            emptySet()
+        }
+        return when {
+            parsed == null || parsed.second.any { it !in knownCustomIds } -> ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                message = "Unknown category.",
+            )
+            // No category store (tests): there is nowhere to save
+            // even a built-in-only set, so refuse rather than ack
+            // a change that never landed. A custom key never
+            // reaches here — with no store it is unknown, above.
+            repo == null -> ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INTERNAL,
+                message = "Categories are unavailable.",
+            )
+            else -> {
+                repo.setExplicitAssignment(conversationId, parsed.first, parsed.second)
+                ActionResult(ok = true)
+            }
+        }
+    }
+
     /**
      * Round 67 item 14 — builds the `custom_categories` payload
      * from the category tables + the conversation list. The
@@ -2502,6 +2547,49 @@ private data class UploadSession(
 private sealed interface AttachmentMapping {
     data class Ok(val payloads: List<SendMediaMmsUseCase.AttachmentPayload>) : AttachmentMapping
     data class Failed(val code: String, val message: String) : AttachmentMapping
+}
+
+/**
+ * Parses one `set_conversation_categories` key list into the
+ * built-in set + custom id list [CustomCategoryRepository
+ * .setExplicitAssignment] takes, or null when ANY key is
+ * malformed or names an unknown built-in — the caller refuses
+ * the whole frame, applying nothing. Whether a custom id exists
+ * is the caller's check (it needs the store). Duplicate keys
+ * collapse: the frame carries a set, so a repeat is the same
+ * membership stated twice, not an error. File scope, like
+ * [unknownConversation].
+ */
+private fun parseConversationCategoryKeys(
+    categories: List<String>,
+): Pair<Set<MessageCategory>, List<Long>>? {
+    if (categories.any { !isConversationCategoryKey(it) }) return null
+    val builtins = categories.mapNotNull { key ->
+        if (key.startsWith("builtin:")) {
+            MessageCategory.fromWireKey(key.removePrefix("builtin:"))
+        } else {
+            null
+        }
+    }.toSet()
+    val customs = categories.mapNotNull { key ->
+        if (key.startsWith("custom:")) key.removePrefix("custom:").toLongOrNull() else null
+    }.distinct()
+    return builtins to customs
+}
+
+/**
+ * Whether one category key is well-formed: `builtin:<wire>` with
+ * a known wire key, or `custom:<id>` with a decimal id (digits
+ * only — no sign, no spaces — that fits a Long). Existence of
+ * the custom id is checked separately, against the store.
+ */
+private fun isConversationCategoryKey(key: String): Boolean = when {
+    key.startsWith("builtin:") ->
+        MessageCategory.fromWireKey(key.removePrefix("builtin:")) != null
+    key.startsWith("custom:") -> key.removePrefix("custom:").let { id ->
+        id.isNotEmpty() && id.all { it.isDigit() } && id.toLongOrNull() != null
+    }
+    else -> false
 }
 
 /**

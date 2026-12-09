@@ -688,6 +688,7 @@ optimistic row to the real message.
 | Client → server | `mark_all_read` | `{"type":"mark_all_read"}` |
 | Client → server | `set_pin` / `set_archived` / `set_muted` / `set_blocked` | `{"type":"set_pin","conversation_id":"123","value":true}` |
 | Client → server | `set_category_muted` | `{"type":"set_category_muted","category":"otp","muted":true}` |
+| Client → server | `set_conversation_categories` | `{"type":"set_conversation_categories","conversation_id":"123","categories":["builtin:otp","custom:12"]}` |
 | Client → server | `set_reaction` | `{"type":"set_reaction","conversation_id":"123","message_id":"789","emoji":"❤️"}` |
 | Client → server | `set_pinned_message` | `{"type":"set_pinned_message","conversation_id":"123","message_id":"789"}` |
 | Server → client | `message_sent` | `{"type":"message_sent","client_message_id":"3f2a…c41d","message_id":"789","conversation_id":"123","status":"pending"}` |
@@ -1592,14 +1593,17 @@ mobile — plus which conversations belong in them, to every linked
 device, so the desktop and a linked tablet show the same tabs in
 the same order, with the same conversations under them. The phone
 is the source of truth: the client replaces its own state with
-the phone's state wholesale. View-only on the client: there is no
-client → server write for categories in this round. Same JSON
-envelope, same `type` field, same rules. No protocol bump: every
-addition is additive.
+the phone's state wholesale. A linked device can also write one
+conversation's category assignment back to the phone with
+`set_conversation_categories` — the same whole explicit set
+(built-ins plus customs) the phone's own assignment picker saves.
+Same JSON envelope, same `type` field, same rules. No protocol
+bump: every addition is additive.
 
 | Direction | Message | Shape |
 |---|---|---|
 | Server → client | `custom_categories` | `{"type":"custom_categories","categories":[{"id":"12","name":"Family","color":"#1E4FD8","sort_order":0}],"assignments":[{"conversation_id":"123","categories":["builtin:otp","custom:12"]}]}` |
+| Client → server | `set_conversation_categories` | `{"type":"set_conversation_categories","conversation_id":"123","categories":["builtin:otp","custom:12"]}` |
 
 `custom_categories` carries the FULL state. `categories` is every
 custom category in the user's order (`id` is the hub's Room id as
@@ -1624,16 +1628,47 @@ The phone sends it after every snapshot — immediately after
 `sync_complete`, last (after the category mutes, the maps
 provider, the E2E sets, and the presence snapshot) — and whenever anything in it changes
 on the phone: a create / rename / reorder / delete, or an assign /
-unassign. A reorder on mobile re-sends the same categories in the
-new order, and the desktop re-renders its tabs in that order. An
-empty state (no custom categories) means the client clears its
-tabs. A linked tablet mirrors the frame wholesale into its own
-category tables (hub wins, like the conversation snapshot prune),
-so its list renders the same tabs + assignments as the phone's
-through the tables it already reads; hub conversation ids resolve
-to local rows, and rows for conversations the tablet has not
-mirrored yet are dropped (the next frame re-sends the full
-state).
+unassign (including one applied from a linked device's
+`set_conversation_categories`). A reorder on mobile re-sends the
+same categories in the new order, and the desktop re-renders its
+tabs in that order. An empty state (no custom categories) means
+the client clears its tabs. A linked tablet mirrors the frame
+wholesale into its own category tables (hub wins, like the
+conversation snapshot prune), so its list renders the same tabs +
+assignments as the phone's through the tables it already reads;
+hub conversation ids resolve to local rows, and rows for
+conversations the tablet has not mirrored yet are dropped (the
+next frame re-sends the full state).
+
+`set_conversation_categories` replaces one conversation's
+EXPLICIT assignment wholesale. `categories` holds the same keys
+`custom_categories` assignments carry — `"builtin:<wire>"`
+(`personal`, `otp`, `promotional`, `transactions`, `other`) and
+`"custom:<id>"` (a `custom_categories` category id) — built-ins
+and customs together in one set, so a conversation can sit in
+several categories at once exactly as on the phone. The list is
+REQUIRED: a missing `categories` is malformed, never a silent
+clear. An EMPTY list clears the explicit assignment entirely —
+the conversation falls back to its classifier category and drops
+out of `assignments`. Duplicate keys collapse (the frame carries
+a set). The phone validates the whole set before applying
+anything: an unknown or vault `conversation_id` is refused with
+`action_result` `ok: false`, code `unknown_conversation`, and a
+malformed key or an unknown built-in / custom category is
+refused with `ok: false`, code `invalid_request` — either way
+the phone applies nothing (never a partial set) and the client
+reverts its optimistic change. A successful apply goes through
+the phone's own category store and is answered with
+`action_result` (`action: "set_conversation_categories"`, the
+`conversation_id` echoed so the client attributes the reply to
+the conversation it changed); the updated full state then
+broadcasts back to every session via `custom_categories` — the
+broadcast, not the ack, is the confirmation every linked device
+converges on. A `set_conversation_categories` before auth is a
+protocol violation, like any other post-auth frame. An older hub
+does not know the type and answers `error` ("unknown message
+type", socket kept, no `action_result`) — the client must not
+wait for an ack that never comes.
 
 ## Maps provider sync (round 57, protocol version 1)
 

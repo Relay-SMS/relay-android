@@ -40,7 +40,8 @@ import java.util.Base64
  * add the dial frame (`dial_request`) and the end-call frame
  * (`end_call_request`), dispatched the same way.
  * Category mutes add the `set_category_muted` frame, dispatched
- * the same way. Round 57 adds the maps-provider frame
+ * the same way, as does the conversation-categories write-back
+ * (`set_conversation_categories`). Round 57 adds the maps-provider frame
  * (`set_maps_provider`); the two settings frames share one
  * dispatch arm (`SettingsCommand`, see [dispatchSettings]).
  * Round 62 adds the chat-color frame (`set_chat_color`) to the
@@ -294,6 +295,8 @@ class SyncSessionHandler(
     private suspend fun dispatchSettings(parsed: SyncProtocol.Parsed.SettingsCommand) {
         when (parsed) {
             is SyncProtocol.Parsed.SetCategoryMuted -> onSetCategoryMuted(parsed.value)
+            is SyncProtocol.Parsed.SetConversationCategories ->
+                onSetConversationCategories(parsed.value)
             is SyncProtocol.Parsed.SetMapsProvider -> onSetMapsProvider(parsed.value)
             is SyncProtocol.Parsed.SetChatColor -> onSetChatColor(parsed.value)
             is SyncProtocol.Parsed.SetChatBackground -> onSetChatBackground(parsed.value)
@@ -447,6 +450,18 @@ class SyncSessionHandler(
      */
     private suspend fun onSetCategoryMuted(request: SyncProtocol.SetCategoryMuted) {
         withEngine { it.onSetCategoryMuted(request) }
+    }
+
+    /**
+     * Conversation categories — the write-back frame needs auth
+     * too: an unauthenticated frame is a protocol violation, like
+     * an unauthenticated send. The engine runs it in its own job,
+     * never on the frame loop.
+     */
+    private suspend fun onSetConversationCategories(
+        request: SyncProtocol.SetConversationCategories,
+    ) {
+        withEngine { it.onSetConversationCategories(request) }
     }
 
     /**

@@ -132,9 +132,12 @@ import kotlinx.serialization.serializer
  * (`custom_categories`) in the same envelope: the hub sends its
  * full custom-category state — every custom category in the
  * user's order plus every explicitly assigned conversation's
- * effective membership — after every snapshot and on every change
- * (display only — a linked device never writes categories). The
- * protocol version stays 1.
+ * effective membership — after every snapshot and on every change.
+ * A linked device writes one conversation's whole explicit set
+ * back with `set_conversation_categories` (answered with
+ * `action_result`); the applied set then re-broadcasts in the
+ * next `custom_categories` to every session. The protocol
+ * version stays 1.
  *
  * Round 69 adds the presence type (`presence`) in the same
  * envelope: the hub forwards peer presence state to linked
@@ -2225,7 +2228,8 @@ object SyncProtocol {
      * classifier for it. A conversation assigned only to custom
      * categories carries no `builtin:` key and shows in no
      * built-in tab. The client renders the membership verbatim
-     * and never re-derives the override.
+     * and never re-derives the override. The same keys are what a
+     * client sends back in [SetConversationCategories].
      */
     @Serializable
     data class SyncedCategoryAssignment(
@@ -2240,16 +2244,42 @@ object SyncProtocol {
      * every snapshot (right after `sync_complete`, next to
      * `category_mutes`) and whenever anything in it changes on
      * the phone — a create / rename / reorder / delete, or an
-     * assign / unassign. The phone is the source of truth, so
-     * the client replaces its own state with this one wholesale
-     * (an empty list means no custom categories exist).
-     * View-only on the client: there is no client → server
-     * write for categories in this round.
+     * assign / unassign (including one applied from a linked
+     * device's `set_conversation_categories`). The phone is the
+     * source of truth, so the client replaces its own state with
+     * this one wholesale (an empty list means no custom
+     * categories exist).
      */
     @Serializable
     data class CustomCategories(
         @SerialName("categories") val categories: List<SyncedCustomCategory>,
         @SerialName("assignments") val assignments: List<SyncedCategoryAssignment>,
+    )
+
+    /**
+     * Client → server: replace one conversation's EXPLICIT
+     * category assignment wholesale — the same whole set the
+     * phone's own assignment picker saves. [categories] holds
+     * the [SyncedCategoryAssignment] keys (`"builtin:<wire>"` /
+     * `"custom:<id>"`) and is REQUIRED: a missing list is
+     * malformed, never a silent clear. An EMPTY list clears the
+     * explicit assignment entirely — the conversation falls back
+     * to its classifier category. The hub validates the whole
+     * set before applying anything: an unknown (or vault)
+     * conversation answers `action_result` `ok: false` code
+     * `unknown_conversation`, and a malformed key or an unknown
+     * built-in / custom category answers `invalid_request` —
+     * either way nothing is applied and the client reverts its
+     * optimistic change. A successful apply is answered with
+     * `action_result` (the conversation id echoed), and the new
+     * state then broadcasts back to every session via
+     * `custom_categories` — that broadcast, not the ack, is the
+     * confirmation every linked device converges on.
+     */
+    @Serializable
+    data class SetConversationCategories(
+        @SerialName("conversation_id") val conversationId: String,
+        @SerialName("categories") val categories: List<String>,
     )
 
     // -- Round 57: maps provider sync (SYNC_PROTOCOL.md, Maps provider sync) --
@@ -3323,6 +3353,9 @@ object SyncProtocol {
          */
         sealed interface SettingsCommand : Parsed
         data class SetCategoryMuted(val value: SyncProtocol.SetCategoryMuted) : SettingsCommand
+        data class SetConversationCategories(
+            val value: SyncProtocol.SetConversationCategories,
+        ) : SettingsCommand
         data class SetMapsProvider(val value: SyncProtocol.SetMapsProvider) : SettingsCommand
         data class SetChatColor(val value: SyncProtocol.SetChatColor) : SettingsCommand
         data class SetChatBackground(val value: SyncProtocol.SetChatBackground) : SettingsCommand
@@ -3507,13 +3540,16 @@ object SyncProtocol {
     }
 
     /**
-     * The settings frames: the category-mute frame and the round-57
+     * The settings frames: the category-mute frame, the
+     * conversation-categories write-back, and the round-57
      * maps-provider frame. Split out of [parseRemaining] the same
      * way as the note frames — one more `when` arm there would push
      * it over the Detekt complexity cap (40).
      */
     private fun parseSettingsFrames(type: String, obj: JsonObject): Parsed = when (type) {
         "set_category_muted" -> decode<SetCategoryMuted>(obj)?.let(Parsed::SetCategoryMuted) ?: Parsed.Malformed
+        "set_conversation_categories" -> decode<SetConversationCategories>(obj)
+            ?.let(Parsed::SetConversationCategories) ?: Parsed.Malformed
         "set_maps_provider" -> decode<SetMapsProvider>(obj)?.let(Parsed::SetMapsProvider) ?: Parsed.Malformed
         "set_chat_color" -> decode<SetChatColor>(obj)?.let(Parsed::SetChatColor) ?: Parsed.Malformed
         "set_chat_background" -> decode<SetChatBackground>(obj)?.let(Parsed::SetChatBackground)

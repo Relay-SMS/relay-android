@@ -28,6 +28,7 @@ import com.relay.sms.domain.usecase.SendReactionUseCase
 import com.relay.sms.domain.usecase.UnblockNumberUseCase
 import com.relay.sms.sync.SyncMessageSource
 import com.relay.sms.sync.SyncProtocol
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
@@ -39,14 +40,17 @@ import org.junit.jupiter.api.Test
 
 /**
  * Round 67 item 14 — custom category sync: the glue's mapping
- * between the category tables and the `custom_categories` payload.
- * The categories ride in the user's order with `#RRGGBB` colours;
+ * between the category tables and the `custom_categories` payload,
+ * plus the `set_conversation_categories` write-back apply. The
+ * categories ride in the user's order with `#RRGGBB` colours;
  * the assignments carry only conversations WITH an explicit
  * assignment, as the effective membership keys
  * (`builtin:<wire>` / `custom:<id>`) — the client renders them
  * verbatim and never re-derives the override. Rows naming a
  * deleted category or a conversation that no longer exists are
- * dropped, never sent.
+ * dropped, never sent. The write-back validates the whole set
+ * before applying anything: a refused set leaves the stored
+ * assignment untouched.
  */
 class RepositorySyncMessageSourceCustomCategoriesTest {
 
@@ -107,6 +111,10 @@ class RepositorySyncMessageSourceCustomCategoriesTest {
             listOf(conversation(id = 123L), conversation(id = 456L)),
         )
         every { repository.observeAll(true) } returns flowOf(emptyList<Conversation>())
+        coEvery { repository.findById(123L) } returns conversation(id = 123L)
+        coEvery { repository.findById(456L) } returns conversation(id = 456L)
+        coEvery { repository.findById(789L) } returns conversation(id = 789L, inVault = true)
+        coEvery { repository.findById(999L) } returns null
     }
 
     @Test fun `customCategories returns the categories in the user order with hex colours`() = runTest {
@@ -181,6 +189,94 @@ class RepositorySyncMessageSourceCustomCategoriesTest {
             ),
         )
     }
+
+    @Test fun `setConversationCategories replaces the whole explicit set`() = runTest {
+        val result = source.setConversationCategories(
+            123L,
+            listOf("custom:7", "builtin:otp", "custom:12", "builtin:personal", "custom:12"),
+        )
+        assertThat(result.ok).isTrue()
+        // One whole-set save through the phone's own store, both
+        // halves at once; the duplicate key collapsed.
+        assertThat(categoryRepo.explicitAssignments).containsExactly(
+            Triple(
+                123L,
+                setOf(MessageCategory.PERSONAL, MessageCategory.OTP),
+                listOf(7L, 12L),
+            ),
+        )
+        // The payload now carries the new membership (built-ins
+        // in enum order, customs in the user's order).
+        assertThat(source.customCategories().assignments).containsExactly(
+            SyncProtocol.SyncedCategoryAssignment(
+                conversationId = "123",
+                categories = listOf(
+                    "builtin:personal",
+                    "builtin:otp",
+                    "custom:12",
+                    "custom:7",
+                ),
+            ),
+            SyncProtocol.SyncedCategoryAssignment(
+                conversationId = "456",
+                categories = listOf("custom:7"),
+            ),
+        ).inOrder()
+    }
+
+    @Test fun `setConversationCategories with an empty set clears the explicit assignment`() = runTest {
+        val result = source.setConversationCategories(123L, emptyList())
+        assertThat(result.ok).isTrue()
+        assertThat(categoryRepo.explicitAssignments).containsExactly(
+            Triple(123L, emptySet<MessageCategory>(), emptyList<Long>()),
+        )
+        // 123 is absent now (classifier fallback on the client);
+        // the other conversation's assignment is untouched.
+        assertThat(source.customCategories().assignments).containsExactly(
+            SyncProtocol.SyncedCategoryAssignment(
+                conversationId = "456",
+                categories = listOf("custom:7"),
+            ),
+        )
+    }
+
+    @Test fun `setConversationCategories refuses an unknown or vault conversation`() = runTest {
+        for (conversationId in listOf(999L, 789L)) {
+            val result = source.setConversationCategories(
+                conversationId,
+                listOf("builtin:otp", "custom:12"),
+            )
+            assertThat(result.ok).isFalse()
+            assertThat(result.code).isEqualTo("unknown_conversation")
+        }
+        assertThat(categoryRepo.explicitAssignments).isEmpty()
+    }
+
+    @Test fun `setConversationCategories refuses bad keys and applies nothing`() = runTest {
+        val before = source.customCategories()
+        val badSets = listOf(
+            listOf("builtin:spam"),
+            listOf("custom:99"),
+            listOf("otp"),
+            listOf("builtin:"),
+            listOf("custom:"),
+            listOf("custom:abc"),
+            listOf("custom:-1"),
+            listOf("custom:12:3"),
+            listOf(""),
+            // One bad key poisons the whole set: the valid half
+            // must not land on its own.
+            listOf("builtin:personal", "custom:99"),
+            listOf("custom:12", "builtin:spam"),
+        )
+        for (categories in badSets) {
+            val result = source.setConversationCategories(123L, categories)
+            assertThat(result.ok).isFalse()
+            assertThat(result.code).isEqualTo("invalid_request")
+        }
+        assertThat(categoryRepo.explicitAssignments).isEmpty()
+        assertThat(source.customCategories()).isEqualTo(before)
+    }
 }
 
 /** A [CustomCategoryRepository] backed by [MutableStateFlow]s, for glue tests. */
@@ -207,11 +303,31 @@ private class FakeCustomCategoryRepository(
     ): Flow<Set<MessageCategory>> =
         flowOf(builtinAssignmentsFlow.value[conversationId].orEmpty())
 
+    /** Every whole-set save, in call order. */
+    val explicitAssignments =
+        mutableListOf<Triple<Long, Set<MessageCategory>, List<Long>>>()
+
     override suspend fun setExplicitAssignment(
         conversationId: Long,
         builtinCategories: Set<MessageCategory>,
         customCategoryIds: List<Long>,
-    ) = Unit
+    ) {
+        explicitAssignments += Triple(conversationId, builtinCategories, customCategoryIds)
+        builtinAssignmentsFlow.value = builtinAssignmentsFlow.value.toMutableMap().apply {
+            if (builtinCategories.isEmpty()) {
+                remove(conversationId)
+            } else {
+                put(conversationId, builtinCategories)
+            }
+        }
+        val custom = assignmentsFlow.value
+            .mapValues { (_, ids) -> ids.filter { it != conversationId } }
+            .toMutableMap()
+        for (categoryId in customCategoryIds) {
+            custom[categoryId] = custom[categoryId].orEmpty() + conversationId
+        }
+        assignmentsFlow.value = custom
+    }
 
     override suspend fun create(name: String, colorArgb: Int?): Long = 0L
 

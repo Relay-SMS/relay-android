@@ -475,7 +475,10 @@ internal class FakeSyncMessageSource : SyncMessageSource {
     // feed (a SharedFlow, so a test can re-emit an EQUAL state and
     // prove the engine dedupes it), the one-shot is the same state
     // (never null — an empty state is a real state, so the engine
-    // always sends the frame after the snapshot).
+    // always sends the frame after the snapshot), and a successful
+    // `set_conversation_categories` apply updates the state —
+    // mirroring the real glue, so an engine test can watch the
+    // `custom_categories` broadcast a write-back triggers.
 
     /** Live custom-category state; the engine collects this. */
     val customCategoriesFlow =
@@ -494,6 +497,34 @@ internal class FakeSyncMessageSource : SyncMessageSource {
 
     override suspend fun customCategories(): SyncProtocol.CustomCategories =
         customCategoriesSnapshot
+
+    val conversationCategorySets = mutableListOf<ConversationCategorySetCall>()
+    var conversationCategoryResult: ActionResult = ActionResult(ok = true)
+
+    override suspend fun setConversationCategories(
+        conversationId: Long,
+        categories: List<String>,
+    ): ActionResult {
+        actionError?.let { throw it }
+        conversationCategorySets += ConversationCategorySetCall(conversationId, categories)
+        if (conversationCategoryResult.ok) {
+            val assignments = customCategoriesSnapshot.assignments
+                .filter { it.conversationId != conversationId.toString() } +
+                if (categories.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(
+                        SyncProtocol.SyncedCategoryAssignment(
+                            conversationId = conversationId.toString(),
+                            categories = categories,
+                        ),
+                    )
+                }
+            customCategoriesSnapshot = customCategoriesSnapshot.copy(assignments = assignments)
+            customCategoriesFlow.tryEmit(customCategoriesSnapshot)
+        }
+        return conversationCategoryResult
+    }
 
     // -- Round 57: maps provider sync --------------------------------
     // Same shape as the category-mute surface: the flow is the live
@@ -618,6 +649,12 @@ internal data class UploadChunkCall(
         return result
     }
 }
+
+/** One recorded `setConversationCategories` call on the fake. */
+internal data class ConversationCategorySetCall(
+    val conversationId: Long,
+    val categories: List<String>,
+)
 
 /** One recorded `setCategoryMuted` call on the fake. */
 internal data class CategoryMuteCall(

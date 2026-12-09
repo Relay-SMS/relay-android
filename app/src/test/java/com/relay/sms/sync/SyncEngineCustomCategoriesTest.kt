@@ -20,8 +20,9 @@ import org.junit.jupiter.api.Test
  * The full state rides after every snapshot (last, after the E2E
  * sets), and changes on the phone push the full state live. The
  * phone is the source of truth — the client replaces its own
- * state with the synced state wholesale. View-only: there is no
- * client → server write for categories.
+ * state with the synced state wholesale, and a
+ * `set_conversation_categories` write-back applies through the
+ * source and re-broadcasts on the same collector.
  */
 class SyncEngineCustomCategoriesTest {
 
@@ -114,6 +115,97 @@ class SyncEngineCustomCategoriesTest {
             assertThat(source.customCategoriesFlow.tryEmit(sampleState())).isTrue()
             advanceUntilIdle()
             assertThat(sent).hasSize(1)
+        }
+    }
+
+    @Test fun `set_conversation_categories applies, echoes the conversation, and broadcasts`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.customCategoriesSnapshot = sampleState()
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            assertThat(sent).isEmpty()
+
+            engine.onSetConversationCategories(
+                SyncProtocol.SetConversationCategories(
+                    conversationId = "123",
+                    categories = listOf("builtin:personal", "custom:12"),
+                ),
+            )
+            advanceUntilIdle()
+            assertThat(source.conversationCategorySets).containsExactly(
+                ConversationCategorySetCall(123L, listOf("builtin:personal", "custom:12")),
+            )
+
+            val result = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(result["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_conversation_categories")
+            assertThat(result["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+
+            // The apply updated the category state, so the
+            // collector broadcast the full state back to this
+            // session — the confirmation every device converges on.
+            val frame = sent.first { it.frameType() == "custom_categories" }.asObject()
+            val assignments = frame["assignments"]!!.jsonArray.map { it.jsonObject }
+            assertThat(assignments).hasSize(1)
+            assertThat(assignments[0]["conversation_id"]?.jsonPrimitive?.content)
+                .isEqualTo("123")
+            val keys = assignments[0]["categories"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertThat(keys).containsExactly("builtin:personal", "custom:12").inOrder()
+        }
+    }
+
+    @Test fun `a refused set_conversation_categories answers ok false and broadcasts nothing`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.conversationCategoryResult = ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+            message = "Unknown category.",
+        )
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+
+            engine.onSetConversationCategories(
+                SyncProtocol.SetConversationCategories(
+                    conversationId = "123",
+                    categories = listOf("custom:99"),
+                ),
+            )
+            advanceUntilIdle()
+            assertThat(source.conversationCategorySets).containsExactly(
+                ConversationCategorySetCall(123L, listOf("custom:99")),
+            )
+            val result = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(result["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_conversation_categories")
+            assertThat(result["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("invalid_request")
+            assertThat(sent.map { it.frameType() }).doesNotContain("custom_categories")
+        }
+    }
+
+    @Test fun `set_conversation_categories with an unparseable id answers unknown_conversation`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onSetConversationCategories(
+                SyncProtocol.SetConversationCategories(
+                    conversationId = "not-an-id",
+                    categories = listOf("builtin:otp"),
+                ),
+            )
+            advanceUntilIdle()
+            assertThat(source.conversationCategorySets).isEmpty()
+            val result = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(result["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_conversation_categories")
+            assertThat(result["conversation_id"]?.jsonPrimitive?.content)
+                .isEqualTo("not-an-id")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content)
+                .isEqualTo("unknown_conversation")
         }
     }
 }
