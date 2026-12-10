@@ -116,9 +116,10 @@ class ContactsReaderDeniedPermissionTest {
                 // Round 44 — the matched number: the queried number
                 // itself, so the strict check accepts the row.
                 ContactsContract.PhoneLookup.NUMBER,
+                ContactsContract.PhoneLookup.PHOTO_ID,
             )
             val curseur = MatrixCursor(colonnes)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", THUMB_PHOTO_URI, FULL_PHOTO_URI, PHONE))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", THUMB_PHOTO_URI, FULL_PHOTO_URI, PHONE, null))
             return curseur
         }
 
@@ -157,9 +158,10 @@ class ContactsReaderDeniedPermissionTest {
                 // Round 44 — the matched number: the queried number
                 // itself, so the strict check accepts the row.
                 ContactsContract.PhoneLookup.NUMBER,
+                ContactsContract.PhoneLookup.PHOTO_ID,
             )
             val curseur = MatrixCursor(colonnes)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", THUMB_PHOTO_URI, FULL_PHOTO_URI, PHONE))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", THUMB_PHOTO_URI, FULL_PHOTO_URI, PHONE, null))
             return curseur
         }
 
@@ -218,7 +220,7 @@ class ContactsReaderDeniedPermissionTest {
             sortOrder: String?,
         ): Cursor {
             val curseur = MatrixCursor(LOOKUP_COLUMNS)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, "(215) 842-3232"))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, "(215) 842-3232", null))
             return curseur
         }
 
@@ -249,8 +251,8 @@ class ContactsReaderDeniedPermissionTest {
             sortOrder: String?,
         ): Cursor {
             val curseur = MatrixCursor(LOOKUP_COLUMNS)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, "(215) 842-3232"))
-            curseur.addRow(arrayOf<Any?>(2L, "Bob", null, null, "(610) 842-3232"))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, "(215) 842-3232", null))
+            curseur.addRow(arrayOf<Any?>(2L, "Bob", null, null, "(610) 842-3232", null))
             return curseur
         }
 
@@ -277,7 +279,7 @@ class ContactsReaderDeniedPermissionTest {
             sortOrder: String?,
         ): Cursor {
             val curseur = MatrixCursor(LOOKUP_COLUMNS)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, FULL_PHOTO_URI, PHONE))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, FULL_PHOTO_URI, PHONE, null))
             return curseur
         }
 
@@ -308,9 +310,9 @@ class ContactsReaderDeniedPermissionTest {
             sortOrder: String?,
         ): Cursor {
             val curseur = MatrixCursor(LOOKUP_COLUMNS)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, PHONE))
-            curseur.addRow(arrayOf<Any?>(2L, "Alice", null, FULL_PHOTO_URI, PHONE))
-            curseur.addRow(arrayOf<Any?>(3L, "Alice", THUMB_PHOTO_URI, null, PHONE))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, PHONE, null))
+            curseur.addRow(arrayOf<Any?>(2L, "Alice", null, FULL_PHOTO_URI, PHONE, null))
+            curseur.addRow(arrayOf<Any?>(3L, "Alice", THUMB_PHOTO_URI, null, PHONE, null))
             return curseur
         }
 
@@ -338,7 +340,7 @@ class ContactsReaderDeniedPermissionTest {
         ): Cursor {
             queries++
             val curseur = MatrixCursor(LOOKUP_COLUMNS)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, "(215) 842-3232"))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", null, null, "(215) 842-3232", null))
             return curseur
         }
 
@@ -369,7 +371,7 @@ class ContactsReaderDeniedPermissionTest {
             sortOrder: String?,
         ): Cursor {
             val curseur = MatrixCursor(projection)
-            curseur.addRow(arrayOf<Any?>(1L, "Alice", PHONE, null, FULL_PHOTO_URI))
+            curseur.addRow(arrayOf<Any?>(1L, "Alice", PHONE, null, FULL_PHOTO_URI, null))
             return curseur
         }
 
@@ -500,13 +502,14 @@ class ContactsReaderDeniedPermissionTest {
         private val FULL_BYTES = "FULL".toByteArray()
         private val THUMB_BYTES = "THUMB".toByteArray()
 
-        /** Round 44 — the five columns `lookupByPhone` projects, in order. */
+        /** Round 44 — the six columns `lookupByPhone` projects, in order. */
         private val LOOKUP_COLUMNS = arrayOf(
             ContactsContract.PhoneLookup._ID,
             ContactsContract.PhoneLookup.DISPLAY_NAME,
             ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
             ContactsContract.PhoneLookup.PHOTO_URI,
             ContactsContract.PhoneLookup.NUMBER,
+            ContactsContract.PhoneLookup.PHOTO_ID,
         )
     }
 }
