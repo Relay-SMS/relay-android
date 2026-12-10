@@ -6660,7 +6660,10 @@ class ThreadViewModel @Inject constructor(
 
     fun leaveGroup(onResult: (Boolean) -> Unit) {
         val conv = _state.value.conversation
-        if (conv == null || !conv.isGroup) { onResult(false); return }
+        if (conv == null || !conv.isGroup) {
+            onResult(false)
+            return
+        }
         val encrypted = _state.value.e2eGroupState == GroupEncryptionState.Encrypted
         viewModelScope.launch {
             val ok = if (_state.value.isClientMode) {

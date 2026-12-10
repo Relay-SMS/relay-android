@@ -53,7 +53,12 @@ class DetailsActionsTest {
         ).containsExactly(DetailsContactAction.Add, DetailsContactAction.Leave).inOrder()
         assertThat(
             detailsContactActions(
-                true, false, 3, false, canInviteGroup = true, canLeaveGroup = true,
+                true,
+                false,
+                3,
+                false,
+                canInviteGroup = true,
+                canLeaveGroup = true,
             ),
         ).containsExactly(
             DetailsContactAction.Add,

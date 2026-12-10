@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -19,7 +20,7 @@ object E2eGroupLeaveMessage {
         val v: Int,
         val group: String,
         val members: List<String>,
-        val left_at: Long,
+        @SerialName("left_at") val leftAt: Long,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -33,11 +34,11 @@ object E2eGroupLeaveMessage {
     fun decode(text: String): Leave? {
         val parsed = runCatching { json.decodeFromString(LeaveJson.serializer(), text) }
             .getOrNull() ?: return null
-        if (parsed.v != 1 || parsed.left_at <= 0) return null
+        if (parsed.v != 1 || parsed.leftAt <= 0) return null
         if (!E2eGroupWireFormat.isValidGroupIdHex(parsed.group)) return null
         val members = E2eGroupWireFormat.canonicalMembers(parsed.members)
         if (members.size < 3) return null
         if (E2eGroupWireFormat.deriveGroupIdHex(members) != parsed.group) return null
-        return Leave(parsed.group, members, parsed.left_at)
+        return Leave(parsed.group, members, parsed.leftAt)
     }
 }

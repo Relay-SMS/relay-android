@@ -3051,7 +3051,8 @@ fun ThreadScreen(
                             text = stringResource(R.string.group_ended),
                             modifier = Modifier.padding(16.dp),
                         )
-                    } else ComposerBar(
+                    } else {
+                        ComposerBar(
                         voice = state.voice,
                         playback = playbackState,
                         // E2E edit/delete — the composer shows the
@@ -3142,6 +3143,7 @@ fun ThreadScreen(
                             }
                         },
                     )
+                        }
                 }
             }
             // Round 13 — emoji/GIF/sticker picker: it sits BELOW the composer

@@ -243,18 +243,20 @@ fun ConversationRow(
                         // explicite (elle échappe déjà au coefficient « Taille du texte des
                         // messages ») dans [FixedTypeSize] (elle échappe aussi à l'échelle de
                         // police d'Android).
-                        if (!conversation.blocked) FixedTypeSize {
-                            Text(
-                                text = dateLabel,
-                                // Feedback round 10 — the date reads one
-                                // weight step bolder than the meta text
-                                // (Medium, was Normal) so it stands apart
-                                // from the preview like the reference list.
-                                style = RelayText.Timestamp.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = cs.onSurfaceVariant,
-                            )
+                        if (!conversation.blocked) {
+                            FixedTypeSize {
+                                Text(
+                                    text = dateLabel,
+                                    // Feedback round 10 — the date reads one
+                                    // weight step bolder than the meta text
+                                    // (Medium, was Normal) so it stands apart
+                                    // from the preview like the reference list.
+                                    style = RelayText.Timestamp.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     if (!conversation.blocked && !subtitleNumber.isNullOrBlank()) {
