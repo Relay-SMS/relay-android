@@ -2435,16 +2435,18 @@ class RepositorySyncMessageSource @Inject constructor(
         return if (messages.any { it == null }) {
             alreadyDeletedResult(ids)
         } else {
-            applyDeleteMessages(ids, messages.first()!!.conversationId, manager)
+            applyDeleteMessages(ids, messages.filterNotNull(), manager)
         }
     }
 
     /** Applies a validated batch delete, everyone-scope or hub-copy only. */
     private suspend fun applyDeleteMessages(
         ids: List<Long>,
-        conversationId: Long,
+        targets: List<Message>,
         manager: E2eMessageMutationManager?,
     ): MessageMutationResult {
+        val conversationId = targets.first().conversationId
+        tombstoneIncompleteTransfers(targets)
         if (manager != null) {
             when (val outcome = manager.deleteManyForEveryone(ids)) {
                 is Outcome.Success -> Unit
@@ -2472,6 +2474,48 @@ class RepositorySyncMessageSource @Inject constructor(
                 )
             },
         )
+    }
+
+    /**
+     * A linked device deleting an incomplete chunked transfer
+     * mid-send/receive tombstones it on the hub first (Kristin
+     * 2026-12-09), like `chunked_transfer_cancel`: otherwise the
+     * hub dispatch loop kept sending after the rows erased and
+     * remnant chunk rows resynced as a stuck sending tile.
+     * Complete transfers are left alone so peer missing-chunk
+     * recovery still works after a local delete.
+     */
+    private suspend fun tombstoneIncompleteTransfers(targets: List<Message>) {
+        val conversationId = targets.firstOrNull()?.conversationId ?: return
+        val transferIds = targets.flatMap { message ->
+            message.attachments.mapNotNull {
+                parseChunkTransfer(it.fileName)?.transferId
+            }
+        }.toSet()
+        if (transferIds.isEmpty()) return
+        val present = mutableMapOf<String, MutableSet<Int>>()
+        val totals = mutableMapOf<String, Int>()
+        val refs = repository.observeMessages(conversationId).first()
+            .flatMap { it.attachments }
+            .mapNotNull { parseChunkTransfer(it.fileName) }
+            .filter { it.transferId in transferIds }
+        for (ref in refs) {
+            present.getOrPut(ref.transferId) { mutableSetOf() } += ref.index
+            totals[ref.transferId] = ref.total
+        }
+        val entryPoint = runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                ChunkRecoveryEntryPoint::class.java,
+            )
+        }.getOrNull()
+        for (transferId in transferIds) {
+            val total = totals[transferId]
+            if (total != null && (present[transferId]?.size ?: 0) < total) {
+                entryPoint?.hdTransferCancelStore()?.cancel(transferId)
+                chunkRetainedStore?.delete(transferId)
+            }
+        }
     }
 
     /**

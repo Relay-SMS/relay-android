@@ -4815,6 +4815,37 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
+     * Deleting an incomplete chunked transfer mid-send/receive
+     * must tombstone it like the cancel X does (Kristin
+     * 2026-12-09): without this the dispatch loop kept sending
+     * after the rows erased, and the remnant chunk rows synced
+     * to desktop as a stuck sending tile. A transfer the thread
+     * already holds complete is left alone — deleting its local
+     * copy must not stop peer missing-chunk recovery.
+     */
+    private fun tombstoneDeletedTransfers(transferIds: Set<String>) {
+        if (transferIds.isEmpty()) return
+        val present = mutableMapOf<String, MutableSet<Int>>()
+        val totals = mutableMapOf<String, Int>()
+        val refs = _state.value.messages.flatMap { it.attachments }
+            .mapNotNull {
+                com.relay.sms.data.stickers.parseChunkTransfer(it.fileName)
+            }
+            .filter { it.transferId in transferIds }
+        for (ref in refs) {
+            present.getOrPut(ref.transferId) { mutableSetOf() } += ref.index
+            totals[ref.transferId] = ref.total
+        }
+        for (transferId in transferIds) {
+            val total = totals[transferId]
+            if (total == null || (present[transferId]?.size ?: 0) < total) {
+                hdCancelStore.cancel(transferId)
+                chunkRetainedStore.delete(transferId)
+            }
+        }
+    }
+
+    /**
      * E2E edit/delete — "Delete for me". Hub mode deletes the
      * local copy and forwards the deletion to linked devices
      * (broadcast + tombstone, so an offline device reconciles
@@ -4824,6 +4855,7 @@ class ThreadViewModel @Inject constructor(
      * keeps the row and says so.
      */
     fun deleteMessage(messageId: Long, chunkTransferIds: Set<String> = emptySet()) {
+        tombstoneDeletedTransfers(chunkTransferIds)
         viewModelScope.launch {
             if (_state.value.isClientMode) {
                 val outcome = clientActionSenderOrNull()
@@ -4851,7 +4883,11 @@ class ThreadViewModel @Inject constructor(
      * devices; client mode awaits the hub's verdict over the
      * link. A failure keeps the message and says so.
      */
-    fun deleteMessageForEveryone(messageId: Long) {
+    fun deleteMessageForEveryone(
+        messageId: Long,
+        chunkTransferIds: Set<String> = emptySet(),
+    ) {
+        tombstoneDeletedTransfers(chunkTransferIds)
         viewModelScope.launch {
             if (_state.value.isClientMode) {
                 val outcome = clientActionSenderOrNull()
@@ -4888,7 +4924,11 @@ class ThreadViewModel @Inject constructor(
      * eligible). A partial failure keeps the failed members and
      * says so — never a silent half-delete claim.
      */
-    fun deleteChunkedGroupForEveryone(memberIds: List<Long>) {
+    fun deleteChunkedGroupForEveryone(
+        memberIds: List<Long>,
+        chunkTransferIds: Set<String> = emptySet(),
+    ) {
+        tombstoneDeletedTransfers(chunkTransferIds)
         viewModelScope.launch {
             var failed = false
             if (_state.value.isClientMode) {
@@ -4925,6 +4965,7 @@ class ThreadViewModel @Inject constructor(
      * the rows here).
      */
     fun deleteChunkedGroup(members: List<Pair<Long, Set<String>>>) {
+        tombstoneDeletedTransfers(members.flatMap { it.second }.toSet())
         viewModelScope.launch {
             if (_state.value.isClientMode) {
                 val sender = clientActionSenderOrNull()

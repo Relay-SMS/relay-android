@@ -3621,9 +3621,10 @@ fun ThreadScreen(
                 if (pendingDeleteGroup.isNotEmpty()) {
                     viewModel.deleteChunkedGroupForEveryone(
                         pendingDeleteGroup.map { it.first },
+                        pendingDeleteGroup.flatMap { it.second }.toSet(),
                     )
                 } else {
-                    viewModel.deleteMessageForEveryone(msg.id)
+                    viewModel.deleteMessageForEveryone(msg.id, pendingDeleteTransferIds)
                 }
                 pendingDelete = null
                 pendingDeleteTransferIds = emptySet()
