@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.relay.sms.R
 import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.domain.model.Conversation
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.ui.theme.BrandBlocked
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.FixedTypeSize
@@ -84,9 +85,10 @@ fun ConversationRow(
     showAvatars: Boolean = true,
     previewLines: Int = 1,
     /**
-     * Contact photo from the system contacts, resolved by the list ViewModel. The
-     * per-conversation custom avatar ([Conversation.avatarUri]) still wins; when both are
-     * null the avatar falls back to initials.
+     * Current contact / Relay photo, resolved by the list ViewModel. For a 1:1 row it
+     * wins over a stored per-conversation custom avatar ([Conversation.avatarUri]),
+     * which remains only as the fallback; when both are null the avatar falls back
+     * to initials. A group's custom photo still wins.
      */
     contactPhotoUri: String? = null,
     /**
@@ -488,10 +490,18 @@ internal fun ConversationAvatar(
     } else {
         RelayAvatar(
             label = conversation.title,
-            customUri = conversation.avatarUri ?: contactPhotoUri,
-            // A dead custom URI falls through to the resolved
-            // contact / Relay photo instead of an empty circle.
-            fallbackUri = contactPhotoUri,
+            customUri = PeerProfileResolver.resolveConversationPhoto(
+                isGroup = conversation.isGroup,
+                customPhotoUri = conversation.avatarUri,
+                resolvedPhotoUri = contactPhotoUri,
+            ),
+            // A dead winning URI falls through to the other
+            // source instead of an empty circle.
+            fallbackUri = if (conversation.isGroup) {
+                contactPhotoUri
+            } else {
+                conversation.avatarUri
+            },
             isGroup = conversation.isGroup,
             // Feedback round 10 — a 1-to-1 thread with someone who
             // is not a contact (no display name) gets the grey

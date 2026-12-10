@@ -142,6 +142,60 @@ class MmsSender @Inject constructor(
     }
 
     /**
+     * Invisible avatar MMS: encode + dispatch with NO system
+     * outbox mirror and NO Room row (sentinel local id -1,
+     * which [com.relay.sms.system.receiver.MmsSentReceiver]
+     * already tolerates — it only deletes the PDU file). The
+     * attachment temp file keeps the exact wire [fileName];
+     * it is deleted once the PDU is built and handed off.
+     */
+    override suspend fun sendInvisibleMms(
+        recipient: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        subId: Int?,
+    ): Outcome<Unit> = withContext(io) {
+        if (recipient.isBlank() || bytes.isEmpty()) {
+            return@withContext Outcome.Failure(AppError.Validation("no payload"))
+        }
+        val dir = File(context.cacheDir, "avatar_mms/${UUID.randomUUID()}").apply { mkdirs() }
+        val attachmentFile = File(dir, fileName)
+        try {
+            attachmentFile.writeBytes(bytes)
+            val attachment = MmsAttachment(attachmentFile, mimeType, MmsAttachment.Kind.OTHER)
+            val wireRecipient = wireFormatter.toWireFormat(recipient, subId)
+            val pdu = builder.buildMultipartSendReq(
+                attachments = listOf(attachment),
+                textBody = null,
+                recipients = listOf(wireRecipient),
+                requestDeliveryReport = false,
+            ) ?: return@withContext Outcome.Failure(AppError.Telephony("PDU encoding failed"))
+            val pduFile = writePduFile(pdu).getOrElse { t ->
+                return@withContext Outcome.Failure(AppError.Storage(t))
+            }
+            val pduUri = pduFileProviderUri(pduFile).getOrElse { t ->
+                runCatching { pduFile.delete() }
+                return@withContext Outcome.Failure(AppError.Storage(t))
+            }
+            try {
+                subscriptionAwareManager(subId)
+                    .sendMultimediaMessage(context, pduUri, null, null, buildSentIntent(-1L, pduFile, -1L))
+                Outcome.Success(Unit)
+            } catch (t: Throwable) {
+                Timber.w(t, "Invisible MMS dispatch failed")
+                runCatching { pduFile.delete() }
+                Outcome.Failure(AppError.Telephony("sendMultimediaMessage failed", t))
+            }
+        } catch (t: Throwable) {
+            Outcome.Failure(AppError.Storage(t))
+        } finally {
+            runCatching { attachmentFile.delete() }
+            runCatching { dir.delete() }
+        }
+    }
+
+    /**
      * The shared dispatch engine for both send paths. Lifecycle:
      *
      *  1. Mirror the outbox row into `content://mms` so the message survives a reinstall even
@@ -289,7 +343,15 @@ class MmsSender @Inject constructor(
                 putExtra(EXTRA_PDU_FILE, pduFile.absolutePath)
                 putExtra(EXTRA_MMS_SYSTEM_ID, mmsSystemId)
             }
-        val requestCode = (localMessageId xor (localMessageId ushr 32)).toInt() and 0x7FFFFFFF
+        // Sentinel id (invisible MMS) needs a unique request
+        // code per dispatch: PendingIntent identity ignores
+        // extras, so a shared code would let concurrent avatar
+        // sends overwrite each other's PDU-file extra.
+        val requestCode = if (localMessageId < 0L) {
+            UUID.randomUUID().hashCode() and 0x7FFFFFFF
+        } else {
+            (localMessageId xor (localMessageId ushr 32)).toInt() and 0x7FFFFFFF
+        }
         return PendingIntent.getBroadcast(
             context,
             requestCode,

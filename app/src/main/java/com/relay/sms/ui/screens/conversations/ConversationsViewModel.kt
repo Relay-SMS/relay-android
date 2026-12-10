@@ -942,7 +942,7 @@ class ConversationsViewModel @Inject constructor(
                     val record = profiles[canonical] ?: return@mapNotNull null
                     if (record.avatarHashHex == null) return@mapNotNull null
                     val file = optionalDeps.peerProfileStore
-                        ?.avatarFile(canonical, record.avatarHashHex)
+                        ?.displayAvatarFile(canonical, record.avatarHashHex)
                     file?.let { conv.id to android.net.Uri.fromFile(it).toString() }
                 }.toMap()
         }.distinctUntilChanged()
@@ -957,7 +957,7 @@ class ConversationsViewModel @Inject constructor(
      * resolves only the display name from `ContactsReader.lookupByPhone` and drops the
      * photo URI it already fetches (`PHOTO_THUMBNAIL_URI`). Every row therefore fell back
      * to initials. Resolved here, on IO, through the cached `ContactRepository` lookup; a
-     * custom avatar still wins, groups are skipped (no single contact to show — their
+     * current photo wins over a stored 1:1 custom avatar, groups are skipped (no single contact to show — their
      * member photos come from [groupMemberPhotos]), and a denied `READ_CONTACTS` just
      * yields no photos — initials stay the fallback.
      */
@@ -1049,7 +1049,7 @@ class ConversationsViewModel @Inject constructor(
                                 val record = profiles[canonical]
                                 val peerPhoto = record?.avatarHashHex?.let { hash ->
                                     optionalDeps.peerProfileStore
-                                        ?.avatarFile(canonical, hash)
+                                        ?.displayAvatarFile(canonical, hash)
                                         ?.let { android.net.Uri.fromFile(it).toString() }
                                 }
                                 if (useAddressBookPhotos) {

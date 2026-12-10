@@ -44,7 +44,7 @@ class E2eHandshakeMediaCapabilityTest {
     }
 
     @Test
-    fun `a capability packet decodes back with all six flags set`() {
+    fun `a capability packet decodes back with all seven flags set`() {
         val bytes = E2eHandshake.encodeCapabilityDeclaration()
 
         val decoded = E2eHandshake.decode(bytes)
@@ -56,6 +56,7 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat((decoded as HandshakePacket.Capability).chunkRecoveryCapable).isTrue()
         assertThat((decoded as HandshakePacket.Capability).editDeleteCapable).isTrue()
         assertThat((decoded as HandshakePacket.Capability).mediaDeleteCapable).isTrue()
+        assertThat((decoded as HandshakePacket.Capability).avatarMmsCapable).isTrue()
     }
 
     @Test
@@ -71,12 +72,13 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat(decoded.chunkRecoveryCapable).isFalse()
         assertThat(decoded.editDeleteCapable).isFalse()
         assertThat(decoded.mediaDeleteCapable).isFalse()
+        assertThat(decoded.avatarMmsCapable).isFalse()
     }
 
     @Test
-    fun `reserved flag bits are ignored on decode, bits 3 4 5 are chunk edit-delete media-delete`() {
+    fun `reserved flag bits are ignored on decode, bits 3 4 5 6 are chunk edit-delete media-delete avatar-mms`() {
         // Chunk recovery — bit 3 is meaningful; edit/delete —
-        // bit 4; media delete — bit 5; bits 6–7 stay reserved and must
+        // bit 4; media delete — bit 5; avatar MMS — bit 6; bit 7 stays reserved and must
         // not break decoding when a newer build sets them. An
         // older build reads the bits it knows and ignores the
         // rest the same way, so it never claims a capability it
@@ -95,6 +97,7 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat(reserved.chunkRecoveryCapable).isFalse()
         assertThat(reserved.editDeleteCapable).isFalse()
         assertThat(reserved.mediaDeleteCapable).isFalse()
+        assertThat(reserved.avatarMmsCapable).isTrue()
         val chunk = E2eHandshake.decode(chunkOnly) as HandshakePacket.Capability
         assertThat(chunk.mediaCapable).isFalse()
         assertThat(chunk.groupCapable).isFalse()
@@ -102,6 +105,7 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat(chunk.chunkRecoveryCapable).isTrue()
         assertThat(chunk.editDeleteCapable).isTrue()
         assertThat(chunk.mediaDeleteCapable).isTrue()
+        assertThat(chunk.avatarMmsCapable).isTrue()
         val all = E2eHandshake.decode(allSet) as HandshakePacket.Capability
         assertThat(all.mediaCapable).isTrue()
         assertThat(all.groupCapable).isTrue()
@@ -109,6 +113,7 @@ class E2eHandshakeMediaCapabilityTest {
         assertThat(all.chunkRecoveryCapable).isTrue()
         assertThat(all.editDeleteCapable).isTrue()
         assertThat(all.mediaDeleteCapable).isTrue()
+        assertThat(all.avatarMmsCapable).isTrue()
     }
 
     @Test

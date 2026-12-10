@@ -14,6 +14,7 @@ import com.relay.sms.data.mms.ContenuMmsRecu
 import com.relay.sms.data.mms.IntegrationMmsRecu
 import com.relay.sms.data.mms.IntegrationMmsRecu.Resultat
 import com.relay.sms.data.mms.LecteurRetrieveConf
+import com.relay.sms.data.mms.RelayAvatarFilename
 import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.PhoneIdentity
@@ -89,6 +90,12 @@ class TraitementMmsRecu @Inject constructor(
     // provides the real gate. Null = notify every arrival, as
     // before.
     private val chunkGate: ChunkNotificationGate? = null,
+    // Avatar-MMS intercept: a sole relay-avatar part is
+    // internal profile traffic, stored via the peer profile
+    // path with no bubble/notification/system row. Nullable
+    // with a null default for hand-constructed tests; the
+    // part is swallowed either way, never shown.
+    private val handshakeHandler: com.relay.sms.e2e.E2eHandshakeHandler? = null,
 ) {
 
     data class Issue(val garderLePdu: Boolean, val consigner: Boolean)
@@ -135,7 +142,9 @@ class TraitementMmsRecu @Inject constructor(
         // sender attributed — and writes no bubble of its own.
         // No match (or any failure) falls through to the normal
         // write, so the text shows as-is and nothing is lost.
-        if (contenu.parties.isEmpty() && plierTapback(contenu)) {
+        if (interceptAvatarMms(contenu, subId) ||
+            (contenu.parties.isEmpty() && plierTapback(contenu))
+        ) {
             return Issue(garderLePdu = false, consigner = true)
         }
         val groupe = membresDuGroupe(contenu, subId)
@@ -167,6 +176,35 @@ class TraitementMmsRecu @Inject constructor(
             is Resultat.DejaComplet, is Resultat.Complete -> Issue(garderLePdu = false, consigner = true)
             Resultat.Disparu -> Issue(garderLePdu = false, consigner = true)
         }
+    }
+
+    /**
+     * Avatar-MMS intercept: exactly one relay-avatar part,
+     * no caption/subject. Stored (or buffered) via the
+     * profile path only for a 1:1 shape (at most one
+     * to/cc address — the sender never group-sends it); a
+     * group-shaped or handler-less part is still swallowed,
+     * never a bubble or notification.
+     */
+    private suspend fun interceptAvatarMms(contenu: ContenuMmsRecu, subId: Int?): Boolean {
+        val part = contenu.parties.singleOrNull()?.takeIf {
+            RelayAvatarFilename.isAvatarPart(it.mime, it.name) &&
+                contenu.legende.isNullOrBlank() && contenu.sujet.isNullOrBlank()
+        } ?: return false
+        val parsed = RelayAvatarFilename.parse(part.name) ?: return true
+        val oneToOne = contenu.destinataires.size + contenu.copies.size <= 1
+        if (oneToOne) {
+            runCatchingCancellable {
+                handshakeHandler?.handleProfileAvatarMms(
+                    address = contenu.expediteur,
+                    updatedAtMs = parsed.updatedAtMs,
+                    avatarHashHex = parsed.avatarHashHex,
+                    bytes = part.octets,
+                    subId = subId,
+                )
+            }.onFailure { Timber.w(it, "Avatar MMS intercept failed") }
+        }
+        return true
     }
 
     /**

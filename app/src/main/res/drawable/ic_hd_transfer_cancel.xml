@@ -1,21 +1,13 @@
-<!-- Kristin's supplied close-circle-outline.svg (27x27, white stroke
-     circle + X), converted 1:1 for the HD transfer cancel button. -->
+<!-- Kristin's supplied close-circle.svg (27x27, solid white circle
+     with the X cut out), converted 1:1 for the HD transfer cancel
+     button (2026-12-09, replacing the outline version). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="27dp"
     android:height="27dp"
     android:viewportWidth="27"
     android:viewportHeight="27">
     <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M23.625,13.5 C23.625,7.91016 19.0898,3.375 13.5,3.375 C7.91016,3.375 3.375,7.91016 3.375,13.5 C3.375,19.0898 7.91016,23.625 13.5,23.625 C19.0898,23.625 23.625,19.0898 23.625,13.5 Z"
-        android:strokeWidth="1.6875"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeMiterLimit="10" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M16.875,16.875 L10.125,10.125 M10.125,16.875 L16.875,10.125"
-        android:strokeWidth="1.6875"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M13.5,2.53125C7.45189,2.53125 2.53125,7.45189 2.53125,13.5C2.53125,19.5481 7.45189,24.4688 13.5,24.4688C19.5481,24.4688 24.4688,19.5481 24.4688,13.5C24.4688,7.45189 19.5481,2.53125 13.5,2.53125ZM17.4714,16.2786C17.5531,16.3561 17.6184,16.4493 17.6635,16.5525C17.7085,16.6557 17.7325,16.7669 17.734,16.8795C17.7354,16.9921 17.7143,17.1038 17.6718,17.2082C17.6294,17.3125 17.5665,17.4073 17.4869,17.4869C17.4073,17.5665 17.3125,17.6294 17.2082,17.6718C17.1038,17.7143 16.9921,17.7354 16.8795,17.734C16.7669,17.7325 16.6557,17.7085,16.5525 17.6635,16.4493 17.6184,16.3561 17.5531,16.2786 17.4714,16.2786L13.5,14.6934L10.7214,17.4714C10.5619,17.623 10.3495,17.7062 10.1295,17.7034C9.90946,17.7006 9.69924,17.6119 9.54365,17.4563C9.38806,17.3008 9.29941,17.0905 9.29659,16.8705C9.29378,16.6505 9.37702,16.4381 9.52857,16.2786L12.3066,13.5L9.52857,10.7214C9.37702,10.5619 9.29378,10.3495 9.29659,10.1295C9.29941,9.90946 9.38806,9.69924 9.54365,9.54365C9.69924,9.38806 9.90946,9.29941 10.1295,9.29659C10.3495,9.29378 10.5619,9.37702 10.7214,9.52857L13.5,12.3066L16.2786,9.52857C16.4381,9.37702 16.6505,9.29378 16.8705,9.29659C17.0905,9.29941 17.3008,9.38806 17.4563,9.54365C17.6119,9.69924 17.7006,9.90946 17.7034,10.1295C17.7062,10.3495 17.623,10.5619 17.4714,10.7214L14.6934,13.5L17.4714,16.2786Z" />
 </vector>

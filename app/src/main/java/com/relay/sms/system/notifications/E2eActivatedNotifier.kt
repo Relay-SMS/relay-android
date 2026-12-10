@@ -284,7 +284,7 @@ class E2eActivatedNotifier @Inject constructor(
         suspend fun pushedPhoto(): Bitmap? {
             val hash = peerRecord?.avatarHashHex ?: return null
             val bytes = runCatching {
-                peerProfileStore.avatarFile(canonical, hash)?.readBytes()
+                peerProfileStore.displayAvatarFile(canonical, hash)?.readBytes()
             }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
             return decodeNotificationAvatarBytes(bytes, NOTIFICATION_AVATAR_PX)
         }

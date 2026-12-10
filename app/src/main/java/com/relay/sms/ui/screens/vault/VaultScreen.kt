@@ -208,9 +208,10 @@ class VaultViewModel @Inject constructor(
     /**
      * Round 62 — photos for the vault rows, same shape as
      * the list's [com.relay.sms.ui.screens.conversations
-     * .ConversationsViewModel.contactPhotos]: the per-conversation
-     * custom avatar ([Conversation.avatarUri]) still wins, groups
-     * are skipped (their member photos come from
+     * .ConversationsViewModel.contactPhotos]: a current contact /
+     * Relay photo wins over a stored 1:1 custom avatar
+     * ([Conversation.avatarUri]), groups are skipped (their
+     * member photos come from
      * [groupMemberPhotos]), and a denied `READ_CONTACTS` just
      * yields no contact photos. Until round 62 the vault passed
      * nothing here, so every vault row fell back to initials
@@ -240,7 +241,7 @@ class VaultViewModel @Inject constructor(
                 Triple(
                     tick,
                     rows
-                        .filter { !it.isGroup && it.avatarUri == null }
+                        .filter { !it.isGroup }
                         .map { it.id to it.firstAddress?.raw },
                     profileState,
                 )
@@ -1323,7 +1324,7 @@ internal fun vaultQueryMatches(conversation: Conversation, query: String): Boole
  * screen stays under Detekt's LongMethod ceiling (it was already
  * near it before the vault avatars + lock badge landed): the row
  * carries the avatar + badge inputs the list rows already have
- * (contact photo with the custom avatar winning, group member
+ * (current contact / Relay photo over a stored 1:1 custom avatar, group member
  * minis, encrypted lock badge bottom-right on the avatar) plus the
  * v1.13.0 selection behaviour (tap toggles in selection mode,
  * long-press toggles or opens the actions sheet).

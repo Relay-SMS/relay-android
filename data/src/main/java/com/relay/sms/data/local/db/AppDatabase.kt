@@ -359,6 +359,9 @@ abstract class AppDatabase : RoomDatabase() {
         // v43 (Details Email/Share): `synced_contacts.emails`
         //   (TEXT nullable, newline-joined) so a linked tablet
         //   knows the contact's email addresses. Additive.
-        const val SCHEMA_VERSION = 43
+        // v44 (avatar MMS): two columns on `e2e_peers`
+        //   (`avatar_mms_capable` / `avatar_mms_announced`,
+        //   flags bit 6). Strictly additive.
+        const val SCHEMA_VERSION = 44
     }
 }

@@ -172,6 +172,7 @@ import com.relay.sms.domain.smartactions.SmartAction
 import com.relay.sms.e2e.E2eNoticesForItem
 import com.relay.sms.e2e.E2eThreadNotices
 import com.relay.sms.e2e.GroupEncryptionState
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.smartactions.SmartActionIntents
 import com.relay.sms.stickers.SignalStickerPackBubble
 import com.relay.sms.stickers.StickerPackBubble
@@ -1011,8 +1012,17 @@ fun ThreadScreen(
     // its tile sits below the newest message (above the typing
     // row, which stays bottom-most) until the HD card takes over.
     val compressingItemCount = if (state.compressingVideo != null) 1 else 0
+    // Instant bubbles lead too (Kristin 2026-12-09): one tile per
+    // media / sticker send whose real row has not landed. The
+    // compressing-video tile covers its own send while it shows,
+    // so that send's instant tile hides behind it.
+    val visibleOptimisticSends = state.optimisticSends.filterNot { send ->
+        send.previewFile != null &&
+            send.previewFile == state.compressingVideo?.file
+    }
     val leadingItemCount = trailingNoticeCount + typingItemCount +
-        scheduledItemCount + compressingItemCount
+        scheduledItemCount + compressingItemCount +
+        visibleOptimisticSends.size
     val messageCount = state.messages.size
     val expansionDensity = LocalDensity.current
     fun expandImageGroup(key: Long) {
@@ -2307,6 +2317,23 @@ fun ThreadScreen(
                 )
             }
         }
+        // Instant bubbles (Kristin 2026-12-09): media / sticker
+        // sends whose real row has not landed yet, newest first
+        // in this reversed feed so the latest tap sits lowest,
+        // above the typing row. Each leaves when its real row
+        // lands; the real bubble / HD card takes over with its
+        // progress and cancel.
+        items(
+            visibleOptimisticSends.asReversed(),
+            key = { "optimistic-send-${it.id}" },
+            contentType = { "optimistic-send" },
+        ) { send ->
+            OptimisticSendTile(
+                send = send,
+                videoImageLoader =
+                    com.relay.sms.stickers.rememberVideoImageLoader(),
+            )
+        }
         // Oversized-video compression: the tile with the
         // transfer loader + "Compressing" pill, below the
         // newest message and above the typing row in screen
@@ -2817,11 +2844,20 @@ fun ThreadScreen(
             // stays tappable for the Details panel (item 7).
             presenceStatus = presenceStatus,
             isGroup = state.conversation?.isGroup == true,
-            // Feedback round 7 — contact photo fallback: the custom
-            // avatar still wins; the contact photo is resolved in
-            // [ThreadViewModel] like the main list does.
-            avatarUri = state.conversation?.avatarUri ?: state.contactPhotoUri,
-            avatarFallbackUri = state.contactPhotoUri,
+            // The current contact / Relay photo resolved in
+            // [ThreadViewModel] wins over a stored 1:1 custom
+            // avatar; the custom image is only the fallback.
+            // A group's custom photo still wins.
+            avatarUri = PeerProfileResolver.resolveConversationPhoto(
+                isGroup = state.conversation?.isGroup == true,
+                customPhotoUri = state.conversation?.avatarUri,
+                resolvedPhotoUri = state.contactPhotoUri,
+            ),
+            avatarFallbackUri = if (state.conversation?.isGroup == true) {
+                state.contactPhotoUri
+            } else {
+                state.conversation?.avatarUri
+            },
             // Feedback round 10 — grey person avatar for a non-contact.
             // Round 74 — a peer with a pushed display name
             // is not "unknown" even without a contact entry.

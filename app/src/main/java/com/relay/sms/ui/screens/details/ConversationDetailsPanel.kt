@@ -110,6 +110,7 @@ import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.notes.NoteAttachmentResolver
 import com.relay.sms.e2e.E2eMemberLabel
 import com.relay.sms.e2e.GroupEncryptionState
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.e2e.PlainReason
 import com.relay.sms.e2e.memberDisplayName
 import com.relay.sms.sync.client.ClientDownloadState
@@ -1186,8 +1187,16 @@ private fun DetailsAvatarBlock(
                 RelayAvatar(
                     label = title,
                     size = HEADER_AVATAR_SIZE,
-                    customUri = conversation.avatarUri ?: contactPhotoUri,
-                    fallbackUri = contactPhotoUri,
+                    customUri = PeerProfileResolver.resolveConversationPhoto(
+                        isGroup = conversation.isGroup,
+                        customPhotoUri = conversation.avatarUri,
+                        resolvedPhotoUri = contactPhotoUri,
+                    ),
+                    fallbackUri = if (conversation.isGroup) {
+                        contactPhotoUri
+                    } else {
+                        conversation.avatarUri
+                    },
                     isGroup = conversation.isGroup,
                     isUnknownContact = isUnknownContact,
                 )

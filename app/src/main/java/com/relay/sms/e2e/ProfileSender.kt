@@ -10,6 +10,7 @@ package com.relay.sms.e2e
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.domain.mms.MmsDispatcher
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.profile.OwnProfileRepository
 import kotlinx.coroutines.CoroutineScope
@@ -94,6 +95,11 @@ class ProfileSender @Inject constructor(
     // (2026-12-08 carrier-block notices). Nullable for
     // hand-built tests; Hilt provides it.
     private val blockedRepo: BlockedNumberRepository? = null,
+    // Avatar-MMS fast path (one invisible MMS carrying the
+    // whole thumbnail) for peers that declared bit 6. NoOp
+    // default keeps hand-built test senders on SMS chunks;
+    // Hilt provides the real dispatcher.
+    private val avatarMmsDispatcher: MmsDispatcher = MmsDispatcher.NoOp,
 ) {
 
     /**
@@ -107,6 +113,15 @@ class ProfileSender @Inject constructor(
 
     /** Last chunk burst per canonical peer: hash + profile stamp + when it ran. */
     private val lastBurstByPeer = mutableMapOf<String, Triple<String, Long, Long>>()
+
+    /** The bounded avatar-MMS fast path (see [AvatarMmsAttempt]). */
+    private val avatarMmsAttempt = AvatarMmsAttempt(
+        peerRepository = peerRepository,
+        dispatcher = avatarMmsDispatcher,
+        recorder = recorder,
+        dedupeWindowMs = BURST_DEDUPE_MS,
+        nowMs = { nowMs() },
+    )
 
     /** Last missing-chunk repair send per canonical peer (rate limit). */
     private val lastRepairByPeer = mutableMapOf<String, Long>()
@@ -221,7 +236,7 @@ class ProfileSender @Inject constructor(
         return withContext(Dispatchers.IO) {
             if (!sendPacket(address, subId, packet)) return@withContext false
             if (shouldSendAvatarChunks(includeChunks, snapshot)) {
-                sendChunksAndRepeat(address, subId, snapshot, packet, forceChunks)
+                sendAvatarAndRepeat(address, subId, snapshot, packet, forceChunks)
             }
             registerPendingAck(address, subId, snapshot)
             true
@@ -462,6 +477,45 @@ class ProfileSender @Inject constructor(
         )
 
     /**
+     * Avatar transfer for [address]: ONE invisible MMS with
+     * the whole thumbnail when the peer declared avatar-MMS
+     * capability (bit 6), else the SMS chunk burst. Bounded:
+     * at most one MMS attempt per peer+avatar per
+     * [BURST_DEDUPE_MS] — a profile-request answer inside
+     * that window (the receiver still missing the thumbnail,
+     * so the MMS was lost/refused downstream) falls back to
+     * SMS chunks instead of re-sending MMS, and a synchronous
+     * dispatch failure falls back to chunks immediately. The
+     * existing ack + missing-chunk repair + stranded-profile
+     * heal are the SMS fallback net either way; the old
+     * avatar stays displayed until the new thumbnail is
+     * stored whole (keep-old-until-complete).
+     */
+    private suspend fun sendAvatarAndRepeat(
+        address: String,
+        subId: Int?,
+        snapshot: OwnProfileRepository.Snapshot,
+        packet: ByteArray,
+        force: Boolean = false,
+    ) {
+        if (tryAvatarMms(address, subId, snapshot)) {
+            // Repeat the profile packet: it likely lands
+            // before the MMS, so the record is held when the
+            // part arrives (else the pending buffer holds it).
+            sendPacket(address, subId, packet)
+            return
+        }
+        sendChunksAndRepeat(address, subId, snapshot, packet, force)
+    }
+
+    /** One bounded avatar-MMS attempt; true when dispatched. */
+    private suspend fun tryAvatarMms(
+        address: String,
+        subId: Int?,
+        snapshot: OwnProfileRepository.Snapshot,
+    ): Boolean = avatarMmsAttempt.trySend(address, subId, snapshot)
+
+    /**
      * The avatar chunk burst for [address], then the profile
      * packet again: if the first packet was lost, the
      * completed thumbnail sits in the receiver's orphan
@@ -547,7 +601,7 @@ class ProfileSender @Inject constructor(
                 for (address in announced) {
                     if (recent != null && address.canonicalPhone() !in recent) continue
                     runCatching {
-                        sendChunksAndRepeat(address, subId, snapshot, packet)
+                        sendAvatarAndRepeat(address, subId, snapshot, packet)
                     }
                 }
             }

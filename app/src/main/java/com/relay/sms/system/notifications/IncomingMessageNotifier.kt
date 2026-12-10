@@ -266,9 +266,10 @@ class IncomingMessageNotifier @Inject constructor(
         // associated with — that association is what makes Android
         // render the avatar large with the Relay small icon badged
         // at its bottom-right. Without it the shade fell back to
-        // the app logo. A custom conversation avatar wins, then the
-        // address-book / pushed-profile precedence; groups use the
-        // custom photo or the overlapping first-two-members avatar.
+        // the app logo. For a 1:1 conversation the current
+        // address-book / pushed-profile photo wins over a stored
+        // custom avatar; groups use the custom photo or the
+        // overlapping first-two-members avatar.
         val presentation = resolveConversationPresentation(
             conv = conv,
             address = address,
@@ -457,9 +458,10 @@ class IncomingMessageNotifier @Inject constructor(
 
     /**
      * Resolves the notification title and avatars: a custom
-     * conversation name/photo wins, then the address-book /
-     * pushed-profile precedence; groups use the custom photo or
-     * the overlapping first-two-members avatar.
+     * conversation name wins; for a 1:1 photo the current
+     * address-book / pushed-profile source wins over a stored
+     * custom avatar, while groups use the custom photo or the
+     * overlapping first-two-members avatar.
      */
     private suspend fun resolveConversationPresentation(
         conv: ConversationEntity?,
@@ -482,11 +484,15 @@ class IncomingMessageNotifier @Inject constructor(
         val customAvatar = conv?.avatarUri
             ?.takeIf { it.isNotBlank() }
             ?.let { loadCustomNotificationAvatar(context, it) }
-        val senderPhoto = customAvatar
-            ?: resolveSenderPhoto(address, useAddressBookPhotos)
+        val senderPhoto = if (isGroup) {
+            customAvatar ?: resolveSenderPhoto(address, useAddressBookPhotos)
+        } else {
+            resolveSenderPhoto(address, useAddressBookPhotos) ?: customAvatar
+        }
         val senderAvatar = renderNotificationAvatar(senderPhoto, senderName)
         val conversationAvatar = when {
-            customAvatar != null -> renderNotificationAvatar(customAvatar, title)
+            isGroup && customAvatar != null ->
+                renderNotificationAvatar(customAvatar, title)
             isGroup -> renderGroupNotificationAvatar(
                 addresses.take(2).map { member ->
                     if (member == address) {
@@ -559,7 +565,7 @@ class IncomingMessageNotifier @Inject constructor(
         }.getOrNull() ?: return null
         val hash = record.avatarHashHex ?: return null
         val bytes = runCatching {
-            peerProfileStore.avatarFile(canonical, hash)?.readBytes()
+            peerProfileStore.displayAvatarFile(canonical, hash)?.readBytes()
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         return decodeNotificationAvatarBytes(bytes, NOTIFICATION_AVATAR_PX)
     }

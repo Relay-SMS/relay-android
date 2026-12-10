@@ -624,7 +624,7 @@ class ThreadViewModel @Inject constructor(
          * thread header avatar, resolved from the first address via
          * [ContactRepository.lookupByPhone] — the same lookup the main list
          * uses for its contact photos. The user-picked custom avatar
-         * ([Conversation.avatarUri]) still wins at the call site; groups
+         * ([Conversation.avatarUri]) is only the fallback at the call site; groups
          * stay `null` (no single contact to show — the group glyph stays).
          */
         val contactPhotoUri: String? = null,
@@ -739,6 +739,14 @@ class ThreadViewModel @Inject constructor(
          * over. Null when nothing is compressing.
          */
         val compressingVideo: CompressingVideo? = null,
+        /**
+         * Kristin 2026-12-09 — instant bubbles for media /
+         * sticker sends whose real row has not landed yet (see
+         * [OptimisticSend]): added in the send tap, pruned by
+         * the messages flow when the real row arrives, removed
+         * on failure. Oldest first.
+         */
+        val optimisticSends: List<OptimisticSend> = emptyList(),
         /**
          * Kristin 2026-12-08 — a picked file over 64 MB waiting on
          * the large-file warning (its size in bytes), or null.
@@ -1480,7 +1488,7 @@ class ThreadViewModel @Inject constructor(
                     val canonical = raw.canonicalPhone()
                     val record = peerProfiles[canonical] ?: return null
                     val hash = record.avatarHashHex ?: return null
-                    return peerProfileStore?.avatarFile(canonical, hash)?.let { file ->
+                    return peerProfileStore?.displayAvatarFile(canonical, hash)?.let { file ->
                         android.net.Uri.fromFile(file).toString()
                     }
                 }
@@ -1625,6 +1633,10 @@ class ThreadViewModel @Inject constructor(
                 it.copy(
                     isLoading = false,
                     messages = msgs,
+                    // Instant bubbles retire the moment their
+                    // real row lands in the window.
+                    optimisticSends =
+                    pruneLandedOptimisticSends(it.optimisticSends, msgs),
                     hasMoreMessages = window.hasMore,
                     // Only the emission carrying the widened window
                     // closes a user-started load: a message arriving
@@ -1874,6 +1886,82 @@ class ThreadViewModel @Inject constructor(
 
     /** Sticker tap awaiting the confirm-before-send dialog, if any. */
     private var pendingStickerConfirm: (() -> Unit)? = null
+
+    /** Monotonic id source for [OptimisticSend] instant bubbles. */
+    private var nextOptimisticSendId = 1L
+
+    /**
+     * Adds the instant bubble for a media / sticker send (see
+     * [OptimisticSend]) and returns its id. Called in the send
+     * tap, before any preparation, so the thread shows the
+     * bubble immediately on phone and tablet alike.
+     */
+    private fun addOptimisticSend(
+        previewFile: java.io.File? = null,
+        previewUri: String? = null,
+        mimeType: String,
+        caption: String = "",
+        attachmentCount: Int = 1,
+        isSticker: Boolean = false,
+        matchNames: Set<String> = emptySet(),
+        matchByToken: Boolean = false,
+    ): Long {
+        val id = nextOptimisticSendId++
+        val send = OptimisticSend(
+            id = id,
+            previewFile = previewFile,
+            previewUri = previewUri,
+            mimeType = mimeType,
+            caption = caption,
+            attachmentCount = attachmentCount,
+            isSticker = isSticker,
+            matchNames = matchNames,
+            matchByToken = matchByToken,
+            baselineMaxMessageId =
+            _state.value.messages.maxOfOrNull { it.id } ?: 0L,
+        )
+        _state.update { it.copy(optimisticSends = it.optimisticSends + send) }
+        return id
+    }
+
+    /** Fills in a tile's row-matching names once they are known. */
+    private fun updateOptimisticMatchNames(id: Long, matchNames: Set<String>) {
+        _state.update { state ->
+            state.copy(
+                optimisticSends = state.optimisticSends.map { send ->
+                    if (send.id == id) send.copy(matchNames = matchNames) else send
+                },
+            )
+        }
+    }
+
+    private fun removeOptimisticSend(id: Long?) {
+        if (id == null) return
+        _state.update { state ->
+            state.copy(
+                optimisticSends = state.optimisticSends.filterNot { it.id == id },
+            )
+        }
+    }
+
+    /**
+     * A send finished. Failure removes the instant bubble now
+     * (the re-staged attachment / snackbar speaks, as before).
+     * Success normally already pruned it when the real row
+     * landed; the delayed removal is only a bound so a row
+     * whose name never matches cannot leave a stuck tile.
+     */
+    private fun finishOptimisticSend(id: Long?, success: Boolean) {
+        if (id == null) return
+        if (!success) {
+            removeOptimisticSend(id)
+            return
+        }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(OPTIMISTIC_SEND_LINGER_MS)
+            removeOptimisticSend(id)
+        }
+    }
 
     /**
      * Large picks (>64 MB) waiting on the warning dialog, in
@@ -3596,14 +3684,24 @@ class ThreadViewModel @Inject constructor(
 
     private fun dispatchStickerNow(uri: android.net.Uri) {
         val conv = _state.value.conversation ?: return
+        // Instant bubble in the tap: name resolution, the cache
+        // copy, promotion and the encryption gate all ran before
+        // the real row landed.
+        val optimisticId = addOptimisticSend(
+            previewUri = uri.toString(),
+            mimeType = "image/png",
+            isSticker = true,
+        )
         viewModelScope.launch {
             val sourceName = resolveDisplayName(uri)
             val mime = com.relay.sms.data.stickers.stickerMimeTypeForFileName(sourceName)
                 ?: context.contentResolver.getType(uri) ?: "image/png"
             val displayName = sourceName
                 ?: context.getString(com.relay.sms.R.string.attachment_generic_name)
+            updateOptimisticMatchNames(optimisticId, setOf(displayName))
             val file = copyAttachmentToCache(uri, mime, sourceName)
             if (file == null) {
+                finishOptimisticSend(optimisticId, success = false)
                 _events.tryEmit(
                     Event.ShowSnackbar(
                         snackEchecPieceJointe(
@@ -3615,6 +3713,7 @@ class ThreadViewModel @Inject constructor(
                 return@launch
             }
             if (file.length() > CARRIER_PAYLOAD_CAP_BYTES) {
+                finishOptimisticSend(optimisticId, success = false)
                 runCatching { file.delete() }
                 _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge()))
                 return@launch
@@ -3647,6 +3746,7 @@ class ThreadViewModel @Inject constructor(
                 }
                 _events.tryEmit(Event.SendError(res.error))
             }
+            finishOptimisticSend(optimisticId, res is Outcome.Success)
         }
     }
 
@@ -4115,12 +4215,32 @@ class ThreadViewModel @Inject constructor(
                     pendingAttachments = it.pendingAttachments - pending.toSet(),
                 )
             }
-            for ((index, chunked) in pending.withIndex()) {
+            // Instant bubbles for every item, in the tap: the
+            // first chunk row only lands after transcode / read /
+            // split / preview / retention, and later items wait
+            // for the ones before them. Each tile retires when
+            // its transfer's first chunk row lands (the transfer
+            // id is minted here so the tile can match it).
+            val prepared = pending.mapIndexed { index, chunked ->
+                val transferId =
+                    java.util.UUID.randomUUID().toString().replace("-", "")
+                val optimisticId = addOptimisticSend(
+                    previewFile = chunked.file,
+                    mimeType = chunked.mimeType,
+                    caption = if (index == 0) textBody else "",
+                    matchNames = setOf(transferId),
+                    matchByToken = true,
+                )
+                Triple(chunked, transferId, optimisticId)
+            }
+            for ((index, item) in prepared.withIndex()) {
                 dispatchChunkedMedia(
-                    chunked,
+                    item.first,
                     if (index == 0) textBody else "",
                     revisionEnvoyee,
                     restageOnFailure = true,
+                    transferId = item.second,
+                    optimisticSendId = item.third,
                 )
             }
             return
@@ -4166,6 +4286,16 @@ class ThreadViewModel @Inject constructor(
                 pendingAttachments = it.pendingAttachments - pending.toSet(),
             )
         }
+        // Instant bubble in the tap: the real row lands only
+        // after promotion + encryption + key messages (hub) or
+        // preparation + copy (linked tablet).
+        val optimisticId = addOptimisticSend(
+            previewFile = pending.first().file,
+            mimeType = pending.first().mimeType,
+            caption = textBody,
+            attachmentCount = pending.size,
+            matchNames = pending.map { it.displayName }.toSet(),
+        )
         val res = try {
             withContext(NonCancellable + io) {
                 // Client mode C3/C5 — the local conversation id lets
@@ -4231,6 +4361,7 @@ class ThreadViewModel @Inject constructor(
                 _events.tryEmit(Event.SendError(res.error))
             }
         }
+        finishOptimisticSend(optimisticId, res is Outcome.Success)
     }
 
     /**
@@ -5870,6 +6001,12 @@ class ThreadViewModel @Inject constructor(
         caption: String,
         revisionEnvoyee: Long,
         restageOnFailure: Boolean = false,
+        // Minted by the caller when an instant bubble is showing,
+        // so the tile can match this transfer's first chunk row;
+        // the retry path (card already visible) mints its own.
+        transferId: String =
+            java.util.UUID.randomUUID().toString().replace("-", ""),
+        optimisticSendId: Long? = null,
     ) {
         // The staged bar already cleared at send; a failure puts
         // the attachment back so the user can retry from it.
@@ -5884,10 +6021,12 @@ class ThreadViewModel @Inject constructor(
             }
         }
         val conv = _state.value.conversation ?: run {
+            finishOptimisticSend(optimisticSendId, success = false)
             restage()
             return
         }
         if (!isThreadEncryptedNow() || !cachedSettings.value.sending.chunkedHdSending) {
+            finishOptimisticSend(optimisticSendId, success = false)
             restage()
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
             return
@@ -5942,7 +6081,6 @@ class ThreadViewModel @Inject constructor(
                 if (sendFile != pending.file) runCatching { sendFile.delete() }
                 val chunks = com.relay.sms.data.stickers.splitMediaChunks(bytes, ext)
                     ?: return@withContext false
-                val transferId = java.util.UUID.randomUUID().toString().replace("-", "")
                 // Sender preview copy: the sending card shows the
                 // image at 50% under its bar, and the completed
                 // stack reads this same cache file.
@@ -6061,6 +6199,7 @@ class ThreadViewModel @Inject constructor(
             restage()
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
         }
+        finishOptimisticSend(optimisticSendId, ok)
     }
 
     private fun isThreadEncryptedNow(): Boolean =
@@ -6112,6 +6251,18 @@ class ThreadViewModel @Inject constructor(
             )
             return
         }
+        // Instant bubble in the tap, like the ordinary sticker:
+        // read / split / preview / retention all ran before the
+        // first chunk row landed.
+        val transferId = java.util.UUID.randomUUID().toString().replace("-", "")
+        val optimisticId = addOptimisticSend(
+            previewFile = com.relay.sms.data.stickers.StickerPackFiles
+                .stickerFile(context, packId, itemFile),
+            mimeType = "image/webp",
+            isSticker = true,
+            matchNames = setOf(transferId),
+            matchByToken = true,
+        )
         viewModelScope.launch {
             var encryptRefused = false
             var dispatchedTransferId: String? = null
@@ -6124,7 +6275,6 @@ class ThreadViewModel @Inject constructor(
                     ?: return@withContext false
                 val extension = itemFile.substringAfterLast('.', "").lowercase()
                 if (extension !in setOf("webp", "png", "tgs")) return@withContext false
-                val transferId = java.util.UUID.randomUUID().toString().replace("-", "")
                 dispatchedTransferId = transferId
                 runCatching {
                     val previewDir = File(context.cacheDir, "chunked_media")
@@ -6193,6 +6343,7 @@ class ThreadViewModel @Inject constructor(
                 }
                 _events.tryEmit(Event.ShowSnackbar(message, isError = true))
             }
+            finishOptimisticSend(optimisticId, ok)
         }
     }
 
@@ -6520,6 +6671,14 @@ class ThreadViewModel @Inject constructor(
          * every incoming SMS re-read and re-mapped the entire conversation.
          */
         const val PAGE_SIZE: Int = 200
+
+        /**
+         * How long a successful send's instant bubble may linger
+         * after dispatch if its real row never matched by name
+         * (see [finishOptimisticSend]) — a stuck-tile bound, not
+         * the normal path (the row prunes it on landing).
+         */
+        const val OPTIMISTIC_SEND_LINGER_MS: Long = 4_000L
 
         /**
          * Messages loaded on first open. The first paint must compose and lay out the whole

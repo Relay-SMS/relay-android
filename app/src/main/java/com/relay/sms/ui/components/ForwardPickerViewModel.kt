@@ -163,8 +163,9 @@ class ForwardPickerViewModel @Inject constructor(
      * with the pushed Relay avatar as the fallback when the contact has
      * no photo (avatar fallback, 2026-12-05 — this flow used to read the
      * contact photo alone, so a Relay-only avatar showed initials here
-     * while the list showed the photo). A custom avatar still wins
-     * (those rows are skipped here), groups are skipped (their member
+     * while the list showed the photo). A current contact / Relay
+     * photo wins over a stored 1:1 custom avatar, so those rows
+     * resolve here too; groups are skipped (their member
      * photos come from [groupMemberPhotos]), and a denied `READ_CONTACTS`
      * just yields no contact photos — the Relay avatar still shows.
      */
@@ -178,7 +179,7 @@ class ForwardPickerViewModel @Inject constructor(
         .map { (state, profiles, useAddressBook) ->
             Triple(
                 state.conversations
-                    .filter { !it.isGroup && it.avatarUri == null }
+                    .filter { !it.isGroup }
                     .map { it.id to it.firstAddress?.raw },
                 profiles,
                 useAddressBook,

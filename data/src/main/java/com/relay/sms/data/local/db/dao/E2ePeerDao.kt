@@ -241,6 +241,20 @@ interface E2ePeerDao {
     )
     suspend fun setMediaDeleteAnnounced(address: String, announced: Boolean, updatedAt: Long)
 
+    /** Avatar MMS: records that this peer declared bit 6. */
+    @Query(
+        "UPDATE e2e_peers SET avatar_mms_capable = :avatarMmsCapable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setAvatarMmsCapable(address: String, avatarMmsCapable: Boolean, updatedAt: Long)
+
+    /** Avatar MMS: records that our declaration carrying bit 6 went out. */
+    @Query(
+        "UPDATE e2e_peers SET avatar_mms_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setAvatarMmsAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
     /**
      * Round 48 — records the channel our outbound handshake
      * packets provably used for this peer (`DATA_SMS` /

@@ -38,6 +38,21 @@ interface MmsDispatcher {
         requestDeliveryReport: Boolean = false,
     ): Outcome<Unit>
 
+    /**
+     * Invisible one-part MMS (avatar fast path): no Room row,
+     * no system-store writeback — the part is internal Relay
+     * traffic the receiver intercepts before any bubble or
+     * notification. Default fails, so test doubles and the
+     * NoOp dispatcher keep the SMS path.
+     */
+    suspend fun sendInvisibleMms(
+        recipient: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        subId: Int? = null,
+    ): Outcome<Unit> = Outcome.Failure(AppError.Validation("MMS unavailable"))
+
     companion object {
         /**
          * Plain no-op dispatcher: every send fails. The default for

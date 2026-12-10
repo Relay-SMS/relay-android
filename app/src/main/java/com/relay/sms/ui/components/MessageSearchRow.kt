@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.data.stickers.hideSignalPackLinksInText
 import com.relay.sms.domain.model.MessageSearchHit
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
 import com.relay.sms.ui.theme.MessageTextSize
@@ -59,9 +60,11 @@ fun MessageSearchRow(
     onClick: (() -> Unit)?,
     showAvatars: Boolean = true,
     /**
-     * Contact photo from the system contacts, resolved by the list ViewModel. The
-     * per-conversation custom avatar ([com.relay.sms.domain.model.Conversation.avatarUri])
-     * still wins; when both are null the avatar falls back to initials.
+     * Current contact / Relay photo, resolved by the list ViewModel. For a 1:1 row it
+     * wins over a stored per-conversation custom avatar
+     * ([com.relay.sms.domain.model.Conversation.avatarUri]), which remains only as
+     * the fallback; when both are null the avatar falls back to initials. A group's
+     * custom photo still wins.
      */
     contactPhotoUri: String? = null,
 ) {
@@ -100,7 +103,16 @@ fun MessageSearchRow(
         if (showAvatars) {
             RelayAvatar(
                 label = conversation.title,
-                customUri = conversation.avatarUri ?: contactPhotoUri,
+                customUri = PeerProfileResolver.resolveConversationPhoto(
+                    isGroup = conversation.isGroup,
+                    customPhotoUri = conversation.avatarUri,
+                    resolvedPhotoUri = contactPhotoUri,
+                ),
+                fallbackUri = if (conversation.isGroup) {
+                    contactPhotoUri
+                } else {
+                    conversation.avatarUri
+                },
                 isGroup = conversation.isGroup,
                 // Feedback round 10 — grey person avatar for a non-contact.
                 isUnknownContact = !conversation.isGroup &&

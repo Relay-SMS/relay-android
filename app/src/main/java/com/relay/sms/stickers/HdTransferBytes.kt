@@ -27,16 +27,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -499,9 +496,14 @@ data class ChunkedTransferCancelRequest(
 
 /**
  * Kristin 2026-12-08 — the cancel button on a sending /
- * receiving HD card: her close-circle-outline icon (27dp,
- * white stroke), tapping it asks first, and only the confirm
- * stops the transfer. [onCancel] is the confirmed action.
+ * receiving HD card: her close-circle icon (27dp), tapping it
+ * asks first, and only the confirm stops the transfer.
+ * [onCancel] is the confirmed action. 2026-12-09: the solid
+ * filled icon she supplied, with no dark disc behind it (the
+ * readability tradeoff is hers), and the confirm popup wears
+ * the standard popup buttons ([RelayPillButton] /
+ * [RelayTextButton]) — the plain Material button's dark-mode
+ * blue was a different blue from every other popup.
  */
 @Composable
 internal fun HdTransferCancelButton(
@@ -513,10 +515,7 @@ internal fun HdTransferCancelButton(
     }
     IconButton(
         onClick = { confirming = true },
-        modifier = modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f)),
+        modifier = modifier.size(44.dp),
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_hd_transfer_cancel),
@@ -531,23 +530,19 @@ internal fun HdTransferCancelButton(
             title = { Text(stringResource(R.string.hd_cancel_transfer)) },
             text = { Text(stringResource(R.string.hd_cancel_transfer_body)) },
             confirmButton = {
-                Button(
-                    shape = RoundedCornerShape(50),
+                com.relay.sms.ui.components.RelayPillButton(
+                    text = stringResource(R.string.hd_cancel_transfer),
                     onClick = {
                         confirming = false
                         onCancel()
                     },
-                ) {
-                    Text(stringResource(R.string.hd_cancel_transfer))
-                }
+                )
             },
             dismissButton = {
-                TextButton(
+                com.relay.sms.ui.components.RelayTextButton(
+                    text = stringResource(R.string.hd_keep_transfer),
                     onClick = { confirming = false },
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Text(stringResource(R.string.hd_keep_transfer))
-                }
+                )
             },
         )
     }

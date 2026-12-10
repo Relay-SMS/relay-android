@@ -65,6 +65,8 @@ class E2eMediaCapabilityManagerTest {
             editDeleteAnnounced: Boolean = false,
             mediaDeleteCapable: Boolean = false,
             mediaDeleteAnnounced: Boolean = false,
+            avatarMmsCapable: Boolean = false,
+            avatarMmsAnnounced: Boolean = false,
             handshakeChannel: String? = null,
         ) {
             peerDao.peers[BOB] = E2ePeerEntity(
@@ -82,6 +84,8 @@ class E2eMediaCapabilityManagerTest {
                 editDeleteAnnounced = editDeleteAnnounced,
                 mediaDeleteCapable = mediaDeleteCapable,
                 mediaDeleteAnnounced = mediaDeleteAnnounced,
+                avatarMmsCapable = avatarMmsCapable,
+                avatarMmsAnnounced = avatarMmsAnnounced,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -159,6 +163,7 @@ class E2eMediaCapabilityManagerTest {
             chunkRecoveryAnnounced = true,
             editDeleteAnnounced = true,
             mediaDeleteAnnounced = true,
+            avatarMmsAnnounced = true,
         )
 
         val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
@@ -356,6 +361,7 @@ class E2eMediaCapabilityManagerTest {
             chunkRecoveryAnnounced = true,
             editDeleteAnnounced = true,
             mediaDeleteAnnounced = true,
+            avatarMmsAnnounced = true,
             handshakeChannel = "DATA_SMS",
         )
 
@@ -492,9 +498,12 @@ class E2eMediaCapabilityManagerTest {
             chunkRecoveryCapable = true,
             editDeleteCapable = true,
             mediaDeleteCapable = true,
+            avatarMmsCapable = true,
         )
 
         assertThat(harness.peerDao.peers[BOB]!!.mediaDeleteCapable).isTrue()
         assertThat(harness.peerDao.peers[BOB]!!.mediaDeleteAnnounced).isTrue()
+        assertThat(harness.peerDao.peers[BOB]!!.avatarMmsCapable).isTrue()
+        assertThat(harness.peerDao.peers[BOB]!!.avatarMmsAnnounced).isTrue()
     }
 }

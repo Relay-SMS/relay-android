@@ -196,4 +196,31 @@ class DataStorePeerProfileStoreTest {
         assertThat(oversize.exists()).isFalse()
         file.delete()
     }
+
+    @Test fun `display keeps previous avatar until new one completes`() {
+        val dir = java.nio.file.Files.createTempDirectory("peer-avatars").toFile()
+        try {
+            val canonical = "5551234567"
+            val oldBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+            val oldHash = DataStorePeerProfileStore.avatarHashHex(oldBytes)
+            val oldFile = File(dir, "$canonical-$oldHash.jpg").apply { writeBytes(oldBytes) }
+            val pendingHash = "0123456789abcdef"
+
+            assertThat(
+                DataStorePeerProfileStore.displayAvatarFileIn(dir, canonical, pendingHash),
+            ).isEqualTo(oldFile)
+            assertThat(
+                DataStorePeerProfileStore.displayAvatarFileIn(dir, canonical, null),
+            ).isNull()
+
+            val newBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 2)
+            val newHash = DataStorePeerProfileStore.avatarHashHex(newBytes)
+            val newFile = File(dir, "$canonical-$newHash.jpg").apply { writeBytes(newBytes) }
+            assertThat(
+                DataStorePeerProfileStore.displayAvatarFileIn(dir, canonical, newHash),
+            ).isEqualTo(newFile)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

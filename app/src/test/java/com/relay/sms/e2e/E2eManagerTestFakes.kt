@@ -71,6 +71,7 @@ internal class FakeE2eAccountDao : E2eAccountDao {
     }
 }
 
+@Suppress("TooManyFunctions") // one override per DAO method
 internal class FakeE2ePeerDao : E2ePeerDao {
     val peers = mutableMapOf<String, E2ePeerEntity>()
 
@@ -242,6 +243,19 @@ internal class FakeE2ePeerDao : E2ePeerDao {
     override suspend fun setMediaDeleteAnnounced(address: String, announced: Boolean, updatedAt: Long) {
         peers[address]?.let {
             peers[address] = it.copy(mediaDeleteAnnounced = announced, updatedAt = updatedAt)
+        }
+    }
+
+    // Avatar MMS — capability columns.
+    override suspend fun setAvatarMmsCapable(address: String, avatarMmsCapable: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(avatarMmsCapable = avatarMmsCapable, updatedAt = updatedAt)
+        }
+    }
+
+    override suspend fun setAvatarMmsAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let {
+            peers[address] = it.copy(avatarMmsAnnounced = announced, updatedAt = updatedAt)
         }
     }
 

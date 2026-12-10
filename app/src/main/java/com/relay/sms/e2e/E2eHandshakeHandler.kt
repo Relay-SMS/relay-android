@@ -390,7 +390,8 @@ class E2eHandshakeHandler @Inject constructor(
                         "group media=${packet.groupMediaCapable}; " +
                         "chunk recovery=${packet.chunkRecoveryCapable}; " +
                         "edit/delete=${packet.editDeleteCapable}; " +
-                        "media delete=${packet.mediaDeleteCapable}.",
+                        "media delete=${packet.mediaDeleteCapable}; " +
+                        "avatar MMS=${packet.avatarMmsCapable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
@@ -402,6 +403,7 @@ class E2eHandshakeHandler @Inject constructor(
                     chunkRecoveryCapable = packet.chunkRecoveryCapable,
                     editDeleteCapable = packet.editDeleteCapable,
                     mediaDeleteCapable = packet.mediaDeleteCapable,
+                    avatarMmsCapable = packet.avatarMmsCapable,
                 )
                 true
             }
@@ -409,6 +411,21 @@ class E2eHandshakeHandler @Inject constructor(
             is E2eHandshake.HandshakePacket.GroupTyping -> signalHandler.handleGroupTyping(address, packet, now)
         }
     }
+
+    /** Avatar-MMS part intercepted by the MMS receiver (see signal handler). */
+    suspend fun handleProfileAvatarMms(
+        address: String,
+        updatedAtMs: Long,
+        avatarHashHex: String,
+        bytes: ByteArray,
+        subId: Int? = null,
+    ): Boolean = signalHandler.handleProfileAvatarMms(
+        address,
+        updatedAtMs,
+        avatarHashHex,
+        bytes,
+        subId,
+    )
 
     /** Short name for a decoded packet, for the receipt log line. */
     private fun packetTypeName(packet: E2eHandshake.HandshakePacket): String =

@@ -1371,6 +1371,24 @@ object Migrations {
         }
     }
 
+    /**
+     * Avatar MMS: two columns on `e2e_peers`
+     * (`avatar_mms_capable`, `avatar_mms_announced`, flags
+     * bit 6). Strictly additive: existing rows project 0 (no
+     * peer declared bit 6; avatar chunks by SMS until the
+     * next declaration round).
+     */
+    val MIGRATION_43_44: Migration = object : Migration(43, 44) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `avatar_mms_capable` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `avatar_mms_announced` INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1415,5 +1433,6 @@ object Migrations {
         MIGRATION_40_41,
         MIGRATION_41_42,
         MIGRATION_42_43,
+        MIGRATION_43_44,
     )
 }

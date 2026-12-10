@@ -8,7 +8,10 @@
 package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.core.result.AppError
+import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.db.entity.E2ePeerState
+import com.relay.sms.domain.mms.MmsDispatcher
 import com.relay.sms.profile.OwnProfileRepository
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -64,6 +67,70 @@ class ProfileSenderTest {
         val own = mockk<OwnProfileRepository>()
         coEvery { own.snapshot() } returns snapshot
         return ProfileSender(recording, peers, own)
+    }
+
+    private class RecordingMmsDispatcher(var succeeds: Boolean = true) : MmsDispatcher {
+        val sent = mutableListOf<Pair<String, ByteArray>>()
+        override suspend fun sendVoiceMms(
+            localMessageId: Long,
+            recipients: List<String>,
+            audioFile: java.io.File,
+            mimeType: String,
+            subId: Int?,
+            requestDeliveryReport: Boolean,
+        ): Outcome<Unit> = Outcome.Failure(AppError.Validation("unused"))
+
+        override suspend fun sendMediaMms(
+            localMessageId: Long,
+            recipients: List<String>,
+            attachments: List<com.relay.sms.domain.mms.MmsAttachment>,
+            textBody: String?,
+            subId: Int?,
+            requestDeliveryReport: Boolean,
+        ): Outcome<Unit> = Outcome.Failure(AppError.Validation("unused"))
+
+        override suspend fun sendInvisibleMms(
+            recipient: String,
+            fileName: String,
+            mimeType: String,
+            bytes: ByteArray,
+            subId: Int?,
+        ): Outcome<Unit> {
+            sent += fileName to bytes
+            return if (succeeds) {
+                Outcome.Success(Unit)
+            } else {
+                Outcome.Failure(AppError.Telephony("dispatch failed"))
+            }
+        }
+    }
+
+    private fun senderWithMms(
+        snapshot: OwnProfileRepository.Snapshot,
+        recording: RecordingSender,
+        mms: RecordingMmsDispatcher,
+        avatarMmsCapable: Boolean,
+    ): ProfileSender {
+        val peers = mockk<E2ePeerRepository>()
+        coEvery { peers.state(any()) } returns E2ePeerState.ENCRYPTED
+        coEvery { peers.laterCapabilityFlags(any()) } returns
+            E2ePeerRepository.LaterCapabilityFlags(
+                groupMediaCapable = false,
+                groupMediaAnnounced = false,
+                chunkRecoveryCapable = false,
+                chunkRecoveryAnnounced = false,
+                editDeleteCapable = false,
+                editDeleteAnnounced = false,
+                avatarMmsCapable = avatarMmsCapable,
+            )
+        val own = mockk<OwnProfileRepository>()
+        coEvery { own.snapshot() } returns snapshot
+        return ProfileSender(
+            recording,
+            peers,
+            own,
+            avatarMmsDispatcher = mms,
+        ).also { it.chunkPacingMs = 0 }
     }
 
     @Test
@@ -334,5 +401,70 @@ class ProfileSenderTest {
             ProfileAckPacket.Decoded(456L, hash),
         )
         assertThat(sender.hasPendingAck("5551234567", 456L)).isFalse()
+    }
+
+    @Test
+    fun `avatar MMS fast path sends one MMS and no chunks`() = runTest {
+        val recording = RecordingSender()
+        val mms = RecordingMmsDispatcher()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWithMms(snapshot, recording, mms, avatarMmsCapable = true)
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        assertThat(mms.sent).hasSize(1)
+        assertThat(mms.sent.single().first).isEqualTo("relay-avatar-$hash-456.bin")
+        assertThat(mms.sent.single().second).isEqualTo(thumbnail)
+        // Profile packet + repeat only: no chunk packets.
+        assertThat(recording.sent).hasSize(2)
+        assertThat(recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) }).isEmpty()
+    }
+
+    @Test
+    fun `second attempt for same avatar falls back to SMS chunks`() = runTest {
+        val recording = RecordingSender()
+        val mms = RecordingMmsDispatcher()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWithMms(snapshot, recording, mms, avatarMmsCapable = true)
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        // Receiver still missing it (MMS lost downstream): the
+        // profile-request answer must use SMS chunks, never a
+        // second MMS for the same profile.
+        assertThat(
+            sender.sendProfile("5551234567", null, snapshot, forceChunks = true),
+        ).isTrue()
+        assertThat(mms.sent).hasSize(1)
+        assertThat(recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) })
+            .hasSize(1)
+    }
+
+    @Test
+    fun `avatar MMS dispatch failure falls back to chunks immediately`() = runTest {
+        val recording = RecordingSender()
+        val mms = RecordingMmsDispatcher(succeeds = false)
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWithMms(snapshot, recording, mms, avatarMmsCapable = true)
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        assertThat(mms.sent).hasSize(1)
+        assertThat(recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) })
+            .hasSize(1)
+    }
+
+    @Test
+    fun `peer without avatar MMS capability gets chunks only`() = runTest {
+        val recording = RecordingSender()
+        val mms = RecordingMmsDispatcher()
+        val thumbnail = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1, 2, 3)
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWithMms(snapshot, recording, mms, avatarMmsCapable = false)
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        assertThat(mms.sent).isEmpty()
+        assertThat(recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) })
+            .hasSize(1)
     }
 }

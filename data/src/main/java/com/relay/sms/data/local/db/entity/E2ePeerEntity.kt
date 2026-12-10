@@ -283,6 +283,17 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying bit 5. */
     @ColumnInfo(name = "media_delete_announced", defaultValue = "0")
     val mediaDeleteAnnounced: Boolean = false,
+    /**
+     * Avatar MMS: true once this peer declared it intercepts
+     * avatar-MMS parts invisibly (flags bit 6). False by
+     * default: an older build would show the MMS as a visible
+     * bubble, so it only ever receives avatar chunks by SMS.
+     */
+    @ColumnInfo(name = "avatar_mms_capable", defaultValue = "0")
+    val avatarMmsCapable: Boolean = false,
+    /** True once WE sent our declaration carrying bit 6. */
+    @ColumnInfo(name = "avatar_mms_announced", defaultValue = "0")
+    val avatarMmsAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

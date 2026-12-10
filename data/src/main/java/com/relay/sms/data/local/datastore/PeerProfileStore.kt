@@ -113,6 +113,24 @@ interface PeerProfileStore {
     fun avatarFile(peerAddress: String, avatarHashHex: String?): java.io.File? =
         avatarFile(peerAddress)
 
+    /**
+     * The thumbnail to DISPLAY while the record's current
+     * avatar is still arriving: the exact current file when
+     * complete, otherwise the newest previous thumbnail, so a
+     * profile update does not blank a known face to initials
+     * while chunks/repair are in flight. A null current hash
+     * means the peer removed their avatar and displays none.
+     * Display only — completeness, ack, repair, and sync must
+     * use [avatarFile] with the exact hash, never this
+     * fallback, or an old file would masquerade as the new
+     * avatar and stop its repair.
+     */
+    fun displayAvatarFile(
+        peerAddress: String,
+        avatarHashHex: String?,
+    ): java.io.File? =
+        if (avatarHashHex == null) null else avatarFile(peerAddress, avatarHashHex)
+
     /** Deletes the stored thumbnail for [peerAddress], if any. Fail-soft: never throws. */
     suspend fun deleteAvatar(peerAddress: String)
 

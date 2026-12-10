@@ -50,6 +50,15 @@ import java.io.File
  * middle case; those surfaces resolve through [resolvePhoto]
  * / [peerAvatarFile] below instead of the contact lookup
  * alone. The name half follows the same shape ([resolveName]).
+ *
+ * A stored per-conversation custom avatar is only a fallback
+ * for a 1:1 peer: once a current address-book or pushed Relay
+ * photo resolves, that photo wins. Otherwise an old custom
+ * image traps the peer forever — new Relay avatars and new
+ * contact photos arrive but never show until the user finds
+ * Details → Use default avatar (Kristin, 2026-12-09). Groups
+ * keep their custom photo first; it is the group's own image,
+ * not one member's stale override.
  */
 object PeerProfileResolver {
 
@@ -139,6 +148,29 @@ object PeerProfileResolver {
     }
 
     /**
+     * Applies the stored custom conversation avatar around an
+     * already-resolved current photo ([resolvedPhotoUri], the
+     * address-book / pushed-Relay winner from [resolvePhoto]).
+     * For a 1:1 conversation the current photo wins and the
+     * custom image is only the fallback when neither source has
+     * one; for a group the custom image remains the group's
+     * photo and wins. Blank counts as absent.
+     */
+    fun resolveConversationPhoto(
+        isGroup: Boolean,
+        customPhotoUri: String?,
+        resolvedPhotoUri: String?,
+    ): String? {
+        val customPhoto = customPhotoUri?.takeIf { it.isNotBlank() }
+        val resolvedPhoto = resolvedPhotoUri?.takeIf { it.isNotBlank() }
+        return if (isGroup) {
+            customPhoto ?: resolvedPhoto
+        } else {
+            resolvedPhoto ?: customPhoto
+        }
+    }
+
+    /**
      * The name half of [resolve] on its own (no number
      * fallback — null when neither side names the peer, so
      * the caller keeps its own unknown treatment): toggle ON
@@ -157,9 +189,11 @@ object PeerProfileResolver {
     }
 
     /**
-     * The stored pushed thumbnail file for [rawAddress], or
-     * null when the peer pushed no avatar, the record carries
-     * no hash, or the thumbnail file is gone. [profiles] is
+     * The pushed thumbnail file to display for [rawAddress]:
+     * the current file once complete, or the previous face
+     * while a newer avatar is still arriving. Null when the
+     * peer pushed no avatar / removed it, or no thumbnail is
+     * stored. [profiles] is
      * the store's current map (canonical-address keyed); the
      * caller turns the file into a URI. A null [store]
      * (tests) reads as no thumbnail.
@@ -171,6 +205,6 @@ object PeerProfileResolver {
     ): File? {
         val canonical = rawAddress.canonicalPhone()
         val hash = profiles[canonical]?.avatarHashHex ?: return null
-        return store?.avatarFile(canonical, hash)
+        return store?.displayAvatarFile(canonical, hash)
     }
 }

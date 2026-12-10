@@ -194,8 +194,10 @@ object E2eHandshake {
      * missing-chunk requests; bit 4 ([EDIT_DELETE_FLAG]) says
      * the sender handles identified texts and edit/delete
      * mutations; bit 5 ([MEDIA_DELETE_FLAG]) says the sender
-     * stores media message UUIDs for delete-for-everyone.
-     * Bits 6–7 are reserved (zero today) so a future
+     * stores media message UUIDs for delete-for-everyone;
+     * bit 6 ([AVATAR_MMS_FLAG]) says the sender intercepts
+     * avatar-MMS parts invisibly.
+     * Bit 7–7 are reserved (zero today) so a future
      * capability can ride the same packet without a new type.
      */
     private const val CAPABILITY_FLAGS_OFFSET: Int = HEADER_SIZE
@@ -217,6 +219,9 @@ object E2eHandshake {
 
     /** Flags bit 5: the sender stores media message UUIDs for delete-for-everyone. */
     private const val MEDIA_DELETE_FLAG: Int = 0x20
+
+    /** Flags bit 6: the sender intercepts avatar-MMS parts invisibly. */
+    private const val AVATAR_MMS_FLAG: Int = 0x40
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -369,6 +374,14 @@ object E2eHandshake {
              * with no UUID.
              */
             val mediaDeleteCapable: Boolean = false,
+            /**
+             * True when the sender intercepts avatar-MMS parts
+             * (flags bit 6) before any bubble/notification, so
+             * a whole thumbnail may ride one MMS. Defaults
+             * false: an older build never claims it and only
+             * ever receives avatar chunks by SMS.
+             */
+            val avatarMmsCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -447,7 +460,7 @@ object E2eHandshake {
      * — probe-sized, see the class KDoc): the header, the flags
      * byte with bits 0 (media), 1 (groups, round 49), 2 (group
      * media, round 54), 3 (chunk recovery), 4 (edit/delete)
-     * and 5 (media delete) set, and zeroes.
+     * 5 (media delete) and 6 (avatar MMS) set, and zeroes.
      * Sent after the
      * session is established, never before — a declaration from
      * a peer with no session is meaningless, and the receiver
@@ -461,7 +474,8 @@ object E2eHandshake {
             this[CAPABILITY_FLAGS_OFFSET] =
                 (
                     MEDIA_FLAG or GROUP_FLAG or GROUP_MEDIA_FLAG or
-                        CHUNK_RECOVERY_FLAG or EDIT_DELETE_FLAG or MEDIA_DELETE_FLAG
+                        CHUNK_RECOVERY_FLAG or EDIT_DELETE_FLAG or MEDIA_DELETE_FLAG or
+                        AVATAR_MMS_FLAG
                     )
                     .toByte()
         }
@@ -662,6 +676,7 @@ object E2eHandshake {
                 chunkRecoveryCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and CHUNK_RECOVERY_FLAG) != 0,
                 editDeleteCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and EDIT_DELETE_FLAG) != 0,
                 mediaDeleteCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and MEDIA_DELETE_FLAG) != 0,
+                avatarMmsCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and AVATAR_MMS_FLAG) != 0,
             )
         }
 

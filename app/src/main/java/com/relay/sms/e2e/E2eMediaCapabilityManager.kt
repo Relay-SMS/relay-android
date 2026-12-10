@@ -211,6 +211,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         chunkRecoveryCapable: Boolean = false,
         editDeleteCapable: Boolean = false,
         mediaDeleteCapable: Boolean = false,
+        avatarMmsCapable: Boolean = false,
     ) {
         runCatching {
             peers.setMediaCapable(address, mediaCapable, now)
@@ -221,12 +222,14 @@ class E2eMediaCapabilityManager @Inject constructor(
                 chunkRecoveryCapable = chunkRecoveryCapable,
                 editDeleteCapable = editDeleteCapable,
                 mediaDeleteCapable = mediaDeleteCapable,
+                avatarMmsCapable = avatarMmsCapable,
                 now = now,
             )
             Timber.i(
                 "E2E: peer declared capabilities (media=$mediaCapable, groups=$groupCapable, " +
                     "groupMedia=$groupMediaCapable, chunkRecovery=$chunkRecoveryCapable, " +
-                    "editDelete=$editDeleteCapable, mediaDelete=$mediaDeleteCapable)",
+                    "editDelete=$editDeleteCapable, mediaDelete=$mediaDeleteCapable, " +
+                    "avatarMms=$avatarMmsCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -250,7 +253,8 @@ class E2eMediaCapabilityManager @Inject constructor(
         if (!peers.isMediaAnnounced(address) || !peers.isGroupAnnounced(address)) return false
         val later = peers.laterCapabilityFlags(address)
         return later.groupMediaAnnounced && later.chunkRecoveryAnnounced &&
-            later.editDeleteAnnounced && later.mediaDeleteAnnounced
+            later.editDeleteAnnounced && later.mediaDeleteAnnounced &&
+            later.avatarMmsAnnounced
     }
 
     /**
@@ -303,6 +307,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 chunkRecoveryAnnounced = true,
                 editDeleteAnnounced = true,
                 mediaDeleteAnnounced = true,
+                avatarMmsAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")

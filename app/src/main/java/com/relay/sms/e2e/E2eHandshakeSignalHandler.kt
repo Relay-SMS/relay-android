@@ -801,6 +801,76 @@ internal class E2eHandshakeSignalHandler(
         }
     }
 
+    /**
+     * One avatar-MMS part (whole thumbnail, intercepted by
+     * the MMS receiver before any bubble/notification):
+     * validate bytes against the filename hash, then store
+     * when the held profile record matches stamp+hash —
+     * acking like a completed chunk burst — or buffer in
+     * the pending-avatar buffer when the profile packet has
+     * not landed yet. A superseded stamp never overwrites
+     * the newer face; the previous avatar stays displayed
+     * until this store lands (keep-old-until-complete).
+     * Blocked senders dropped. Always true: the part was
+     * ours, even when invalid/stale.
+     */
+    suspend fun handleProfileAvatarMms(
+        address: String,
+        updatedAtMs: Long,
+        avatarHashHex: String,
+        bytes: ByteArray,
+        subId: Int? = null,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (isBlocked(address)) return true
+        val valid = ProfileAvatarCodec.isValidImageBytes(bytes) &&
+            bytes.size <= DataStorePeerProfileStore.MAX_AVATAR_BYTES &&
+            ProfileAvatarCodec.avatarHashHex(bytes) == avatarHashHex
+        if (!valid) {
+            recorder.recordEvent(
+                "avatar-mms-received",
+                "Avatar MMS received; stored=false; reason=invalid; bytes=${bytes.size}.",
+            )
+            return true
+        }
+        val store = optionalStores.peerProfileStore ?: return true
+        val sender = address.canonicalPhone()
+        profileMutex.withLock {
+            val current = runCatching { store.flow.first()[sender] }.getOrNull()
+            if (current == null || current.updatedAtMs != updatedAtMs ||
+                current.avatarHashHex != avatarHashHex
+            ) {
+                recorder.recordEvent(
+                    "avatar-mms-received",
+                    "Avatar MMS received; stored=false; reason=awaiting-profile; " +
+                        "bytes=${bytes.size}.",
+                )
+                pendingAvatars.offer(
+                    sender,
+                    ProfilePendingAvatarBuffer.Entry(updatedAtMs, avatarHashHex, bytes, now),
+                    storedUpdatedAtMs = current?.updatedAtMs,
+                    nowMs = now,
+                )
+            } else {
+                val saved = runCatching { store.saveAvatar(sender, bytes) }.getOrNull()
+                recorder.recordEvent(
+                    "avatar-mms-received",
+                    "Avatar MMS received; stored=${saved != null}; bytes=${bytes.size}.",
+                )
+                if (saved != null) {
+                    chunkRepairScheduler.cancel("$sender|$avatarHashHex|$updatedAtMs")
+                    optionalStores.profileSender?.sendProfileAck(
+                        address,
+                        subId,
+                        updatedAtMs,
+                        avatarHashHex,
+                    )
+                }
+            }
+        }
+        return true
+    }
+
     /** Profile ack from [address]: clears the sender-side retry. */
     fun handleProfileAck(address: String, ack: ProfileAckPacket.Decoded): Boolean {
         optionalStores.profileSender?.onProfileAck(address, ack)

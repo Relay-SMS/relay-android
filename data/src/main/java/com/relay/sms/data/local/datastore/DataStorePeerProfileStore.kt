@@ -102,15 +102,18 @@ class DataStorePeerProfileStore @Inject constructor(
                     record.avatarHashHex == avatarHashHex
                 prefs[KEY_PROFILES] = encode(updated)
             }
-            // A winning profile with a DIFFERENT avatar (or no
-            // avatar) deletes every superseded thumbnail at
-            // once, keeping only a file already stored under
-            // the new hash. The old face must never keep
-            // showing while the new chunks are in flight — and
-            // if they never complete, the missing file is what
-            // triggers the thread-open repair request.
-            if (won && avatarHashHex != previousHash) {
-                deleteSupersededAvatars(canonical, avatarHashHex)
+            // A winning NO-avatar profile is an explicit
+            // removal: delete the old thumbnail at once. A
+            // winning DIFFERENT avatar keeps the previous
+            // thumbnail until the new chunks complete and
+            // saveAvatar replaces it — deleting it when the
+            // profile packet lands blanks a known face to
+            // initials for the whole transfer/repair window
+            // (Kristin, 2026-12-09). Repair still keys on the
+            // exact new hash being absent, so keeping the old
+            // file for display cannot stop the new one landing.
+            if (won && avatarHashHex == null && previousHash != null) {
+                deleteSupersededAvatars(canonical, keepHashHex = null)
             }
         }.onFailure { t ->
             Timber.w(t, "PeerProfileStore: record failed")
@@ -188,10 +191,18 @@ class DataStorePeerProfileStore @Inject constructor(
         return File(dir, "$canonical.jpg").takeIf { it.exists() }
     }
 
+    override fun displayAvatarFile(
+        peerAddress: String,
+        avatarHashHex: String?,
+    ): File? = displayAvatarFileIn(
+        dir = File(context.filesDir, AVATAR_DIR),
+        canonical = peerAddress.canonicalPhone(),
+        currentHashHex = avatarHashHex,
+    )
+
     /** Whether [name] is a thumbnail file (any hash, or legacy) for [canonical]. */
     private fun isAvatarFileFor(name: String, canonical: String): Boolean =
-        name == "$canonical.jpg" ||
-            (name.startsWith("$canonical-") && name.endsWith(".jpg"))
+        isAvatarFileNameFor(name, canonical)
 
     private suspend fun bumpAvatarVersion() {
         runCatching {
@@ -351,6 +362,58 @@ class DataStorePeerProfileStore @Inject constructor(
                 updatedAtMs = updatedAt,
                 avatarHashHex = parts[2].takeIf { it.isNotEmpty() },
             )
+        }
+
+        /** Whether [name] is a thumbnail file (any hash, or legacy) for [canonical]. Pure. */
+        fun isAvatarFileNameFor(name: String, canonical: String): Boolean =
+            name == "$canonical.jpg" ||
+                (name.startsWith("$canonical-") && name.endsWith(".jpg"))
+
+        /**
+         * Display selection in [dir]: exact current thumbnail
+         * when complete, else newest verified previous face
+         * while [currentHashHex] is still arriving; null hash
+         * (explicit removal) displays none. Pure file IO.
+         */
+        fun displayAvatarFileIn(
+            dir: File,
+            canonical: String,
+            currentHashHex: String?,
+        ): File? {
+            val currentHash = currentHashHex ?: return null
+            val exact = File(dir, "$canonical-$currentHash.jpg")
+            val legacy = File(dir, "$canonical.jpg")
+            val current = listOf(exact to true, legacy to false)
+                .firstNotNullOfOrNull { (file, deleteOnMismatch) ->
+                    if (file.exists()) {
+                        verifiedAvatarFile(file, currentHash, deleteOnMismatch)
+                    } else {
+                        null
+                    }
+                }
+            if (current != null) return current
+            val previous = dir.listFiles()
+                ?.filter { isAvatarFileNameFor(it.name, canonical) }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+            for (file in previous) {
+                val fileHash = file.name
+                    .removePrefix("$canonical-")
+                    .removeSuffix(".jpg")
+                    .takeIf { it.length == 16 }
+                val verified = if (fileHash != null) {
+                    verifiedAvatarFile(file, fileHash, deleteOnMismatch = true)
+                } else {
+                    file.takeIf {
+                        runCatching {
+                            it.length() in 1..MAX_AVATAR_BYTES.toLong() &&
+                                isValidAvatarBytes(it.readBytes())
+                        }.getOrDefault(false)
+                    }
+                }
+                if (verified != null) return verified
+            }
+            return null
         }
 
         /**

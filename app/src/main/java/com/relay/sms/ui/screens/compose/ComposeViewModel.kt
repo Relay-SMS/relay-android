@@ -100,7 +100,7 @@ class ComposeViewModel @Inject constructor(
             PeerDisplay(
                 name = record.displayName?.takeIf { it.isNotBlank() },
                 avatarUri = record.avatarHashHex?.let { hash ->
-                    peerProfileStore?.avatarFile(canonical, hash)
+                    peerProfileStore?.displayAvatarFile(canonical, hash)
                         ?.let { android.net.Uri.fromFile(it).toString() }
                 },
             )

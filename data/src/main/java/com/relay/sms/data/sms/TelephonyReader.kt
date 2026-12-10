@@ -14,6 +14,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.Telephony
 import com.relay.sms.data.local.db.entity.MessageEntity
+import com.relay.sms.data.mms.RelayAvatarFilename
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.MessageType
@@ -804,15 +805,25 @@ class TelephonyReader @Inject constructor(
         val out = ArrayList<MmsImportRow>(pending.size)
         for (p in pending) {
             val (textBody, attachments) = partsByMid[p.telephonyId] ?: ("" to emptyList())
-            if (textBody.isBlank() && attachments.isEmpty()) {
-                // Round 60 — logged, not silent: this is the drop
-                // that used to lose voice messages permanently (see
-                // `flushPending` — the pass stays incomplete while
-                // the row is recent, so it is retried next sync).
-                Timber.w(
-                    "TelephonyReader: MMS %d skipped (no parts — not yet downloaded?)",
-                    p.telephonyId,
-                )
+            // Avatar-MMS suppression: a sole relay-avatar part
+            // in the system store (non-default-app delivery,
+            // sender outbox) is internal profile traffic,
+            // never a bubble on import.
+            val soleAvatarPart = textBody.isBlank() &&
+                attachments.singleOrNull()?.let {
+                    RelayAvatarFilename.isAvatarPart(it.contentType, it.filename)
+                } == true
+            if (soleAvatarPart || (textBody.isBlank() && attachments.isEmpty())) {
+                if (!soleAvatarPart) {
+                    // Round 60 — logged, not silent: this is the drop
+                    // that used to lose voice messages permanently (see
+                    // `flushPending` — the pass stays incomplete while
+                    // the row is recent, so it is retried next sync).
+                    Timber.w(
+                        "TelephonyReader: MMS %d skipped (no parts — not yet downloaded?)",
+                        p.telephonyId,
+                    )
+                }
                 continue
             }
             out += MmsImportRow(

@@ -2028,7 +2028,7 @@ private fun SwipeableConversationRow(
     previewLines: Int,
     /**
      * Contact photo from the system contacts (`PHOTO_THUMBNAIL_URI`), resolved by the
-     * ViewModel. The per-conversation custom avatar still wins inside [ConversationRow].
+     * ViewModel. It wins over a stored 1:1 custom avatar inside [ConversationRow].
      */
     contactPhotoUri: String? = null,
     /**

@@ -177,6 +177,51 @@ class PeerProfileResolverTest {
     }
 
     @Test
+    fun `resolveConversationPhoto - current 1-1 photo beats stale custom avatar`() {
+        assertThat(
+            PeerProfileResolver.resolveConversationPhoto(
+                isGroup = false,
+                customPhotoUri = "content://old-custom",
+                resolvedPhotoUri = "content://contacts/photo",
+            ),
+        ).isEqualTo("content://contacts/photo")
+        assertThat(
+            PeerProfileResolver.resolveConversationPhoto(
+                isGroup = false,
+                customPhotoUri = "content://old-custom",
+                resolvedPhotoUri = "file://peer.jpg",
+            ),
+        ).isEqualTo("file://peer.jpg")
+        // With no current contact / Relay photo, the stored
+        // custom image remains the fallback.
+        assertThat(
+            PeerProfileResolver.resolveConversationPhoto(
+                isGroup = false,
+                customPhotoUri = "content://old-custom",
+                resolvedPhotoUri = null,
+            ),
+        ).isEqualTo("content://old-custom")
+    }
+
+    @Test
+    fun `resolveConversationPhoto - group custom photo still wins`() {
+        assertThat(
+            PeerProfileResolver.resolveConversationPhoto(
+                isGroup = true,
+                customPhotoUri = "content://group-custom",
+                resolvedPhotoUri = "content://contacts/photo",
+            ),
+        ).isEqualTo("content://group-custom")
+        assertThat(
+            PeerProfileResolver.resolveConversationPhoto(
+                isGroup = true,
+                customPhotoUri = "  ",
+                resolvedPhotoUri = "content://contacts/photo",
+            ),
+        ).isEqualTo("content://contacts/photo")
+    }
+
+    @Test
     fun `resolveName - halves resolve independently of the photo`() {
         assertThat(
             PeerProfileResolver.resolveName(true, "Robert", "Bob"),
