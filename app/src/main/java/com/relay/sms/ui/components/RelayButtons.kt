@@ -161,12 +161,22 @@ fun RelayDestructivePillButton(
 }
 
 /**
- * Text action button: blue 16sp text with no background and a 44dp minimum hit area.
+ * Popup action colour (Kristin 2026-12-10): white on dark
+ * surfaces, the standard Relay blue on light — never the dark
+ * scheme's lightened primary, which reads as a new blue in
+ * popups.
+ */
+@Composable
+fun relayPopupActionColor(): Color {
+    val surface = MaterialTheme.colorScheme.surface
+    val luma = 0.2126f * surface.red + 0.7152f * surface.green + 0.0722f * surface.blue
+    return if (luma < 0.5f) Color.White else brandBlue()
+}
+
+/**
+ * Text action button: 16sp text with no background and a 44dp minimum hit area.
  * Pass [confirm] = true for the confirming action of a dialog, which renders 600 weight
- * instead of 400.
- *
- * Phase 8 — the blue comes from the colour scheme, not the fixed brand blue: the fixed
- * `#1E4FD8` was 2.60:1 on the dark canvas. The light scheme keeps `#1E4FD8`.
+ * instead of 400. Colour: [relayPopupActionColor].
  */
 @Composable
 fun RelayTextButton(
@@ -181,7 +191,7 @@ fun RelayTextButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        color = MaterialTheme.colorScheme.primary,
+        color = relayPopupActionColor(),
         textStyle = if (confirm) RelayText.Button else RelayText.ButtonText,
     )
 }

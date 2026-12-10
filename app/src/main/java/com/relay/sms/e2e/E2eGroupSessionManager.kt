@@ -25,6 +25,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eGroupSenderKeyMessage.SenderKeyDistribution
 import com.relay.sms.e2e.E2eGroupSenderKeyStore.StoreResult
+import dagger.Lazy
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 import java.io.File
@@ -114,6 +115,7 @@ class E2eGroupSessionManager @Inject constructor(
     // decrypt…".
     private val mediaKeys: E2eMediaKeyStore,
     private val groupLeaves: E2eGroupLeaveDao,
+    private val rejoinManager: Lazy<E2eGroupRejoinManager>,
 ) : E2eGroupSendGate {
 
     // In-memory key-request clock: (group id, sender) → last
@@ -294,7 +296,12 @@ class E2eGroupSessionManager @Inject constructor(
         body: String,
     ): E2eGroupSendGate.Decision {
         if (runCatching { isGroupEnded(memberAddresses) }.getOrDefault(false)) {
-            return E2eGroupSendGate.Decision.RefuseEnded
+            // Re-adding a former leaver via Add: the first send
+            // initiates the rejoin (notice + fresh keys). Anything
+            // else ended stays refused.
+            val rejoined = runCatching { rejoinManager.get().initiateRejoinIfEligible(memberAddresses) }
+                .getOrDefault(false)
+            if (!rejoined) return E2eGroupSendGate.Decision.RefuseEnded
         }
         val state = runCatching { stateProvider.groupState(memberAddresses) }.getOrNull()
         return when {
@@ -431,7 +438,12 @@ class E2eGroupSessionManager @Inject constructor(
         memberAddresses: List<String>,
     ): E2eGroupSendGate.Decision {
         if (runCatching { isGroupEnded(memberAddresses) }.getOrDefault(false)) {
-            return E2eGroupSendGate.Decision.RefuseEnded
+            // Re-adding a former leaver via Add: the first send
+            // initiates the rejoin (notice + fresh keys). Anything
+            // else ended stays refused.
+            val rejoined = runCatching { rejoinManager.get().initiateRejoinIfEligible(memberAddresses) }
+                .getOrDefault(false)
+            if (!rejoined) return E2eGroupSendGate.Decision.RefuseEnded
         }
         val state = runCatching { stateProvider.groupState(memberAddresses) }.getOrNull()
             ?: return E2eGroupSendGate.Decision.Plain

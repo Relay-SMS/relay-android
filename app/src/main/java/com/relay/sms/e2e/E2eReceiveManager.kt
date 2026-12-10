@@ -462,8 +462,14 @@ class E2eReceiveManager @Inject constructor(
                         groupSessions.onSenderKeyReceived(address, plaintext, subId, now)
                     E2eWireFormat.PayloadType.GROUP_KEY_REQUEST ->
                         groupSessions.onKeyRequestReceived(address, plaintext, subId, now)
-                    E2eWireFormat.PayloadType.GROUP_LEAVE ->
-                        groupLeaveManager?.onLeaveReceived(address, plaintext, subId, now)
+                    E2eWireFormat.PayloadType.GROUP_LEAVE -> {
+                        val manager = groupLeaveManager
+                        val handled = manager?.onLeaveReceived(address, plaintext, subId, now)
+                        if (handled != true) {
+                            manager?.onRejoinReceived(address, plaintext, subId, now)
+                        }
+                        handled
+                    }
                     // Round 67 — a 1:1 media-key request: hand off
                     // to the requester, silently, like a media key.
                     // A malformed request or an unknown file id is

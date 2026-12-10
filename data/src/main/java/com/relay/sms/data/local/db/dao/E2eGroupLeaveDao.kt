@@ -23,4 +23,7 @@ interface E2eGroupLeaveDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM e2e_group_leaves WHERE group_id = :groupId)")
     suspend fun exists(groupId: String): Boolean
+
+    @Query("DELETE FROM e2e_group_leaves WHERE group_id = :groupId")
+    suspend fun delete(groupId: String)
 }

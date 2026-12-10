@@ -15,12 +15,21 @@ import kotlinx.serialization.json.Json
 object E2eGroupLeaveMessage {
     data class Leave(val groupId: String, val members: List<String>, val leftAt: Long)
 
+    data class Rejoin(
+        val groupId: String,
+        val members: List<String>,
+        val leaver: String,
+        val rejoinedAt: Long,
+    )
+
     @Serializable
     private data class LeaveJson(
         val v: Int,
         val group: String,
         val members: List<String>,
-        @SerialName("left_at") val leftAt: Long,
+        @SerialName("left_at") val leftAt: Long = 0,
+        val leaver: String? = null,
+        @SerialName("rejoined_at") val rejoinedAt: Long = 0,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -40,5 +49,32 @@ object E2eGroupLeaveMessage {
         if (members.size < 3) return null
         if (E2eGroupWireFormat.deriveGroupIdHex(members) != parsed.group) return null
         return Leave(parsed.group, members, parsed.leftAt)
+    }
+
+    fun encodeRejoin(rejoin: Rejoin): String = json.encodeToString(
+        LeaveJson.serializer(),
+        LeaveJson(
+            v = 2,
+            group = rejoin.groupId,
+            members = rejoin.members,
+            leaver = rejoin.leaver,
+            rejoinedAt = rejoin.rejoinedAt,
+        ),
+    )
+
+    @Suppress("ReturnCount")
+    fun decodeRejoin(text: String): Rejoin? {
+        val parsed = runCatching { json.decodeFromString(LeaveJson.serializer(), text) }
+            .getOrNull() ?: return null
+        if (parsed.v != 2 || parsed.rejoinedAt <= 0) return null
+        if (!E2eGroupWireFormat.isValidGroupIdHex(parsed.group)) return null
+        val members = E2eGroupWireFormat.canonicalMembers(parsed.members)
+        if (members.size < 3) return null
+        if (E2eGroupWireFormat.deriveGroupIdHex(members) != parsed.group) return null
+        val leaver = parsed.leaver?.let {
+            E2eGroupWireFormat.canonicalMembers(listOf(it)).firstOrNull()
+        } ?: return null
+        if (leaver !in members) return null
+        return Rejoin(parsed.group, members, leaver, parsed.rejoinedAt)
     }
 }

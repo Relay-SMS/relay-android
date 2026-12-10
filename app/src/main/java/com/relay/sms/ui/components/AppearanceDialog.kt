@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,12 +32,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -292,6 +293,10 @@ fun AppearanceDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         OutlinedButton(
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = relayPopupActionColor(),
+                            ),
+                            border = BorderStroke(1.dp, relayPopupActionColor()),
                             onClick = {
                                 imagePicker.launch(
                                     PickVisualMediaRequest(
@@ -299,22 +304,19 @@ fun AppearanceDialog(
                                     ),
                                 )
                             },
-                            shape = RoundedCornerShape(50),
                         ) {
                             Text(stringResource(R.string.appearance_background_choose_image))
                         }
                         if (hasBackground && !backgroundCleared) {
-                            TextButton(
+                            RelayTextButton(
+                                text = stringResource(R.string.appearance_background_clear),
                                 onClick = {
                                     backgroundCleared = true
                                     pickedBgColorArgb = null
                                     pendingImageUri = null
                                     pickedBrightness = null
                                 },
-                                shape = RoundedCornerShape(50),
-                            ) {
-                                Text(stringResource(R.string.appearance_background_clear))
-                            }
+                            )
                         }
                     }
                 }
@@ -366,9 +368,10 @@ fun AppearanceDialog(
             )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, shape = RoundedCornerShape(50)) {
-                Text(stringResource(R.string.action_cancel))
-            }
+            RelayTextButton(
+                text = stringResource(R.string.action_cancel),
+                onClick = onDismiss,
+            )
         },
     )
 }

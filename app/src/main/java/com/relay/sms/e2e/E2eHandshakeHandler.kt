@@ -392,7 +392,8 @@ class E2eHandshakeHandler @Inject constructor(
                         "edit/delete=${packet.editDeleteCapable}; " +
                         "media delete=${packet.mediaDeleteCapable}; " +
                         "avatar MMS=${packet.avatarMmsCapable}; " +
-                        "group leave=${packet.groupLeaveCapable}.",
+                        "group leave=${packet.groupLeaveCapable}; " +
+                        "group rejoin=${packet.groupRejoinCapable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
@@ -406,6 +407,7 @@ class E2eHandshakeHandler @Inject constructor(
                     mediaDeleteCapable = packet.mediaDeleteCapable,
                     avatarMmsCapable = packet.avatarMmsCapable,
                     groupLeaveCapable = packet.groupLeaveCapable,
+                    groupRejoinCapable = packet.groupRejoinCapable,
                 )
                 true
             }

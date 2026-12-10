@@ -521,7 +521,7 @@ internal fun HdTransferCancelButton(
             painter = painterResource(R.drawable.ic_hd_transfer_cancel),
             contentDescription = stringResource(R.string.hd_cancel_transfer),
             tint = Color.White,
-            modifier = Modifier.size(27.dp),
+            modifier = Modifier.size(29.dp),
         )
     }
     if (confirming) {

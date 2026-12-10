@@ -12,6 +12,7 @@ package com.relay.sms.ui.screens.thread
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +41,7 @@ import coil.compose.AsyncImage
 import com.relay.sms.R
 import com.relay.sms.domain.model.Message
 import com.relay.sms.stickers.IndeterminateTransferProgress
+import com.relay.sms.stickers.StickerImage
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
 import java.io.File
@@ -78,6 +80,8 @@ data class OptimisticSend(
     val caption: String = "",
     val attachmentCount: Int = 1,
     val isSticker: Boolean = false,
+    /** Chunked sticker: its real card is 180dp, not the plain 240dp. */
+    val isChunkedSticker: Boolean = false,
     val matchNames: Set<String> = emptySet(),
     val matchByToken: Boolean = false,
     val baselineMaxMessageId: Long = 0L,
@@ -116,8 +120,9 @@ internal fun pruneLandedOptimisticSends(
 
 /**
  * The instant bubble itself: the media / sticker preview at the
- * outgoing side with the transfer loader and a "Sending…" pill,
- * sized like the bubble that replaces it (180dp sticker, 240dp
+ * outgoing side with the transfer loader and a status pill
+ * ("Processing…" for a video, "Sending…" otherwise),
+ * sized like the bubble that replaces it (240dp sticker, 240dp
  * media tile like the compressing-video tile). The caption, when
  * there is one, sits under the preview inside the tile so the
  * tap reads as the message that was just sent.
@@ -128,7 +133,13 @@ internal fun OptimisticSendTile(
     videoImageLoader: ImageLoader,
     modifier: Modifier = Modifier,
 ) {
-    val sending = stringResource(R.string.thread_status_pending)
+    val sending = stringResource(
+        if (send.mimeType.startsWith("video/")) {
+            R.string.thread_status_processing
+        } else {
+            R.string.thread_status_pending
+        },
+    )
     val model: Any? = send.previewFile ?: send.previewUri
     Row(
         modifier = modifier
@@ -137,18 +148,21 @@ internal fun OptimisticSendTile(
         horizontalArrangement = Arrangement.End,
     ) {
         if (send.isSticker) {
-            Box(modifier = Modifier.size(180.dp)) {
-                AsyncImage(
+            // Final sticker size (240dp square, like the real
+            // bubble) and the animated renderer, so the tile is
+            // the sticker itself — no smaller duplicate, no size
+            // jump when the real row takes over. The Sending
+            // spinner sits below it, where the timestamp lands.
+            Column(horizontalAlignment = Alignment.End) {
+                StickerImage(
                     model = model,
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.size(if (send.isChunkedSticker) 180.dp else 240.dp),
                 )
                 SendingPill(
                     label = sending,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 4.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         } else {

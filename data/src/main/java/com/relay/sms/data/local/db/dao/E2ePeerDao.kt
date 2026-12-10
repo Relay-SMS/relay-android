@@ -267,6 +267,18 @@ interface E2ePeerDao {
     )
     suspend fun setGroupLeaveAnnounced(address: String, announced: Boolean, updatedAt: Long)
 
+    @Query(
+        "UPDATE e2e_peers SET group_rejoin_capable = :capable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setGroupRejoinCapable(address: String, capable: Boolean, updatedAt: Long)
+
+    @Query(
+        "UPDATE e2e_peers SET group_rejoin_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setGroupRejoinAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
     /**
      * Round 48 — records the channel our outbound handshake
      * packets provably used for this peer (`DATA_SMS` /

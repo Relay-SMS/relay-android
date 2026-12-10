@@ -369,6 +369,8 @@ class E2ePeerRepository @Inject constructor(
         val avatarMmsAnnounced: Boolean = false,
         val groupLeaveCapable: Boolean = false,
         val groupLeaveAnnounced: Boolean = false,
+        val groupRejoinCapable: Boolean = false,
+        val groupRejoinAnnounced: Boolean = false,
     )
 
     suspend fun laterCapabilityFlags(address: String): LaterCapabilityFlags {
@@ -386,6 +388,8 @@ class E2ePeerRepository @Inject constructor(
             avatarMmsAnnounced = row?.avatarMmsAnnounced == true,
             groupLeaveCapable = row?.groupLeaveCapable == true,
             groupLeaveAnnounced = row?.groupLeaveAnnounced == true,
+            groupRejoinCapable = row?.groupRejoinCapable == true,
+            groupRejoinAnnounced = row?.groupRejoinAnnounced == true,
         )
     }
 
@@ -414,6 +418,8 @@ class E2ePeerRepository @Inject constructor(
         avatarMmsAnnounced: Boolean? = null,
         groupLeaveCapable: Boolean? = null,
         groupLeaveAnnounced: Boolean? = null,
+        groupRejoinCapable: Boolean? = null,
+        groupRejoinAnnounced: Boolean? = null,
         now: Long = System.currentTimeMillis(),
     ) {
         val key = address.canonicalPhone()
@@ -430,6 +436,8 @@ class E2ePeerRepository @Inject constructor(
         avatarMmsAnnounced?.let { peerDao.setAvatarMmsAnnounced(key, it, now) }
         groupLeaveCapable?.let { peerDao.setGroupLeaveCapable(key, it, now) }
         groupLeaveAnnounced?.let { peerDao.setGroupLeaveAnnounced(key, it, now) }
+        groupRejoinCapable?.let { peerDao.setGroupRejoinCapable(key, it, now) }
+        groupRejoinAnnounced?.let { peerDao.setGroupRejoinAnnounced(key, it, now) }
     }
 
     /**

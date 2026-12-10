@@ -300,6 +300,12 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying bit 7. */
     @ColumnInfo(name = "group_leave_announced", defaultValue = "0")
     val groupLeaveAnnounced: Boolean = false,
+    /** Group rejoin: peer declared flags2 bit 0. */
+    @ColumnInfo(name = "group_rejoin_capable", defaultValue = "0")
+    val groupRejoinCapable: Boolean = false,
+    /** True once WE sent our declaration carrying flags2 bit 0. */
+    @ColumnInfo(name = "group_rejoin_announced", defaultValue = "0")
+    val groupRejoinAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

@@ -1409,6 +1409,18 @@ object Migrations {
         }
     }
 
+    /** Group rejoin capability (flags2 bit 0) on e2e_peers. */
+    val MIGRATION_45_46: Migration = object : Migration(45, 46) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `group_rejoin_capable` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `group_rejoin_announced` INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1455,5 +1467,6 @@ object Migrations {
         MIGRATION_42_43,
         MIGRATION_43_44,
         MIGRATION_44_45,
+        MIGRATION_45_46,
     )
 }

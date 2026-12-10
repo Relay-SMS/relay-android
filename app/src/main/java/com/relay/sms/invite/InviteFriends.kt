@@ -28,11 +28,23 @@ object InviteFriends {
     const val MESSAGE: String =
         "Join me on Relay for private SMS messaging across your devices. https://getrelaysms.com/download/"
 
-    /** Group invite sent from a non-encrypted group's Details row. */
+    /** Group invite staged in the composer from a non-encrypted group's Details row. */
     const val GROUP_MESSAGE: String =
         "Would anyone be interested in trying Relay for our group chat? " +
             "It adds end-to-end encryption, HD media sharing, typing indicators, " +
             "read receipts, and more.\n\nhttps://getrelaysms.com/download/"
+
+    /**
+     * Adds the group invite below any existing draft, without
+     * losing the user's text or duplicating the invite on a
+     * second tap. The result is only staged for editing; the
+     * user decides whether to send it.
+     */
+    fun appendGroupInviteToDraft(draft: String): String = when {
+        draft.isBlank() -> GROUP_MESSAGE
+        draft.contains(GROUP_MESSAGE) -> draft
+        else -> "${draft.trimEnd()}\n\n$GROUP_MESSAGE"
+    }
 
     /** The chooser intent for the invite message. */
     fun shareIntent(chooserTitle: String): Intent =

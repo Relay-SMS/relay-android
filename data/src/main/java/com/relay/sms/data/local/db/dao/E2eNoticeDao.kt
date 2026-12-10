@@ -47,6 +47,12 @@ interface E2eNoticeDao {
         insertAll(notices)
     }
 
+    @Query(
+        "UPDATE e2e_notices SET conversation_id = :toConversationId " +
+            "WHERE conversation_id = :fromConversationId",
+    )
+    suspend fun reparentNotices(fromConversationId: Long, toConversationId: Long)
+
     @Query("DELETE FROM e2e_notices")
     suspend fun deleteAll()
 

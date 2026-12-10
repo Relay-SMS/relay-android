@@ -42,6 +42,7 @@ class E2eGroupLeaveManager @Inject constructor(
     private val notices: E2eNoticeStore,
     private val groupLeaves: E2eGroupLeaveDao,
     private val mirror: ConversationMirror,
+    private val rejoinManager: E2eGroupRejoinManager,
 ) {
     /** Leave an encrypted group. False = refused/failed, nothing marked left locally. */
     @Suppress("ReturnCount")
@@ -107,26 +108,14 @@ class E2eGroupLeaveManager @Inject constructor(
         )
         if (inserted == -1L) return false
         val oldConversationId = groupSessions.resolveConversationId(leave.members)
-        val oldCustomName = oldConversationId?.let { conversationDao.findById(it)?.customName }
-        if (oldConversationId != null) {
-            conversationDao.markGroupLeft(oldConversationId, leave.leftAt)
-            notices.record(
-                oldConversationId,
-                E2eNoticeKind.GROUP_MEMBER_LEFT,
-                leave.leftAt,
-                subject = leaver,
-            )
-        }
         groupKeys.deleteForGroup(leave.groupId)
         val reduced = leave.members.filter { it != leaver }
         if (reduced.size >= 3) {
-            val reducedId = groupSessions.resolveConversationId(reduced)
+            // Remaining members keep the group name and the FULL
+            // local history in the reduced group (retarget or
+            // merge — never a fresh empty thread).
+            val reducedId = rejoinManager.landReducedGroup(oldConversationId, reduced, own)
             if (reducedId != null) {
-                if (!oldCustomName.isNullOrBlank() &&
-                    conversationDao.findById(reducedId)?.customName.isNullOrBlank()
-                ) {
-                    conversationDao.setCustomName(reducedId, oldCustomName)
-                }
                 notices.record(
                     reducedId,
                     E2eNoticeKind.GROUP_MEMBER_LEFT,
@@ -141,6 +130,9 @@ class E2eGroupLeaveManager @Inject constructor(
         } else if (reduced.size == 2) {
             val other = reduced.first { it != own }
             val oneToOneId = mirror.ensureGroupConversation(listOf(PhoneAddress.of(other)))
+            if (oldConversationId != null && oldConversationId != oneToOneId) {
+                rejoinManager.mergeConversationInto(oldConversationId, oneToOneId)
+            }
             notices.record(
                 oneToOneId,
                 E2eNoticeKind.GROUP_MEMBER_LEFT,
@@ -150,6 +142,14 @@ class E2eGroupLeaveManager @Inject constructor(
         }
         return true
     }
+
+    /** Authenticated rejoin notice (same payload type, v2 JSON). */
+    suspend fun onRejoinReceived(
+        senderAddress: String,
+        plaintext: String,
+        subId: Int? = null,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = rejoinManager.onRejoinReceived(senderAddress, plaintext, subId, now)
 
     private suspend fun rotateOwnKey(members: List<String>, now: Long) {
         val own = groupSessions.ownNumber() ?: return

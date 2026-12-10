@@ -544,6 +544,10 @@ private fun DetailsContactActionRow(
                     label = stringResource(R.string.details_action_invite),
                     onClick = actions.onInviteGroup,
                     iconPainter = painterResource(R.drawable.ic_invite_outline),
+                    // The invite artwork is wide and short in its
+                    // 30x30 viewport, so at the shared 24dp it
+                    // reads much smaller than Add/Leave.
+                    iconSize = 30.dp,
                 )
                 DetailsContactAction.Leave -> RoundedSquareActionButton(
                     label = stringResource(R.string.details_action_leave),

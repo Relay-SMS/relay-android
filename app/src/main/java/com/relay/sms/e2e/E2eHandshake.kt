@@ -224,6 +224,9 @@ object E2eHandshake {
     private const val AVATAR_MMS_FLAG: Int = 0x40
     private const val GROUP_LEAVE_FLAG: Int = 0x80
 
+    /** Flags2 (byte after flags) bit 0: group rejoin after Leave. */
+    private const val GROUP_REJOIN_FLAG: Int = 0x01
+
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
      * Retry (round 47). A non-const val — `0x80` does not fit a Byte
@@ -385,6 +388,8 @@ object E2eHandshake {
             val avatarMmsCapable: Boolean = false,
             /** Group Leave (flags bit 7). */
             val groupLeaveCapable: Boolean = false,
+            /** Group rejoin (flags2 bit 0). */
+            val groupRejoinCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -481,6 +486,7 @@ object E2eHandshake {
                         AVATAR_MMS_FLAG or GROUP_LEAVE_FLAG
                     )
                     .toByte()
+            this[CAPABILITY_FLAGS_OFFSET + 1] = GROUP_REJOIN_FLAG.toByte()
         }
     }
 
@@ -681,6 +687,7 @@ object E2eHandshake {
                 mediaDeleteCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and MEDIA_DELETE_FLAG) != 0,
                 avatarMmsCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and AVATAR_MMS_FLAG) != 0,
                 groupLeaveCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and GROUP_LEAVE_FLAG) != 0,
+                groupRejoinCapable = (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and GROUP_REJOIN_FLAG) != 0,
             )
         }
 

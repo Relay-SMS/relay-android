@@ -118,6 +118,7 @@ private class Side(
         preparer = E2eMediaFilePreparer(AeadCipher(), context),
         mediaKeys = mediaKeys,
         groupLeaves = mockk(relaxed = true),
+        rejoinManager = lazyOf(mockk(relaxed = true)),
     )
 
     init {
@@ -126,6 +127,7 @@ private class Side(
         )
         every { sim.ownNumber(any()) } returns simNumber
         coEvery { conversationDao.snapshotGroupConversations() } returns emptyList()
+        coEvery { conversationDao.snapshotAllNonVault() } returns emptyList()
         coEvery { conversationDao.findById(any()) } returns null
         coEvery { mirror.findGroupConversationId(any()) } returns null
         coEvery { mirror.ensureGroupConversation(any()) } returns CONV_ID

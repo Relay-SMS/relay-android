@@ -68,6 +68,7 @@ fun RoundedSquareActionButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     iconPainter: Painter? = null,
+    iconSize: Dp = RoundedSquareAction.iconSize,
 ) {
     Column(
         modifier = modifier.widthIn(min = RoundedSquareAction.buttonSize),
@@ -88,12 +89,12 @@ fun RoundedSquareActionButton(
                     icon != null -> Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        modifier = Modifier.size(RoundedSquareAction.iconSize),
+                        modifier = Modifier.size(iconSize),
                     )
                     iconPainter != null -> Icon(
                         painter = iconPainter,
                         contentDescription = null,
-                        modifier = Modifier.size(RoundedSquareAction.iconSize),
+                        modifier = Modifier.size(iconSize),
                     )
                 }
             }

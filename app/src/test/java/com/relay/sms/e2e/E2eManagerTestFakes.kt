@@ -265,6 +265,12 @@ internal class FakeE2ePeerDao : E2ePeerDao {
     override suspend fun setGroupLeaveAnnounced(address: String, announced: Boolean, updatedAt: Long) {
         peers[address]?.let { peers[address] = it.copy(groupLeaveAnnounced = announced, updatedAt = updatedAt) }
     }
+    override suspend fun setGroupRejoinCapable(address: String, capable: Boolean, updatedAt: Long) {
+        peers[address]?.let { peers[address] = it.copy(groupRejoinCapable = capable, updatedAt = updatedAt) }
+    }
+    override suspend fun setGroupRejoinAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let { peers[address] = it.copy(groupRejoinAnnounced = announced, updatedAt = updatedAt) }
+    }
     override suspend fun setHandshakeChannel(address: String, channel: String?, updatedAt: Long) {
         peers[address]?.let {
             peers[address] = it.copy(handshakeChannel = channel, updatedAt = updatedAt)
@@ -450,6 +456,14 @@ internal class FakeE2eNoticeDao : E2eNoticeDao {
 
     override fun observeAll(): Flow<List<E2eNoticeEntity>> =
         flowOf(notices.sortedBy { it.date })
+
+    override suspend fun reparentNotices(fromConversationId: Long, toConversationId: Long) {
+        for (i in notices.indices) {
+            if (notices[i].conversationId == fromConversationId) {
+                notices[i] = notices[i].copy(conversationId = toConversationId)
+            }
+        }
+    }
 
     override suspend fun deleteForConversation(conversationId: Long): Int {
         val before = notices.size

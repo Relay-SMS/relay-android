@@ -91,7 +91,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -206,6 +205,7 @@ import com.relay.sms.ui.components.MapProviderSheet
 import com.relay.sms.ui.components.MessageBubble
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelaySnackbarVisuals
 import com.relay.sms.ui.components.RelayTextButton
@@ -501,6 +501,9 @@ fun ThreadScreen(
     var forwardingMessage by remember { mutableStateOf<Message?>(null) }
 
     var detailsPanelOpen by remember { mutableStateOf(false) }
+    // Details → Invite stages text in the composer, then focuses
+    // it so the user can edit before deciding to send.
+    val composerFocusRequester = remember { FocusRequester() }
     // E2E — the safety-number verification sheet, opened from the
     // details-panel encryption row, a key-change notice, or an
     // encrypted group member's label in the Details Members rows.
@@ -1549,10 +1552,23 @@ fun ThreadScreen(
         }
     }
     // The compressing tile is a leading item like the typing
-    // row: scroll it into view when compression starts, only
-    // for a reader already at the bottom.
+    // row: scroll it into view when compression starts. It is
+    // the user's own send, so it always comes into view (the
+    // outgoing rule in [ThreadListIndexing.shouldAutoScrollToBottom]).
     LaunchedEffect(compressingItemCount) {
-        if (compressingItemCount > 0 && wasAtBottom) {
+        if (compressingItemCount > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+    // Instant media/sticker tiles lead the same way: a just-sent
+    // video (or photo/sticker) must come into view on send, not
+    // land below the viewport. Growth only — a tile retiring
+    // when its real row lands must not yank the reader.
+    var previousOptimisticCount by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(visibleOptimisticSends.size) {
+        val grew = visibleOptimisticSends.size > previousOptimisticCount
+        previousOptimisticCount = visibleOptimisticSends.size
+        if (grew) {
             listState.scrollToItem(0)
         }
     }
@@ -3053,6 +3069,7 @@ fun ThreadScreen(
                         )
                     } else {
                         ComposerBar(
+                        focusRequester = composerFocusRequester,
                         voice = state.voice,
                         playback = playbackState,
                         // E2E edit/delete — the composer shows the
@@ -3377,16 +3394,20 @@ fun ThreadScreen(
             title = { Text(stringResource(R.string.thread_retry_watchdog_title)) },
             text = { Text(stringResource(R.string.thread_retry_watchdog_body)) },
             confirmButton = {
-                TextButton(onClick = {
+                RelayTextButton(
+                    text = stringResource(R.string.thread_retry_watchdog_confirm),
+                    onClick = {
                     val id = msg.id
                     pendingRetryWatchdog = null
                     viewModel.retry(id)
-                }, shape = RoundedCornerShape(50)) { Text(stringResource(R.string.thread_retry_watchdog_confirm)) }
+                },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { pendingRetryWatchdog = null }, shape = RoundedCornerShape(50)) {
-                    Text(stringResource(R.string.thread_retry_watchdog_cancel))
-                }
+                RelayTextButton(
+                    text = stringResource(R.string.thread_retry_watchdog_cancel),
+                    onClick = { pendingRetryWatchdog = null },
+                )
             },
         )
     }
@@ -3437,7 +3458,7 @@ fun ThreadScreen(
                 scheduledBodyOverride = null
             },
             confirmButton = {
-                TextButton(onClick = {
+                RelayTextButton(text = stringResource(R.string.action_continue), onClick = {
                     val selected = datePickerState.selectedDateMillis
                     if (selected != null) {
                         scheduledEpochMidnight = selected
@@ -3446,19 +3467,28 @@ fun ThreadScreen(
                         scheduleStep = null
                         scheduledBodyOverride = null
                     }
-                }, shape = RoundedCornerShape(50)) { Text(stringResource(R.string.action_continue)) }
+                })
             },
             dismissButton = {
-                TextButton(onClick = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = {
                     scheduleStep = null
                     scheduledBodyOverride = null
-                }, shape = RoundedCornerShape(50)) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                },
+                )
             },
         ) {
             androidx.compose.material3.DatePicker(
                 state = datePickerState,
+                colors = androidx.compose.material3.DatePickerDefaults.colors(
+                    selectedDayContainerColor = brandBlue(),
+                    selectedDayContentColor = androidx.compose.ui.graphics.Color.White,
+                    todayDateBorderColor = brandBlue(),
+                    todayContentColor = brandBlue(),
+                    selectedYearContainerColor = brandBlue(),
+                    selectedYearContentColor = androidx.compose.ui.graphics.Color.White,
+                ),
                 title = {
                     Text(
                         stringResource(R.string.thread_schedule_date_title),
@@ -3484,10 +3514,18 @@ fun ThreadScreen(
             },
             title = { Text(stringResource(R.string.thread_schedule_time_title)) },
             text = {
-                androidx.compose.material3.TimePicker(state = timePickerState)
+                androidx.compose.material3.TimePicker(
+                    state = timePickerState,
+                    colors = androidx.compose.material3.TimePickerDefaults.colors(
+                        selectorColor = brandBlue(),
+                        clockDialSelectedContentColor = androidx.compose.ui.graphics.Color.White,
+                        periodSelectorSelectedContainerColor = brandBlue(),
+                        periodSelectorSelectedContentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
+                )
             },
             confirmButton = {
-                TextButton(onClick = {
+                RelayTextButton(text = stringResource(R.string.action_schedule), onClick = {
                     // Combine date (millis at midnight UTC selon DatePicker) + heure/minute locales.
                     // DatePicker retourne l'epoch UTC à 00:00 — on rajoute le décalage local pour
                     // que l'heure choisie soit interprétée dans le fuseau de l'user.
@@ -3512,15 +3550,16 @@ fun ThreadScreen(
                     // v1.25.3 (audit L10) — « Programmer » et non « Continuer » : c'est l'étape
                     // finale du sélecteur, elle valide l'envoi différé. `action_schedule`
                     // existait déjà en FR et EN, simplement jamais référencée.
-                }, shape = RoundedCornerShape(50)) { Text(stringResource(R.string.action_schedule)) }
+                })
             },
             dismissButton = {
-                TextButton(onClick = {
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = {
                     scheduleStep = null
                     scheduledBodyOverride = null
-                }, shape = RoundedCornerShape(50)) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                },
+                )
             },
         )
     }
@@ -3855,7 +3894,11 @@ fun ThreadScreen(
                     },
                     onInviteGroup = {
                         detailsPanelOpen = false
-                        viewModel.sendGroupInvite()
+                        viewModel.stageGroupInviteInComposer()
+                        scope.launch {
+                            delay(250)
+                            runCatching { composerFocusRequester.requestFocus() }
+                        }
                     },
                     onLeaveGroup = {
                         detailsPanelOpen = false
@@ -3995,8 +4038,8 @@ fun ThreadScreen(
                 )
             },
             confirmButton = {
-                androidx.compose.material3.Button(
-                    shape = RoundedCornerShape(50),
+                RelayPillButton(
+                    text = stringResource(R.string.details_action_leave),
                     onClick = {
                         askLeave = false
                         viewModel.leaveGroup { ok ->
@@ -4007,17 +4050,13 @@ fun ThreadScreen(
                             }
                         }
                     },
-                ) {
-                    Text(stringResource(R.string.details_action_leave))
-                }
+                )
             },
             dismissButton = {
-                TextButton(
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
                     onClick = { askLeave = false },
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                )
             },
         )
     }
@@ -4034,18 +4073,17 @@ fun ThreadScreen(
             title = { Text(stringResource(R.string.settings_confirm_send_title)) },
             text = { Text(body) },
             confirmButton = {
-                androidx.compose.material3.Button(
-                    shape = RoundedCornerShape(50),
-                    onClick = { viewModel.confirmPendingSend() },
+                RelayPillButton(
+                    text = stringResource(R.string.action_send),
                     modifier = Modifier.focusRequester(sendFocus),
-                ) {
-                    Text(stringResource(R.string.action_send))
-                }
+                    onClick = { viewModel.confirmPendingSend() },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.cancelPendingSend() }, shape = RoundedCornerShape(50)) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { viewModel.cancelPendingSend() },
+                )
             },
         )
     }
@@ -4060,18 +4098,17 @@ fun ThreadScreen(
             title = { Text(stringResource(R.string.voice_confirm_title)) },
             text = { Text(stringResource(R.string.voice_confirm_body)) },
             confirmButton = {
-                androidx.compose.material3.Button(
-                    shape = RoundedCornerShape(50),
-                    onClick = { viewModel.confirmPendingVoice() },
+                RelayPillButton(
+                    text = stringResource(R.string.action_send),
                     modifier = Modifier.focusRequester(sendFocus),
-                ) {
-                    Text(stringResource(R.string.action_send))
-                }
+                    onClick = { viewModel.confirmPendingVoice() },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.cancelPendingVoice() }, shape = RoundedCornerShape(50)) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { viewModel.cancelPendingVoice() },
+                )
             },
         )
     }
@@ -4088,20 +4125,16 @@ fun ThreadScreen(
             title = { Text(stringResource(R.string.large_file_warning_title)) },
             text = { Text(stringResource(R.string.large_file_warning_body)) },
             confirmButton = {
-                androidx.compose.material3.Button(
-                    shape = RoundedCornerShape(50),
+                RelayPillButton(
+                    text = stringResource(R.string.large_file_proceed),
                     onClick = { viewModel.confirmLargeAttachment() },
-                ) {
-                    Text(stringResource(R.string.large_file_proceed))
-                }
+                )
             },
             dismissButton = {
-                TextButton(
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
                     onClick = { viewModel.cancelLargeAttachment() },
-                    shape = RoundedCornerShape(50),
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                )
             },
         )
     }
@@ -4124,18 +4157,17 @@ fun ThreadScreen(
                 )
             },
             confirmButton = {
-                androidx.compose.material3.Button(
-                    shape = RoundedCornerShape(50),
-                    onClick = { viewModel.confirmPendingAttachmentSend() },
+                RelayPillButton(
+                    text = stringResource(R.string.action_send),
                     modifier = Modifier.focusRequester(sendFocus),
-                ) {
-                    Text(stringResource(R.string.action_send))
-                }
+                    onClick = { viewModel.confirmPendingAttachmentSend() },
+                )
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.cancelPendingAttachmentSend() }, shape = RoundedCornerShape(50)) {
-                    Text(stringResource(R.string.action_cancel))
-                }
+                RelayTextButton(
+                    text = stringResource(R.string.action_cancel),
+                    onClick = { viewModel.cancelPendingAttachmentSend() },
+                )
             },
         )
     }
@@ -4748,9 +4780,10 @@ private fun DelayedSendBanner(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onCancel, shape = RoundedCornerShape(50)) {
-            Text(stringResource(R.string.action_cancel))
-        }
+        RelayTextButton(
+            text = stringResource(R.string.action_cancel),
+            onClick = onCancel,
+        )
     }
 }
 
@@ -4768,6 +4801,7 @@ private data class ComposerAttachmentActions(
 @Suppress("LongParameterList")
 @Composable
 private fun ComposerBar(
+    focusRequester: FocusRequester,
     voice: ThreadViewModel.VoiceState,
     playback: VoicePlaybackController.PlaybackState,
     draft: String,
@@ -4831,6 +4865,7 @@ private fun ComposerBar(
             // would be cancelled mid-gesture and the push-to-talk release event would be lost.
             ThreadViewModel.VoiceState.Idle,
             is ThreadViewModel.VoiceState.Recording -> ComposingRow(
+                focusRequester = focusRequester,
                 isRecording = voice is ThreadViewModel.VoiceState.Recording,
                 elapsedMs = (voice as? ThreadViewModel.VoiceState.Recording)?.elapsedMs ?: 0L,
                 amplitude = (voice as? ThreadViewModel.VoiceState.Recording)?.amplitude ?: 0,
@@ -4965,6 +5000,7 @@ private fun dropLastGrapheme(text: String): String {
 @Suppress("LongParameterList")
 @Composable
 private fun ComposingRow(
+    focusRequester: FocusRequester,
     isRecording: Boolean,
     elapsedMs: Long,
     amplitude: Int,
@@ -5023,7 +5059,7 @@ private fun ComposingRow(
     // sticker) and opens the picker panel to that tab. It used to put the focus on
     // the field and open the keyboard (the system keyboard's own emoji key); the
     // panel replaces that now.
-    val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val composerFocus = focusRequester
 
     // Live cancel hint: true once the finger has dragged past the cancel threshold while pressing.
     var cancelHinted by remember { mutableStateOf(false) }

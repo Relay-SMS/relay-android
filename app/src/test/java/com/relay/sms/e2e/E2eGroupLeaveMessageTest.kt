@@ -27,6 +27,24 @@ class E2eGroupLeaveMessageTest {
         assertThat(E2eGroupLeaveMessage.decode("not json")).isNull()
     }
 
+    @Test fun `rejoin round trips and leave decoder rejects it`() {
+        val canonical = E2eGroupWireFormat.canonicalMembers(members)
+        val groupId = E2eGroupWireFormat.deriveGroupIdHex(canonical)
+        val encoded = E2eGroupLeaveMessage.encodeRejoin(
+            E2eGroupLeaveMessage.Rejoin(groupId, canonical, canonical.first(), 456L),
+        )
+        val decoded = E2eGroupLeaveMessage.decodeRejoin(encoded)
+        assertThat(decoded?.leaver).isEqualTo(canonical.first())
+        assertThat(decoded?.rejoinedAt).isEqualTo(456L)
+        // A v2 rejoin must never read as a leave on any build.
+        assertThat(E2eGroupLeaveMessage.decode(encoded)).isNull()
+        // Leaver outside the member set is rejected.
+        val forged = E2eGroupLeaveMessage.encodeRejoin(
+            E2eGroupLeaveMessage.Rejoin(groupId, canonical, "+15550000009", 456L),
+        )
+        assertThat(E2eGroupLeaveMessage.decodeRejoin(forged)).isNull()
+    }
+
     @Test fun `group invite text is exact`() {
         assertThat(InviteFriends.GROUP_MESSAGE).isEqualTo(
             "Would anyone be interested in trying Relay for our group chat? " +

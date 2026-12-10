@@ -1903,6 +1903,7 @@ class ThreadViewModel @Inject constructor(
         caption: String = "",
         attachmentCount: Int = 1,
         isSticker: Boolean = false,
+        isChunkedSticker: Boolean = false,
         matchNames: Set<String> = emptySet(),
         matchByToken: Boolean = false,
     ): Long {
@@ -1915,6 +1916,7 @@ class ThreadViewModel @Inject constructor(
             caption = caption,
             attachmentCount = attachmentCount,
             isSticker = isSticker,
+            isChunkedSticker = isChunkedSticker,
             matchNames = matchNames,
             matchByToken = matchByToken,
             baselineMaxMessageId =
@@ -1951,16 +1953,15 @@ class ThreadViewModel @Inject constructor(
      * landed; the delayed removal is only a bound so a row
      * whose name never matches cannot leave a stuck tile.
      */
-    private fun finishOptimisticSend(id: Long?, success: Boolean) {
+    private fun finishOptimisticSend(id: Long?, @Suppress("UNUSED_PARAMETER") success: Boolean) {
         if (id == null) return
-        if (!success) {
-            removeOptimisticSend(id)
-            return
-        }
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(OPTIMISTIC_SEND_LINGER_MS)
-            removeOptimisticSend(id)
-        }
+        // Success means the real row is mirrored already: retire
+        // the tile NOW. The old 4s linger showed the optimistic
+        // tile and the real bubble side by side (duplicate
+        // sticker at two sizes, Kristin 2026-12-10) whenever the
+        // name match missed (encrypted rows carry a wire name,
+        // not the display name).
+        removeOptimisticSend(id)
     }
 
     /**
@@ -6312,6 +6313,7 @@ class ThreadViewModel @Inject constructor(
                 .stickerFile(context, packId, itemFile),
             mimeType = "image/webp",
             isSticker = true,
+            isChunkedSticker = true,
             matchNames = setOf(transferId),
             matchByToken = true,
         )
@@ -6644,17 +6646,19 @@ class ThreadViewModel @Inject constructor(
         }
     }
 
-    fun sendGroupInvite() {
+    /**
+     * Details → Invite on a non-encrypted group: stage the
+     * invite in the composer for editing instead of sending it.
+     * Any existing draft is kept above the invite. Programmatic
+     * set, so no typing signal starts until a real keystroke.
+     */
+    fun stageGroupInviteInComposer() {
         val conv = _state.value.conversation ?: return
         if (!conv.isGroup || conv.groupLeftAt != null || conv.groupBlockedAt != null) return
-        viewModelScope.launch {
-            withContext(io) {
-                envoyer.invoke(
-                    conv.addresses,
-                    com.relay.sms.invite.InviteFriends.GROUP_MESSAGE,
-                    conversationId = conversationId,
-                )
-            }
+        val staged = com.relay.sms.invite.InviteFriends
+            .appendGroupInviteToDraft(_state.value.draft)
+        if (staged != _state.value.draft) {
+            updateDraftInternal(staged, notifyTyping = false)
         }
     }
 
@@ -6766,14 +6770,6 @@ class ThreadViewModel @Inject constructor(
          * every incoming SMS re-read and re-mapped the entire conversation.
          */
         const val PAGE_SIZE: Int = 200
-
-        /**
-         * How long a successful send's instant bubble may linger
-         * after dispatch if its real row never matched by name
-         * (see [finishOptimisticSend]) — a stuck-tile bound, not
-         * the normal path (the row prunes it on landing).
-         */
-        const val OPTIMISTIC_SEND_LINGER_MS: Long = 4_000L
 
         /**
          * Messages loaded on first open. The first paint must compose and lay out the whole

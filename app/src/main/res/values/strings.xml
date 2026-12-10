@@ -154,12 +154,13 @@
     <string name="details_action_leave">Leave</string>
     <string name="details_action_invite">Invite</string>
     <string name="group_leave_confirm_title">Leave this group?</string>
-    <string name="group_leave_confirm_body">You will stop receiving messages in this group. The remaining members will continue in a new encrypted group without you.</string>
+    <string name="group_leave_confirm_body">You will stop receiving messages in this group.</string>
     <string name="plain_group_leave_confirm_body">This thread and its messages will be deleted on this device, and this exact group will be blocked. The other members will not be notified. Unblock this group to receive messages from it again; deleted history will not be restored. Your 1:1 conversations with its members are not affected.</string>
     <string name="group_leave_failed">Couldn\'t leave the group. Everyone in the group needs the latest Relay version, then try again.</string>
     <string name="group_ended">This group has ended</string>
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
+    <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="ionicons_attribution">Icons: Ionicons, Copyright (c) 2015-present Ionic, licensed under the MIT License. Source: https://ionic.io/ionicons</string>
     <string name="details_share_failed">Couldn\'t share this contact</string>
     <string name="details_file_saved">Saved</string>
@@ -287,6 +288,7 @@
     <string name="e2e_settings_no_verified">No verified contacts yet</string>
     <string name="thread_compose_emoji">Emoji</string>
     <string name="thread_status_pending">Sending…</string>
+    <string name="thread_status_processing">Processing…</string>
     <string name="thread_status_sent">Sent</string>
     <string name="thread_status_delivered">Delivered</string>
     <string name="thread_status_read">Read %1$s</string>

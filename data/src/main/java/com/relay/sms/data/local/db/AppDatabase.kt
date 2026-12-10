@@ -366,6 +366,6 @@ abstract class AppDatabase : RoomDatabase() {
         // v44 (avatar MMS): two columns on `e2e_peers`
         //   (`avatar_mms_capable` / `avatar_mms_announced`,
         //   flags bit 6). Strictly additive.
-        const val SCHEMA_VERSION = 45
+        const val SCHEMA_VERSION = 46
     }
 }

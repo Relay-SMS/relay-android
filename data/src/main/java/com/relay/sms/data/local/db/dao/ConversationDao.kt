@@ -265,6 +265,17 @@ interface ConversationDao {
     )
     suspend fun markGroupLeft(id: Long, leftAt: Long)
 
+    /**
+     * Group Leave/rejoin: retarget an existing thread row to a new
+     * participant set, keeping its id, name and full local history.
+     * Clears the left marker and unarchives.
+     */
+    @Query(
+        "UPDATE conversations SET addresses_csv = :addressesCsv, " +
+            "group_left_at = NULL, archived = 0 WHERE id = :id",
+    )
+    suspend fun retargetGroup(id: Long, addressesCsv: String)
+
     @Query(
         "UPDATE conversations SET group_blocked_at = :blockedAt, archived = 0, draft = NULL, " +
             "unread_count = 0, last_message_preview = NULL, pinned_message_id = NULL, " +
