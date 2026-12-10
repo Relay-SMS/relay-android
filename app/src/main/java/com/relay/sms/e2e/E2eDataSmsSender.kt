@@ -160,6 +160,7 @@ enum class DataSmsKind(val failureTag: String) {
      * fragment of a GROUP_KEY_REQUEST payload, regular SMS only).
      */
     GROUP_KEY_REQUEST("e2e-group-key-request-send"),
+    GROUP_LEAVE("e2e-group-leave-send"),
 
     /**
      * Round 67 — one fragment of a 1:1 media key request (an

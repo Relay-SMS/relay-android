@@ -159,6 +159,8 @@ fun SyncedConversation.toData(): SyncedConversationData? {
         // are mutually exclusive on the row), so no precedence
         // rule is needed here.
         bubbleGradientId = chatGradient?.takeIf { BubbleGradient.isKnownId(it) },
+        groupLeftAt = groupLeftAt,
+        groupBlockedAt = groupBlockedAt,
     )
 }
 

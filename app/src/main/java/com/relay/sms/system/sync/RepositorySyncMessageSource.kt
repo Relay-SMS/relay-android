@@ -300,6 +300,15 @@ class RepositorySyncMessageSource @Inject constructor(
      * serve it (unit tests with a mocked context) — those
      * actions then fail generically, the safe default.
      */
+    private val groupLeaveManager: com.relay.sms.e2e.E2eGroupLeaveManager? by lazy {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                MessageMutationEntryPoint::class.java,
+            ).groupLeaveManager()
+        }.getOrNull()
+    }
+
     private val mutationManager: E2eMessageMutationManager? by lazy {
         runCatching {
             dagger.hilt.android.EntryPointAccessors.fromApplication(
@@ -1788,8 +1797,43 @@ class RepositorySyncMessageSource @Inject constructor(
             }
     }
 
+    override suspend fun leaveGroup(conversationId: Long): ActionResult {
+        resolveActionTarget(conversationId) ?: return unknownConversation()
+        val ok = groupLeaveManager?.leaveEncrypted(conversationId) == true
+        return if (ok) {
+            ActionResult(ok = true)
+        } else {
+            ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INTERNAL,
+                message = "Couldn't leave the group.",
+            )
+        }
+    }
+
+    override suspend fun leavePlainGroup(conversationId: Long): ActionResult {
+        resolveActionTarget(conversationId) ?: return unknownConversation()
+        val ok = groupLeaveManager?.leavePlain(conversationId) == true
+        return if (ok) {
+            ActionResult(ok = true)
+        } else {
+            ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INTERNAL,
+                message = "Couldn't leave the group.",
+            )
+        }
+    }
+
+    @Suppress("ReturnCount")
     override suspend fun setBlocked(conversationId: Long, blocked: Boolean): ActionResult {
         val conversation = resolveActionTarget(conversationId) ?: return unknownConversation()
+        // Plain group Leave placeholder: unblock clears only the
+        // exact-group block, never the members' 1:1 block state.
+        if (!blocked && conversation.groupBlockedAt != null) {
+            val ok = groupLeaveManager?.unblockPlain(conversationId) == true
+            return ActionResult(ok = ok)
+        }
         // Blocking is per number, not a conversation flag: the phone
         // marks a conversation blocked only when ALL its addresses
         // are blocked, so a block/unblock applies to every address,
@@ -2924,6 +2968,9 @@ private fun Conversation.toSynced(
         // the same way (null = no gradient; the solid colour is
         // already null then, the two being mutually exclusive).
         chatGradient = bubbleGradientId,
+        groupLeftAt = groupLeftAt,
+        groupBlockedAt = groupBlockedAt,
+        plainGroupLeft = groupBlockedAt != null,
     )
 }
 

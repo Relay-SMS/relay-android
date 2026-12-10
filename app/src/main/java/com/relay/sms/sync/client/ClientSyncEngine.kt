@@ -2615,6 +2615,8 @@ class ClientSyncEngine @Inject constructor(
         "group_deactivated" -> E2eNoticeKind.GROUP_DEACTIVATED
         "group_key_changed" -> E2eNoticeKind.GROUP_KEY_CHANGED
         "group_key_changed_verified" -> E2eNoticeKind.GROUP_KEY_CHANGED_VERIFIED
+        "group_member_left" -> E2eNoticeKind.GROUP_MEMBER_LEFT
+        "group_left_self" -> E2eNoticeKind.GROUP_LEFT_SELF
         else -> null
     }
 

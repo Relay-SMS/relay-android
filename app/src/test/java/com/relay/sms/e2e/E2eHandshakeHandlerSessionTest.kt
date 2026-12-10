@@ -387,6 +387,7 @@ class E2eHandshakeHandlerSessionTest {
                 true,
                 true,
                 true,
+                true,
             )
         }
         // A declaration earns no bundle reply — it is not a probe.
@@ -407,6 +408,7 @@ class E2eHandshakeHandlerSessionTest {
                 HANDLER_BOB,
                 null,
                 HANDLER_NOW,
+                true,
                 true,
                 true,
                 true,

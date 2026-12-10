@@ -300,6 +300,9 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetMapsProvider -> onSetMapsProvider(parsed.value)
             is SyncProtocol.Parsed.SetChatColor -> onSetChatColor(parsed.value)
             is SyncProtocol.Parsed.SetChatBackground -> onSetChatBackground(parsed.value)
+            is SyncProtocol.Parsed.LeaveGroup -> withEngine { it.onLeaveGroup(parsed.value) }
+            is SyncProtocol.Parsed.LeavePlainGroup ->
+                withEngine { it.onLeavePlainGroup(parsed.value) }
         }
     }
 

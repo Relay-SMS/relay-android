@@ -527,6 +527,12 @@ object ClientFrames {
     fun encodeSetBlocked(value: SyncProtocol.SetBlocked): String =
         withType(value, "set_blocked").toString()
 
+    fun encodeLeaveGroup(value: SyncProtocol.LeaveGroup): String =
+        withType(value, "leave_group").toString()
+
+    fun encodeLeavePlainGroup(value: SyncProtocol.LeavePlainGroup): String =
+        withType(value, "leave_plain_group").toString()
+
     /** Round 62 — encodes a `set_chat_color` (a null color clears). */
     fun encodeSetChatColor(value: SyncProtocol.SetChatColor): String =
         withType(value, "set_chat_color").toString()

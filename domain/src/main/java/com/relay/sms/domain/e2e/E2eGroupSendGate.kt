@@ -80,6 +80,9 @@ interface E2eGroupSendGate {
          * 8,000-character encrypted cap. Never fall back to plain.
          */
         data object RefuseOverCap : Decision
+
+        /** Refuse: group ended by Leave or exact plain group blocked. */
+        data object RefuseEnded : Decision
     }
 
     /**

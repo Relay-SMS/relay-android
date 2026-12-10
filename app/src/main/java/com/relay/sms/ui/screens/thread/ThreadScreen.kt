@@ -515,6 +515,8 @@ fun ThreadScreen(
     // Encrypted state encrypts too (design §13).
     val isThreadEncrypted = state.e2ePeerState == E2ePeerState.ENCRYPTED ||
         state.e2eGroupState == GroupEncryptionState.Encrypted
+    val groupEnded = state.conversation?.groupLeftAt != null ||
+        state.conversation?.groupBlockedAt != null
     // v1.11.0 — Sujet 5 apparence : dialog ouvert depuis le panneau latéral de détails.
     var appearanceOpen by remember { mutableStateOf(false) }
     // v1.28.3 — nommer le groupe (panneau latéral de détails).
@@ -533,6 +535,7 @@ fun ThreadScreen(
     // here, so a stray tap can never drop the pin).
     var pendingUnpin by remember { mutableStateOf<Message?>(null) }
     var askBlock by remember { mutableStateOf(false) }
+    var askLeave by remember { mutableStateOf(false) }
     // v1.3.0 — état du picker de réaction emoji : `pickingReactionFor`
     // non-null = le bottom-sheet de réaction est affiché pour ce message.
     // Round 24 — the old "Plus" custom-emoji dialog is gone with the old
@@ -1663,6 +1666,7 @@ fun ThreadScreen(
     val noAppLabel = stringResource(R.string.smart_action_no_app)
     val detailsShareLabel = stringResource(R.string.details_action_share)
     val detailsShareFailedLabel = stringResource(R.string.details_share_failed)
+    val groupLeaveFailedLabel = stringResource(R.string.group_leave_failed)
     // Round 74 CI lint fix — the custom-sticker failure labels, hoisted like the
     // send-error labels above: the picker lambdas below are passed directly to a
     // composable, so a `context.getString` inside them fails the build
@@ -3042,7 +3046,12 @@ fun ThreadScreen(
                     // away with the thread instead of staying
                     // pinned above the composer. Nothing renders
                     // here any more.
-                    ComposerBar(
+                    if (groupEnded) {
+                        Text(
+                            text = stringResource(R.string.group_ended),
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    } else ComposerBar(
                         voice = state.voice,
                         playback = playbackState,
                         // E2E edit/delete — the composer shows the
@@ -3734,7 +3743,14 @@ fun ThreadScreen(
                     onExportPdf = { viewModel.exportToPdf() },
                     onChatColors = { appearanceOpen = true },
                     onToggleMute = { viewModel.toggleMute() },
-                    onBlock = { askBlock = true },
+                    onBlock = {
+                        if (state.conversation?.groupBlockedAt != null) {
+                            detailsPanelOpen = false
+                            viewModel.unblockPlainGroup()
+                        } else {
+                            askBlock = true
+                        }
+                    },
                     // Client mode C3 — Schedule and Block are wired
                     // on a linked device (wire frames); Delete stays
                     // hidden (no delete frame at all). Round 72 —
@@ -3834,6 +3850,14 @@ fun ThreadScreen(
                             detailsPanelOpen = false
                             onAddToGroup(participants)
                         }
+                    },
+                    onInviteGroup = {
+                        detailsPanelOpen = false
+                        viewModel.sendGroupInvite()
+                    },
+                    onLeaveGroup = {
+                        detailsPanelOpen = false
+                        askLeave = true
                     },
                 ),
                 onDismiss = { detailsPanelOpen = false },
@@ -3953,6 +3977,49 @@ fun ThreadScreen(
     // fichier au moment du choix — mais il a emporté avec lui la confirmation d'ENVOI, sans que
     // personne le remarque, ce commentaire continuant d'affirmer le contraire. Le chemin média
     // est de nouveau couvert, par le dialogue ajouté plus bas.
+    if (askLeave) {
+        AlertDialog(
+            onDismissRequest = { askLeave = false },
+            title = { Text(stringResource(R.string.group_leave_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (isThreadEncrypted) {
+                            R.string.group_leave_confirm_body
+                        } else {
+                            R.string.plain_group_leave_confirm_body
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        askLeave = false
+                        viewModel.leaveGroup { ok ->
+                            if (!ok) {
+                                scope.launch {
+                                    snackbarHost.showSnackbar(groupLeaveFailedLabel)
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.details_action_leave))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { askLeave = false },
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
     state.pendingSend?.let { body ->
         // v1.2.3 audit U10: Send is the positive primary action — autofocus + Button (heavier
         // weight) instead of two ambiguous TextButtons. Material 3 confirm-flow guideline.

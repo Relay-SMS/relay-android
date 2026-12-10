@@ -224,6 +224,29 @@ class ConversationsImportProgressTest {
     }
 
     @Test
+    fun `return import shows the small bar, not the import screen`() {
+        runTest(dispatcher) {
+            val syncState = MutableStateFlow<TelephonySyncManager.State>(
+                TelephonySyncManager.State.Running(
+                    isFirstRun = false,
+                    importedSoFar = 40,
+                    totalMessages = 900,
+                    showProgress = true,
+                ),
+            )
+            val vm = viewModel(syncState, backgroundScope)
+
+            val loaded = vm.state.first { !it.isLoading }
+            advanceUntilIdle()
+
+            assertThat(loaded.isImporting).isFalse()
+            assertThat(loaded.isReturnImporting).isTrue()
+            assertThat(loaded.importedCount).isEqualTo(40)
+            assertThat(loaded.importTotalCount).isEqualTo(900)
+        }
+    }
+
+    @Test
     fun `idle shows no import state`() {
         runTest(dispatcher) {
             val syncState = MutableStateFlow<TelephonySyncManager.State>(

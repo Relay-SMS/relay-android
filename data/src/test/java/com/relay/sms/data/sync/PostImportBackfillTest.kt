@@ -18,6 +18,7 @@ import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.AppDatabase
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
+import com.relay.sms.data.sms.DefaultSmsAppManager
 import com.relay.sms.data.sms.PhoneIdentity
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.domain.repository.BlockedNumberRepository
@@ -124,6 +125,9 @@ class PostImportBackfillTest {
                 coEvery { importFromSystem(any()) } just Runs
             },
             stickyCategories = stickyCategories,
+            defaultSmsAppManager = mockk<DefaultSmsAppManager> {
+                every { isDefault() } returns true
+            },
             appScope = appScope,
             io = Dispatchers.Unconfined,
         )
@@ -163,6 +167,30 @@ class PostImportBackfillTest {
 
         coVerify(exactly = 0) { stickyCategories.backfill() }
         assertThat(state.value.advanced.stickyCategoryBackfilledPostImport).isFalse()
+    }
+
+    @Test
+    fun `return import re-reads sms from zero and mms despite completed import`() = runTest {
+        stubEmptySync()
+        // Return import counts totals up front and re-reads MMS
+        // even though the first MMS import already completed.
+        every { telephonyReader.snapshotSmsFingerprint() } returns
+            TelephonyReader.SmsFingerprint(count = 7, maxId = 9L)
+        every { telephonyReader.snapshotMmsCount() } returns 3
+        coEvery { telephonyReader.readMmsBatched(any(), any()) } returns true
+        val (settings, _) = fakeSettings(
+            AppSettings().copy(
+                advanced = advanced(mmsImportCompleted = true, backfilledPostImport = true),
+            ),
+        )
+
+        manager(settings, this).requestReturnImport()
+        advanceUntilIdle()
+
+        // Full SMS re-scan from 0 (cursor was 5), deduped by the
+        // mirror's telephony-URI ignore — never a delta.
+        coVerify(exactly = 1) { telephonyReader.readSmsSince(0L, any(), any()) }
+        coVerify(exactly = 1) { telephonyReader.readMmsBatched(any(), any()) }
     }
 
     @Test

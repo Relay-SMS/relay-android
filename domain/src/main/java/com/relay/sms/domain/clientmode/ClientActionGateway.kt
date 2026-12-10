@@ -38,6 +38,10 @@ sealed interface ClientAction {
     /** Blocks or unblocks every address of a conversation (`set_blocked`). */
     data class SetBlocked(val localConversationId: Long, val value: Boolean) : ClientAction
 
+    data class LeaveGroup(val localConversationId: Long) : ClientAction
+
+    data class LeavePlainGroup(val localConversationId: Long) : ClientAction
+
     /**
      * Round 62 — sets (or clears, with `color == null`) a
      * conversation's per-chat accent (`set_chat_color`). [color] is

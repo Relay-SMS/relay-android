@@ -156,6 +156,7 @@ import com.relay.sms.data.local.db.entity.E2ePeerState as StoredPeerState
  * and error classes only — never plaintext, ciphertext, or addresses.
  */
 @Singleton
+@Suppress("LongParameterList")
 class E2eReceiveManager @Inject constructor(
     private val fragments: E2eFragmentStore,
     private val peers: E2ePeerRepository,
@@ -216,6 +217,7 @@ class E2eReceiveManager @Inject constructor(
     // always provides the real restorer. A null restorer skips
     // the restore; the thread still shows the caption live.
     private val captionRestorer: E2eMediaCaptionRestorer? = null,
+    private val groupLeaveManager: E2eGroupLeaveManager? = null,
     // Chunk recovery — the missing-chunk responder rides in
     // [activityDeps] (it was this constructor's 20th parameter;
     // see PeerActivityDeps.chunkRequestHandler).
@@ -460,6 +462,8 @@ class E2eReceiveManager @Inject constructor(
                         groupSessions.onSenderKeyReceived(address, plaintext, subId, now)
                     E2eWireFormat.PayloadType.GROUP_KEY_REQUEST ->
                         groupSessions.onKeyRequestReceived(address, plaintext, subId, now)
+                    E2eWireFormat.PayloadType.GROUP_LEAVE ->
+                        groupLeaveManager?.onLeaveReceived(address, plaintext, subId, now)
                     // Round 67 — a 1:1 media-key request: hand off
                     // to the requester, silently, like a media key.
                     // A malformed request or an unknown file id is
@@ -803,6 +807,8 @@ class E2eReceiveManager @Inject constructor(
         now: Long,
         fromRepair: Boolean,
     ) {
+        val envelope = E2eGroupWireFormat.parseEnvelope(payload.message.bytes)
+        if (envelope != null && groupSessions.isTombstoned(envelope.groupIdHex)) return
         val decrypted = groupSessions.decryptGroupMessage(address, payload.message.bytes)
         if (decrypted == null) {
             handleUndecryptableGroupMessage(
@@ -935,6 +941,7 @@ class E2eReceiveManager @Inject constructor(
             E2eWireFormat.PayloadType.IDENTIFIED_TEXT,
             E2eWireFormat.PayloadType.MESSAGE_EDIT,
             E2eWireFormat.PayloadType.MESSAGE_DELETE,
+            E2eWireFormat.PayloadType.GROUP_LEAVE,
             -> Unit
         }
     }
@@ -1097,6 +1104,7 @@ class E2eReceiveManager @Inject constructor(
         withPlaceholder: Boolean = true,
     ) {
         val envelope = E2eGroupWireFormat.parseEnvelope(payload.message.bytes)
+        if (envelope != null && groupSessions.isTombstoned(envelope.groupIdHex)) return
         if (envelope == null) {
             Timber.i("E2E: group message with a malformed envelope dropped")
             return

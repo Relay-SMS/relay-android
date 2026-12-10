@@ -212,6 +212,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         editDeleteCapable: Boolean = false,
         mediaDeleteCapable: Boolean = false,
         avatarMmsCapable: Boolean = false,
+        groupLeaveCapable: Boolean = false,
     ) {
         runCatching {
             peers.setMediaCapable(address, mediaCapable, now)
@@ -223,13 +224,14 @@ class E2eMediaCapabilityManager @Inject constructor(
                 editDeleteCapable = editDeleteCapable,
                 mediaDeleteCapable = mediaDeleteCapable,
                 avatarMmsCapable = avatarMmsCapable,
+                groupLeaveCapable = groupLeaveCapable,
                 now = now,
             )
             Timber.i(
                 "E2E: peer declared capabilities (media=$mediaCapable, groups=$groupCapable, " +
                     "groupMedia=$groupMediaCapable, chunkRecovery=$chunkRecoveryCapable, " +
                     "editDelete=$editDeleteCapable, mediaDelete=$mediaDeleteCapable, " +
-                    "avatarMms=$avatarMmsCapable)",
+                    "avatarMms=$avatarMmsCapable, groupLeave=$groupLeaveCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -254,7 +256,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         val later = peers.laterCapabilityFlags(address)
         return later.groupMediaAnnounced && later.chunkRecoveryAnnounced &&
             later.editDeleteAnnounced && later.mediaDeleteAnnounced &&
-            later.avatarMmsAnnounced
+            later.avatarMmsAnnounced && later.groupLeaveAnnounced
     }
 
     /**
@@ -308,6 +310,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 editDeleteAnnounced = true,
                 mediaDeleteAnnounced = true,
                 avatarMmsAnnounced = true,
+                groupLeaveAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")

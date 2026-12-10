@@ -444,6 +444,12 @@ class MainActivity : FragmentActivity() {
             // (the repository is warm by onResume, so this is a
             // volatile read, not a wait).
             if (settings.hydratedOrNull()?.mode == DeviceMode.CLIENT) return@launch
+            // Default-SMS return: if another app held the role
+            // since the last observation, this queues the full
+            // reconciliation import (small loader bar over the
+            // list) before the ordinary delta below.
+            runCatching { telephonySyncManagerLazy.get().checkDefaultSmsReturn() }
+                .onFailure { Timber.w(it, "default-SMS return check failed") }
             runCatching { telephonySyncManagerLazy.get().requestSync(reason = "MainActivity.onResume") }
                 .onFailure { Timber.w(it, "onResume sync trigger failed") }
             // Own-number auto-fill — retry while blank: the startup

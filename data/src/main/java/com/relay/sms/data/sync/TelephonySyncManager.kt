@@ -101,6 +101,7 @@ class TelephonySyncManager @Inject constructor(
     // which both imports are complete (see
     // [backfillStickyCategoriesPostImport]).
     private val stickyCategories: StickyCategoryStore,
+    private val defaultSmsAppManager: com.relay.sms.data.sms.DefaultSmsAppManager,
     @ApplicationScope private val appScope: CoroutineScope,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) {
@@ -147,6 +148,13 @@ class TelephonySyncManager @Inject constructor(
             val totalMms: Int? = null,
             /** Round 54 — which import phase is running; SMS by default. */
             val phase: ImportPhase = ImportPhase.SMS,
+            /**
+             * `true` for a return import (Relay just became the
+             * default SMS app again): the list shows the small
+             * loader bar over the conversations instead of the
+             * first-run full-screen placeholder.
+             */
+            val showProgress: Boolean = false,
         ) : State
     }
 
@@ -162,6 +170,16 @@ class TelephonySyncManager @Inject constructor(
     private val syncMutex = Mutex()
 
     @Volatile private var started: Boolean = false
+
+    /**
+     * A return import is owed: Relay regained the default-SMS role
+     * after another app held it. Consumed by the next [runSync]
+     * inside the mutex, so a sync already in flight finishes first
+     * and the queued return pass still runs. Kept when READ_SMS is
+     * not yet granted at request time — the next sync after the
+     * grant picks it up.
+     */
+    @Volatile private var pendingReturnImport: Boolean = false
 
     /**
      * v1.27.2 (audit Codex du 2026-08-05, C-03 / C-04) — URI vues absentes du fournisseur a la
@@ -217,6 +235,45 @@ class TelephonySyncManager @Inject constructor(
     }
 
     /**
+     * Relay just became the default SMS app again after another
+     * app held the role. Queue a full reconciliation import:
+     * every system SMS/MMS row is re-read and only the missing
+     * ones insert (`telephony_uri` UNIQUE + IGNORE, reaction
+     * sentinels skip re-folding), so nothing duplicates. A plain
+     * delta is not enough here — the SMS cursor can already sit
+     * past rows skipped while away (blocked filter, a sync that
+     * ran without the role), and MMS has no delta cursor: rows
+     * that arrived in the other app were never re-read at all.
+     */
+    fun requestReturnImport() {
+        pendingReturnImport = true
+        requestSync(reason = "default sms regained")
+    }
+
+    /**
+     * Observe the default-SMS role and fire [requestReturnImport]
+     * on a `false -> true` transition. The last observed state is
+     * persisted, so the switch is caught even when Relay's process
+     * was dead while the user changed the default in system
+     * Settings and only opens Relay afterwards. First observation
+     * (`null`) only records — a fresh install's first import is
+     * the first-run path, not a return.
+     */
+    suspend fun checkDefaultSmsReturn() {
+        val now = runCatching { defaultSmsAppManager.isDefault() }.getOrNull() ?: return
+        val previous = settings.flow.first().advanced.lastKnownDefaultSmsApp
+        if (previous != now) {
+            settings.update { s ->
+                s.copy(advanced = s.advanced.copy(lastKnownDefaultSmsApp = now))
+            }
+        }
+        if (previous == false && now) {
+            Timber.i("default SMS role regained — queueing return import")
+            requestReturnImport()
+        }
+    }
+
+    /**
      * The first-run import total: the system store's SMS row count,
      * from the cheap aggregate in [TelephonyReader.snapshotSmsFingerprint]
      * (~1 ms for 50 k rows — metadata only, no row bodies). On a first
@@ -235,8 +292,8 @@ class TelephonySyncManager @Inject constructor(
      * empty: the UI renders an indeterminate bar instead. A failure
      * here must never block the import itself.
      */
-    private fun firstRunTotal(isFirstRun: Boolean): Int? {
-        if (!isFirstRun) return null
+    private fun firstRunTotal(countTotal: Boolean): Int? {
+        if (!countTotal) return null
         return runCatching { telephonyReader.snapshotSmsFingerprint().count }
             .getOrNull()
             ?.takeIf { it > 0 }
@@ -257,8 +314,8 @@ class TelephonySyncManager @Inject constructor(
      * the count fails or is empty: the MMS phase renders a spinner
      * instead. A failure here must never block the import itself.
      */
-    private fun firstRunMmsTotal(isFirstRun: Boolean): Int? {
-        if (!isFirstRun) return null
+    private fun firstRunMmsTotal(countTotal: Boolean): Int? {
+        if (!countTotal) return null
         return runCatching { telephonyReader.snapshotMmsCount() }
             .getOrNull()
             ?.takeIf { it > 0 }
@@ -296,10 +353,16 @@ class TelephonySyncManager @Inject constructor(
             val advanced = settings.flow.first().advanced
             val current = advanced.lastSyncedSmsId
             val isFirstRun = current == 0L
-            val totalMessages = firstRunTotal(isFirstRun)
+            // Return import (default role regained): full SMS+MMS
+            // reconciliation with the small loader bar. Totals are
+            // counted up front exactly like the first run so the
+            // bar is determinate.
+            val returnImport = pendingReturnImport
+            pendingReturnImport = false
+            val totalMessages = firstRunTotal(isFirstRun || returnImport)
             // Round 55 — the MMS total, counted up front the same
             // cheap way, so the media phase gets a moving bar too.
-            val totalMms = firstRunMmsTotal(isFirstRun)
+            val totalMms = firstRunMmsTotal(isFirstRun || returnImport)
             // MMS import : the SMS-cursor delta (below) doesn't catch `content://mms` rows
             // and re-reading the entire MMS table on every sync would be wasteful. We trigger
             // it when EITHER the cursor is still zero (first install) OR Room currently has
@@ -324,13 +387,15 @@ class TelephonySyncManager @Inject constructor(
             // phase from the first frame instead of sitting at "0 of N"
             // through the whole MMS walk.
             val hasAnyMms = runCatching { messageDao.hasAnyMms() }.getOrDefault(false)
-            val needsMmsImport = !advanced.mmsImportCompleted || isFirstRun || !hasAnyMms
+            val needsMmsImport = !advanced.mmsImportCompleted || isFirstRun || !hasAnyMms ||
+                returnImport
             _state.value = State.Running(
                 isFirstRun = isFirstRun,
                 importedSoFar = 0,
                 totalMessages = totalMessages,
                 totalMms = totalMms,
                 phase = if (needsMmsImport) ImportPhase.MMS else ImportPhase.SMS,
+                showProgress = returnImport,
             )
             Timber.i("runSync(%s) starting; cursor=%d firstRun=%b", reason, current, isFirstRun)
 
@@ -367,6 +432,7 @@ class TelephonySyncManager @Inject constructor(
                             totalMessages = totalMessages,
                             totalMms = totalMms,
                             phase = ImportPhase.MMS,
+                            showProgress = returnImport,
                         )
                     }
                     // 🔴 v1.27.2 (audit Codex du 2026-08-05, C-05) — LE RETOUR NE PROUVAIT RIEN.
@@ -444,9 +510,19 @@ class TelephonySyncManager @Inject constructor(
                 totalMessages = totalMessages,
                 totalMms = totalMms,
                 phase = ImportPhase.SMS,
+                showProgress = returnImport,
             )
             val newCursor = try {
-                telephonyReader.readSmsSince(sinceId = current, pageSize = 500) { page ->
+                // Return import re-reads from 0: rows the cursor
+                // already passed while Relay was away (skipped by
+                // the blocked filter, or never seen) insert now;
+                // rows already mirrored conflict-ignore. Reaction
+                // rows fold through the same bulk importer, with
+                // sentinels preventing any re-fold.
+                telephonyReader.readSmsSince(
+                    sinceId = if (returnImport) 0L else current,
+                    pageSize = 500,
+                ) { page ->
                     val filtered = page.filterNot { isBlockedAddress(it.entity.address) }
                     skipped += page.size - filtered.size
                     if (filtered.isNotEmpty()) {
@@ -473,6 +549,7 @@ class TelephonySyncManager @Inject constructor(
                         totalMessages = totalMessages,
                         totalMms = totalMms,
                         phase = ImportPhase.SMS,
+                        showProgress = returnImport,
                     )
                 }
             } catch (t: Throwable) {
@@ -480,7 +557,7 @@ class TelephonySyncManager @Inject constructor(
                 _state.value = State.Idle
                 return@withLock
             }
-            if (newCursor != current) {
+            if (newCursor > current) {
                 settings.update { s ->
                     s.copy(advanced = s.advanced.copy(lastSyncedSmsId = newCursor))
                 }

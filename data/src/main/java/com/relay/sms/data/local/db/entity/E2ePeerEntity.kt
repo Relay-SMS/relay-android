@@ -294,6 +294,12 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying bit 6. */
     @ColumnInfo(name = "avatar_mms_announced", defaultValue = "0")
     val avatarMmsAnnounced: Boolean = false,
+    /** Group Leave: peer declared flags bit 7. */
+    @ColumnInfo(name = "group_leave_capable", defaultValue = "0")
+    val groupLeaveCapable: Boolean = false,
+    /** True once WE sent our declaration carrying bit 7. */
+    @ColumnInfo(name = "group_leave_announced", defaultValue = "0")
+    val groupLeaveAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

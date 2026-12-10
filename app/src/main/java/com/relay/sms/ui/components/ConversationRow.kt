@@ -243,7 +243,7 @@ fun ConversationRow(
                         // explicite (elle échappe déjà au coefficient « Taille du texte des
                         // messages ») dans [FixedTypeSize] (elle échappe aussi à l'échelle de
                         // police d'Android).
-                        FixedTypeSize {
+                        if (!conversation.blocked) FixedTypeSize {
                             Text(
                                 text = dateLabel,
                                 // Feedback round 10 — the date reads one
@@ -257,7 +257,7 @@ fun ConversationRow(
                             )
                         }
                     }
-                    if (!subtitleNumber.isNullOrBlank()) {
+                    if (!conversation.blocked && !subtitleNumber.isNullOrBlank()) {
                         // v1.23.x — numéro sous le nom pour distinguer deux conversations du même
                         // contact (noms identiques, numéros différents).
                         Text(
@@ -281,7 +281,20 @@ fun ConversationRow(
                         // replace, so the row keeps its height
                         // and the name / date stay put when the
                         // peer starts typing.
-                        if (isTyping) {
+                        if (conversation.blocked) {
+                            // Blocked row (Kristin 2026-12-10): name +
+                            // Blocked only, two lines together — no
+                            // preview text, draft, or date.
+                            Text(
+                                text = androidx.compose.ui.res.stringResource(
+                                    id = com.relay.sms.R.string.conversation_blocked_label,
+                                ),
+                                style = previewStyle.copy(fontWeight = FontWeight.SemiBold),
+                                color = blockedTextColor(cs),
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else if (isTyping) {
                             Box(
                                 modifier = Modifier.weight(1f).height(previewReservedHeight),
                                 contentAlignment = Alignment.CenterStart,
@@ -297,26 +310,6 @@ fun ConversationRow(
                             // Il double le fond et la bordure : la couleur seule ne doit jamais porter une
                             // information (daltonisme, contraste réduit), et TalkBack n'annonce pas un
                             // fond coloré.
-                            if (conversation.blocked) {
-                                Text(
-                                    text = androidx.compose.ui.res.stringResource(
-                                        id = com.relay.sms.R.string.conversation_blocked_label,
-                                    ),
-                                    style = previewStyle.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    // Phase 8 — l'orange [BrandBlocked] ne donnait que 3.79:1 sur
-                                    // fond clair pour du texte ; voir [blockedTextColor]. Le fond
-                                    // et la bordure gardent [BrandBlocked].
-                                    color = blockedTextColor(cs),
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = " · ",
-                                    style = previewStyle,
-                                    color = cs.onSurfaceVariant,
-                                )
-                            }
                             val draftText = conversation.draft
                             // Sticker preview: our sticker SVG,
                             // never a paperclip/tag emoji
@@ -433,7 +426,7 @@ fun ConversationRow(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        if (unread) {
+                        if (unread && !conversation.blocked) {
                             Spacer(Modifier.width(8.dp))
                             UnreadChip(count = conversation.unreadCount)
                         }

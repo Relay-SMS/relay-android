@@ -22,6 +22,7 @@ import com.relay.sms.data.local.db.dao.E2eAccountDao
 import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
 import com.relay.sms.data.local.db.dao.E2eGroupKeyDao
+import com.relay.sms.data.local.db.dao.E2eGroupLeaveDao
 import com.relay.sms.data.local.db.dao.E2eMediaKeyDao
 import com.relay.sms.data.local.db.dao.E2eMessageMutationDao
 import com.relay.sms.data.local.db.dao.E2eNoticeDao
@@ -48,6 +49,7 @@ import com.relay.sms.data.local.db.entity.E2eAccountEntity
 import com.relay.sms.data.local.db.entity.E2eFragmentEntity
 import com.relay.sms.data.local.db.entity.E2eGroupDistributionEntity
 import com.relay.sms.data.local.db.entity.E2eGroupKeyEntity
+import com.relay.sms.data.local.db.entity.E2eGroupLeaveEntity
 import com.relay.sms.data.local.db.entity.E2eMediaKeyEntity
 import com.relay.sms.data.local.db.entity.E2eMessageMutationEntity
 import com.relay.sms.data.local.db.entity.E2eNoticeEntity
@@ -90,6 +92,7 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         E2eMessageMutationEntity::class,
         E2eGroupKeyEntity::class,
         E2eGroupDistributionEntity::class,
+        E2eGroupLeaveEntity::class,
         CustomCategoryEntity::class,
         ConversationCategoryCrossRef::class,
         ConversationBuiltinCategoryCrossRef::class,
@@ -123,6 +126,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun e2eMessageMutationDao(): E2eMessageMutationDao
     abstract fun e2eGroupKeyDao(): E2eGroupKeyDao
     abstract fun e2eGroupDistributionDao(): E2eGroupDistributionDao
+    abstract fun e2eGroupLeaveDao(): E2eGroupLeaveDao
     abstract fun customCategoryDao(): CustomCategoryDao
     abstract fun customCategorySyncDao(): CustomCategorySyncDao
     abstract fun stickerPackDao(): StickerPackDao
@@ -362,6 +366,6 @@ abstract class AppDatabase : RoomDatabase() {
         // v44 (avatar MMS): two columns on `e2e_peers`
         //   (`avatar_mms_capable` / `avatar_mms_announced`,
         //   flags bit 6). Strictly additive.
-        const val SCHEMA_VERSION = 44
+        const val SCHEMA_VERSION = 45
     }
 }

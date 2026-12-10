@@ -216,10 +216,12 @@ data class ConversationDetailsActions(
     val onShareContact: () -> Unit = {},
     /** Details action row — Add: a new group including this thread's participant(s). */
     val onAddToGroup: () -> Unit = {},
+    val onInviteGroup: () -> Unit = {},
+    val onLeaveGroup: () -> Unit = {},
 )
 
 /** One action in the Details rounded-square row, in display order. */
-internal enum class DetailsContactAction { Call, Email, Share, Add }
+internal enum class DetailsContactAction { Call, Email, Share, Add, Invite, Leave }
 
 /**
  * Which Details actions a thread shows: a 1:1 gets Call, Share
@@ -234,9 +236,15 @@ internal fun detailsContactActions(
     isNote: Boolean,
     addressCount: Int,
     hasEmail: Boolean,
+    canInviteGroup: Boolean = false,
+    canLeaveGroup: Boolean = false,
 ): List<DetailsContactAction> = when {
     isNote || addressCount == 0 -> emptyList()
-    isGroup || addressCount > 1 -> listOf(DetailsContactAction.Add)
+    isGroup || addressCount > 1 -> buildList {
+        add(DetailsContactAction.Add)
+        if (canInviteGroup) add(DetailsContactAction.Invite)
+        if (canLeaveGroup) add(DetailsContactAction.Leave)
+    }
     hasEmail -> listOf(
         DetailsContactAction.Call,
         DetailsContactAction.Email,
@@ -489,11 +497,16 @@ private fun DetailsContactActionRow(
     conversation: Conversation,
     actions: ConversationDetailsActions,
 ) {
+    val ended = conversation.groupLeftAt != null ||
+        conversation.groupBlockedAt != null || conversation.blocked
+    val encrypted = actions.e2eGroupState == GroupEncryptionState.Encrypted
     val visible = detailsContactActions(
         isGroup = conversation.isGroup,
         isNote = false,
         addressCount = conversation.addresses.size,
         hasEmail = !actions.contactEmail.isNullOrBlank(),
+        canInviteGroup = conversation.isGroup && !encrypted && !ended,
+        canLeaveGroup = conversation.isGroup && !ended,
     )
     if (visible.isEmpty()) return
     // Breathing room around the squares (Kristin, screenshot
@@ -526,6 +539,16 @@ private fun DetailsContactActionRow(
                     label = stringResource(R.string.details_action_add),
                     onClick = actions.onAddToGroup,
                     iconPainter = painterResource(R.drawable.ic_person_add_outline),
+                )
+                DetailsContactAction.Invite -> RoundedSquareActionButton(
+                    label = stringResource(R.string.details_action_invite),
+                    onClick = actions.onInviteGroup,
+                    iconPainter = painterResource(R.drawable.ic_invite_outline),
+                )
+                DetailsContactAction.Leave -> RoundedSquareActionButton(
+                    label = stringResource(R.string.details_action_leave),
+                    onClick = actions.onLeaveGroup,
+                    iconPainter = painterResource(R.drawable.ic_person_remove_outline),
                 )
             }
         }
@@ -1924,7 +1947,13 @@ private fun DetailsMenuGroup(
         item(onClick = actions.onBlock) {
             RelaySettingRow(
                 iconPainter = painterResource(R.drawable.ic_block),
-                title = stringResource(R.string.action_block),
+                title = stringResource(
+                    if (conversation.groupBlockedAt != null) {
+                        R.string.action_unblock
+                    } else {
+                        R.string.action_block
+                    },
+                ),
             )
         }
         val deleteAction = actions.onDelete

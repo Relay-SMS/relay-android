@@ -99,6 +99,10 @@ class SyncService : Service() {
     @Inject
     lateinit var syncServer: SyncServer
 
+    @Inject
+    lateinit var telephonySyncManagerLazy:
+        dagger.Lazy<com.relay.sms.data.sync.TelephonySyncManager>
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
@@ -114,6 +118,12 @@ class SyncService : Service() {
             if (intent.action != Telephony.Sms.Intents.ACTION_DEFAULT_SMS_PACKAGE_CHANGED) return
             scope.launch {
                 runCatching { syncServer.refreshHubStatus() }
+                // Switching back to Relay also re-imports what
+                // landed in the system store while another app
+                // was default (full reconciliation, deduped).
+                runCatching {
+                    telephonySyncManagerLazy.get().checkDefaultSmsReturn()
+                }
             }
         }
     }

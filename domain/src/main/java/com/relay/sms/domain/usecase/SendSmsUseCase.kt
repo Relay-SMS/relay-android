@@ -788,6 +788,9 @@ class SendSmsUseCase @Inject constructor(
             E2eGroupSendGate.Decision.RefuseOverCap -> Outcome.Failure(
                 AppError.Validation("message too long to send encrypted"),
             )
+            E2eGroupSendGate.Decision.RefuseEnded -> Outcome.Failure(
+                AppError.Validation("this group has ended"),
+            )
             E2eGroupSendGate.Decision.Plain -> {
                 recipients.forEach { e2eGate.probeForSend(it.raw, effectiveSubId) }
                 Outcome.Success(null)

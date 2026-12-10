@@ -1389,6 +1389,26 @@ object Migrations {
         }
     }
 
+    /** Group Leave (E2E + plain): conversation markers, peer bit 7, tombstone table. */
+    val MIGRATION_44_45: Migration = object : Migration(44, 45) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `conversations` ADD COLUMN `group_left_at` INTEGER")
+            db.execSQL("ALTER TABLE `conversations` ADD COLUMN `group_blocked_at` INTEGER")
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `group_leave_capable` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `group_leave_announced` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `e2e_group_leaves` (" +
+                    "`group_id` TEXT NOT NULL, `leaver_address` TEXT NOT NULL, " +
+                    "`members_csv` TEXT NOT NULL, `left_at` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`group_id`))",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1434,5 +1454,6 @@ object Migrations {
         MIGRATION_41_42,
         MIGRATION_42_43,
         MIGRATION_43_44,
+        MIGRATION_44_45,
     )
 }

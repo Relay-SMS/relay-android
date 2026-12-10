@@ -3,6 +3,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.Properties
+import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -484,4 +485,28 @@ dependencies {
     androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.hilt.android.testing)
     kspAndroidTest(libs.hilt.compiler)
+}
+
+// Robolectric normally downloads its android-all runtime from Maven
+// Central at test time. That download has failed transiently on CI
+// runners more than once, failing every Robolectric test at
+// initialization with no code change involved. Resolve the exact
+// artifact Robolectric 4.17 wants for SDK 33 through Gradle instead
+// (cached and retried like every other dependency) and point
+// Robolectric's offline resolver at it, so the test JVM never
+// touches the network.
+val robolectricAndroidAll by configurations.creating
+
+dependencies {
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty("robolectric.offline", "true")
+    doFirst {
+        systemProperty(
+            "robolectric.dependency.dir",
+            robolectricAndroidAll.singleFile.parentFile.absolutePath,
+        )
+    }
 }

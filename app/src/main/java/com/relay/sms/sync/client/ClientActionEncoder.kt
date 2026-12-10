@@ -79,6 +79,22 @@ class ClientActionEncoder @Inject constructor(
         ) { id, v ->
             ClientFrames.encodeSetBlocked(SyncProtocol.SetBlocked(id, v))
         }
+        is ClientAction.LeaveGroup -> {
+            val hubId = hubConversationId(action.localConversationId) ?: return null
+            EncodedAction(
+                ClientFrames.encodeLeaveGroup(SyncProtocol.LeaveGroup(hubId.toString())),
+                ActionKey(ACTION_LEAVE_GROUP, hubId.toString(), null),
+            )
+        }
+        is ClientAction.LeavePlainGroup -> {
+            val hubId = hubConversationId(action.localConversationId) ?: return null
+            EncodedAction(
+                ClientFrames.encodeLeavePlainGroup(
+                    SyncProtocol.LeavePlainGroup(hubId.toString()),
+                ),
+                ActionKey(ACTION_LEAVE_PLAIN_GROUP, hubId.toString(), null),
+            )
+        }
         is ClientAction.SetChatColor -> {
             val hubId = hubConversationId(action.localConversationId) ?: return null
             EncodedAction(
@@ -251,6 +267,8 @@ class ClientActionEncoder @Inject constructor(
         const val ACTION_SET_ARCHIVED = "set_archived"
         const val ACTION_SET_MUTED = "set_muted"
         const val ACTION_SET_BLOCKED = "set_blocked"
+        const val ACTION_LEAVE_GROUP = "leave_group"
+        const val ACTION_LEAVE_PLAIN_GROUP = "leave_plain_group"
         const val ACTION_SET_CHAT_COLOR = "set_chat_color"
         const val ACTION_SET_CHAT_BACKGROUND = "set_chat_background"
         const val ACTION_SET_REACTION = "set_reaction"

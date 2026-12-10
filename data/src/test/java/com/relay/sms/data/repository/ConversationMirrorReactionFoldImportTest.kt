@@ -265,11 +265,29 @@ class ConversationMirrorReactionFoldImportTest {
     }
 
     @Test
-    fun `bare thumbs-up does not fold`() = runTest {
+    fun `bare thumbs-up folds onto the outgoing message it followed`() = runTest {
         stubConversation()
+        // EmojiOnly folds on import with its 5-minute window
+        // anchored at the row's own date (fold date 2000, target
+        // date 1000): a bare-emoji reaction that arrived while
+        // another app was default attaches to the outgoing
+        // message it followed then.
+        val target = messageEntity(
+            id = TARGET_ID,
+            direction = MessageDirection.OUTGOING,
+            body = PREVIEW,
+        )
+        coEvery { messageDao.findMostRecentOutgoingAfter(9L, any()) } returns target
 
-        // EmojiOnly is never folded on import: its 5-minute window is
-        // anchored at "now", so an old bare-emoji row would mis-attach.
+        assertThat(fold("👍")).isTrue()
+        coVerify { messageDao.setReactionWithAuthor(TARGET_ID, "👍", ADDRESS, false) }
+    }
+
+    @Test
+    fun `bare thumbs-up outside the window does not fold`() = runTest {
+        stubConversation()
+        coEvery { messageDao.findMostRecentOutgoingAfter(9L, any()) } returns null
+
         assertThat(fold("👍")).isFalse()
         coVerify(exactly = 0) { messageDao.setReactionWithAuthor(any(), any(), any(), any()) }
     }

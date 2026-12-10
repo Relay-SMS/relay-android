@@ -540,6 +540,20 @@ class SyncEngine(
         }
     }
 
+    fun onLeaveGroup(request: SyncProtocol.LeaveGroup) {
+        scope.launch {
+            runAction("leave_group", request.conversationId, null) { source.leaveGroup(it) }
+        }
+    }
+
+    fun onLeavePlainGroup(request: SyncProtocol.LeavePlainGroup) {
+        scope.launch {
+            runAction("leave_plain_group", request.conversationId, null) {
+                source.leavePlainGroup(it)
+            }
+        }
+    }
+
     /** Handles a `set_reaction`, answered with `action_result`. */
     fun onSetReaction(request: SyncProtocol.SetReaction) {
         scope.launch {

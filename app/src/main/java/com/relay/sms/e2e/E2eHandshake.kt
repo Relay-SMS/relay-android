@@ -222,6 +222,7 @@ object E2eHandshake {
 
     /** Flags bit 6: the sender intercepts avatar-MMS parts invisibly. */
     private const val AVATAR_MMS_FLAG: Int = 0x40
+    private const val GROUP_LEAVE_FLAG: Int = 0x80
 
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
@@ -382,6 +383,8 @@ object E2eHandshake {
              * ever receives avatar chunks by SMS.
              */
             val avatarMmsCapable: Boolean = false,
+            /** Group Leave (flags bit 7). */
+            val groupLeaveCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -475,7 +478,7 @@ object E2eHandshake {
                 (
                     MEDIA_FLAG or GROUP_FLAG or GROUP_MEDIA_FLAG or
                         CHUNK_RECOVERY_FLAG or EDIT_DELETE_FLAG or MEDIA_DELETE_FLAG or
-                        AVATAR_MMS_FLAG
+                        AVATAR_MMS_FLAG or GROUP_LEAVE_FLAG
                     )
                     .toByte()
         }
@@ -677,6 +680,7 @@ object E2eHandshake {
                 editDeleteCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and EDIT_DELETE_FLAG) != 0,
                 mediaDeleteCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and MEDIA_DELETE_FLAG) != 0,
                 avatarMmsCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and AVATAR_MMS_FLAG) != 0,
+                groupLeaveCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and GROUP_LEAVE_FLAG) != 0,
             )
         }
 

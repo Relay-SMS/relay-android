@@ -92,6 +92,8 @@ fun ConversationEntity.toDomain(): Conversation = Conversation(
     pinnedMessageAt = pinnedMessageAt,
     /** Round 35 (schema v20) — catégorie collante, voir `StickyCategoryStore`. */
     stickyCategory = stickyCategory,
+    groupLeftAt = groupLeftAt,
+    groupBlockedAt = groupBlockedAt,
 )
 
 fun MessageEntity.toDomain(attachments: List<Attachment> = emptyList()): Message = Message(

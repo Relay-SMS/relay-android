@@ -117,6 +117,7 @@ private class Side(
         mirror = mirror,
         preparer = E2eMediaFilePreparer(AeadCipher(), context),
         mediaKeys = mediaKeys,
+        groupLeaves = mockk(relaxed = true),
     )
 
     init {

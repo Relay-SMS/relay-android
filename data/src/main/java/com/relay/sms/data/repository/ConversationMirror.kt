@@ -320,6 +320,10 @@ class ConversationMirror @Inject constructor(
         e2eMessageId: String? = null,
     ): Long = withContext(io) {
         database.withTransaction {
+            val conv = conversationDao.findById(conversationId)
+            if (conv?.groupLeftAt != null || conv?.groupBlockedAt != null) {
+                return@withTransaction -1L
+            }
             // Item 7 — same ingest step as the 1:1 path: the stored
             // body is the reply text alone, the quote rides the row
             // as a resolved id + snapshot.
@@ -995,9 +999,17 @@ class ConversationMirror @Inject constructor(
                 }
             }
             Kind.EmojiOnly -> {
-                val sinceMs = System.currentTimeMillis() -
+                // Anchor the 5-minute window at the reaction's own
+                // date when known (import of rows that arrived
+                // while another app was default): an old bare-emoji
+                // row folds onto the outgoing message it followed
+                // THEN, never onto one sent minutes before the
+                // import. Live path (no date) keeps the now anchor.
+                val anchorMs = maxDateMs ?: System.currentTimeMillis()
+                val sinceMs = anchorMs -
                     IncomingReactionDecoder.EMOJI_ONLY_REACT_WINDOW_MS
                 messageDao.findMostRecentOutgoingAfter(conversationId, sinceMs)
+                    ?.takeIf { notExcluded(it) && withinTolerance(it) }
             }
         }
         search()?.let { return it }
@@ -1513,6 +1525,10 @@ class ConversationMirror @Inject constructor(
                 inclutSoi = inclutSoi && groupMembers != null,
                 systemThreadId = systemThreadId,
             )
+            val convRow = conversationDao.findById(convId)
+            if (convRow?.groupLeftAt != null || convRow?.groupBlockedAt != null) {
+                return@withTransaction null
+            }
             // Item 7 — a reply block on the MMS text part parses
             // like a plain-SMS block: the stored body is the reply
             // text alone, the quote rides the row as a resolved id
@@ -1859,6 +1875,10 @@ class ConversationMirror @Inject constructor(
                         listOf(PhoneAddress.of(first.address))
                     },
                 )
+                val convRow = conversationDao.findById(convId)
+                if (convRow?.groupLeftAt != null || convRow?.groupBlockedAt != null) {
+                    continue
+                }
                 // Round 54 — a group thread's encrypted-looking
                 // part is encrypted group media, flagged the same
                 // way as a 1:1 part (see `insertPlainRow` below):
@@ -1963,7 +1983,9 @@ class ConversationMirror @Inject constructor(
                 val tapbackRows = ArrayList<com.relay.sms.data.sms.TelephonyReader.MmsImportRow>()
                 for (row in group) {
                     if (row.textBody.isNotBlank() &&
-                        IncomingReactionDecoder.looksLikeReactionText(row.textBody)
+                        (IncomingReactionDecoder.looksLikeReactionText(row.textBody) ||
+                            IncomingReactionDecoder.decode(row.textBody)?.kind ==
+                            Kind.EmojiOnly)
                     ) {
                         tapbackRows += row
                     } else {
@@ -1971,6 +1993,11 @@ class ConversationMirror @Inject constructor(
                     }
                 }
                 for (row in tapbackRows) {
+                    // Same re-scan guard as the SMS importer: an
+                    // already-mirrored row never re-folds.
+                    if (messageDao.findByTelephonyUri("content://mms/${row.telephonyId}") != null) {
+                        continue
+                    }
                     val folded = foldImportedTapback(
                         address = row.address,
                         body = row.textBody,
@@ -2133,6 +2160,8 @@ class ConversationMirror @Inject constructor(
                 systemThreadId = systemThreadId,
                 addresses = addresses,
             )
+            val convRow = conversationDao.findById(convId)
+            if (convRow?.groupLeftAt != null || convRow?.groupBlockedAt != null) return
             val withConv = rows.map { it.copy(conversationId = convId) }
             val tapbackRows = ArrayList<MessageEntity>()
             val plainRows = ArrayList<MessageEntity>(withConv.size)
@@ -2141,7 +2170,9 @@ class ConversationMirror @Inject constructor(
                 // outgoing one is OUR OWN (imported from the sent box —
                 // the sending app mirrors it with an empty body, but the
                 // full text is what the provider holds).
-                if (IncomingReactionDecoder.looksLikeReactionText(row.body)) {
+                if (IncomingReactionDecoder.looksLikeReactionText(row.body) ||
+                    IncomingReactionDecoder.decode(row.body)?.kind == Kind.EmojiOnly
+                ) {
                     tapbackRows += row
                 } else {
                     plainRows += row
@@ -2178,13 +2209,26 @@ class ConversationMirror @Inject constructor(
                 .forEach { (_, m) -> importedEvidence += m.address }
             val foldedUris = HashSet<String>()
             for (row in tapbackRows) {
+                // Already mirrored (sentinel from an earlier fold,
+                // or a plain bubble from a fold that failed then):
+                // never re-fold on a reconciliation re-scan — replay
+                // could overwrite a newer badge. No duplicate, no
+                // preview change.
+                val alreadyMirrored = row.telephonyUri?.let {
+                    messageDao.findByTelephonyUri(it)
+                } != null
+                if (alreadyMirrored) {
+                    row.telephonyUri?.let { foldedUris += it }
+                    continue
+                }
                 // Shared fold (file scope below): decodes the body, and
                 // on a Tapback match applies it to its target and writes
                 // the sentinel — the text row itself is never inserted.
-                // EmojiOnly is never folded here: its 5-minute window is
-                // anchored at "now", so an old bare-emoji row would
-                // mis-attach to a message sent minutes ago. Same rule as
-                // [reparseStoredReactions]. Outgoing rows (our own
+                // EmojiOnly folds with its 5-minute window anchored
+                // at the row's own date, so a bare-emoji reaction
+                // from while another app was default attaches to
+                // the outgoing message it followed then. Outgoing
+                // rows (our own
                 // reactions, from the sent box) fold onto their incoming
                 // target first, then onto one of our own outgoing
                 // messages when no incoming matches (a reaction to one
@@ -2770,6 +2814,7 @@ class ConversationMirror @Inject constructor(
         unarchive: Boolean = false,
     ) {
         val current = conversationDao.findById(convId) ?: return
+        if (current.groupLeftAt != null || current.groupBlockedAt != null) return
         // v1.27.2 (relecture Gemini du 2026-08-05) — 🔴 L'APERÇU ÉTAIT LE JUMEAU OUBLIÉ DE LA DATE.
         //
         // `lastMessageAt` était protégé par `maxOf` contre un recul dans le temps — un import par
@@ -2843,6 +2888,10 @@ class ConversationMirror @Inject constructor(
      * time from the local block list). Block-list sync needs a design
      * decision; see the C2 report.
      */
+    suspend fun clearGroupBlocked(conversationId: Long) {
+        conversationDao.clearGroupBlocked(conversationId)
+    }
+
     suspend fun upsertSyncedConversation(
         data: SyncedConversationData,
     ): SyncedConversationResult = withContext(io) {
@@ -2910,6 +2959,8 @@ class ConversationMirror @Inject constructor(
                     // optimistically and the hub refused (or the
                     // hub user cleared).
                     bubbleGradientId = data.bubbleGradientId,
+                    groupLeftAt = data.groupLeftAt,
+                    groupBlockedAt = data.groupBlockedAt,
                     pinnedMessageId = when {
                         data.pinnedMessageHubId == null -> null
                         pinnedLocalId != null -> pinnedLocalId
@@ -2922,6 +2973,9 @@ class ConversationMirror @Inject constructor(
                     },
                 ),
             )
+            if (data.groupBlockedAt != null) {
+                messageDao.deleteAllForConversation(localId)
+            }
             if (data.unreadCount == 0) messageDao.markConversationRead(localId)
             SyncedConversationResult(
                 localId = localId,
@@ -3230,6 +3284,8 @@ class ConversationMirror @Inject constructor(
                 // way, so the client's thread renders the same
                 // gradient from the row exactly like the hub does.
                 bubbleGradientId = data.bubbleGradientId,
+                groupLeftAt = data.groupLeftAt,
+                groupBlockedAt = data.groupBlockedAt,
             ),
         )
 
@@ -3352,9 +3408,11 @@ internal const val CONV_MATCH_MIN_DIGITS = 8
  * Decodes [body], and on a Tapback match applies it to its target and
  * writes the sentinel — the text row itself is never inserted. Returns
  * `true` when the row was folded (caller must not insert it); `false`
- * means "plain bubble" (caller inserts the row as-is). EmojiOnly is
- * never folded: its 5-minute window is anchored at "now", so an old
- * bare-emoji row would mis-attach to a message sent minutes ago.
+ * means "plain bubble" (caller inserts the row as-is). EmojiOnly
+ * folds too: its 5-minute window is anchored at the row's own
+ * date (see `findReactionTarget`), so a bare-emoji reaction that
+ * arrived while another app was default attaches to the outgoing
+ * message it followed then — the same outcome as the live path.
  *
  * Tries [IncomingReactionDecoder.decodeGoogleFormat] after [decode]:
  * an imported row still carries the provider's raw body, Google
@@ -3376,7 +3434,6 @@ internal suspend fun ConversationMirror.foldImportedTapback(
     val decoded = IncomingReactionDecoder.decode(body)
         ?: IncomingReactionDecoder.decodeGoogleFormat(body)
         ?: return false
-    if (decoded.kind == Kind.EmojiOnly) return false
     val applied = try {
         applyIncomingReaction(
             address = address,

@@ -12,6 +12,7 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.db.dao.ConversationDao
+import com.relay.sms.data.local.db.dao.E2eGroupLeaveDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.repository.ConversationMirror
 import com.relay.sms.data.sms.SimSelfNumber
@@ -112,6 +113,7 @@ class E2eGroupSessionManager @Inject constructor(
     // key instead of leaving their photo stuck on "Waiting to
     // decrypt…".
     private val mediaKeys: E2eMediaKeyStore,
+    private val groupLeaves: E2eGroupLeaveDao,
 ) : E2eGroupSendGate {
 
     // In-memory key-request clock: (group id, sender) → last
@@ -157,6 +159,23 @@ class E2eGroupSessionManager @Inject constructor(
             groupKeys.findMemberListFor(thread)
         }
     }
+
+    /** True when this exact group ended (E2E Leave) or was blocked (plain Leave). */
+    suspend fun isGroupEnded(threadAddresses: List<String>): Boolean {
+        val thread = E2eGroupWireFormat.canonicalMembers(threadAddresses)
+        val members = resolveMemberList(thread)
+        if (members != null && groupLeaves.exists(E2eGroupWireFormat.deriveGroupIdHex(members))) {
+            return true
+        }
+        return conversationDao.snapshotGroupConversations().any { conv ->
+            (conv.groupLeftAt != null || conv.groupBlockedAt != null) &&
+                E2eGroupWireFormat.canonicalMembers(
+                    PhoneAddress.list(conv.addressesCsv).map { it.normalized },
+                ) == thread
+        }
+    }
+
+    suspend fun isTombstoned(groupId: String): Boolean = groupLeaves.exists(groupId)
 
     // ----- Sender-key lifecycle -----
 
@@ -204,6 +223,7 @@ class E2eGroupSessionManager @Inject constructor(
         subId: Int?,
         now: Long,
     ): DistributionReport? {
+        if (groupLeaves.exists(E2eGroupWireFormat.deriveGroupIdHex(members))) return null
         val key = ensureOwnKey(members, now) ?: return null
         return distributeKeyToMembers(key, members, subId, now)
     }
@@ -273,6 +293,9 @@ class E2eGroupSessionManager @Inject constructor(
         memberAddresses: List<String>,
         body: String,
     ): E2eGroupSendGate.Decision {
+        if (runCatching { isGroupEnded(memberAddresses) }.getOrDefault(false)) {
+            return E2eGroupSendGate.Decision.RefuseEnded
+        }
         val state = runCatching { stateProvider.groupState(memberAddresses) }.getOrNull()
         return when {
             state == null -> E2eGroupSendGate.Decision.Plain
@@ -312,6 +335,7 @@ class E2eGroupSessionManager @Inject constructor(
      * encrypted media in groups goes through
      * [encryptGroupMediaKey], not this method (design §13.7).
      */
+    @Suppress("ReturnCount")
     override suspend fun encryptGroupMessage(
         memberAddresses: List<String>,
         body: String,
@@ -321,6 +345,9 @@ class E2eGroupSessionManager @Inject constructor(
     ): Outcome<E2eGroupSendGate.EncryptedGroupMessage> {
         val members = resolveMemberList(memberAddresses)
             ?: return Outcome.Failure(AppError.OwnNumberMissing)
+        if (groupLeaves.exists(E2eGroupWireFormat.deriveGroupIdHex(members))) {
+            return Outcome.Failure(AppError.Validation("this group has ended"))
+        }
         val key = ensureOwnKey(members, date)
             ?: return Outcome.Failure(AppError.OwnNumberMissing)
         distributeKeyToMembers(key, members, subId, date)
@@ -354,6 +381,7 @@ class E2eGroupSessionManager @Inject constructor(
             E2ePayloadType.IDENTIFIED_TEXT,
             E2ePayloadType.MESSAGE_EDIT,
             E2ePayloadType.MESSAGE_DELETE,
+            E2ePayloadType.GROUP_LEAVE,
             -> return Outcome.Failure(
                 AppError.Validation("this payload type cannot be a group message"),
             )
@@ -402,6 +430,9 @@ class E2eGroupSessionManager @Inject constructor(
     override suspend fun decideGroupMediaSend(
         memberAddresses: List<String>,
     ): E2eGroupSendGate.Decision {
+        if (runCatching { isGroupEnded(memberAddresses) }.getOrDefault(false)) {
+            return E2eGroupSendGate.Decision.RefuseEnded
+        }
         val state = runCatching { stateProvider.groupState(memberAddresses) }.getOrNull()
             ?: return E2eGroupSendGate.Decision.Plain
         if (state != GroupEncryptionState.Encrypted) return E2eGroupSendGate.Decision.Plain
@@ -446,6 +477,7 @@ class E2eGroupSessionManager @Inject constructor(
      * [E2eMediaKeyMessage.MAX_CAPTION_BYTES] UTF-8 bytes is a
      * Refuse too, before any file is prepared.
      */
+    @Suppress("ReturnCount")
     override suspend fun prepareGroupMediaSend(
         memberAddresses: List<String>,
         files: List<MediaFileInput>,
@@ -456,7 +488,11 @@ class E2eGroupSessionManager @Inject constructor(
         messageId: String?,
     ): E2eGroupSendGate.GroupMediaPrepareResult {
         if (files.isEmpty()) return E2eGroupSendGate.GroupMediaPrepareResult.Plain
-        if (decideGroupMediaSend(memberAddresses) !is E2eGroupSendGate.Decision.Encrypted) {
+        val mediaDecision = decideGroupMediaSend(memberAddresses)
+        if (mediaDecision == E2eGroupSendGate.Decision.RefuseEnded) {
+            return E2eGroupSendGate.GroupMediaPrepareResult.Refuse("this group has ended")
+        }
+        if (mediaDecision !is E2eGroupSendGate.Decision.Encrypted) {
             return E2eGroupSendGate.GroupMediaPrepareResult.Plain
         }
         // Round 69 — a caption too long to ride the key message
@@ -665,7 +701,8 @@ class E2eGroupSessionManager @Inject constructor(
         senderAddress: String,
         envelopeBytes: ByteArray,
     ): GroupDecrypted? {
-        val envelope = E2eGroupWireFormat.parseEnvelope(envelopeBytes) ?: return null
+        val envelope = E2eGroupWireFormat.parseEnvelope(envelopeBytes)
+        if (envelope == null || groupLeaves.exists(envelope.groupIdHex)) return null
         val sender = senderAddress.canonicalPhone()
         val key = groupKeys.keyFor(envelope.groupIdHex, sender, envelope.keyIdHex) ?: return null
         val aad = E2eGroupWireFormat.aadFor(envelope.groupIdHex, sender, envelope.keyIdHex)
@@ -692,6 +729,7 @@ class E2eGroupSessionManager @Inject constructor(
      * persisted — see [onKeyRequestReceived].
      */
     suspend fun requestSenderKey(groupId: String, senderAddress: String, subId: Int?, now: Long) {
+        if (groupLeaves.exists(groupId)) return
         val sender = senderAddress.canonicalPhone()
         if (isRequestRateLimited(groupId, sender, now)) return
         markRequested(groupId, sender, now)
@@ -733,7 +771,8 @@ class E2eGroupSessionManager @Inject constructor(
         subId: Int?,
         now: Long,
     ): Boolean {
-        val distribution = E2eGroupSenderKeyMessage.decodeDistribution(plaintext) ?: return false
+        val distribution = E2eGroupSenderKeyMessage.decodeDistribution(plaintext)
+        if (distribution == null || groupLeaves.exists(distribution.groupId)) return false
         val sender = senderAddress.canonicalPhone()
         val own = ownNumber()
         val membershipOk = sender in distribution.members &&
@@ -778,7 +817,8 @@ class E2eGroupSessionManager @Inject constructor(
     }
 
     private suspend fun maybeResendKey(groupId: String, requester: String, subId: Int?, now: Long) {
-        val own = ownNumber() ?: return
+        val own = if (groupLeaves.exists(groupId)) null else ownNumber()
+        if (own == null) return
         val key = groupKeys.ownCurrentKey(groupId, own) ?: return
         if (requester !in key.members) return
         val lastSent = groupKeys.distributionAt(groupId, requester, key.keyId)

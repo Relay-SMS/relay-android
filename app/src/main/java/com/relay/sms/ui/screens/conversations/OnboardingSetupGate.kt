@@ -277,7 +277,13 @@ internal fun OnboardingSetupGate(
                 else -> {
                     Text(stringResource(R.string.conversations_importing_body))
                     Spacer(Modifier.height(16.dp))
-                    CircularProgressIndicator()
+                    // Same HD loader bar as the first-run import
+                    // placeholder and HD transfers.
+                    ImportProgressContent(
+                        imported = state.importedCount,
+                        total = state.importTotalCount,
+                        phase = state.importPhase,
+                    )
                 }
             }
         }

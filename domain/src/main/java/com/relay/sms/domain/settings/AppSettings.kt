@@ -727,6 +727,16 @@ data class AdvancedSettings(
      */
     val mmsImportCompleted: Boolean = false,
     /**
+     * Last observed default-SMS role state (`null` = never observed).
+     * A `false -> true` transition means the user switched back to
+     * Relay from another SMS app: messages that landed in the system
+     * store while Relay was away must be re-imported (full SMS+MMS
+     * reconciliation, deduped by telephony URI), because the SMS
+     * cursor may already sit past rows that were skipped and MMS
+     * has no delta cursor at all.
+     */
+    val lastKnownDefaultSmsApp: Boolean? = null,
+    /**
      * v1.3.7 — `true` une fois que le splash de présentation a été vu (à la première
      * ouverture après install). Tant que `false`, l'ouverture de l'app passe par
      * [com.relay.sms.ui.screens.splash.SplashScreen] (logo scale+fade + tagline,

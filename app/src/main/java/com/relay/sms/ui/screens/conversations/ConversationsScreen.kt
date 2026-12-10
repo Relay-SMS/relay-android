@@ -738,6 +738,16 @@ fun ConversationsScreen(
                 onResume = viewModel::resumeClientSync,
                 onOpenLinkedDevices = onOpenLinkedDevices,
             )
+            // Return import (default SMS role regained): small HD
+            // loader bar over the list while the system store
+            // reconciles. Hub mode only in practice — a linked
+            // tablet never runs a telephony import.
+            ReturnImportBarIfNeeded(
+                isReturnImporting = state.isReturnImporting && !archived,
+                imported = state.importedCount,
+                total = state.importTotalCount,
+                phase = state.importPhase,
+            )
             // Contacts-permission fix — hub mode only (see
             // [ContactsPermissionBannerIfNeeded]): a linked device
             // never reads the local provider. The enable action

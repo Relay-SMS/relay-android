@@ -96,6 +96,10 @@ data class Conversation(
      * it; one-shot reads keep the default `false`.
      */
     val lastMessageDecryptFailed: Boolean = false,
+    /** E2E group Leave: epoch ms this group ended for us (read-only/archived), else null. */
+    val groupLeftAt: Long? = null,
+    /** Plain group Leave: epoch ms exact group was blocked/deleted locally, else null. */
+    val groupBlockedAt: Long? = null,
 ) {
     val isGroup: Boolean get() = addresses.size > 1
 

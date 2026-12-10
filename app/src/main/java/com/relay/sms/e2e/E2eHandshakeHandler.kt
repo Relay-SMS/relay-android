@@ -391,7 +391,8 @@ class E2eHandshakeHandler @Inject constructor(
                         "chunk recovery=${packet.chunkRecoveryCapable}; " +
                         "edit/delete=${packet.editDeleteCapable}; " +
                         "media delete=${packet.mediaDeleteCapable}; " +
-                        "avatar MMS=${packet.avatarMmsCapable}.",
+                        "avatar MMS=${packet.avatarMmsCapable}; " +
+                        "group leave=${packet.groupLeaveCapable}.",
                 )
                 mediaCapability.onDeclarationReceived(
                     address,
@@ -404,6 +405,7 @@ class E2eHandshakeHandler @Inject constructor(
                     editDeleteCapable = packet.editDeleteCapable,
                     mediaDeleteCapable = packet.mediaDeleteCapable,
                     avatarMmsCapable = packet.avatarMmsCapable,
+                    groupLeaveCapable = packet.groupLeaveCapable,
                 )
                 true
             }

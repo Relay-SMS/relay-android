@@ -5625,6 +5625,17 @@ class ThreadViewModel @Inject constructor(
      * et on ne supprime la conversation — geste irréversible — que si au moins un blocage a
      * réellement abouti.
      */
+    fun unblockPlainGroup() {
+        viewModelScope.launch {
+            if (_state.value.isClientMode) {
+                toggleConvState.setBlocked(conversationId, false)
+            } else {
+                mutationEntryPointOrNull()?.groupLeaveManager()
+                    ?.unblockPlain(conversationId)
+            }
+        }
+    }
+
     fun blockSenders(onDone: () -> Unit = {}) {
         val addresses = _state.value.conversation?.addresses ?: return
         // Client mode C3 — block via the hub (one `set_blocked` frame
@@ -6630,6 +6641,46 @@ class ThreadViewModel @Inject constructor(
                 }
                 _events.tryEmit(Event.ShowSnackbar(message, isError = true))
             }
+        }
+    }
+
+    fun sendGroupInvite() {
+        val conv = _state.value.conversation ?: return
+        if (!conv.isGroup || conv.groupLeftAt != null || conv.groupBlockedAt != null) return
+        viewModelScope.launch {
+            withContext(io) {
+                envoyer.invoke(
+                    conv.addresses,
+                    com.relay.sms.invite.InviteFriends.GROUP_MESSAGE,
+                    conversationId = conversationId,
+                )
+            }
+        }
+    }
+
+    fun leaveGroup(onResult: (Boolean) -> Unit) {
+        val conv = _state.value.conversation
+        if (conv == null || !conv.isGroup) { onResult(false); return }
+        val encrypted = _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+        viewModelScope.launch {
+            val ok = if (_state.value.isClientMode) {
+                val action = if (encrypted) {
+                    com.relay.sms.domain.clientmode.ClientAction.LeaveGroup(conversationId)
+                } else {
+                    com.relay.sms.domain.clientmode.ClientAction.LeavePlainGroup(conversationId)
+                }
+                clientActionSenderOrNull()?.sendAction(action) == true
+            } else {
+                val manager = mutationEntryPointOrNull()?.groupLeaveManager()
+                if (manager == null) {
+                    false
+                } else if (encrypted) {
+                    manager.leaveEncrypted(conversationId)
+                } else {
+                    manager.leavePlain(conversationId)
+                }
+            }
+            onResult(ok)
         }
     }
 

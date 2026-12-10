@@ -431,6 +431,12 @@ class ConversationsViewModel @Inject constructor(
          */
         val duplicateDisplayNames: Set<String> = emptySet(),
         val isImporting: Boolean = false,
+        /**
+         * Return import running (default SMS role regained): the
+         * small loader bar over the list, never the full-screen
+         * first-run placeholder.
+         */
+        val isReturnImporting: Boolean = false,
         /** Any telephony sync running (onboarding waits for import/name resolution to settle). */
         val isSyncRunning: Boolean = false,
         val importedCount: Int = 0,
@@ -822,6 +828,8 @@ class ConversationsViewModel @Inject constructor(
             // Show the "Importing your SMS…" banner only during the very first sync — after that,
             // delta syncs touch a handful of rows and complete in milliseconds, no banner needed.
             isImporting = syncState is TelephonySyncManager.State.Running && syncState.isFirstRun,
+            isReturnImporting = syncState is TelephonySyncManager.State.Running &&
+                syncState.showProgress && !syncState.isFirstRun,
             isSyncRunning = syncState is TelephonySyncManager.State.Running,
             importedCount = (syncState as? TelephonySyncManager.State.Running)?.importedSoFar ?: 0,
             // Round 55 — the total follows the phase: MMS rows while
@@ -1516,6 +1524,10 @@ class ConversationsViewModel @Inject constructor(
                     _events.trySend(Event.BlockFailed)
                 }
             }
+            return@launch
+        }
+        if (conversation.groupBlockedAt != null) {
+            mirror.clearGroupBlocked(conversation.id)
             return@launch
         }
         for (addr in conversation.addresses) {

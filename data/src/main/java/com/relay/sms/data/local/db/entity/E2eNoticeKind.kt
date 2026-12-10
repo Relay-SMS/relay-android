@@ -72,4 +72,6 @@ enum class E2eNoticeKind {
      * notice points there.
      */
     GROUP_KEY_CHANGED_VERIFIED,
+    GROUP_MEMBER_LEFT,
+    GROUP_LEFT_SELF,
 }

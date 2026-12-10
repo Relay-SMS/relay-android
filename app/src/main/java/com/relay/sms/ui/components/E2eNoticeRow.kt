@@ -67,6 +67,9 @@ fun E2eNoticeRow(
             stringResource(R.string.e2e_notice_group_key_changed, memberName)
         E2eNoticeKind.GROUP_KEY_CHANGED_VERIFIED ->
             stringResource(R.string.e2e_notice_group_key_changed_verified, memberName)
+        E2eNoticeKind.GROUP_MEMBER_LEFT ->
+            stringResource(R.string.e2e_notice_group_member_left, memberName)
+        E2eNoticeKind.GROUP_LEFT_SELF -> stringResource(R.string.e2e_notice_group_left_self)
     }
     E2eSystemRow(
         text = text,

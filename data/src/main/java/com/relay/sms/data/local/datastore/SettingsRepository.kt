@@ -532,6 +532,7 @@ class SettingsRepository(
             advanced = AdvancedSettings(
                 lastSyncedSmsId = p[K.lastSyncedSmsId] ?: 0L,
                 mmsImportCompleted = p[K.mmsImportCompleted] ?: false,
+                lastKnownDefaultSmsApp = p[K.lastKnownDefaultSmsApp],
                 splashShown = p[K.splashShown] ?: false,
                 // Onboarding permissions — absent keys on an install
                 // that already saw the splash mean an existing user:
@@ -724,6 +725,8 @@ class SettingsRepository(
 
         this[K.lastSyncedSmsId] = s.advanced.lastSyncedSmsId
         this[K.mmsImportCompleted] = s.advanced.mmsImportCompleted
+        s.advanced.lastKnownDefaultSmsApp?.let { this[K.lastKnownDefaultSmsApp] = it }
+            ?: remove(K.lastKnownDefaultSmsApp)
         this[K.splashShown] = s.advanced.splashShown
         this[K.onboardingSetupCompleted] = s.advanced.onboardingSetupCompleted
         this[K.onboardingCoreSmsAsked] = s.advanced.onboardingCoreSmsAsked
@@ -992,6 +995,7 @@ class SettingsRepository(
          * ecrite. Voir [com.relay.sms.domain.settings.AdvancedSettings.mmsImportCompleted].
          */
         val mmsImportCompleted = booleanPreferencesKey("advanced.mmsImportCompleted")
+        val lastKnownDefaultSmsApp = booleanPreferencesKey("advanced.lastKnownDefaultSmsApp")
 
         /**
          * Versioned gate for the retroactive reaction reparse (v2 folds our

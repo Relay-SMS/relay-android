@@ -192,6 +192,8 @@ data class SyncedConversationData(
      * exactly like the hub does.
      */
     val bubbleGradientId: String? = null,
+    val groupLeftAt: Long? = null,
+    val groupBlockedAt: Long? = null,
 )
 
 /**

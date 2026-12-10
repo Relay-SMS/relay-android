@@ -162,4 +162,10 @@ data class ConversationEntity(
      */
     @kotlinx.serialization.Transient
     @ColumnInfo(name = "sticky_category") val stickyCategory: MessageCategory? = null,
+    /** E2E group Leave ended/read-only marker (schema v45). Transient for backup. */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "group_left_at") val groupLeftAt: Long? = null,
+    /** Plain group Leave exact-group blocked placeholder marker (schema v45). */
+    @kotlinx.serialization.Transient
+    @ColumnInfo(name = "group_blocked_at") val groupBlockedAt: Long? = null,
 )

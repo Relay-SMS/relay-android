@@ -47,6 +47,21 @@ class DetailsActionsTest {
         ).inOrder()
     }
 
+    @Test fun `encrypted group Add Leave, plain group Add Invite Leave`() {
+        assertThat(
+            detailsContactActions(true, false, 3, false, canLeaveGroup = true),
+        ).containsExactly(DetailsContactAction.Add, DetailsContactAction.Leave).inOrder()
+        assertThat(
+            detailsContactActions(
+                true, false, 3, false, canInviteGroup = true, canLeaveGroup = true,
+            ),
+        ).containsExactly(
+            DetailsContactAction.Add,
+            DetailsContactAction.Invite,
+            DetailsContactAction.Leave,
+        ).inOrder()
+    }
+
     @Test fun `group shows Add alone, note and empty show none`() {
         assertThat(
             detailsContactActions(

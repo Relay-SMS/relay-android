@@ -28,6 +28,12 @@ object InviteFriends {
     const val MESSAGE: String =
         "Join me on Relay for private SMS messaging across your devices. https://getrelaysms.com/download/"
 
+    /** Group invite sent from a non-encrypted group's Details row. */
+    const val GROUP_MESSAGE: String =
+        "Would anyone be interested in trying Relay for our group chat? " +
+            "It adds end-to-end encryption, HD media sharing, typing indicators, " +
+            "read receipts, and more.\n\nhttps://getrelaysms.com/download/"
+
     /** The chooser intent for the invite message. */
     fun shareIntent(chooserTitle: String): Intent =
         Intent.createChooser(

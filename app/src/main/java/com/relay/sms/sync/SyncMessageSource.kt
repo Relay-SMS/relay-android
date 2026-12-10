@@ -228,6 +228,12 @@ interface SyncMessageSource {
     suspend fun setMuted(conversationId: Long, muted: Boolean): ActionResult
     suspend fun setBlocked(conversationId: Long, blocked: Boolean): ActionResult
 
+    suspend fun leaveGroup(conversationId: Long): ActionResult =
+        ActionResult(ok = false, code = "internal", message = "Couldn't leave the group.")
+
+    suspend fun leavePlainGroup(conversationId: Long): ActionResult =
+        ActionResult(ok = false, code = "internal", message = "Couldn't leave the group.")
+
     /**
      * Round 62 — applies a `set_chat_color` write-back: sets the
      * conversation's per-chat accent from the wire `"#RRGGBB"`
@@ -893,6 +899,9 @@ data class SyncedConversation(
     @SerialName("encrypted") val encrypted: Boolean = false,
     @SerialName("chat_color") val chatColor: String? = null,
     @SerialName("chat_gradient") val chatGradient: String? = null,
+    @SerialName("group_left_at") val groupLeftAt: Long? = null,
+    @SerialName("group_blocked_at") val groupBlockedAt: Long? = null,
+    @SerialName("plain_group_left") val plainGroupLeft: Boolean = false,
 )
 
 /**

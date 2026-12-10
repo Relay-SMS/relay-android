@@ -133,6 +133,7 @@ class E2eReceiveManagerGroupTest {
             coEvery { messageDao.markDecryptFailed(any(), any()) } just Runs
             coEvery { messageDao.firstOutgoingEncryptedSince(any(), any()) } returns null
             coEvery { messageDao.countPlainIncomingSinceLastEncrypted(any(), any()) } returns 1
+            coEvery { groupSessions.isTombstoned(any()) } returns false
             // Round 70 — default: the peer never sent encrypted here,
             // so the flap guard's veto never fires.
             coEvery { messageDao.newestEncryptedIncomingDate(any()) } returns 0

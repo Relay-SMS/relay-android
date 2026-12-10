@@ -394,6 +394,9 @@ class SendReactionUseCase @Inject constructor(
                         AppError.Validation("message too long to send encrypted"),
                     )
                 }
+                E2eGroupSendGate.Decision.RefuseEnded -> {
+                    return Outcome.Failure(AppError.Validation("this group has ended"))
+                }
                 E2eGroupSendGate.Decision.Plain -> Unit
             }
         }

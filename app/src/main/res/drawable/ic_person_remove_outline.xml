@@ -1,0 +1,13 @@
+<!-- Kristin's supplied person-remove-outline.svg, 24x24, stroke 1.5. Black here; call site tints. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@android:color/transparent"
+        android:pathData="M17.625 6.75C17.4413 9.22828 15.5625 11.25 13.5 11.25C11.4375 11.25 9.55551 9.22875 9.37504 6.75C9.18754 4.17188 11.0157 2.25 13.5 2.25C15.9844 2.25 17.8125 4.21875 17.625 6.75Z"
+        android:strokeWidth="1.5" android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:fillColor="@android:color/transparent"
+        android:pathData="M13.5 14.25C9.4219 14.25 5.28284 16.5 4.5169 20.7469C4.42315 21.2588 4.71425 21.75 5.2505 21.75H21.75C22.2863 21.75 22.576 21.2588 22.4836 20.7469C21.7172 16.5 17.5782 14.25 13.5 14.25Z"
+        android:strokeWidth="1.5" android:strokeColor="#FF000000" />
+    <path android:fillColor="@android:color/transparent"
+        android:pathData="M6.75 10.875H1.5"
+        android:strokeWidth="1.5" android:strokeColor="#FF000000" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

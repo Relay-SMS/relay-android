@@ -76,4 +76,5 @@ enum class E2ePayloadType {
     MESSAGE_DELETE,
     GROUP_MESSAGE_EDIT,
     GROUP_MESSAGE_DELETE,
+    GROUP_LEAVE,
 }

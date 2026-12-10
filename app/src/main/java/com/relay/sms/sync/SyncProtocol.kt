@@ -862,6 +862,18 @@ object SyncProtocol {
         @SerialName("value") val value: Boolean,
     )
 
+    /** Client → server: leave an encrypted group. */
+    @Serializable
+    data class LeaveGroup(
+        @SerialName("conversation_id") val conversationId: String,
+    )
+
+    /** Client → server: leave a plain group (delete + exact-group block, no notice). */
+    @Serializable
+    data class LeavePlainGroup(
+        @SerialName("conversation_id") val conversationId: String,
+    )
+
     /**
      * Client → server: react to a message, or remove the reaction
      * (`emoji` null / absent). A reaction from the desktop sends a
@@ -3359,6 +3371,8 @@ object SyncProtocol {
         data class SetMapsProvider(val value: SyncProtocol.SetMapsProvider) : SettingsCommand
         data class SetChatColor(val value: SyncProtocol.SetChatColor) : SettingsCommand
         data class SetChatBackground(val value: SyncProtocol.SetChatBackground) : SettingsCommand
+        data class LeaveGroup(val value: SyncProtocol.LeaveGroup) : SettingsCommand
+        data class LeavePlainGroup(val value: SyncProtocol.LeavePlainGroup) : SettingsCommand
         data class SetBlocked(val value: SyncProtocol.SetBlocked) : Parsed
         data class SetReaction(val value: SyncProtocol.SetReaction) : Parsed
         data class SetPinnedMessage(val value: SyncProtocol.SetPinnedMessage) : Parsed
@@ -3553,6 +3567,9 @@ object SyncProtocol {
         "set_maps_provider" -> decode<SetMapsProvider>(obj)?.let(Parsed::SetMapsProvider) ?: Parsed.Malformed
         "set_chat_color" -> decode<SetChatColor>(obj)?.let(Parsed::SetChatColor) ?: Parsed.Malformed
         "set_chat_background" -> decode<SetChatBackground>(obj)?.let(Parsed::SetChatBackground)
+            ?: Parsed.Malformed
+        "leave_group" -> decode<LeaveGroup>(obj)?.let(Parsed::LeaveGroup) ?: Parsed.Malformed
+        "leave_plain_group" -> decode<LeavePlainGroup>(obj)?.let(Parsed::LeavePlainGroup)
             ?: Parsed.Malformed
         else -> parseNoteFrames(type, obj)
     }

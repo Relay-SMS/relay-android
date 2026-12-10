@@ -7,6 +7,7 @@
 
 package com.relay.sms.sync
 
+import com.relay.sms.e2e.E2eGroupLeaveManager
 import com.relay.sms.e2e.E2eMessageMutationManager
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -34,4 +35,6 @@ interface MessageMutationEntryPoint {
 
     /** Forwards a hub-local mutation to linked devices. */
     fun mutationForwarder(): MessageMutationSyncForwarder
+
+    fun groupLeaveManager(): E2eGroupLeaveManager
 }

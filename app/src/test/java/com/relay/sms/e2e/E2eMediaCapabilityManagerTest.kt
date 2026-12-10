@@ -67,6 +67,8 @@ class E2eMediaCapabilityManagerTest {
             mediaDeleteAnnounced: Boolean = false,
             avatarMmsCapable: Boolean = false,
             avatarMmsAnnounced: Boolean = false,
+            groupLeaveCapable: Boolean = false,
+            groupLeaveAnnounced: Boolean = false,
             handshakeChannel: String? = null,
         ) {
             peerDao.peers[BOB] = E2ePeerEntity(
@@ -86,6 +88,8 @@ class E2eMediaCapabilityManagerTest {
                 mediaDeleteAnnounced = mediaDeleteAnnounced,
                 avatarMmsCapable = avatarMmsCapable,
                 avatarMmsAnnounced = avatarMmsAnnounced,
+                groupLeaveCapable = groupLeaveCapable,
+                groupLeaveAnnounced = groupLeaveAnnounced,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -164,6 +168,7 @@ class E2eMediaCapabilityManagerTest {
             editDeleteAnnounced = true,
             mediaDeleteAnnounced = true,
             avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true,
         )
 
         val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
@@ -362,6 +367,7 @@ class E2eMediaCapabilityManagerTest {
             editDeleteAnnounced = true,
             mediaDeleteAnnounced = true,
             avatarMmsAnnounced = true,
+            groupLeaveAnnounced = true,
             handshakeChannel = "DATA_SMS",
         )
 

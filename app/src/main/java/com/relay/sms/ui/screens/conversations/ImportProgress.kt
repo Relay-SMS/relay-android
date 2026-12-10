@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,14 +22,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.data.sync.TelephonySyncManager
+import com.relay.sms.stickers.ChunkTransferProgress
+import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.ui.theme.RelayText
-import com.relay.sms.ui.theme.brandBlue
 
 /**
  * The first-run import progress: the phase desc, the count line plus
- * the bar, in the same look as the client-mode sync bar
- * ([ClientSyncProgressRow] — count line, 8 dp spacer,
- * [LinearProgressIndicator]).
+ * the bar. The bar is Kristin's HD transfer loader
+ * ([ChunkTransferProgress] — 10 dp black rounded track, white
+ * fill), the same one HD image/video sends and receives show.
  *
  * Lives in its own file because `ConversationsScreen` sits at the
  * Detekt complexity ceiling: the count-line and determinate /
@@ -113,12 +112,13 @@ fun ImportProgressContent(
             // inset ("N of M" has no descenders) + 18.5dp; the bar's
             // top edge is its layout edge (see KDoc).
             Spacer(modifier = Modifier.height(18.5.dp))
-            val fraction = (imported.toFloat() / total).coerceIn(0f, 1f)
-            LinearProgressIndicator(
-                progress = { fraction },
+            ChunkTransferProgress(
+                parts = imported,
+                total = total,
+                contentDescription = stringResource(
+                    R.string.conversations_importing_title,
+                ),
                 modifier = Modifier.fillMaxWidth(),
-                color = brandBlue(),
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         } else {
             if (imported > 0) {
@@ -135,8 +135,70 @@ fun ImportProgressContent(
                 // its layout edge (see KDoc).
                 Spacer(modifier = Modifier.height(22.dp))
             }
-            CircularProgressIndicator(
-                color = brandBlue(),
+            IndeterminateTransferProgress(
+                contentDescription = stringResource(
+                    R.string.conversations_importing_title,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * The small loader bar over the conversation list while a return
+ * import runs (Relay just became the default SMS app again and is
+ * reconciling the system store). Same HD transfer bar as the
+ * first-run import, compact: one count line, then the bar. The
+ * list stays visible and usable underneath — this never replaces
+ * it the way the first-run placeholder does. Phone and tablet
+ * share this screen, so both get it.
+ */
+@Composable
+fun ReturnImportBarIfNeeded(
+    isReturnImporting: Boolean,
+    imported: Int,
+    total: Int?,
+    phase: TelephonySyncManager.ImportPhase,
+) {
+    if (!isReturnImporting) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = if (total != null && total > 0) {
+                stringResource(R.string.client_sync_count, imported, total)
+            } else {
+                stringResource(
+                    when (phase) {
+                        TelephonySyncManager.ImportPhase.MMS ->
+                            R.string.conversations_importing_phase_mms
+                        TelephonySyncManager.ImportPhase.SMS ->
+                            R.string.conversations_importing_phase_sms
+                    },
+                )
+            },
+            style = RelayText.Preview,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        if (total != null && total > 0) {
+            ChunkTransferProgress(
+                parts = imported,
+                total = total,
+                contentDescription = stringResource(
+                    R.string.conversations_importing_title,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            IndeterminateTransferProgress(
+                contentDescription = stringResource(
+                    R.string.conversations_importing_title,
+                ),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

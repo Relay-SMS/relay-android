@@ -375,6 +375,22 @@ class E2eSendManager @Inject constructor(
         logLabel = "group key request",
     )
 
+    /** Sends authenticated Group Leave notice 1:1 to a remaining member. */
+    suspend fun sendGroupLeave(
+        address: String,
+        leaveJson: String,
+        date: Long,
+        subId: Int?,
+    ): Outcome<Unit> = sendControlMessage(
+        address = address,
+        body = leaveJson,
+        date = date,
+        subId = subId,
+        payloadType = E2ePayloadType.GROUP_LEAVE,
+        kind = DataSmsKind.GROUP_LEAVE,
+        logLabel = "group leave",
+    )
+
     /**
      * Round 54 — sends one PRE-BUILT group media key fragment set
      * ([E2eWireFormat.PayloadType.GROUP_MEDIA_KEY], built by the
@@ -656,6 +672,7 @@ class E2eSendManager @Inject constructor(
         E2ePayloadType.MESSAGE_DELETE -> E2eWireFormat.PayloadType.MESSAGE_DELETE
         E2ePayloadType.GROUP_MESSAGE_EDIT -> E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT
         E2ePayloadType.GROUP_MESSAGE_DELETE -> E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE
+        E2ePayloadType.GROUP_LEAVE -> E2eWireFormat.PayloadType.GROUP_LEAVE
     }
 
     /**

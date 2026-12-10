@@ -259,6 +259,22 @@ interface ConversationDao {
     @Query("UPDATE conversations SET archived = :archived WHERE id = :id")
     suspend fun setArchived(id: Long, archived: Boolean)
 
+    @Query(
+        "UPDATE conversations SET group_left_at = :leftAt, archived = 1, draft = NULL, " +
+            "unread_count = 0 WHERE id = :id",
+    )
+    suspend fun markGroupLeft(id: Long, leftAt: Long)
+
+    @Query(
+        "UPDATE conversations SET group_blocked_at = :blockedAt, archived = 0, draft = NULL, " +
+            "unread_count = 0, last_message_preview = NULL, pinned_message_id = NULL, " +
+            "pinned_message_at = NULL WHERE id = :id",
+    )
+    suspend fun markGroupBlocked(id: Long, blockedAt: Long)
+
+    @Query("UPDATE conversations SET group_blocked_at = NULL WHERE id = :id")
+    suspend fun clearGroupBlocked(id: Long)
+
     @Query("UPDATE conversations SET muted = :muted WHERE id = :id")
     suspend fun setMuted(id: Long, muted: Boolean)
 

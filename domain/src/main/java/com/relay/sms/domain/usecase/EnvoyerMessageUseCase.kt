@@ -194,6 +194,10 @@ class EnvoyerMessageUseCase @Inject constructor(
             groupDecision == E2eGroupSendGate.Decision.RefuseOverCap -> Outcome.Failure(
                 AppError.Validation("message too long to send encrypted"),
             )
+            groupDecision == E2eGroupSendGate.Decision.RefuseEnded ||
+                groupMediaDecision == E2eGroupSendGate.Decision.RefuseEnded -> Outcome.Failure(
+                AppError.Validation("this group has ended"),
+            )
             mmsDeGroupe -> sendMediaMms.invoke(
                 recipients,
                 attachments,

@@ -141,8 +141,9 @@ class ConversationRepositoryImpl @Inject constructor(
                 .blockedMatcher(blocked.map { it.rawNumber })
             rows.map { row ->
                 val conv = row.toDomain()
-                val allBlocked = conv.addresses.isNotEmpty() &&
-                    conv.addresses.all { addr -> isBlockedAddress(addr.raw) }
+                val allBlocked = conv.groupBlockedAt != null ||
+                    (conv.addresses.isNotEmpty() &&
+                        conv.addresses.all { addr -> isBlockedAddress(addr.raw) })
                 // E2E — the latest message is an undecryptable
                 // placeholder: the row renders "This message couldn't
                 // be decrypted." instead of a blank preview.

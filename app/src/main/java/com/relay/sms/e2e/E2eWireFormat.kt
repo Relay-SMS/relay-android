@@ -304,6 +304,9 @@ object E2eWireFormat {
          * member declared edit/delete capability.
          */
         GROUP_MESSAGE_DELETE(0x12),
+
+        /** Group Leave notice, pairwise Olm 1:1 to each remaining member. Capability bit 7 only. */
+        GROUP_LEAVE(0x13),
     }
 
     /** One parsed ciphertext fragment. */
