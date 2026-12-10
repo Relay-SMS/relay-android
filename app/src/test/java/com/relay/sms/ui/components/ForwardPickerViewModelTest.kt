@@ -90,7 +90,7 @@ class ForwardPickerViewModelTest {
     }
 
     @Test
-    fun `a conversation with a custom avatar is skipped for contact photos`() =
+    fun `contact photo resolves even when a stale custom avatar is stored`() =
         runTest(dispatcher) {
             val vm = viewModel(
                 conversations = listOf(
@@ -103,7 +103,7 @@ class ForwardPickerViewModelTest {
 
             testScheduler.advanceUntilIdle()
 
-            assertThat(collected.last()).isEmpty()
+            assertThat(collected.last()).isEqualTo(mapOf(1L to "content://photo"))
         }
 
     @Test
