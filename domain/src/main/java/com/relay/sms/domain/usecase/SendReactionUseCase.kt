@@ -328,10 +328,9 @@ class SendReactionUseCase @Inject constructor(
         // sticker sent after the video stole the badge (Kristin
         // 2026-12-10). EMOJI_ONLY keeps its bare form: that mode
         // trades target context away by design.
-        val mediaKind = if (
-            message.body.isBlank() && message.attachmentsCount > 0 &&
-            (isRemoval || effectiveFormat != ReactionFormat.EMOJI_ONLY)
-        ) {
+        val captionlessMedia = message.body.isBlank() && message.attachmentsCount > 0
+        val namesMedia = isRemoval || effectiveFormat != ReactionFormat.EMOJI_ONLY
+        val mediaKind = if (captionlessMedia && namesMedia) {
             conversationRepo.findAttachmentsForReactionTarget(message.id)
                 .map { ReactionTargetMedia.classify(it.mimeType, it.fileName) }
                 .distinct()

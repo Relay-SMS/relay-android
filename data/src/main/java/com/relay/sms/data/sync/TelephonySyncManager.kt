@@ -272,10 +272,14 @@ class TelephonySyncManager @Inject constructor(
             val losingRole = !now && previous != false
             val smsWatermark = if (losingRole) {
                 runCatching { telephonyReader.snapshotSmsFingerprint().maxId }.getOrNull()
-            } else null
+            } else {
+                null
+            }
             val mmsWatermark = if (losingRole) {
                 runCatching { telephonyReader.snapshotMmsMaxId() }.getOrNull()
-            } else null
+            } else {
+                null
+            }
             settings.update { s ->
                 s.copy(
                     advanced = s.advanced.copy(

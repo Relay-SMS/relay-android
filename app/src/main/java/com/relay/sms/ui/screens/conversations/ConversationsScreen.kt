@@ -746,7 +746,6 @@ fun ConversationsScreen(
                 isReturnImporting = state.isReturnImporting && !archived,
                 imported = state.importedCount,
                 total = state.importTotalCount,
-                phase = state.importPhase,
             )
             // Contacts-permission fix — hub mode only (see
             // [ContactsPermissionBannerIfNeeded]): a linked device

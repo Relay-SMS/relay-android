@@ -160,7 +160,6 @@ fun ReturnImportBarIfNeeded(
     isReturnImporting: Boolean,
     imported: Int,
     total: Int?,
-    phase: TelephonySyncManager.ImportPhase,
 ) {
     if (!isReturnImporting) return
     Column(

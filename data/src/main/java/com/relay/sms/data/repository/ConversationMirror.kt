@@ -976,43 +976,17 @@ class ConversationMirror @Inject constructor(
                     // `Liked a video`: the most recent message
                     // carrying media OF THAT KIND — a sticker sent
                     // after the video must not steal the badge
-                    // (Kristin 2026-12-10). Legacy `an attachment`
-                    // (and a null kind) keeps any-attachment. A
-                    // non-anchor chunk row is a hidden part, never
-                    // the visible target: only chunk 1 anchors.
-                    var found: MessageEntity? = null
-                    for (entity in messageDao.findRecentForConversation(
+                    // (Kristin 2026-12-10).
+                    findMediaReactionTarget(
+                        messageDao = messageDao,
+                        attachmentDao = attachmentDao,
                         conversationId = conversationId,
                         limit = TAPBACK_FALLBACK_LOOKUP_LIMIT,
-                    )) {
-                        if (!notExcluded(entity) || !withinTolerance(entity) ||
-                            !directionOk(entity) || entity.attachmentsCount == 0
-                        ) {
-                            continue
-                        }
-                        val attachments =
-                            attachmentDao.findForMessageEffectiveNames(entity.id)
-                        val kinds = attachments.mapNotNull { attachment ->
-                            val chunk = parseChunkTransfer(attachment.fileName)
-                            if (chunk != null && chunk.index != 1) {
-                                null
-                            } else {
-                                ReactionTargetMedia.classify(
-                                    attachment.mimeType,
-                                    attachment.fileName,
-                                )
-                            }
-                        }
-                        if (kinds.isEmpty()) continue
-                        if (targetMedia == null ||
-                            targetMedia == ReactionTargetMedia.ATTACHMENT ||
-                            targetMedia in kinds
-                        ) {
-                            found = entity
-                            break
-                        }
+                        targetMedia = targetMedia,
+                    ) { entity ->
+                        notExcluded(entity) && withinTolerance(entity) &&
+                            directionOk(entity)
                     }
-                    found
                 } else {
                     if (isOwnReaction || excludeMessageId != null) {
                         // Own reaction, or the reparse: `findMostRecent`
@@ -3621,4 +3595,45 @@ private fun syncedMessagePreview(data: SyncedMessageData): String {
             if (first.fileName != null) "$label ${first.fileName}" else label
         }
     }
+}
+
+/**
+ * The most recent message carrying media of [targetMedia]'s kind
+ * (legacy `an attachment` / null kind: any attachment). A
+ * non-anchor chunk row is a hidden part, never the visible
+ * target: only chunk 1 anchors. File-scope (not a member) —
+ * [ConversationMirror] is at its Detekt function-count limit,
+ * and this keeps `findReactionTarget` under its complexity cap.
+ */
+private suspend fun findMediaReactionTarget(
+    messageDao: MessageDao,
+    attachmentDao: AttachmentDao,
+    conversationId: Long,
+    limit: Int,
+    targetMedia: ReactionTargetMedia?,
+    eligible: (MessageEntity) -> Boolean,
+): MessageEntity? {
+    for (entity in messageDao.findRecentForConversation(
+        conversationId = conversationId,
+        limit = limit,
+    )) {
+        if (!eligible(entity) || entity.attachmentsCount == 0) continue
+        val kinds = attachmentDao.findForMessageEffectiveNames(entity.id)
+            .mapNotNull { attachment ->
+                val chunk = parseChunkTransfer(attachment.fileName)
+                if (chunk != null && chunk.index != 1) {
+                    null
+                } else {
+                    ReactionTargetMedia.classify(
+                        attachment.mimeType,
+                        attachment.fileName,
+                    )
+                }
+            }
+        val kindMatches = targetMedia == null ||
+            targetMedia == ReactionTargetMedia.ATTACHMENT ||
+            targetMedia in kinds
+        if (kinds.isNotEmpty() && kindMatches) return entity
+    }
+    return null
 }
