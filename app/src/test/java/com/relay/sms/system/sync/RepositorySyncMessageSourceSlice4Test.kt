@@ -96,8 +96,13 @@ class RepositorySyncMessageSourceSlice4Test {
     )
 
     @BeforeEach
-    fun stubCacheDir() {
+    fun stubDirs() {
         every { context.cacheDir } returns tempDir
+        // Carrier-safe gate: an attachment send consults
+        // CarrierBlockStore(context), whose constructor reads
+        // context.filesDir — the strict mock needs the stub even
+        // though no carrier block is ever recorded here.
+        every { context.filesDir } returns tempDir
     }
 
     /** The router call the glue makes, with the key passed through. */
