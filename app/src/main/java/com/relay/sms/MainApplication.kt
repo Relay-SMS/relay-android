@@ -43,6 +43,7 @@ import com.relay.sms.security.AutoLockObserver
 import com.relay.sms.sync.LinkedDeviceStore
 import com.relay.sms.sync.SyncServer
 import com.relay.sms.sync.SyncService
+import com.relay.sms.sync.calls.CallNoticeRecorder
 import com.relay.sms.sync.client.ClientSyncService
 import com.relay.sms.system.notifications.NotificationChannelInitializer
 import com.relay.sms.system.scheduler.AutoProbeSweepWorker
@@ -103,6 +104,9 @@ class MainApplication : Application(), Configuration.Provider {
      * build the server graph when the server is off.
      */
     @Inject lateinit var syncServerLazy: dagger.Lazy<SyncServer>
+
+    /** Call-history pills — hub-only recorder, resolved off the main thread. */
+    @Inject lateinit var callNoticeRecorderLazy: dagger.Lazy<CallNoticeRecorder>
 
     /**
      * Contact-name live refresh — the mirror that owns the
@@ -615,6 +619,10 @@ class MainApplication : Application(), Configuration.Provider {
             // Client mode — no telephony sync on a linked device.
             if (settingsRepository.hydratedOrNull()?.mode != DeviceMode.CLIENT) {
                 TelephonySyncWorker.enqueueOneShot(this@MainApplication)
+                // Call-history pills record on the hub whether or
+                // not the linking server is on; the observer is
+                // refcounted so server start/stop never kills it.
+                runCatching { callNoticeRecorderLazy.get().start(appScope) }
             }
         }
 

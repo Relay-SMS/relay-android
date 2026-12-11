@@ -157,6 +157,7 @@ class ConversationMirrorRound50Test {
         coEvery { conversationDao.insert(any()) } returns CONV_ID
         coEvery { conversationDao.update(any()) } just Runs
         coEvery { conversationDao.setStickyCategory(any(), any()) } just Runs
+        coEvery { messageDao.findByMmsSystemId(any()) } returns null
     }
 
     // ──────────────────── Part 1 — MMS group filing ────────────────────
@@ -483,5 +484,54 @@ class ConversationMirrorRound50Test {
         )
 
         coVerify { conversationDao.setStickyCategory(CONV_ID, MessageCategory.PROMOTIONAL) }
+    }
+
+    @Test
+    fun `outgoing group mms echo heals onto local row instead of duplicating`() = runTest {
+        stubNewConversation()
+        coEvery { conversationDao.findById(CONV_ID) } returns convEntity(csv = GROUP_CSV)
+        val local = MessageEntity(
+            id = 41L,
+            conversationId = CONV_ID,
+            telephonyUri = null,
+            address = ALICE,
+            body = "",
+            type = MessageType.MMS,
+            direction = MessageDirection.OUTGOING,
+            date = 1000L,
+            dateSent = 1000L,
+            status = MessageStatus.SENT,
+            mmsSystemId = 101L,
+        )
+        val echo = local.copy(id = 42L, telephonyUri = "content://mms/101", mmsSystemId = null)
+        coEvery { messageDao.findByMmsSystemId(101L) } returns local
+        coEvery { messageDao.findByTelephonyUri("content://mms/101") } returns echo
+        coEvery { messageDao.delete(42L) } just Runs
+        coEvery { messageDao.setTelephonyUri(41L, "content://mms/101") } just Runs
+
+        mirror().bulkImportMmsFromTelephony(
+            listOf(
+                mmsRow(
+                    101L,
+                    ALICE,
+                    "",
+                    1000L,
+                    MessageDirection.OUTGOING,
+                    listOf(ALICE, BOB, CAROL),
+                    listOf(
+                        TelephonyReader.MmsPartImport(
+                            9L,
+                            "image/gif",
+                            "x.gif",
+                            123L,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        coVerify(exactly = 1) { messageDao.delete(42L) }
+        coVerify(exactly = 1) { messageDao.setTelephonyUri(41L, "content://mms/101") }
+        coVerify(exactly = 0) { messageDao.insert(any()) }
     }
 }

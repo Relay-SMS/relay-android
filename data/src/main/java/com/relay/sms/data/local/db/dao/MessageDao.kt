@@ -260,6 +260,13 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE telephony_uri = :uri LIMIT 1")
     suspend fun findByTelephonyUri(uri: String): MessageEntity?
 
+    /** The local outgoing row Relay wrote for system MMS [mmsSystemId], if any. */
+    @Query("SELECT * FROM messages WHERE mms_system_id = :mmsSystemId LIMIT 1")
+    suspend fun findByMmsSystemId(mmsSystemId: Long): MessageEntity?
+
+    @Query("UPDATE messages SET telephony_uri = :uri WHERE id = :id")
+    suspend fun setTelephonyUri(id: Long, uri: String?)
+
     /**
      * Slice 3 — the idempotency lookup: the one row carrying a linked
      * device's send key, if any. The unique index on

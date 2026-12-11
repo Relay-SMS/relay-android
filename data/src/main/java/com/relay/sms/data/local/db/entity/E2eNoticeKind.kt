@@ -89,4 +89,13 @@ enum class E2eNoticeKind {
      * system row, even though it is not an encryption event.
      */
     CARRIER_BLOCKED,
+
+    /** Call history: ringing ended unanswered — "Missed call from NAME". */
+    CALL_MISSED,
+
+    /** Call history: answered incoming — "Incoming call from NAME · 2:34". */
+    CALL_INCOMING,
+
+    /** Call history: outgoing — "Outgoing call to NAME" (no duration: no answer moment). */
+    CALL_OUTGOING,
 }

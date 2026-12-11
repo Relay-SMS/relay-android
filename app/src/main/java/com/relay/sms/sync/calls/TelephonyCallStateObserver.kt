@@ -92,7 +92,8 @@ class TelephonyCallStateObserver @Inject constructor(
 
     override val events: SharedFlow<CallEvent> = _events.asSharedFlow()
 
-    private var started = false
+    private var startCount = 0
+    private var listening = false
 
     /**
      * The platform callback, shared by every construction path
@@ -176,7 +177,11 @@ class TelephonyCallStateObserver @Inject constructor(
     private val listener: PhoneStateListener = buildListener()
 
     override fun start() {
-        if (started) return
+        // Refcounted: the call-notice recorder holds it for the
+        // process lifetime; the sync server starts/stops its own
+        // hold and must never kill recording.
+        startCount++
+        if (listening) return
         val manager = telephonyManager
         if (manager == null) {
             Timber.d("TelephonyCallStateObserver: no telephony on this device — no call events")
@@ -198,15 +203,17 @@ class TelephonyCallStateObserver @Inject constructor(
         runCatching {
             manager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
         }.onSuccess {
-            started = true
+            listening = true
         }.onFailure { t ->
             Timber.w(t, "TelephonyCallStateObserver: listen failed — call events off")
         }
     }
 
     override fun stop() {
-        if (!started) return
-        started = false
+        if (startCount == 0) return
+        startCount--
+        if (startCount > 0) return
+        listening = false
         runCatching {
             telephonyManager?.listen(listener, PhoneStateListener.LISTEN_NONE)
         }.onFailure { t ->

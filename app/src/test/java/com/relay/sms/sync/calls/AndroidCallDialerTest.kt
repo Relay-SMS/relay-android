@@ -54,7 +54,7 @@ class AndroidCallDialerTest {
         every { context.getSystemService(TelecomManager::class.java) } returns telecom
         every { telecom.isInCall } returns true
         every { telecom.endCall() } returns true
-        dialer = AndroidCallDialer(context, Build.VERSION_CODES.P)
+        dialer = AndroidCallDialer(context, Build.VERSION_CODES.P, CallNoticeTracker())
     }
 
     @AfterEach
@@ -112,7 +112,7 @@ class AndroidCallDialerTest {
     @Test
     fun `below API 28 answers Failed without touching telecom`() {
         runTest {
-            val oldApiDialer = AndroidCallDialer(context, Build.VERSION_CODES.P - 1)
+            val oldApiDialer = AndroidCallDialer(context, Build.VERSION_CODES.P - 1, CallNoticeTracker())
 
             assertThat(oldApiDialer.endCall()).isEqualTo(EndCallOutcome.Failed)
             verify(exactly = 0) { context.getSystemService(TelecomManager::class.java) }

@@ -80,6 +80,7 @@ import javax.inject.Inject
 class AndroidCallDialer @Inject constructor(
     @ApplicationContext private val context: Context,
     @SdkInt private val sdkInt: Int,
+    private val callNoticeTracker: CallNoticeTracker,
 ) : CallDialer {
 
     override suspend fun dial(number: String): DialOutcome {
@@ -100,6 +101,9 @@ class AndroidCallDialer @Inject constructor(
             ?: return DialOutcome.Failed
         return try {
             telecom.placeCall(uri, Bundle.EMPTY)
+            // The platform reports no number for outgoing calls;
+            // tell the call-history tracker who this dial is to.
+            callNoticeTracker.noteOutgoingDial(cleaned, System.currentTimeMillis())
             DialOutcome.Success
         } catch (se: SecurityException) {
             // The permission was revoked between the check and the

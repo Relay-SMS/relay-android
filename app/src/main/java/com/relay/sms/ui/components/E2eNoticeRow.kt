@@ -34,6 +34,8 @@ import com.relay.sms.R
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.e2e.E2eNoticeUi
 import com.relay.sms.e2e.memberDisplayName
+import com.relay.sms.sync.calls.callNoticeDurationSec
+import com.relay.sms.sync.calls.formatCallDuration
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
 
@@ -82,6 +84,25 @@ fun E2eNoticeRow(
         // the notice carries no subject.
         E2eNoticeKind.CARRIER_BLOCKED ->
             stringResource(R.string.e2e_notice_carrier_blocked, contactName)
+        // Call history: contactName follows the current
+        // address-book/Relay name rule; the subject carries the
+        // dedupe key + talk duration, never a name.
+        E2eNoticeKind.CALL_MISSED ->
+            stringResource(R.string.call_notice_missed, contactName)
+        E2eNoticeKind.CALL_INCOMING -> {
+            val duration = callNoticeDurationSec(notice.subject)
+            if (duration != null) {
+                stringResource(
+                    R.string.call_notice_incoming_duration,
+                    contactName,
+                    formatCallDuration(duration),
+                )
+            } else {
+                stringResource(R.string.call_notice_incoming, contactName)
+            }
+        }
+        E2eNoticeKind.CALL_OUTGOING ->
+            stringResource(R.string.call_notice_outgoing, contactName)
     }
     var showCarrierCooldown by remember { mutableStateOf(false) }
     E2eSystemRow(

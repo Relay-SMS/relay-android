@@ -1908,6 +1908,28 @@ class ConversationMirror @Inject constructor(
                 // the tapback fallback below, so a tapback that fails
                 // to fold inserts exactly like a plain row.
                 suspend fun insertPlainRow(row: com.relay.sms.data.sms.TelephonyReader.MmsImportRow) {
+                    // Duplicate-GIF heal (2026-12-11): an outgoing
+                    // MMS Relay sent already has a local row keyed
+                    // by mms_system_id but no telephony_uri, so the
+                    // import's telephony_uri dedupe missed it and
+                    // inserted the system echo as a second bubble
+                    // (group MMS especially, via resync/import).
+                    // Adopt the uri onto the local row instead; if
+                    // a duplicate echo was already imported, delete
+                    // the echo and keep the original (Sent status,
+                    // attachments, reactions live there).
+                    val uri = "content://mms/${row.telephonyId}"
+                    val local = messageDao.findByMmsSystemId(row.telephonyId)
+                    if (local != null) {
+                        val echo = messageDao.findByTelephonyUri(uri)
+                        if (echo != null && echo.id != local.id) {
+                            messageDao.delete(echo.id)
+                        }
+                        if (local.telephonyUri != uri) {
+                            messageDao.setTelephonyUri(local.id, uri)
+                        }
+                        return
+                    }
                     // Round 48 — an encrypted-media part in a 1:1
                     // import: the ciphertext stays in the system
                     // store (it is encrypted — any app with MMS

@@ -253,7 +253,13 @@ class MmsSender @Inject constructor(
         // peut PAS continuer en silence : un retry futur ne saurait pas qu'il faut supprimer
         // la row qu'on vient d'insérer, et créerait un doublon. On rollback et on échoue.
         if (mmsSystemId > 0L) {
-            val persisted = runCatching { messageDao.setMmsSystemId(localMessageId, mmsSystemId) }
+            val persisted = runCatching {
+                messageDao.setMmsSystemId(localMessageId, mmsSystemId)
+                // Stamp the telephony uri too: import dedupes on
+                // it, and without it a resync re-imported our own
+                // outgoing MMS as a duplicate bubble.
+                messageDao.setTelephonyUri(localMessageId, "content://mms/$mmsSystemId")
+            }
             if (persisted.isFailure) {
                 Timber.w(persisted.exceptionOrNull(), "dispatchMms: setMmsSystemId(%d, %d) failed — rolling back", localMessageId, mmsSystemId)
                 systemWriteback.delete(mmsSystemId)
@@ -305,7 +311,10 @@ class MmsSender @Inject constructor(
         pduFile?.let { runCatching { it.delete() } }
         if (mmsSystemId > 0L) {
             systemWriteback.delete(mmsSystemId)
-            runCatching { messageDao.setMmsSystemId(localMessageId, null) }
+            runCatching {
+                messageDao.setMmsSystemId(localMessageId, null)
+                messageDao.setTelephonyUri(localMessageId, null)
+            }
                 .onFailure { Timber.w(it, "rollback: setMmsSystemId(%d, null) failed", localMessageId) }
         }
     }

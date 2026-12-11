@@ -162,6 +162,10 @@
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
     <string name="e2e_notice_carrier_blocked">Il tuo operatore sta bloccando i messaggi a %1$s in questo momento — gli invii di grandi dimensioni sono in pausa per un po\'.</string>
+    <string name="call_notice_missed">Chiamata persa da %1$s</string>
+    <string name="call_notice_incoming">Chiamata in arrivo da %1$s</string>
+    <string name="call_notice_incoming_duration">Chiamata in arrivo da %1$s · %2$s</string>
+    <string name="call_notice_outgoing">Chiamata in uscita a %1$s</string>
     <string name="ionicons_attribution">Icons: Ionicons, Copyright (c) 2015-present Ionic, licensed under the MIT License. Source: https://ionic.io/ionicons</string>
     <string name="details_share_failed">Impossibile condividere questo contatto</string>
     <string name="details_file_saved">Salvato</string>
