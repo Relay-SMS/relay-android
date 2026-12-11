@@ -14,9 +14,6 @@ Releases: [GitHub Releases](https://github.com/relay-sms/relay-android/releases/
 
 - Default SMS / MMS app for Android 8.0 and later, with a one-time import
   of your existing messages.
-- **RCS messaging is not supported:** Relay currently supports SMS and MMS messaging. RCS messaging is
-  not yet available to third-party messaging apps through Android's public APIs. For RCS conversations,
-  you may need to use Google Messages.
 - Single-Activity Compose UI, Material 3 with dynamic colors, AMOLED true-black and
   System / Light / Dark themes.
 - **End-to-end encryption between Relay users**: texts, reactions, photos, videos, voice messages
