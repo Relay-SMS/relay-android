@@ -100,6 +100,9 @@ class BootStatusRequester @Inject constructor(
     // Blocked peers earn no boot ping (2026-12-08 carrier-block
     // notices). Nullable for hand-built tests; Hilt provides it.
     private val blockedRepo: BlockedNumberRepository? = null,
+    // Carrier cooldown: boot/profile pings are automatic
+    // traffic and must not draw fresh blocking notices.
+    private val carrierBlockStore: com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
     private val lock = Any()
 
@@ -141,6 +144,7 @@ class BootStatusRequester @Inject constructor(
      */
     private suspend fun requestAll(): Int {
         val current = settings.hydratedOrNull() ?: AppSettings()
+        if (current.sending.carrierSafeMode) return 0
         val encryption = current.encryption
         val subId = current.sending.defaultSubId
         return requestOneToOne(
@@ -190,7 +194,7 @@ class BootStatusRequester @Inject constructor(
             }
         var sent = 0
         for ((address, conversationId) in targets) {
-            if (isBlocked(address)) {
+            if (isBlocked(address) || carrierBlockStore?.isAutomaticBlocked() == true) {
                 continue
             }
             if (sendRequest(address, packet, subId)) {
@@ -256,7 +260,7 @@ class BootStatusRequester @Inject constructor(
         }.getOrNull() ?: return 0
         var sent = 0
         for (address in thread) {
-            if (isBlocked(address)) {
+            if (isBlocked(address) || carrierBlockStore?.isAutomaticBlocked() == true) {
                 continue
             }
             if (sendGroupRequest(address, packet, subId)) {
@@ -295,6 +299,9 @@ class BootStatusRequester @Inject constructor(
         hasAvatarFile: Boolean = false,
     ): Boolean {
         val current = settings.hydratedOrNull() ?: AppSettings()
+        if (carrierBlockStore?.isAutomaticBlocked() == true ||
+            current.sending.carrierSafeMode
+        ) return false
         if (knownUpdatedAtMs == 0L) {
             val packet = BootStatusRequestPacket.encode(
                 presenceRequested = true,

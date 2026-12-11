@@ -1002,6 +1002,7 @@ class ThreadViewModel @Inject constructor(
     data class CompressingVideo(
         val file: java.io.File,
         val progress: Float? = null,
+        val transferId: String? = null,
     )
 
     data class EditingMessage(
@@ -1228,7 +1229,7 @@ class ThreadViewModel @Inject constructor(
      * thread. Staging/dispatch re-check the setting regardless.
      */
     val chunkedHdSendingEnabled: Boolean
-        get() = cachedSettings.value.sending.chunkedHdSending
+        get() = cachedSettings.value.sending.effectiveChunkedHdSending
 
     /**
      * v1.11.0 audit P1 — recompute smishing verdicts sur IO dispatcher. Le
@@ -2240,7 +2241,7 @@ class ThreadViewModel @Inject constructor(
      */
     private fun canSendTyping(): Boolean {
         val conv = _state.value.conversation ?: return false
-        if (!cachedSettings.value.encryption.typingIndicators) return false
+        if (!cachedSettings.value.encryption.typingIndicators || cachedSettings.value.sending.carrierSafeMode) return false
         return if (conv.isGroup) {
             _state.value.e2eGroupState == GroupEncryptionState.Encrypted
         } else {
@@ -2576,7 +2577,7 @@ class ThreadViewModel @Inject constructor(
      */
     private fun canSendPresence(): Boolean {
         val conv = _state.value.conversation ?: return false
-        if (!cachedSettings.value.encryption.presenceIndicators) return false
+        if (!cachedSettings.value.encryption.presenceIndicators || cachedSettings.value.sending.carrierSafeMode) return false
         return if (conv.isGroup) {
             _state.value.e2eGroupState == GroupEncryptionState.Encrypted
         } else {
@@ -2805,7 +2806,7 @@ class ThreadViewModel @Inject constructor(
      */
     private fun canSendReadReceipt(): Boolean {
         val conv = _state.value.conversation ?: return false
-        if (!cachedSettings.value.encryption.readReceipts) return false
+        if (!cachedSettings.value.encryption.readReceipts || cachedSettings.value.sending.carrierSafeMode) return false
         return if (conv.isGroup) {
             _state.value.e2eGroupState == GroupEncryptionState.Encrypted
         } else {
@@ -4073,7 +4074,7 @@ class ThreadViewModel @Inject constructor(
             ) &&
             file.length() > CARRIER_PAYLOAD_CAP_BYTES &&
             _state.value.pendingAttachments.all { it.chunkedMedia } &&
-            cachedSettings.value.sending.chunkedHdSending &&
+            cachedSettings.value.sending.effectiveChunkedHdSending &&
             isThreadEncryptedNow() &&
             chunkCapBytes != null
         if (chunkableMedia && chunkCapBytes != null) {
@@ -4242,13 +4243,29 @@ class ThreadViewModel @Inject constructor(
      * Si `pendingAttachments` est vide ET draft non vide : route vers le SMS texte
      * standard (pas via cette méthode — `doSend` est l'autre chemin pour texte pur).
      */
+    /** Carrier cooldown: media waits; plain text remains sendable. */
+    private fun carrierMediaBlocked(
+        conv: com.relay.sms.domain.model.Conversation,
+    ): Boolean {
+        val blocked = carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })
+        if (blocked) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.carrier_blocked_send_paused),
+                    isError = true,
+                ),
+            )
+        }
+        return blocked
+    }
+
     private suspend fun dispatchPendingAttachments() {
         // v1.3.4 M2 — snapshot des PJ au moment du send. Si l'user ajoute une N+1ᵉ PJ
         // pendant que le dispatch est in-flight (1-5 s), elle ne sera PAS wipée par
         // le clear post-Success — on filtre uniquement les PJ effectivement envoyées.
         val pending = _state.value.pendingAttachments
         val conv = _state.value.conversation
-        if (pending.isEmpty() || conv == null) return
+        if (pending.isEmpty() || conv == null || carrierMediaBlocked(conv)) return
         val textBody = _state.value.draft
         // v1.28.3 (F22) — cf. [effacerBrouillonSiIntact]. La fenêtre est ici la plus large du
         // fichier : le commentaire M2 juste au-dessus la chiffre lui-même à 1-5 s.
@@ -6234,7 +6251,7 @@ class ThreadViewModel @Inject constructor(
             restage()
             return
         }
-        if (!isThreadEncryptedNow() || !cachedSettings.value.sending.chunkedHdSending) {
+        if (!isThreadEncryptedNow() || !cachedSettings.value.sending.effectiveChunkedHdSending) {
             finishOptimisticSend(optimisticSendId, success = false)
             restage()
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
@@ -6270,18 +6287,24 @@ class ThreadViewModel @Inject constructor(
                 // (the lower-quality note was shown at pick time).
                 // Photos were already recompressed when staged.
                 val capBytes = com.relay.sms.data.stickers.mediaChunkCapBytes(ext)
-                if (pending.mimeType.startsWith("video/") &&
-                    capBytes != null && pending.file.length() > capBytes
-                ) {
+                val videoTargetBytes = if (pending.mimeType.startsWith("video/") && capBytes != null) {
+                    com.relay.sms.media.VideoTranscoder.plannedTargetBytes(pending.file, capBytes)
+                } else null
+                if (videoTargetBytes != null) {
                     val transcoded = File(
                         context.cacheDir,
                         "media_chunk_send/transcoded-${System.currentTimeMillis()}.mp4",
                     ).apply { parentFile?.mkdirs() }
                     _state.update {
-                        it.copy(compressingVideo = CompressingVideo(pending.file))
+                        it.copy(compressingVideo = CompressingVideo(pending.file, transferId = transferId))
                     }
                     val done = com.relay.sms.media.VideoTranscoder
-                        .transcode(pending.file, transcoded, capBytes) { progress ->
+                        .transcode(
+                            pending.file,
+                            transcoded,
+                            videoTargetBytes,
+                            shouldCancel = { hdCancelStore.isCancelled(transferId) },
+                        ) { progress ->
                             _state.update { state ->
                                 val current = state.compressingVideo
                                 if (current?.file == pending.file) {
@@ -6296,11 +6319,20 @@ class ThreadViewModel @Inject constructor(
                             }
                         }
                     if (done == null) {
-                        lowerQualityFailed = true
-                        return@withContext false
+                        if (hdCancelStore.isCancelled(transferId)) {
+                            cancelledByUser = true
+                            return@withContext false
+                        }
+                        // Routine compression is an optimization:
+                        // failure under the cap sends the original.
+                        if (capBytes != null && pending.file.length() > capBytes) {
+                            lowerQualityFailed = true
+                            return@withContext false
+                        }
+                    } else {
+                        sendFile = done
+                        ext = "mp4"
                     }
-                    sendFile = done
-                    ext = "mp4"
                 }
                 val bytes = runCatching { sendFile.readBytes() }.getOrNull()
                     ?: return@withContext false
@@ -6477,7 +6509,7 @@ class ThreadViewModel @Inject constructor(
             com.relay.sms.data.local.db.entity.E2ePeerState.ENCRYPTED ||
             _state.value.e2eGroupState ==
             com.relay.sms.e2e.GroupEncryptionState.Encrypted
-        if (!cachedSettings.value.sending.chunkedHdSending) {
+        if (!cachedSettings.value.sending.effectiveChunkedHdSending) {
             _events.tryEmit(
                 Event.ShowSnackbar(
                     context.getString(com.relay.sms.R.string.chunked_hd_off),
@@ -6638,6 +6670,8 @@ class ThreadViewModel @Inject constructor(
      * whole thing to the hub, which does the same there; the
      * local tombstone hides the card here meanwhile.
      */
+    fun cancelCompressingVideo(transferId: String) { hdCancelStore.cancel(transferId) }
+
     fun cancelChunkedTransfers(
         requests: List<com.relay.sms.stickers.ChunkedTransferCancelRequest>,
     ) {

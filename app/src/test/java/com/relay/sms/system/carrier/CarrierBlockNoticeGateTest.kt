@@ -42,6 +42,7 @@ class CarrierBlockNoticeGateTest {
         val noticeStore: E2eNoticeStore = mockk(),
         val blockStore: CarrierBlockStore = CarrierBlockStore(null),
         val recorder: E2eFailureRecorder = mockk(relaxed = true),
+        var carrierSafeEnabled: Boolean = false,
     ) {
         val gate = CarrierBlockNoticeGate(
             reader,
@@ -49,7 +50,7 @@ class CarrierBlockNoticeGateTest {
             noticeStore,
             blockStore,
             recorder,
-        )
+        ) { carrierSafeEnabled = true }
     }
 
     @Test
@@ -68,7 +69,7 @@ class CarrierBlockNoticeGateTest {
         val h = Harness()
         every { h.reader.insertInboxSms(any(), any(), any(), any()) } returns null
         coEvery { h.repo.findOneToOneConversationId(address) } returns 7L
-        coEvery { h.noticeStore.recordCarrierBlocked(7L, now, any()) } returns true
+        coEvery { h.noticeStore.recordCarrierBlocked(7L, now, any(), any()) } returns true
 
         val handled = h.gate.handle(address, noticeBody, now, null, now)
 
@@ -76,8 +77,9 @@ class CarrierBlockNoticeGateTest {
         verify(exactly = 1) {
             h.reader.insertInboxSms(address, noticeBody, now, null)
         }
-        coVerify(exactly = 1) { h.noticeStore.recordCarrierBlocked(7L, now, any()) }
+        coVerify(exactly = 1) { h.noticeStore.recordCarrierBlocked(7L, now, any(), any()) }
         assertThat(h.blockStore.isBlocked(address, now)).isTrue()
+        assertThat(h.carrierSafeEnabled).isTrue()
     }
 
     @Test
@@ -89,7 +91,7 @@ class CarrierBlockNoticeGateTest {
         val handled = h.gate.handle(address, noticeBody, now, null, now)
 
         assertThat(handled).isTrue()
-        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any()) }
+        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any(), any()) }
         assertThat(h.blockStore.isBlocked(address, now)).isTrue()
     }
 
@@ -98,7 +100,7 @@ class CarrierBlockNoticeGateTest {
         val h = Harness()
         every { h.reader.insertInboxSms(any(), any(), any(), any()) } returns null
         coEvery { h.repo.findOneToOneConversationId(address) } returns 7L
-        coEvery { h.noticeStore.recordCarrierBlocked(7L, any(), any()) } returnsMany
+        coEvery { h.noticeStore.recordCarrierBlocked(7L, any(), any(), any()) } returnsMany
             listOf(true, false, false)
 
         repeat(3) { i ->
@@ -113,6 +115,17 @@ class CarrierBlockNoticeGateTest {
     }
 
     @Test
+    fun `a future-dated notice starts no cooldown`() = runTest {
+        val h = Harness()
+        every { h.reader.insertInboxSms(any(), any(), any(), any()) } returns null
+        val future = now + CarrierBlockNoticeGate.FRESH_NOTICE_MS + 1
+
+        assertThat(h.gate.handle(address, noticeBody, future, null, now)).isTrue()
+        assertThat(h.blockStore.isBlocked(address, now)).isFalse()
+        assertThat(h.carrierSafeEnabled).isFalse()
+    }
+
+    @Test
     fun `an old notice is suppressed but starts no cooldown`() = runTest {
         val h = Harness()
         every { h.reader.insertInboxSms(any(), any(), any(), any()) } returns null
@@ -122,6 +135,6 @@ class CarrierBlockNoticeGateTest {
 
         assertThat(handled).isTrue()
         assertThat(h.blockStore.isBlocked(address, now)).isFalse()
-        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any()) }
+        coVerify(exactly = 0) { h.noticeStore.recordCarrierBlocked(any(), any(), any(), any()) }
     }
 }

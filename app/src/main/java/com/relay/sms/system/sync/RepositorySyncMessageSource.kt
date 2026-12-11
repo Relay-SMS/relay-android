@@ -795,20 +795,20 @@ class RepositorySyncMessageSource @Inject constructor(
         attachments: List<SendAttachmentInput>?,
     ): SendResult {
         val hasAttachments = !attachments.isNullOrEmpty()
-        if (body.isBlank() && !hasAttachments) {
-            // The desktop refuses blank bodies client-side, so this is
-            // a client bug, not a user error — the generic code fits.
-            // A blank body WITH attachments is a photo-only send, and
-            // is allowed (the phone's own composer sends those too).
+        val tooLong = body.toByteArray(Charsets.UTF_8).size >
+            SyncProtocol.MAX_SEND_BODY_BYTES
+        if ((body.isBlank() && !hasAttachments) || tooLong) {
             return SendResult.Failed(
-                SyncProtocol.MessageFailed.INTERNAL,
-                "The message could not be sent.",
-            )
-        }
-        if (body.toByteArray(Charsets.UTF_8).size > SyncProtocol.MAX_SEND_BODY_BYTES) {
-            return SendResult.Failed(
-                SyncProtocol.MessageFailed.MESSAGE_TOO_LONG,
-                "The message is too long to send.",
+                if (tooLong) {
+                    SyncProtocol.MessageFailed.MESSAGE_TOO_LONG
+                } else {
+                    SyncProtocol.MessageFailed.INTERNAL
+                },
+                if (tooLong) {
+                    "The message is too long to send."
+                } else {
+                    "The message could not be sent."
+                },
             )
         }
         val conversation = resolveActionTarget(conversationId)
@@ -816,6 +816,15 @@ class RepositorySyncMessageSource @Inject constructor(
                 SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
                 "Conversation not found.",
             )
+        if (!attachments.isNullOrEmpty() &&
+            com.relay.sms.system.carrier.CarrierBlockStore(context)
+                .anyBlocked(conversation.addresses.map { it.raw })
+        ) {
+            return SendResult.Failed(
+                SyncProtocol.MessageFailed.SEND_FAILED,
+                "Your carrier is blocking messages to this contact right now — try again later.",
+            )
+        }
         return sendMutex.withLock {
             val existing = repository.findMessageByClientMessageId(clientMessageId)
             if (existing != null) {
@@ -843,7 +852,7 @@ class RepositorySyncMessageSource @Inject constructor(
             val chunkRefs = payloads.mapNotNull { parseChunkTransfer(it.displayName) }
             if (chunkRefs.isNotEmpty()) {
                 val hdOff = chunkRefs.any { it.kindKey != "pack" } &&
-                    !(settings.hydratedOrNull() ?: AppSettings()).sending.chunkedHdSending
+                    !(settings.hydratedOrNull() ?: AppSettings()).sending.effectiveChunkedHdSending
                 if (!isEncryptedConversation(conversation) || hdOff) {
                     return@withLock SendResult.Failed(
                         SyncProtocol.MessageFailed.SEND_FAILED,

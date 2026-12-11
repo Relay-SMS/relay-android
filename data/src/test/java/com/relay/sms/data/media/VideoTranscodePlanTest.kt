@@ -40,6 +40,22 @@ class VideoTranscodePlanTest {
     }
 
     @Test
+    fun `routine compression targets large inefficient video only`() {
+        val cap = 64L * 220 * 1024
+        // 10 MB, 1080p, 20 s = 4 Mb/s source -> ~2.63 MB/s target plan.
+        val target = plannedVideoTargetBytes(10L * 1024 * 1024, 1920, 1080, 20_000, cap)
+        assertThat(target).isNotNull()
+        assertThat(target!!).isLessThan(7_500_000L)
+        // Small and already-efficient videos stay original.
+        assertThat(plannedVideoTargetBytes(1024L * 1024, 1280, 720, 20_000, cap)).isNull()
+        assertThat(plannedVideoTargetBytes(5L * 1024 * 1024, 1280, 720, 20_000, cap)).isNull()
+        // Over cap always targets cap; long video uses 480p bitrate.
+        assertThat(plannedVideoTargetBytes(cap + 1, 3840, 2160, 20_000, cap)).isEqualTo(cap)
+        val long = plannedVideoTargetBytes(30L * 1024 * 1024, 1920, 1080, 120_000, cap)
+        assertThat(long!!).isLessThan(31L * 1024 * 1024)
+    }
+
+    @Test
     fun `bitrate clamps at both ends`() {
         assertThat(targetVideoBitrate(1_000, 600_000, 128_000))
             .isEqualTo(MIN_VIDEO_BITRATE)

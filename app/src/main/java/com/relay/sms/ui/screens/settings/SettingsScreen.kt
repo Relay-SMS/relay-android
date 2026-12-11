@@ -1399,11 +1399,29 @@ private fun SendingSectionContent(
                 RelaySwitchRow(
                     iconPainter = painterResource(R.drawable.ic_image_outline),
                     title = stringResource(R.string.settings_chunked_hd_title),
-                    checked = sending.chunkedHdSending,
+                    checked = sending.effectiveChunkedHdSending,
                     onCheckedChange = { v ->
-                        onUpdate { it.copy(sending = it.sending.copy(chunkedHdSending = v)) }
+                        onUpdate {
+                            it.copy(
+                                sending = it.sending.copy(
+                                    chunkedHdSending = v,
+                                    carrierSafeMode = if (v) false else it.sending.carrierSafeMode,
+                                ),
+                            )
+                        }
                     },
                     infoText = stringResource(R.string.settings_chunked_hd_desc),
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    iconPainter = painterResource(R.drawable.ic_image_outline),
+                    title = stringResource(R.string.settings_carrier_safe_title),
+                    checked = sending.carrierSafeMode,
+                    onCheckedChange = { v ->
+                        onUpdate { it.copy(sending = it.sending.copy(carrierSafeMode = v)) }
+                    },
+                    infoText = stringResource(R.string.settings_carrier_safe_desc),
                 )
             }
             // Round 62 — delayed sending: hold a composer send for a

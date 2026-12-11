@@ -266,6 +266,14 @@ data class SendingSettings(
      */
     val chunkedHdSending: Boolean = true,
     /**
+     * Carrier-safe mode: auto-enabled by a fresh carrier
+     * message-blocking notice and left on until the user turns
+     * HD back on. While on, chunked HD is off (standard
+     * compressed MMS after cooldown) and automatic signals are
+     * reduced. The user's HD preference above is preserved.
+     */
+    val carrierSafeMode: Boolean = false,
+    /**
      * Round 62 — delayed sending: seconds to hold a composer send
      * before it fires (0 = off, the send goes out immediately as
      * before). The hold reuses the scheduled-message path
@@ -429,7 +437,11 @@ data class SendingSettings(
      * gardent la forme brute saisie par l'utilisateur.
      */
     val defaultRegionIso: String? = null,
-)
+) {
+    /** HD actually available: user preference minus carrier-safe. */
+    val effectiveChunkedHdSending: Boolean
+        get() = chunkedHdSending && !carrierSafeMode
+}
 
 enum class MmsImageQuality { HIGH, BALANCED, ECONOMY }
 

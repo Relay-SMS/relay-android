@@ -225,7 +225,7 @@ class ProfileSender @Inject constructor(
         includeChunks: Boolean = true,
         forceChunks: Boolean = false,
     ): Boolean {
-        if (isBlocked(address) || carrierBlocked(carrierBlockStore, address)) {
+        if (isBlocked(address) || carrierBlocked(carrierBlockStore)) {
             return false
         }
         // Hard stop (Kristin 2026-12-08): no active
@@ -598,7 +598,7 @@ class ProfileSender @Inject constructor(
             // either (2026-12-11): this path sends the packet
             // directly, bypassing [sendProfile]'s gates, so the
             // same two checks filter the target list here.
-            val unblocked = addresses.filter { !isBlocked(it) && !carrierBlocked(carrierBlockStore, it) }
+            val unblocked = addresses.filter { !isBlocked(it) && !carrierBlocked(carrierBlockStore) }
             val targets = if (recent == null) {
                 unblocked
             } else {
@@ -783,7 +783,7 @@ class ProfileSender @Inject constructor(
         // Carrier blocking (2026-12-11): no automatic
         // profile traffic into a carrier block. (User-blocked
         // is gated by the signal-handler callers.)
-        if (carrierBlocked(carrierBlockStore, address)) return false
+        if (carrierBlocked(carrierBlockStore)) return false
         val packet = runCatching {
             ProfileAvatarChunkRequestPacket.encode(
                 updatedAtMs,
@@ -821,7 +821,7 @@ class ProfileSender @Inject constructor(
         // Carrier blocking (2026-12-11): no automatic
         // profile traffic into a carrier block. (User-blocked
         // is gated by the signal-handler callers.)
-        if (carrierBlocked(carrierBlockStore, address)) return false
+        if (carrierBlocked(carrierBlockStore)) return false
         val packet = runCatching {
             ProfileRequestPacket.encode(
                 knownUpdatedAtMs,
@@ -860,7 +860,7 @@ class ProfileSender @Inject constructor(
         // senders; this is the same gate at the send funnel,
         // folded into the state read (a blocked sender reads
         // as not-encrypted and refuses below).
-        val senderBlocked = isBlocked(address) || carrierBlocked(carrierBlockStore, address)
+        val senderBlocked = isBlocked(address) || carrierBlocked(carrierBlockStore)
         val state = if (senderBlocked) null else runCatching { peerRepository.state(address) }.getOrNull()
         val snapshot = if (state == E2ePeerState.ENCRYPTED) {
             runCatching { ownProfileRepository.snapshot() }.getOrNull()
@@ -1084,5 +1084,5 @@ private data class PendingAck(
 )
 
 /** Carrier-blocking gate shared by [ProfileSender]'s funnels (2026-12-11). */
-private fun carrierBlocked(store: CarrierBlockStore?, address: String): Boolean =
-    store?.isBlocked(address) == true
+private fun carrierBlocked(store: CarrierBlockStore?): Boolean =
+    store?.isAutomaticBlocked() == true

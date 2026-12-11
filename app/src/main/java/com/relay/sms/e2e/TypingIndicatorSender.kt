@@ -93,7 +93,7 @@ class TypingIndicatorSender @Inject constructor(
 
     /** One data SMS on the handshake port; `true` when accepted. */
     private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean {
-        if (carrierBlockStore?.isBlocked(address) == true) return false
+        if (carrierBlockStore?.isAutomaticBlocked() == true) return false
         // Coalescing (2026-12-11): replaceable signals
         // inside a 1 s window collapse to the first —
         // the next state change/heartbeat re-sends, and

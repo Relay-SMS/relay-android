@@ -160,7 +160,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Ihr Mobilfunkanbieter blockiert gerade Nachrichten an %1$s — große Sendungen sind für eine Weile pausiert.</string>
+    <string name="e2e_notice_carrier_blocked">Ihr Mobilfunkanbieter hat eine Nachricht an %1$s blockiert — automatische Signale sind 24 Stunden pausiert, große Sendungen kürzer. Anbietersicherer Modus ist an.</string>
     <string name="call_notice_missed">Verpasster Anruf von %1$s</string>
     <string name="call_notice_incoming">Eingehender Anruf von %1$s</string>
     <string name="call_notice_incoming_duration">Eingehender Anruf von %1$s · %2$s</string>
@@ -1291,12 +1291,15 @@
     <string name="sticker_chunk_waiting">Warten auf den Rest dieses Stickers…</string>
     <string name="settings_chunked_hd_title">HD-Versand an Relay-Kontakte</string>
     <string name="settings_chunked_hd_desc">Wenn Sie einen großen Sticker, ein großes Foto, GIF oder Video an jemanden mit Relay senden, teilt Relay die Datei auf mehrere MMS-Nachrichten auf und setzt sie auf dem anderen Telefon wieder zusammen. Die Grenzen liegen bei etwa 7 MB für ein Foto oder GIF, 3,5 MB für einen Sticker und 14 MB für ein Video. Große Fotos werden automatisch auf HD (1920 px, etwa 500 KB) komprimiert und größere Videos passend transkodiert; zu große Sticker und GIFs werden abgelehnt. Bei Dateien über 64 MB erscheint zuerst eine Warnung; sie werden dann nach Möglichkeit passend komprimiert oder transkodiert. Dateien über 512 MB können nicht ausgewählt werden. Das funktioniert nur von Relay zu Relay und verwendet mehrere MMS-Nachrichten; bei einem begrenzten SMS/MMS-Tarif sollten Sie dies eventuell ausschalten — große Dateien werden dann wie bisher komprimiert oder abgelehnt. HD erfordert MMS/Daten Ihres Anbieters und weicht nicht auf Daten-SMS aus.</string>
+    <string name="settings_carrier_safe_title">Anbietersicherer Modus</string>
+    <string name="settings_carrier_safe_desc">Wird nach einer Anbietersperre automatisch eingeschaltet. HD-Versand ist aus, Medien nutzen nach der Pause normale komprimierte MMS, und automatische Signale sind reduziert. Schalten Sie HD oben wieder ein, um den Modus zu verlassen.</string>
     <string name="chunked_hd_off">HD-Versand ist aus (Einstellungen → Senden).</string>
     <string name="chunked_encrypt_failed">Dies konnte nicht verschlüsselt gesendet werden und wurde nicht gesendet. Bitte erneut versuchen.</string>
     <string name="carrier_blocked_send_paused">Ihr Mobilfunkanbieter blockiert gerade Nachrichten an diesen Kontakt — versuchen Sie es später erneut.</string>
     <string name="carrier_cooldown_title">Anbieter-Abkühlphase</string>
-    <string name="carrier_cooldown_body">Ihr Mobilfunkanbieter hat schnelles oder großes Senden an %1$s markiert und blockiert gerade Nachrichten. Relay hat große Sendungen, Sticker, Schreibanzeige, Anwesenheit, Lesebestätigungen und Profilupdates an diesen Kontakt pausiert, damit die Blockierung enden kann. Normaler Text geht noch, kann aber auch blockiert werden. %1$s sieht diesen Hinweis vielleicht nicht, und Relay meldet ihn nicht — zusätzliche Nachrichten würden nur mehr Verkehr erzeugen. Das Senden geht automatisch weiter.</string>
+    <string name="carrier_cooldown_body">Ihr Mobilfunkanbieter hat eine Nachrichtensperre für %1$s gemeldet. Das bedeutet meist, dass Ihre Leitung wegen schnellen oder großen Sendens markiert wurde — auch ohne kürzlich an %1$s geschrieben zu haben, weil Relay kleine automatische Signale sendet. Relay pausiert Entdeckung, Anwesenheit, Schreibanzeige, Lesebestätigungen, Profil-/Avatar-Updates und Startsignale an alle für 24 Stunden. Große/HD-Sendungen pausieren kürzer (zuerst 30 Minuten, bei Wiederholung länger) und können danach manuell erneut versucht werden. Normaler Text geht noch, kann aber auch blockiert werden. %1$s sieht diesen Hinweis vielleicht nicht, und Relay meldet ihn nicht — zusätzliche Nachrichten würden nur mehr Verkehr erzeugen. Der anbietersichere Modus ist jetzt an: Große Sendungen kurz hintereinander haben dies wahrscheinlich ausgelöst; nach der Pause nutzen Medien normale komprimierte MMS und automatische Signale bleiben reduziert, bis Sie HD in Einstellungen → Senden wieder einschalten.</string>
     <string name="carrier_cooldown_banner">Abkühlphase — große Sendungen pausiert. Tippen für mehr.</string>
+    <string name="carrier_cooldown_banner_automatic">Anbieter-Abkühlphase — automatische Signale 24 Stunden pausiert. Tippen für mehr.</string>
     <string name="sticker_send_failed">Dieser Sticker konnte nicht gesendet werden.</string>
     <string name="sticker_too_large">Dieser Sticker ist zu groß zum Senden (über 280 KB). Hätte die Person Relay, könnte er in Teilen gesendet werden.</string>
     <string name="sticker_over_parts_cap">Dieser Sticker ist zu groß zum Senden, selbst in Teilen.</string>

@@ -161,7 +161,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Il tuo operatore sta bloccando i messaggi a %1$s in questo momento — gli invii di grandi dimensioni sono in pausa per un po\'.</string>
+    <string name="e2e_notice_carrier_blocked">Il tuo operatore ha bloccato un messaggio a %1$s — segnali automatici in pausa per 24 ore, invii grandi per meno tempo. Modalità sicura per l’operatore attiva.</string>
     <string name="call_notice_missed">Chiamata persa da %1$s</string>
     <string name="call_notice_incoming">Chiamata in arrivo da %1$s</string>
     <string name="call_notice_incoming_duration">Chiamata in arrivo da %1$s · %2$s</string>
@@ -1297,12 +1297,15 @@
     <string name="sticker_chunk_waiting">In attesa del resto di questo adesivo…</string>
     <string name="settings_chunked_hd_title">Invio HD ai contatti Relay</string>
     <string name="settings_chunked_hd_desc">Quando invii un adesivo, una foto, una GIF o un video di grandi dimensioni a qualcuno su Relay, Relay lo divide in più messaggi MMS e lo ricompone sul suo telefono. I limiti sono circa 7 MB per una foto o una GIF, 3,5 MB per un adesivo e 14 MB per un video. Le foto grandi vengono compresse automaticamente in HD (1920 px, circa 500 KB) e i video più grandi transcodificati per adattarsi; adesivi e GIF troppo grandi vengono rifiutati. I file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. Funziona solo da Relay a Relay e usa più messaggi MMS, quindi se il tuo piano ha SMS/MMS limitati potresti volerlo disattivare: i file grandi verranno compressi o rifiutati come prima. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati.</string>
+    <string name="settings_carrier_safe_title">Modalità sicura per l’operatore</string>
+    <string name="settings_carrier_safe_desc">Attivata automaticamente dopo un blocco dell’operatore. L’invio HD è disattivato, i media usano MMS compressi standard dopo la pausa e i segnali automatici sono ridotti. Riattiva l’HD sopra per uscire da questa modalità.</string>
     <string name="chunked_hd_off">L\'invio HD è disattivato (Impostazioni → Invio).</string>
     <string name="chunked_encrypt_failed">Non è stato possibile cifrare questo per l\'invio, quindi non è stato inviato. Riprova.</string>
     <string name="carrier_blocked_send_paused">Il tuo operatore sta bloccando i messaggi a questo contatto in questo momento — riprova più tardi.</string>
     <string name="carrier_cooldown_title">Pausa operatore</string>
-    <string name="carrier_cooldown_body">Il tuo operatore ha segnalato invii rapidi o grandi a %1$s e sta bloccando i messaggi. Relay ha messo in pausa invii grandi, sticker, digitazione, presenza, conferme di lettura e profilo verso questo contatto, così il blocco può finire. Il testo normale resta disponibile, ma l’operatore potrebbe bloccarlo. %1$s potrebbe non vedere questo avviso e Relay non glielo comunica: altri messaggi aggiungerebbero solo traffico. L’invio riprende automaticamente.</string>
+    <string name="carrier_cooldown_body">Il tuo operatore ha segnalato un blocco per %1$s. Di solito significa che la tua linea è stata segnalata per invii rapidi o grandi, anche senza aver scritto di recente a %1$s, perché Relay invia piccoli segnali automatici. Relay ha messo in pausa scoperta, presenza, digitazione, conferme di lettura, profilo/avatar e segnali di avvio per tutti per 24 ore. Gli invii grandi/HD si fermano per meno tempo (30 minuti all’inizio, di più se si ripete) e poi possono essere riprovati manualmente. Il testo normale resta disponibile, ma l’operatore potrebbe bloccarlo. %1$s potrebbe non vedere questo avviso e Relay non glielo comunica: altri messaggi aggiungerebbero solo traffico. La modalità sicura per l’operatore è attiva: probabilmente l’hanno causata invii grandi ravvicinati; dopo la pausa i media useranno MMS compressi standard e i segnali automatici resteranno ridotti finché non riattivi l’HD in Impostazioni → Invio.</string>
     <string name="carrier_cooldown_banner">Pausa operatore — invii grandi in pausa. Tocca per saperne di più.</string>
+    <string name="carrier_cooldown_banner_automatic">Pausa operatore — segnali automatici in pausa per 24 ore. Tocca per saperne di più.</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
     <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato (oltre 280 KB). Se avessero Relay, potrebbe essere inviato in più parti.</string>
     <string name="sticker_over_parts_cap">Questo adesivo è troppo grande da inviare, anche in parti.</string>

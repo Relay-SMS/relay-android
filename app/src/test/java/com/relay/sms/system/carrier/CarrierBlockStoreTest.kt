@@ -15,11 +15,12 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * The carrier-blocking backoff (2026-12-11): first notice
- * pauses 30 minutes, a burst inside the episode only refreshes,
- * a new episode soon after escalates to the cap, a quiet day
- * resets, and the state survives a new instance over the same
- * file (process death / context-built ViewModel instances).
+ * The carrier-blocking backoff (2026-12-11): HD/large sends
+ * pause 30 minutes at first, a burst only refreshes, a new
+ * episode soon after escalates to the cap, and a quiet day
+ * resets. Automatic nonessential traffic has its own flat
+ * 24-hour account-wide gate. State survives a new instance
+ * over the same file (process death / ViewModel instances).
  */
 class CarrierBlockStoreTest {
 
@@ -36,7 +37,23 @@ class CarrierBlockStoreTest {
         assertThat(store.isBlocked(address, now)).isTrue()
         assertThat(store.isBlocked(address, until - 1)).isTrue()
         assertThat(store.isBlocked(address, until)).isFalse()
-        assertThat(store.isBlocked("+15557654321", now)).isFalse()
+        // Account-wide HD gate, plus the separate flat
+        // 24-hour automatic-traffic gate.
+        assertThat(store.isBlocked("+15557654321", now)).isTrue()
+        assertThat(store.isGloballyBlocked(now)).isTrue()
+        assertThat(store.automaticBlockedUntil(now))
+            .isEqualTo(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS)
+        assertThat(store.isAutomaticBlocked(until)).isTrue()
+        assertThat(
+            store.isAutomaticBlocked(
+                now + CarrierBlockStore.AUTOMATIC_BLOCK_MS - 1,
+            ),
+        ).isTrue()
+        assertThat(
+            store.isAutomaticBlocked(
+                now + CarrierBlockStore.AUTOMATIC_BLOCK_MS,
+            ),
+        ).isFalse()
     }
 
     @Test
@@ -46,7 +63,7 @@ class CarrierBlockStoreTest {
 
         assertThat(store.isBlocked("5551234567", now)).isTrue()
         assertThat(store.anyBlocked(listOf("+15557654321", "5551234567"), now)).isTrue()
-        assertThat(store.anyBlocked(listOf("+15557654321"), now)).isFalse()
+        assertThat(store.anyBlocked(listOf("+15557654321"), now)).isTrue()
     }
 
     @Test
@@ -59,6 +76,10 @@ class CarrierBlockStoreTest {
 
         assertThat(until)
             .isEqualTo(now + 5 * minute + CarrierBlockStore.BASE_BLOCK_MS)
+        assertThat(store.automaticBlockedUntil(now))
+            .isEqualTo(
+                now + 5 * minute + CarrierBlockStore.AUTOMATIC_BLOCK_MS,
+            )
     }
 
     @Test
@@ -105,6 +126,8 @@ class CarrierBlockStoreTest {
         assertThat(reopened.isBlocked(address, now + minute)).isTrue()
         assertThat(reopened.blockedUntil(address, now))
             .isEqualTo(now + CarrierBlockStore.BASE_BLOCK_MS)
+        assertThat(reopened.automaticBlockedUntil(now))
+            .isEqualTo(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS)
     }
 
     @Test

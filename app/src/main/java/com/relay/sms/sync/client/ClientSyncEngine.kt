@@ -1375,7 +1375,9 @@ class ClientSyncEngine @Inject constructor(
             // from the snapshot and live: the tablet writes them
             // into its own settings, so its list renders the
             // same avatars, tabs and preview lines as the phone's.
-            is ServerFrame.DisplaySettings -> onDisplaySettings(frame.value)
+            is ServerFrame.DisplaySettings,
+            is ServerFrame.EncryptionSettings,
+            -> onSettingsFrame(frame)
 
             // Vault-PIN sync — the hub's Vault PIN gate state,
             // from the snapshot and live: the tablet stores the
@@ -2423,6 +2425,23 @@ class ClientSyncEngine @Inject constructor(
         }
     }
 
+    private suspend fun onSettingsFrame(frame: ServerFrame) {
+        when (frame) {
+            is ServerFrame.DisplaySettings -> onDisplaySettings(frame.value)
+            is ServerFrame.EncryptionSettings -> onEncryptionSettings(frame.value)
+            else -> Unit
+        }
+    }
+
+    private suspend fun onEncryptionSettings(value: SyncProtocol.EncryptionSettings) {
+        val settings = displaySeams.settingsSource ?: return
+        runCatching {
+            settings.update {
+                it.copy(sending = it.sending.copy(carrierSafeMode = value.carrierSafeMode))
+            }
+        }
+    }
+
     private suspend fun onDisplaySettings(value: SyncProtocol.DisplaySettings) {
         val settings = displaySeams.settingsSource ?: return
         runCatching {
@@ -2633,7 +2652,16 @@ class ClientSyncEngine @Inject constructor(
             conversationId = row.id,
             kind = kind,
             date = notice.date,
-            subject = notice.subject?.canonicalPhone(),
+            // Carrier/call notices carry a timestamp/duration
+            // in subject, not an address — canonicalizing it
+            // as a phone number would corrupt the expiry.
+            subject = when (kind) {
+                E2eNoticeKind.CARRIER_BLOCKED,
+                E2eNoticeKind.CALL_MISSED,
+                E2eNoticeKind.CALL_INCOMING,
+                E2eNoticeKind.CALL_OUTGOING -> notice.subject
+                else -> notice.subject?.canonicalPhone()
+            },
         )
     }
 

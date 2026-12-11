@@ -378,6 +378,7 @@ class SettingsRepository(
                 mmsImageQuality = enumOr(p, K.mmsQuality, MmsImageQuality.BALANCED, MmsImageQuality::valueOf),
                 deliveryReports = p[K.deliveryReports] ?: true,
                 chunkedHdSending = p[K.chunkedHdSending] ?: true,
+                carrierSafeMode = p[K.carrierSafeMode] ?: false,
                 // Round 62 — an unknown stored value falls back to 0
                 // (off): a delay must never be invented by a bad read.
                 sendDelaySeconds = (p[K.sendDelaySeconds] ?: 0).takeIf { it in 0..10 } ?: 0,
@@ -635,6 +636,7 @@ class SettingsRepository(
         this[K.mmsQuality] = s.sending.mmsImageQuality.name
         this[K.deliveryReports] = s.sending.deliveryReports
         this[K.chunkedHdSending] = s.sending.chunkedHdSending
+        this[K.carrierSafeMode] = s.sending.carrierSafeMode
         this[K.sendDelaySeconds] = s.sending.sendDelaySeconds
         this[K.verificationCodeRetention] = s.sending.verificationCodeRetention.name
         // Round 71 — voice codec + length limit (Settings → Sending).
@@ -868,6 +870,7 @@ class SettingsRepository(
         val mmsQuality = stringPreferencesKey("send.mmsQuality")
         val deliveryReports = booleanPreferencesKey("send.delivery")
         val chunkedHdSending = booleanPreferencesKey("send.chunkedHd")
+        val carrierSafeMode = booleanPreferencesKey("send.carrierSafeMode")
 
         // Round 62 — delayed sending, in seconds (0 = off).
         val sendDelaySeconds = intPreferencesKey("send.sendDelaySeconds")

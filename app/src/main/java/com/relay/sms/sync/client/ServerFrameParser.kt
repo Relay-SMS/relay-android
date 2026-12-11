@@ -106,6 +106,9 @@ sealed interface ServerFrame {
      */
     data class DisplaySettings(val value: SyncProtocol.DisplaySettings) : ServerFrame
 
+    /** Carrier-safe mode from the hub encryption-settings frame. */
+    data class EncryptionSettings(val value: SyncProtocol.EncryptionSettings) : ServerFrame
+
     /**
      * Vault-PIN sync — the hub's Vault PIN gate state (after
      * every snapshot, right after `display_settings`, and live
@@ -380,6 +383,8 @@ object ServerFrameParser {
         // 1..2 is malformed (the desktop drops it the same way):
         // the hub only ever sends 1 or 2, so a value outside
         // the range means a corrupt frame, not a new choice.
+        "encryption_settings" -> decode<SyncProtocol.EncryptionSettings>(obj)
+            ?.let(ServerFrame::EncryptionSettings) ?: ServerFrame.Malformed
         "display_settings" -> decode<SyncProtocol.DisplaySettings>(obj)
             ?.takeIf { it.previewLines in 1..2 }
             ?.let(ServerFrame::DisplaySettings) ?: ServerFrame.Malformed

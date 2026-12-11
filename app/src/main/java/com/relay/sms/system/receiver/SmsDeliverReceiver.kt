@@ -527,7 +527,11 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             deps.noticeStore,
             deps.carrierBlockStore,
             deps.failureRecorder,
-        ).handle(address, body, ts, subId)
+        ) {
+            deps.settings.update {
+                it.copy(sending = it.sending.copy(carrierSafeMode = true))
+            }
+        }.handle(address, body, ts, subId)
 }
 
 /**

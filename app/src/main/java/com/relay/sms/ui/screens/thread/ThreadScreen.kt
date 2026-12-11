@@ -2387,6 +2387,9 @@ fun ThreadScreen(
                     progress = compressing.progress,
                     videoImageLoader =
                         com.relay.sms.stickers.rememberVideoImageLoader(),
+                    onCancel = compressing.transferId?.let { id ->
+                        { viewModel.cancelCompressingVideo(id) }
+                    },
                 )
             }
         }
@@ -3069,17 +3072,24 @@ fun ThreadScreen(
                     // counts it down and offers Cancel (which restores
                     // the text to the composer).
                     // Carrier cooldown: synced notice subject is
-                    // the blocked-until time (hub + tablet show
-                    // the same state). Plain text stays enabled;
-                    // tap explains. Peer is never notified.
+                    // "hdUntil|automaticUntil" (hub + tablet show
+                    // the same state; older notices carry one
+                    // value). Plain text stays enabled; tap
+                    // explains. Peer is never notified.
                     run {
-                        val blockedUntil = state.e2eNotices
+                        val subject = state.e2eNotices
                             .lastOrNull {
                                 it.kind ==
                                     com.relay.sms.data.local.db.entity
                                         .E2eNoticeKind.CARRIER_BLOCKED
                             }
-                            ?.subject?.toLongOrNull() ?: 0L
+                            ?.subject
+                        val hdUntil = subject?.substringBefore('|')
+                            ?.toLongOrNull() ?: 0L
+                        val automaticUntil = subject
+                            ?.substringAfter('|', "")
+                            ?.toLongOrNull() ?: 0L
+                        val blockedUntil = maxOf(hdUntil, automaticUntil)
                         var nowMs by remember(blockedUntil) {
                             mutableStateOf(System.currentTimeMillis())
                         }
@@ -3094,7 +3104,12 @@ fun ThreadScreen(
                             var showCooldown by remember { mutableStateOf(false) }
                             Text(
                                 text = stringResource(
-                                    R.string.carrier_cooldown_banner,
+                                    if (hdUntil > nowMs) {
+                                        R.string.carrier_cooldown_banner
+                                    } else {
+                                        R.string
+                                            .carrier_cooldown_banner_automatic
+                                    },
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()

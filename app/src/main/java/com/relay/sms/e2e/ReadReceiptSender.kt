@@ -93,7 +93,7 @@ class ReadReceiptSender @Inject constructor(
 
     /** One data SMS on the handshake port, under the read-receipt kind; `true` when accepted. */
     private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean {
-        if (carrierBlockStore?.isBlocked(address) == true) return false
+        if (carrierBlockStore?.isAutomaticBlocked() == true) return false
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,

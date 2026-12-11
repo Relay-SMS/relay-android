@@ -142,16 +142,22 @@ class E2eNoticeStore @Inject constructor(
         conversationId: Long,
         now: Long = System.currentTimeMillis(),
         blockedUntil: Long = 0L,
+        automaticBlockedUntil: Long = 0L,
     ): Boolean {
         val latest = noticesForConversation(conversationId)
             .lastOrNull { it.kind == E2eNoticeKind.CARRIER_BLOCKED }
-        // The subject carries the cooldown end (epoch ms) so
-        // linked tablet/desktop — which sync this notice over
-        // the device link — show the same composer warning and
-        // expiry. The PEER is never notified: the carrier
+        // The subject carries both cooldown ends
+        // ("hdUntil|automaticUntil", epoch ms) so linked
+        // tablet/desktop — which sync this notice over the
+        // device link — show the same composer warning and
+        // expiries. The PEER is never notified: the carrier
         // notice may only reach the sender, and telling the
         // peer would add traffic during the cooldown.
-        val subject = blockedUntil.takeIf { it > 0 }?.toString()
+        val subject = if (blockedUntil > 0 || automaticBlockedUntil > 0) {
+            "$blockedUntil|$automaticBlockedUntil"
+        } else {
+            null
+        }
         if (latest != null && now - latest.date < CARRIER_BLOCKED_DEDUPE_MS) {
             if (subject != null && subject != latest.subject) {
                 noticeDao.updateSubject(latest.id, subject)

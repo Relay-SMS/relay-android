@@ -61,6 +61,7 @@ class CarrierBlockNoticeGate(
     private val noticeStore: E2eNoticeStore,
     private val blockStore: CarrierBlockStore,
     private val recorder: E2eFailureRecorder,
+    private val enableCarrierSafeMode: (suspend () -> Unit)? = null,
 ) {
     suspend fun handle(
         address: String,
@@ -77,7 +78,7 @@ class CarrierBlockNoticeGate(
         // which the import path skips outright — must not pause
         // sending for a block that may already be over. It is
         // still suppressed as a bubble above.
-        if (ts > 0 && now - ts > FRESH_NOTICE_MS) {
+        if (ts <= 0 || kotlin.math.abs(now - ts) > FRESH_NOTICE_MS) {
             recorder.recordEvent(
                 "carrier-block-notice-stale",
                 "Old carrier message-blocking notice suppressed; " +
@@ -87,17 +88,29 @@ class CarrierBlockNoticeGate(
         }
         try {
             val blockedUntil = blockStore.recordNotice(address, now)
+            enableCarrierSafeMode?.invoke()
+            val automaticBlockedUntil = blockStore.automaticBlockedUntil(now)
             val conversationId = conversationRepo.findOneToOneConversationId(address)
             val pillRecorded = conversationId != null &&
-                noticeStore.recordCarrierBlocked(conversationId, now, blockedUntil)
+                noticeStore.recordCarrierBlocked(
+                    conversationId,
+                    now,
+                    blockedUntil,
+                    automaticBlockedUntil,
+                )
             // PII-free: the address never enters the log, only
             // the backoff shape does.
             recorder.recordEvent(
                 "carrier-block-notice",
                 "Carrier message-blocking notice received; " +
-                    "automatic sending paused for " +
+                    "HD sending paused for " +
                     "${(blockedUntil - now) / 60_000} min; " +
-                    "pill recorded=$pillRecorded.",
+                    "automatic signals paused for " +
+                    "${(automaticBlockedUntil - now) / 60_000} min; " +
+                    "pill recorded=$pillRecorded; " +
+                    "conversationId=$conversationId; " +
+                    "noticeAgeMs=${now - ts}; " +
+                    "global=${blockStore.isGloballyBlocked(now)}.",
             )
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce

@@ -400,7 +400,7 @@ class E2eProbeManager @Inject constructor(
     private suspend fun requestMissingProfile(conversationId: Long, address: String) {
         // Carrier blocking (2026-12-11): no profile-repair
         // traffic into a carrier block.
-        if (carrierBlockStore?.isBlocked(address) == true) return
+        if (carrierBlockStore?.isAutomaticBlocked() == true || settings.hydratedOrNull()?.sending?.carrierSafeMode == true) return
         val store = peerProfileStore
         val encrypted =
             runCatching { peers.state(address) }.getOrNull() == StoredPeerState.ENCRYPTED
@@ -462,7 +462,7 @@ class E2eProbeManager @Inject constructor(
     private suspend fun announceProfile(address: String) {
         // Carrier blocking (2026-12-11): no profile/avatar
         // burst into a carrier block.
-        if (carrierBlockStore?.isBlocked(address) == true) return
+        if (carrierBlockStore?.isAutomaticBlocked() == true || settings.hydratedOrNull()?.sending?.carrierSafeMode == true) return
         val sender = profileSender?.get() ?: return
         val subId = runCatching { settings.hydratedOrNull()?.sending?.defaultSubId }
             .getOrNull()
@@ -1142,7 +1142,7 @@ class E2eProbeManager @Inject constructor(
             // sweep — pauses while the carrier blocks this
             // address. Placed after the manual lift: an explicit
             // Retry tap is the user's call.
-            carrierBlockStore?.isBlocked(address, now) == true ->
+            carrierBlockStore?.isAutomaticBlocked(now) == true ->
                 ProbeGate.CarrierBlocked
             rescue && lastProbeAt != null && now - lastProbeAt < RESCUE_MIN_INTERVAL_MS ->
                 ProbeGate.ProbeTooSoon
@@ -1154,6 +1154,8 @@ class E2eProbeManager @Inject constructor(
                 now - lastProbeAt < EVIDENCE_MIN_INTERVAL_MS ->
                 ProbeGate.ProbeTooSoon
             evidence -> null
+            settings.hydratedOrNull()?.sending?.carrierSafeMode == true ->
+                ProbeGate.CarrierBlocked
             !(settings.hydratedOrNull()?.encryption?.autoDiscoverRelayContacts ?: false) ->
                 ProbeGate.DiscoveryOff
             else -> peers.canProbeReason(address, now)

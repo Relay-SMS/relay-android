@@ -495,6 +495,7 @@ internal fun CompressingVideoTile(
     progress: Float?,
     videoImageLoader: ImageLoader,
     modifier: Modifier = Modifier,
+    onCancel: (() -> Unit)? = null,
 ) {
     val compressing = stringResource(R.string.video_compressing)
     Row(
@@ -524,6 +525,12 @@ internal fun CompressingVideoTile(
                 modifier = Modifier.fillMaxSize(),
             )
             HdDimScrim()
+            if (onCancel != null) {
+                HdTransferCancelButton(
+                    onCancel = onCancel,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
+            }
             Box(modifier = Modifier.align(Alignment.Center)) {
                 IndeterminateTransferProgress(
                     contentDescription = compressing,

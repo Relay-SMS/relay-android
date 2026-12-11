@@ -303,7 +303,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 return@withContext false
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
-            if (!current.encryption.readReceipts) return@withContext false
+            if (!current.encryption.readReceipts || current.sending.carrierSafeMode) return@withContext false
             readReceiptSender.sendReadReceipt(address, current.sending.defaultSubId, readUpToMs)
         }
 
@@ -335,7 +335,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 return@withContext false
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
-            if (!current.encryption.readReceipts) return@withContext false
+            if (!current.encryption.readReceipts || current.sending.carrierSafeMode) return@withContext false
             readReceiptSender.sendGroupReadReceipt(
                 addresses,
                 current.sending.defaultSubId,
@@ -381,7 +381,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 }
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
-            if (!current.encryption.typingIndicators) return@withContext false
+            if (!current.encryption.typingIndicators || current.sending.carrierSafeMode) return@withContext false
             val subId = current.sending.defaultSubId
             if (addresses.size == 1) {
                 typingSender.sendTyping(addresses.first(), subId, typing)
@@ -431,7 +431,7 @@ class RepositoryE2eSyncSource @Inject constructor(
                 }
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
-            if (!current.encryption.presenceIndicators) return@withContext false
+            if (!current.encryption.presenceIndicators || current.sending.carrierSafeMode) return@withContext false
             val subId = current.sending.defaultSubId
             val sent = if (addresses.size == 1) {
                 presenceSender.sendPresence(addresses.first(), subId, viewing)
@@ -461,7 +461,7 @@ class RepositoryE2eSyncSource @Inject constructor(
      * linked device's newer state.
      */
     override suspend fun encryptionSettings(): SyncProtocol.EncryptionSettings? =
-        settings.hydratedOrNull()?.encryption?.toSynced()
+        settings.hydratedOrNull()?.toSynced()
 
     /**
      * Round 73 — the live version of [encryptionSettings]: the
@@ -470,7 +470,7 @@ class RepositoryE2eSyncSource @Inject constructor(
      * write, encryption-related or not).
      */
     override fun observeEncryptionSettings(): Flow<SyncProtocol.EncryptionSettings> =
-        settings.flow.map { it.encryption.toSynced() }
+        settings.flow.map { it.toSynced() }
 
     /**
      * Round 73 — `set_encryption_setting`: one Encryption toggle
@@ -505,6 +505,12 @@ class RepositoryE2eSyncSource @Inject constructor(
                 { current ->
                     current.copy(
                         encryption = current.encryption.copy(readReceipts = value),
+                    )
+                }
+            SyncProtocol.SetEncryptionSetting.SETTING_CARRIER_SAFE_MODE ->
+                { current ->
+                    current.copy(
+                        sending = current.sending.copy(carrierSafeMode = value),
                     )
                 }
             else -> null
@@ -953,12 +959,13 @@ private fun E2eNoticeEntity.toSynced(): SyncedE2eNotice = SyncedE2eNotice(
 )
 
 /** Round 73 — the phone's Encryption toggles → their wire DTO. */
-private fun EncryptionSettings.toSynced(): SyncProtocol.EncryptionSettings =
+private fun AppSettings.toSynced(): SyncProtocol.EncryptionSettings =
     SyncProtocol.EncryptionSettings(
-        autoDiscover = autoDiscoverRelayContacts,
-        typingIndicators = typingIndicators,
-        presenceIndicators = presenceIndicators,
-        readReceipts = readReceipts,
+        autoDiscover = encryption.autoDiscoverRelayContacts,
+        typingIndicators = encryption.typingIndicators,
+        presenceIndicators = encryption.presenceIndicators,
+        readReceipts = encryption.readReceipts,
+        carrierSafeMode = sending.carrierSafeMode,
     )
 
 /** Display-settings sync — the phone's display values → their wire DTO. */
@@ -1038,7 +1045,7 @@ private fun ProbeResult.toActionResult(): ActionResult = when (this) {
             ok = false,
             code = SyncProtocol.MessageFailed.RATE_LIMITED,
             message = "Your carrier is blocking messages to this contact " +
-                "right now — automatic checks are paused for a while.",
+                "right now — automatic checks are paused for 24 hours.",
         )
     }
     ProbeResult.SendFailed -> ActionResult(

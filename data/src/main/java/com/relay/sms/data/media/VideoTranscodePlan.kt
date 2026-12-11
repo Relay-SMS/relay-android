@@ -59,3 +59,42 @@ fun targetVideoBitrate(
 
 const val MIN_VIDEO_BITRATE = 150_000
 const val MAX_VIDEO_BITRATE = 8_000_000
+
+/** Routine compression trigger: strictly over 4 MiB. */
+const val VIDEO_COMPRESS_TRIGGER_BYTES = 4L * 1024 * 1024
+const val VIDEO_COMPRESS_MIN_SOURCE_BYTES = 1024L * 1024
+const val VIDEO_TARGET_BITRATE_720P = 2_500_000
+const val VIDEO_TARGET_BITRATE_480P = 1_800_000
+const val VIDEO_TARGET_AUDIO_BITRATE = 128_000
+
+/**
+ * Target bytes for routine HD video compression, or null to send
+ * the original. Over-cap always targets the cap. Otherwise a
+ * video compresses only when over 4 MiB (or over 1080p and over
+ * 1 MiB) AND its source bitrate is at least 25% above the
+ * 720p/480p target (2.5/1.8 Mb/s video + 128 kb/s audio), so
+ * small or already-efficient videos are not recompressed.
+ */
+fun plannedVideoTargetBytes(
+    sizeBytes: Long,
+    width: Int,
+    height: Int,
+    durationMs: Long,
+    capBytes: Long,
+): Long? {
+    if (sizeBytes > capBytes) return capBytes
+    val over1080p = maxOf(width, height) > 1920 || minOf(width, height) > 1080
+    val tooSmall = sizeBytes <= VIDEO_COMPRESS_TRIGGER_BYTES &&
+        !(over1080p && sizeBytes > VIDEO_COMPRESS_MIN_SOURCE_BYTES)
+    if (durationMs <= 0 || width <= 0 || height <= 0 || tooSmall) return null
+    val videoBitrate = if (durationMs > TRANSCODE_LONG_VIDEO_SECONDS * 1000) {
+        VIDEO_TARGET_BITRATE_480P
+    } else {
+        VIDEO_TARGET_BITRATE_720P
+    }
+    val targetBps = videoBitrate + VIDEO_TARGET_AUDIO_BITRATE
+    val sourceBps = sizeBytes * 8.0 * 1000 / durationMs
+    if (sourceBps <= targetBps * 1.25) return null
+    val target = (targetBps.toDouble() * durationMs / 1000 / 8 * 1.08).toLong()
+    return target.coerceIn(512L * 1024, capBytes).takeIf { it < sizeBytes }
+}

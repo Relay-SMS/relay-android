@@ -14,6 +14,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import com.relay.sms.data.media.plannedVideoTargetBytes
 import com.relay.sms.data.media.scaledVideoDimensions
 import com.relay.sms.data.media.targetVideoBitrate
 import java.io.File
@@ -49,14 +50,38 @@ object VideoTranscoder {
      * over duration, whole-percent steps) for the compressing
      * tile's loader; null when the duration is unknown.
      */
+    /** Routine-compression target for [source], or null to send it as-is. */
+    fun plannedTargetBytes(source: File, capBytes: Long): Long? =
+        runCatching {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(source.absolutePath)
+                val track = selectTrack(extractor, "video/") ?: return null
+                val format = extractor.getTrackFormat(track)
+                val durationMs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                    format.getLong(MediaFormat.KEY_DURATION) / 1000
+                } else 0L
+                plannedVideoTargetBytes(
+                    source.length(),
+                    format.getInteger(MediaFormat.KEY_WIDTH),
+                    format.getInteger(MediaFormat.KEY_HEIGHT),
+                    durationMs,
+                    capBytes,
+                )
+            } finally {
+                extractor.release()
+            }
+        }.getOrNull() ?: if (source.length() > capBytes) capBytes else null
+
     fun transcode(
         source: File,
         output: File,
         capBytes: Long,
+        shouldCancel: () -> Boolean = { false },
         onProgress: (Float?) -> Unit = {},
     ): File? {
         val result = runCatching {
-            transcodeOrThrow(source, output, capBytes, onProgress)
+            transcodeOrThrow(source, output, capBytes, onProgress, shouldCancel)
         }
         result.exceptionOrNull()?.let {
             timber.log.Timber.w(it, "video transcode failed")
@@ -74,7 +99,9 @@ object VideoTranscoder {
         output: File,
         capBytes: Long,
         onProgress: (Float?) -> Unit,
+        shouldCancel: () -> Boolean,
     ): File {
+        check(!shouldCancel()) { "video compression cancelled" }
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var encoder: MediaCodec? = null
@@ -130,7 +157,10 @@ object VideoTranscoder {
                 outWidth = outWidth,
                 outHeight = outHeight,
                 durationUs = durationMs * 1000,
-                onProgress = onProgress,
+                onProgress = { progress ->
+                    check(!shouldCancel()) { "video compression cancelled" }
+                    onProgress(progress)
+                },
             )
             pump.run()
             if (audio != null && audioTrackIndex >= 0) {

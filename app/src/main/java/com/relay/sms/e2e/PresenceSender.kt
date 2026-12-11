@@ -60,7 +60,7 @@ class PresenceSender @Inject constructor(
      * the radio accepted the send.
      */
     fun sendPresence(address: String, subId: Int?, viewing: Boolean): Boolean {
-        if (carrierBlockStore?.isBlocked(address) == true) return false
+        if (carrierBlockStore?.isAutomaticBlocked() == true) return false
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
@@ -102,7 +102,7 @@ class PresenceSender @Inject constructor(
 
     /** One group presence data SMS on the handshake port; `true` when accepted. */
     private fun sendGroupData(address: String, subId: Int?, data: ByteArray): Boolean {
-        if (carrierBlockStore?.isBlocked(address) == true) return false
+        if (carrierBlockStore?.isAutomaticBlocked() == true) return false
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,

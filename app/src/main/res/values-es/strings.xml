@@ -162,7 +162,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Tu operador está bloqueando los mensajes a %1$s ahora mismo: los envíos grandes están en pausa por un tiempo.</string>
+    <string name="e2e_notice_carrier_blocked">Tu operador bloqueó un mensaje a %1$s: las señales automáticas están en pausa 24 horas y los envíos grandes menos tiempo. Modo seguro para el operador activado.</string>
     <string name="call_notice_missed">Llamada perdida de %1$s</string>
     <string name="call_notice_incoming">Llamada entrante de %1$s</string>
     <string name="call_notice_incoming_duration">Llamada entrante de %1$s · %2$s</string>
@@ -1297,12 +1297,15 @@
     <string name="sticker_chunk_waiting">Esperando el resto de esta pegatina…</string>
     <string name="settings_chunked_hd_title">Envío HD a contactos de Relay</string>
     <string name="settings_chunked_hd_desc">Cuando envías una pegatina, foto, GIF o vídeo grande a alguien con Relay, Relay lo divide en varios mensajes MMS y lo vuelve a unir en su teléfono. Los límites son unos 7 MB para una foto o GIF, 3,5 MB para una pegatina y 14 MB para un vídeo. Las fotos grandes se comprimen automáticamente a HD (1920 px, unos 500 KB) y los vídeos más grandes se transcodifican para ajustarse; las pegatinas y GIF demasiado grandes se rechazan. Los archivos de más de 64 MB muestran primero una advertencia y luego se comprimen o transcodifican para ajustarse cuando es posible; no se pueden seleccionar archivos de más de 512 MB. Solo funciona de Relay a Relay y usa varios mensajes MMS, así que si tu plan tiene SMS/MMS limitados, quizá quieras desactivarlo: los archivos grandes se comprimirán o se rechazarán como antes. HD requiere MMS/datos del operador y no recurre a SMS de datos.</string>
+    <string name="settings_carrier_safe_title">Modo seguro para el operador</string>
+    <string name="settings_carrier_safe_desc">Se activa automáticamente tras un bloqueo del operador. El envío HD está desactivado, los medios usan MMS comprimido estándar tras la pausa y las señales automáticas se reducen. Vuelve a activar HD arriba para salir de este modo.</string>
     <string name="chunked_hd_off">El envío HD está desactivado (Ajustes → Envío).</string>
     <string name="chunked_encrypt_failed">No se pudo cifrar esto para enviarlo, así que no se envió. Inténtalo de nuevo.</string>
     <string name="carrier_blocked_send_paused">Tu operador está bloqueando los mensajes a este contacto ahora mismo: inténtalo de nuevo más tarde.</string>
     <string name="carrier_cooldown_title">Pausa del operador</string>
-    <string name="carrier_cooldown_body">Tu operador marcó envíos rápidos o grandes a %1$s y está bloqueando mensajes ahora mismo. Relay ha pausado envíos grandes, stickers, escritura, presencia, confirmaciones de lectura y perfil a este contacto para que el bloqueo se levante. El texto normal sigue disponible, pero tu operador también puede bloquearlo. %1$s quizá no vea este aviso y Relay no se lo comunica: más mensajes solo añadirían tráfico. El envío se reanuda automáticamente.</string>
+    <string name="carrier_cooldown_body">Tu operador envió un aviso de bloqueo para %1$s. Suele significar que tu línea fue marcada por envíos rápidos o grandes, incluso sin haber escrito a %1$s recientemente, porque Relay envía pequeñas señales automáticas. Relay ha pausado descubrimiento, presencia, escritura, confirmaciones de lectura, perfil/avatar y señales de inicio para todos durante 24 horas. Los envíos grandes/HD se pausan menos tiempo (30 minutos al principio, más si se repite) y luego pueden reintentarse manualmente. El texto normal sigue disponible, pero tu operador también puede bloquearlo. %1$s quizá no vea este aviso y Relay no se lo comunica: más mensajes solo añadirían tráfico. El modo seguro para el operador está activado: probablemente lo provocaron envíos grandes muy seguidos; tras la pausa, los medios usarán MMS comprimido estándar y las señales automáticas seguirán reducidas hasta que vuelvas a activar HD en Ajustes → Envío.</string>
     <string name="carrier_cooldown_banner">Pausa del operador: envíos grandes en pausa. Toca para saber más.</string>
+    <string name="carrier_cooldown_banner_automatic">Pausa del operador: señales automáticas en pausa 24 horas. Toca para saber más.</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
     <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla (más de 280 KB). Si tuvieran Relay, podría enviarse por partes.</string>
     <string name="sticker_over_parts_cap">Esta pegatina es demasiado grande para enviarla, incluso por partes.</string>

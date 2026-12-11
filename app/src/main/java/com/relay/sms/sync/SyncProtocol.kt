@@ -2760,6 +2760,7 @@ object SyncProtocol {
         @SerialName("typing_indicators") val typingIndicators: Boolean,
         @SerialName("presence_indicators") val presenceIndicators: Boolean,
         @SerialName("read_receipts") val readReceipts: Boolean,
+        @SerialName("carrier_safe_mode") val carrierSafeMode: Boolean = false,
     )
 
     /**
@@ -2979,6 +2980,9 @@ object SyncProtocol {
 
             /** Read-receipts send toggle. */
             const val SETTING_READ_RECEIPTS = "read_receipts"
+
+            /** Carrier-safe mode (HD off + reduced automatic signals). */
+            const val SETTING_CARRIER_SAFE_MODE = "carrier_safe_mode"
         }
     }
 

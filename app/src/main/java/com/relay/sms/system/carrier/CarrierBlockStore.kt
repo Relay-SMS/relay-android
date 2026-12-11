@@ -16,29 +16,28 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Per-address carrier-blocking backoff (2026-12-11): when the
- * carrier answers with a message-blocking notice (see
- * [com.relay.sms.domain.carrier.CarrierBlockNotice]), the address
- * is marked blocked-until and every automatic bulk sender —
- * HD chunk dispatch, sticker/pack chunks, missing-chunk re-sends,
- * automatic probes and profile bursts — checks here before
- * sending more. Continuing to hammer a carrier that just said
- * "blocking is active" only deepens the block; pausing is both
- * the honest state (the thread shows one system pill) and the
- * fastest way out of it.
+ * Carrier-blocking backoff (2026-12-11), with two separate
+ * gates because the traffic is not equally necessary:
  *
- * Backoff shape: the first notice of an episode blocks for
- * [BASE_BLOCK_MS] (30 min). Further notices inside the episode —
- * carriers send them in bursts of several — refresh the window
- * without escalating it, so one burst is one 30-minute pause,
- * not an instant multi-hour one. A NEW episode that starts
- * within [ESCALATION_WINDOW_MS] of the previous one ending
- * escalates (30 → 60 → 120 → [MAX_BLOCK_MS] cap): the carrier
- * is telling us the pause was too short. A quiet day resets to
- * the base.
+ * 1. Automatic nonessential traffic — discovery probes,
+ *    presence, typing, avatars/profile, read receipts and boot
+ *    pings — pauses account-wide for [AUTOMATIC_BLOCK_MS]
+ *    (24 h) after a fresh notice. A carrier flag can take
+ *    about a day to clear, and none of this traffic is worth
+ *    re-tripping it. Plain user text is never gated here.
+ * 2. HD/large sends (chunk dispatch, sticker/pack chunks and
+ *    missing-chunk re-sends) use the shorter escalating
+ *    backoff: first episode [BASE_BLOCK_MS] (30 min), further
+ *    notices inside the episode refresh without escalating,
+ *    and a new episode within [ESCALATION_WINDOW_MS] of the
+ *    previous one ending escalates (30 → 60 → 120 →
+ *    [MAX_BLOCK_MS] cap). A quiet day resets to the base.
+ *    Manual retry remains available once this shorter gate
+ *    expires, while automatic signals stay quiet.
  *
  * Persisted in filesDir (one `canonical|blockedUntil|level|
- * lastNoticeAt` line per address, pruned after [TTL_MS]) so a
+ * lastNoticeAt|automaticBlockedUntil` line per address, pruned
+ * after [TTL_MS]) so a
  * process death does not un-block an address mid-episode.
  * Instances re-read the file when it changes on disk, so the
  * Hilt singleton (receiver, re-sender, probe manager) and the
@@ -61,6 +60,7 @@ class CarrierBlockStore internal constructor(
         val blockedUntil: Long,
         val level: Int,
         val lastNoticeAt: Long,
+        val automaticBlockedUntil: Long = 0L,
     )
 
     // Canonical address -> backoff entry. Guarded by its own
@@ -96,27 +96,67 @@ class CarrierBlockStore internal constructor(
         }
         val until = now + blockDurationMs(level)
         entries[key] = Entry(blockedUntil = until, level = level, lastNoticeAt = now)
+        // Any notice pauses sending to EVERYONE, not just
+        // this destination: the carrier answers each refused
+        // attempt under that destination's number, and a
+        // notice in a dormant thread (2026-12-11, last
+        // message Dec 5) proved automatic traffic — the
+        // auto-probe sweep checks contacts active within 30
+        // days — collects one notice per contact while the
+        // sender line is flagged. Per-address-only backoff
+        // therefore kept feeding the block. The HD gate keeps
+        // the shorter escalating window above; automatic
+        // nonessential traffic gets its own flat 24 h gate.
+        // Plain user text stays allowed throughout.
+        val global = entries[GLOBAL_KEY]
+        entries[GLOBAL_KEY] = Entry(
+            blockedUntil = maxOf(until, global?.blockedUntil ?: 0L),
+            level = maxOf(level, global?.level ?: 1),
+            lastNoticeAt = now,
+            automaticBlockedUntil = maxOf(
+                now + AUTOMATIC_BLOCK_MS,
+                global?.automaticBlockedUntil ?: 0L,
+            ),
+        )
         pruneLocked(now)
         persistLocked()
         until
     }
 
-    /** True while [address] is inside a carrier-block backoff. */
+    /**
+     * True while automatic nonessential traffic is paused
+     * account-wide (24 h after the latest fresh notice).
+     * Deliberately takes no address: probes, presence,
+     * typing, profile/avatar, read receipts and boot pings
+     * must not collect one notice per contact.
+     */
+    fun isAutomaticBlocked(now: Long = System.currentTimeMillis()): Boolean =
+        automaticBlockedUntil(now) > now
+
+    /** Automatic-traffic pause end (epoch ms), or 0 when not paused. */
+    fun automaticBlockedUntil(now: Long = System.currentTimeMillis()): Long =
+        synchronized(entries) {
+            reloadLocked()
+            (entries[GLOBAL_KEY]?.automaticBlockedUntil ?: 0L)
+                .takeIf { it > now } ?: 0L
+        }
+
+    /** True while [address] is inside the HD/large-send backoff. */
     fun isBlocked(
         address: String,
         now: Long = System.currentTimeMillis(),
     ): Boolean = blockedUntil(address, now) > now
 
-    /** The blocked-until time for [address], or 0 when not blocked. */
+    /** HD/large-send blocked-until for [address], or 0 when not blocked. */
     fun blockedUntil(
         address: String,
         now: Long = System.currentTimeMillis(),
     ): Long = synchronized(entries) {
         reloadLocked()
-        entries[address.canonicalPhone()]
-            ?.blockedUntil
-            ?.takeIf { it > now }
-            ?: 0L
+        maxOf(
+            entries[address.canonicalPhone()]?.blockedUntil ?: 0L,
+            entries[GLOBAL_KEY]?.blockedUntil ?: 0L,
+        ).takeIf { it > now } ?: 0L
     }
 
     /**
@@ -125,6 +165,13 @@ class CarrierBlockStore internal constructor(
      * member pauses whole rather than bursting at the carrier
      * that just refused.
      */
+    /** True while the account-wide HD/large-send pause runs. */
+    fun isGloballyBlocked(now: Long = System.currentTimeMillis()): Boolean =
+        synchronized(entries) {
+            reloadLocked()
+            (entries[GLOBAL_KEY]?.blockedUntil ?: 0L) > now
+        }
+
     fun anyBlocked(
         addresses: Collection<String>,
         now: Long = System.currentTimeMillis(),
@@ -151,13 +198,29 @@ class CarrierBlockStore internal constructor(
             val fromDisk = mutableMapOf<String, Entry>()
             target.readLines().forEach { line ->
                 val parts = line.split('|')
-                if (parts.size == 4) {
+                if (parts.size == 4 || parts.size == 5) {
                     val until = parts[1].toLongOrNull()
                     val level = parts[2].toIntOrNull()
                     val last = parts[3].toLongOrNull()
-                    val parsed = listOfNotNull(until, level?.toLong(), last)
-                    if (parts[0].isNotEmpty() && parsed.size == 3) {
-                        fromDisk[parts[0]] = Entry(until!!, level!!, last!!)
+                    // Older files have no automatic-gate column.
+                    val automatic = if (parts.size == 5) {
+                        parts[4].toLongOrNull()
+                    } else {
+                        0L
+                    }
+                    val parsed = listOfNotNull(
+                        until,
+                        level?.toLong(),
+                        last,
+                        automatic,
+                    )
+                    if (parts[0].isNotEmpty() && parsed.size == 4) {
+                        fromDisk[parts[0]] = Entry(
+                            until!!,
+                            level!!,
+                            last!!,
+                            automatic!!,
+                        )
                     }
                 }
             }
@@ -175,7 +238,8 @@ class CarrierBlockStore internal constructor(
             val tmp = File(target.parentFile, target.name + ".tmp")
             tmp.writeText(
                 entries.entries.joinToString("\n") { (address, entry) ->
-                    "$address|${entry.blockedUntil}|${entry.level}|${entry.lastNoticeAt}"
+                    "$address|${entry.blockedUntil}|${entry.level}|" +
+                        "${entry.lastNoticeAt}|${entry.automaticBlockedUntil}"
                 },
             )
             if (!tmp.renameTo(target)) {
@@ -189,10 +253,16 @@ class CarrierBlockStore internal constructor(
     companion object {
         private const val FILE_NAME = "carrier_blocked_addresses.txt"
 
-        /** First-episode pause after a carrier-blocking notice. */
+        /** Persisted key for the account-wide pause; never a phone number. */
+        private const val GLOBAL_KEY = "*"
+
+        /** Flat account-wide pause for automatic nonessential traffic. */
+        const val AUTOMATIC_BLOCK_MS: Long = 24L * 60 * 60 * 1000
+
+        /** First-episode HD/large-send pause after a notice. */
         const val BASE_BLOCK_MS: Long = 30L * 60 * 1000
 
-        /** Escalation cap: never pause longer than this per episode. */
+        /** HD escalation cap: never pause longer than this per episode. */
         const val MAX_BLOCK_MS: Long = 4L * 60 * 60 * 1000
 
         private const val MAX_LEVEL = 4
