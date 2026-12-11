@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -48,6 +47,7 @@ import com.relay.sms.domain.model.Message
 import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
 import com.relay.sms.stickers.HD_MEDIA_TILE_WIDTH_DP
 import com.relay.sms.stickers.HD_TILE_DECODE_PX
+import com.relay.sms.stickers.HdDimScrim
 import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.hdTileCacheKey
@@ -311,10 +311,9 @@ internal fun OptimisticSendTile(
                     placeholder = tilePainter,
                     error = tilePainter,
                     fallback = tilePainter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(0.5f),
+                    modifier = Modifier.fillMaxSize(),
                 )
+                HdDimScrim()
                 Box(modifier = Modifier.align(Alignment.Center)) {
                     IndeterminateTransferProgress(
                         contentDescription = sending,

@@ -7,6 +7,7 @@
 
 package com.relay.sms.stickers
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -35,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +63,7 @@ import com.relay.sms.R
 import com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
+import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 
@@ -87,6 +90,60 @@ internal const val HD_TILE_DECODE_PX = 480
 /** Shared Coil cache key for one HD transfer's tile bitmap. */
 internal fun hdTileCacheKey(transferId: String): String =
     "relay-hd-tile-$transferId"
+
+/** How long the completion dim fades out (Kristin 2026-12-11). */
+internal const val HD_COMPLETION_FADE_MS = 300
+
+/**
+ * The in-flight dim as a scrim OVER the full-opacity tile image,
+ * never alpha on the image itself: the same mounted bitmap stays
+ * behind it through Processing, Sending and Sent, and completion
+ * only fades this scrim away ([HdCompletionScrim]) instead of
+ * snapping the image 50% → 100% in one frame — the last flash
+ * Kristin saw at the end of an HD image send (2026-12-11). The
+ * scrim colour is the tile's own background at 50%, so the
+ * composite matches the old alpha-dimmed image exactly.
+ */
+@Composable
+internal fun HdDimScrim(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHigh
+                    .copy(alpha = 0.5f),
+            ),
+    )
+}
+
+/**
+ * [HdDimScrim] on the complete tile: starts at the in-flight
+ * dim and fades to nothing over [HD_COMPLETION_FADE_MS] when
+ * [fadeFromDimmed] (this composition watched the transfer in
+ * flight). A tile first composed already complete — scroll-back
+ * over an old HD photo — renders no scrim and never fades.
+ */
+@Composable
+internal fun HdCompletionScrim(fadeFromDimmed: Boolean) {
+    if (!fadeFromDimmed) return
+    val scrimAlpha = remember { Animatable(0.5f) }
+    LaunchedEffect(Unit) {
+        scrimAlpha.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(HD_COMPLETION_FADE_MS),
+        )
+    }
+    if (scrimAlpha.value > 0f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                        .copy(alpha = scrimAlpha.value),
+                ),
+        )
+    }
+}
 
 /**
  * Byte counts for the HD status pill. Present chunks carry their
@@ -464,10 +521,9 @@ internal fun CompressingVideoTile(
                 imageLoader = videoImageLoader,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.5f),
+                modifier = Modifier.fillMaxSize(),
             )
+            HdDimScrim()
             Box(modifier = Modifier.align(Alignment.Center)) {
                 IndeterminateTransferProgress(
                     contentDescription = compressing,
@@ -620,4 +676,31 @@ internal fun PackTransferCancelButton(
             modifier = modifier,
         )
     }
+}
+
+/**
+ * Completion fade (Kristin 2026-12-11): true while the complete
+ * tile should fade its dim scrim out — only for a composition
+ * that watched this transfer in flight. First composed complete
+ * (scroll-back) shows full opacity immediately, no fade. The
+ * placeholder holds for the fade's length so the final bubble
+ * never replaces it mid-fade at full opacity.
+ */
+@Composable
+internal fun rememberCompletionFade(
+    transfer: com.relay.sms.data.stickers.StickerPackTransfer,
+): Boolean {
+    val sawIncomplete = remember(transfer.transferId) {
+        !transfer.complete
+    }
+    var fadeDone by remember(transfer.transferId) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(transfer.complete, sawIncomplete) {
+        if (transfer.complete && sawIncomplete) {
+            delay(HD_COMPLETION_FADE_MS.toLong())
+            fadeDone = true
+        }
+    }
+    return sawIncomplete && !fadeDone
 }

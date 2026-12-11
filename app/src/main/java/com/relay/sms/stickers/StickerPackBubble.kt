@@ -13,6 +13,8 @@ package com.relay.sms.stickers
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1167,6 +1169,16 @@ private fun SingleStickerChunkBubble(
     val cs = MaterialTheme.colorScheme
     val isOut = message.isOutgoing
     val transfer = ui.transfer
+    // Sending sticker at 50%, complete at 100% — animated, not
+    // snapped (Kristin 2026-12-11 HD completion flash; the
+    // sticker is transparent-backed, so its own alpha fades
+    // where HD media fades a scrim). First composed complete
+    // starts at 1: scroll-back never fades.
+    val stickerAlpha by animateFloatAsState(
+        targetValue = if (transfer.complete) 1f else 0.5f,
+        animationSpec = tween(HD_COMPLETION_FADE_MS),
+        label = "stickerCompletionAlpha",
+    )
     val bytes by produceState<ByteArray?>(
         initialValue = null,
         transfer.complete,
@@ -1225,7 +1237,9 @@ private fun SingleStickerChunkBubble(
                             contentDescription = stringResource(
                                 R.string.sticker_pack_bubble_title,
                             ),
-                            modifier = Modifier.size(180.dp),
+                            modifier = Modifier
+                                .size(180.dp)
+                                .alpha(stickerAlpha),
                         )
                     } else if (!transfer.incoming) {
                         // Sending: the sticker itself at 50% with
@@ -1244,7 +1258,7 @@ private fun SingleStickerChunkBubble(
                                     contentDescription = null,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .alpha(if (transfer.complete) 1f else 0.5f),
+                                        .alpha(stickerAlpha),
                                 )
                             } else if (!transfer.complete) {
                                 TransferShimmerBackground(
@@ -1553,10 +1567,11 @@ fun ChunkedGroupCard(
                                 .build(),
                             contentDescription = null,
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(if (incoming && !frontIsThumb) 1f else 0.5f),
+                            modifier = Modifier.fillMaxSize(),
                         )
+                        if (!(incoming && !frontIsThumb)) {
+                            HdDimScrim()
+                        }
                     } else {
                         TransferShimmerBackground(
                             modifier = Modifier.fillMaxSize(),
@@ -1649,6 +1664,7 @@ private fun ChunkedCompletePlaceholder(
     quickReactions: QuickReactionConfig?,
     onForward: (() -> Unit)?,
     toggles: BubbleMenuToggles?,
+    fadeFromDimmed: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -1762,6 +1778,9 @@ private fun ChunkedCompletePlaceholder(
                     fallback = tilePainter,
                     modifier = Modifier.fillMaxSize(),
                 )
+                // Full-opacity image behind; only the dim
+                // scrim fades out on completion.
+                HdCompletionScrim(fadeFromDimmed)
                 if (ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS) {
                     Icon(
                         painter = painterResource(R.drawable.ic_play_circle),
@@ -1874,8 +1893,9 @@ private fun ChunkedReceivingThumbBox(
             placeholder = ColorPainter(cs.surfaceContainerHigh),
             error = ColorPainter(cs.surfaceContainerHigh),
             fallback = ColorPainter(cs.surfaceContainerHigh),
-            modifier = Modifier.fillMaxSize().alpha(0.5f),
+            modifier = Modifier.fillMaxSize(),
         )
+        HdDimScrim()
         val isVideo = transfer.mediaExtension in
             com.relay.sms.data.stickers.VIDEO_EXTENSIONS
         Box(modifier = Modifier.align(Alignment.Center)) {
@@ -1975,10 +1995,9 @@ private fun ChunkedSendingCard(
                 placeholder = tilePainter,
                 error = tilePainter,
                 fallback = tilePainter,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.5f),
+                modifier = Modifier.fillMaxSize(),
             )
+            HdDimScrim()
         } else {
             TransferShimmerBackground(modifier = Modifier.fillMaxSize())
         }
@@ -2258,6 +2277,39 @@ private sealed interface ChunkedMediaFileState {
  * ride the leader message). While chunks are missing — receiving,
  * or still sending — a progress row shows parts/total instead.
  */
+/**
+ * Whether the complete placeholder (preview/first frame,
+ * clickable) renders instead of the progress card or the final
+ * bubble: while reassembly runs, and while the completion
+ * scrim fades when a preview exists to fade over.
+ */
+private fun showCompletePlaceholder(
+    context: Context,
+    transfer: com.relay.sms.data.stickers.StickerPackTransfer,
+    ext: String,
+    fadeFromDimmed: Boolean,
+    fileLoading: Boolean,
+    failedChunkCount: Int,
+): Boolean {
+    if (fileLoading &&
+        hdProgressKind(transfer.complete, failedChunkCount) ==
+        HdProgressKind.None
+    ) {
+        return true
+    }
+    if (!transfer.complete || !fadeFromDimmed || failedChunkCount > 0) {
+        return false
+    }
+    return chunkedDisplayFile(
+        File(
+            context.cacheDir,
+            "chunked_media/${transfer.transferId}.$ext",
+        ),
+        thumbFile(context, transfer.transferId),
+        ext,
+    ) != null
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun ChunkedMediaBubble(
@@ -2287,6 +2339,7 @@ private fun ChunkedMediaBubble(
     val cs = MaterialTheme.colorScheme
     val transfer = ui.transfer
     val ext = transfer.mediaExtension ?: return
+    val fadeFromDimmed = rememberCompletionFade(transfer)
     val needsDownload = ui.chunkAttachments.filter { attachment ->
         attachment.localUri.isBlank() && attachment.hubAttachmentId != null &&
             downloadStates[attachment.id].let {
@@ -2365,10 +2418,15 @@ private fun ChunkedMediaBubble(
             unreadableIndices = failedState.unreadableIndices,
         )
     }
-    if (fileState is ChunkedMediaFileState.Loading &&
-        hdProgressKind(transfer.complete, ui.failedChunkCount) ==
-        HdProgressKind.None
-    ) {
+    val showCompletePlaceholder = showCompletePlaceholder(
+        context = context,
+        transfer = transfer,
+        ext = ext,
+        fadeFromDimmed = fadeFromDimmed,
+        fileLoading = fileState is ChunkedMediaFileState.Loading,
+        failedChunkCount = ui.failedChunkCount,
+    )
+    if (showCompletePlaceholder) {
         ChunkedCompletePlaceholder(
             message = message,
             ui = ui,
@@ -2382,6 +2440,7 @@ private fun ChunkedMediaBubble(
             quickReactions = quickReactions,
             onForward = onForward,
             toggles = toggles,
+            fadeFromDimmed = fadeFromDimmed,
         )
         return
     }
