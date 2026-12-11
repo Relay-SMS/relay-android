@@ -271,6 +271,17 @@ class ClientSyncEngine @Inject constructor(
     private var runMode: String? = null
     private var runIsDelta: Boolean = false
 
+    /**
+     * True for a delta run on behalf of a stored `new_only` choice:
+     * the request goes out as `full` (the hub streams no message
+     * delta — and no offline edit/delete backfill — for `new_only`,
+     * it just re-baselines the cursor to now, stranding everything
+     * received while away), but gap-fill must still not walk the
+     * history the user declined at first connect. Desktop parity:
+     * `runSkipGapFill` in `src/lib/sync.ts`.
+     */
+    private var runSkipGapFill: Boolean = false
+
     /** Guards the delta-elapsed job against a newer run. */
     private var runToken: Int = 0
 
@@ -475,9 +486,30 @@ class ClientSyncEngine @Inject constructor(
         mutex.withLock {
             val stored = syncState ?: return
             if (ui.value.phase != ClientSyncPhase.Error) return
-            startSync(stored.mode, stored.globalLastMessageId)
+            startSync(resumeMode(stored), stored.globalLastMessageId)
         }
     }
+
+    /**
+     * The mode a resume/retry request carries. `new_only` is a
+     * first-connect choice only: once its baseline cursor exists,
+     * every later connect must ask for the delta past that cursor,
+     * which only `full` streams — re-asking `new_only`
+     * re-baselines to "now" and silently drops everything
+     * received while away (Kristin 2026-12-11, desktop; same bug
+     * here). A `new_only` run interrupted before its baseline
+     * landed (cursor still "0", initial sync not done) re-asks
+     * `new_only`, so the declined history stays declined.
+     */
+    private fun resumeMode(stored: ClientSyncStateEntity): String =
+        if (stored.mode == SyncProtocol.SyncRequest.NEW_ONLY &&
+            !stored.initialSyncDone &&
+            stored.globalLastMessageId == "0"
+        ) {
+            SyncProtocol.SyncRequest.NEW_ONLY
+        } else {
+            SyncProtocol.SyncRequest.FULL
+        }
 
     /**
      * Client mode C4 — the contacts Retry (Linked devices): re-asks
@@ -846,7 +878,7 @@ class ClientSyncEngine @Inject constructor(
         // (its session died — the disconnect handler normally resets
         // it to idle first, this is the defensive path).
         if (ui.value.phase != ClientSyncPhase.Prompting) {
-            startSync(stored.mode, stored.globalLastMessageId)
+            startSync(resumeMode(stored), stored.globalLastMessageId)
         }
     }
 
@@ -1113,6 +1145,9 @@ class ClientSyncEngine @Inject constructor(
         val token = runToken
         runMode = mode
         runIsDelta = sinceMessageId != "0"
+        runSkipGapFill = mode == SyncProtocol.SyncRequest.FULL &&
+            runIsDelta &&
+            syncState?.mode == SyncProtocol.SyncRequest.NEW_ONLY
         maxStoredId = sinceMessageId.toLongOrNull() ?: 0L
         snapshotIds = mutableSetOf()
         // Round 36 phase 2 — the note cursor rides along: a first
@@ -1185,6 +1220,7 @@ class ClientSyncEngine @Inject constructor(
         runToken++
         runMode = null
         runIsDelta = false
+        runSkipGapFill = false
         // A new run has no notification baseline until its
         // `sync_started` lands (see [notifyBaselineId]).
         notifyBaselineId = null
@@ -1865,9 +1901,11 @@ class ClientSyncEngine @Inject constructor(
             )
         }
         // `new_only` fetches no history by choice — there is nothing
-        // to gap-fill. Its snapshot rows stay incomplete, so a later
-        // FULL run's gap-fill walks them then.
-        if (runMode != SyncProtocol.SyncRequest.NEW_ONLY) {
+        // to gap-fill, and a delta run resuming a `new_only` choice
+        // (`runSkipGapFill`) must not walk the declined history
+        // either. Its snapshot rows stay incomplete; fetch-on-open
+        // still walks a thread the user actually opens.
+        if (runMode != SyncProtocol.SyncRequest.NEW_ONLY && !runSkipGapFill) {
             startGapFill()
         }
     }

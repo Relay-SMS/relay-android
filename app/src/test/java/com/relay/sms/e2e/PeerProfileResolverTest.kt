@@ -243,6 +243,20 @@ class PeerProfileResolverTest {
     }
 
     @Test
+    fun `resolveCallName - contact only with toggle on, else Relay name`() {
+        assertThat(PeerProfileResolver.resolveCallName(true, "Robert", "Bob"))
+            .isEqualTo("Robert")
+        assertThat(PeerProfileResolver.resolveCallName(true, null, "Bob"))
+            .isEqualTo("Bob")
+        assertThat(PeerProfileResolver.resolveCallName(false, "Robert", "Bob"))
+            .isEqualTo("Bob")
+        // Toggle off + no Relay name: null (popup shows the
+        // number), never the old address-book name.
+        assertThat(PeerProfileResolver.resolveCallName(false, "Robert", null))
+            .isNull()
+    }
+
+    @Test
     fun `resolveGroupTitle - toggle off puts the Relay name in the group title`() {
         // Kristin, 2026-12-10: an SMS group (one Relay member,
         // one not) switched its photo to the Relay avatar with

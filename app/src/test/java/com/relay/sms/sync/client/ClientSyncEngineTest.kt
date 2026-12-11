@@ -795,6 +795,30 @@ class ClientSyncEngineTest {
             assertThat(h.channel.sent.map { it.frameType() }).containsExactly("sync_request").inOrder()
         }
 
+    @Test fun `a stored new_only choice resumes as a full delta, not new_only`() = runTest {
+        // Kristin 2026-12-11 (desktop; same bug here): `new_only`
+        // is the first-connect baseline choice — the hub streams no
+        // message delta for it, it just re-baselines the cursor to
+        // now, stranding everything received while away. A later
+        // connect must ask `full` from the stored cursor.
+        val h = harness()
+        h.store.syncStates[HUB_ID] = ClientSyncStateEntity(
+            hubId = HUB_ID,
+            mode = "new_only",
+            globalLastMessageId = "42",
+            initialSyncDone = true,
+            lastSyncAt = 1L,
+        )
+        runCurrent()
+        h.channel.connect(HUB_ID)
+        advanceUntilIdle()
+        assertThat(h.engine.ui.value.phase).isEqualTo(ClientSyncPhase.Syncing)
+        assertThat(h.engine.ui.value.isDelta).isTrue()
+        val request = h.channel.sent.single().asObject()
+        assertThat(request["mode"]?.jsonPrimitive?.content).isEqualTo("full")
+        assertThat(request["since_message_id"]?.jsonPrimitive?.content).isEqualTo("42")
+    }
+
     // -- Live frames -------------------------------------------------
 
     @Test fun `a live message lands in the cache and advances the cursor at once`() = runTest {

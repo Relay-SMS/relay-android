@@ -166,7 +166,7 @@ class ClientCallViewModel @Inject constructor(
             ?.conversations?.useAddressBookPhotos ?: true
         return ClientCallPopup(
             number = number,
-            displayName = PeerProfileResolver.resolveName(
+            displayName = PeerProfileResolver.resolveCallName(
                 useAddressBook,
                 contact?.displayName,
                 peer?.displayName,

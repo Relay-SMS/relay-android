@@ -189,6 +189,26 @@ object PeerProfileResolver {
         return if (useAddressBookPhotos) contact ?: pushed else pushed ?: contact
     }
 
+    /**
+     * The caller-name rule (Kristin 2026-12-11, old name on an
+     * incoming call): address-book contact name only when the
+     * toggle is on and present, otherwise the peer's current
+     * Relay name, otherwise null (the popup shows the number).
+     * Unlike [resolveName], the contact name is NOT a fallback
+     * with the toggle off — that fallback kept showing the old
+     * address-book name after a Relay rename.
+     */
+    fun resolveCallName(
+        useAddressBookPhotos: Boolean,
+        contactName: String?,
+        pushedName: String?,
+    ): String? {
+        val contact = contactName?.trim()?.takeIf { it.isNotEmpty() }
+        val pushed = pushedName?.trim()?.takeIf { it.isNotEmpty() }
+        if (useAddressBookPhotos && contact != null) return contact
+        return pushed
+    }
+
     /** One group member's two candidate names. */
     data class GroupMemberNames(
         val rawAddress: String,
