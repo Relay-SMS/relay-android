@@ -74,4 +74,7 @@ private fun ProbeGate.noticeRes(): Int = when (this) {
     // manual retry, so this never fires from one either.
     ProbeGate.ProbeTooSoon -> R.string.e2e_retry_rate_limited
     ProbeGate.DiscoveryOff -> R.string.e2e_retry_discovery_off
+    // Carrier blocking (2026-12-11): lifted for a manual
+    // retry like the budget — defensive only.
+    ProbeGate.CarrierBlocked -> R.string.carrier_blocked_send_paused
 }

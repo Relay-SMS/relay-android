@@ -161,6 +161,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
+    <string name="e2e_notice_carrier_blocked">Your carrier is blocking messages to %1$s right now — large sends are paused for a while.</string>
     <string name="ionicons_attribution">Icons: Ionicons, Copyright (c) 2015-present Ionic, licensed under the MIT License. Source: https://ionic.io/ionicons</string>
     <string name="details_share_failed">Couldn\'t share this contact</string>
     <string name="details_file_saved">Saved</string>
@@ -1715,9 +1716,13 @@
     <string name="sticker_pack_bubble_waiting">Waiting for the rest of this pack…</string>
     <string name="sticker_chunk_waiting">Waiting for the rest of this sticker…</string>
     <string name="settings_chunked_hd_title">HD sending to Relay contacts</string>
-    <string name="settings_chunked_hd_desc">When you send a large sticker, photo, GIF or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone. Full-quality limits are about 3.5 MB for a sticker, 7 MB for a photo or GIF, and 14 MB for a video. Larger photos are automatically compressed and larger videos transcoded to fit; oversize stickers and GIFs are refused. Files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. This only works Relay-to-Relay and uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before. HD requires MMS/carrier data and does not fall back to data SMS.</string>
+    <string name="settings_chunked_hd_desc">When you send a large sticker, photo, GIF or video to someone on Relay, Relay splits it across several MMS messages and puts it back together on their phone. Limits are about 7 MB for a photo or GIF, 3.5 MB for a sticker and 14 MB for a video. Large photos are automatically compressed to HD (1920 px, about 500 KB) and larger videos transcoded to fit; oversize stickers and GIFs are refused. Files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. This only works Relay-to-Relay and uses multiple MMS messages, so if your plan has limited SMS/MMS, you may want to turn this off — large items will then be compressed or refused as before. HD requires MMS/carrier data and does not fall back to data SMS.</string>
     <string name="chunked_hd_off">HD sending is off (Settings → Sending).</string>
     <string name="chunked_encrypt_failed">Couldn\'t encrypt this for sending, so it wasn\'t sent. Try again.</string>
+    <string name="carrier_blocked_send_paused">Your carrier is blocking messages to this contact right now — try again later.</string>
+    <string name="carrier_cooldown_title">Carrier cooldown</string>
+    <string name="carrier_cooldown_body">Your carrier flagged rapid or large sending to %1$s and is blocking messages right now. Relay has paused large sends, stickers, typing, presence, read receipts, and profile updates to this contact so the block can clear. Plain text still works, but your carrier may block it too. %1$s may not see this notice, and Relay does not tell them — extra messages would only add traffic. Sending resumes automatically.</string>
+    <string name="carrier_cooldown_banner">Carrier cooldown — large sends paused. Tap to learn more.</string>
     <string name="sticker_too_large">This sticker is too large to send (over 280 KB). If they had Relay, it could send in parts.</string>
     <string name="sticker_over_parts_cap">This sticker is too large to send, even in parts.</string>
     <string name="media_lower_quality_note">This is large, so it will be sent in lower quality — still better than a normal MMS.</string>
@@ -1758,7 +1763,7 @@
     <string name="about_feat_e2e_label">Automatic end-to-end encryption</string>
     <string name="about_feat_e2e_desc">Relay discovers other Relay users and encrypts messages, photos and videos over SMS/MMS, with no central messaging server.</string>
     <string name="about_feat_hd_label">HD media &amp; stickers</string>
-    <string name="about_feat_hd_desc">Relay-to-Relay photos and GIFs can arrive in full quality up to about 7 MB, videos up to about 14 MB, and stickers up to about 3.5 MB, plus custom and imported sticker packs. Larger photos are automatically compressed and larger videos transcoded to fit; files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. HD requires MMS/carrier data and does not fall back to data SMS.</string>
+    <string name="about_feat_hd_desc">Relay-to-Relay large photos arrive in HD (1920 px, about 500 KB), GIFs in full quality up to about 7 MB, stickers up to about 3.5 MB, and videos up to about 14 MB, plus custom and imported sticker packs. Larger photos are automatically compressed and larger videos transcoded to fit; files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. HD requires MMS/carrier data and does not fall back to data SMS.</string>
     <string name="about_feat_linked_label">Linked devices</string>
     <string name="about_feat_linked_desc">Text from a tablet or computer while your phone stays the messaging device.</string>
     <string name="about_help_encryption_title">How encryption connects</string>
@@ -1772,7 +1777,7 @@
     <string name="about_help_stickers_step3">When someone sends you a pack, tap “Add Stickers” to install it</string>
     <string name="about_help_stickers_step4">Open a pack’s menu to rename, share, send or remove it</string>
     <string name="about_help_hd_title">Send HD photos and videos</string>
-    <string name="about_help_hd_step1">To another Relay user, large photos, GIFs, videos and stickers can be split across MMS messages and reassembled in full quality up to about 7 MB, 14 MB and 3.5 MB respectively. Larger photos are automatically compressed and larger videos transcoded to fit; oversize stickers and GIFs are refused, and files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. HD requires MMS/carrier data and does not fall back to data SMS.</string>
+    <string name="about_help_hd_step1">To another Relay user, large photos, GIFs, videos and stickers can be split across MMS messages and reassembled — large photos in HD (1920 px, about 500 KB), GIFs up to about 7 MB, stickers up to about 3.5 MB, videos up to about 14 MB. Larger photos are automatically compressed and larger videos transcoded to fit; oversize stickers and GIFs are refused, and files over 64 MB show a warning first and are then compressed or transcoded to fit where possible; files over 512 MB cannot be selected. HD requires MMS/carrier data and does not fall back to data SMS.</string>
     <string name="about_help_hd_step2">Progress shows while the parts arrive; Relay automatically asks again for missing parts</string>
     <string name="about_help_hd_step3">Settings → Sending → “HD sending to Relay contacts” can turn this off if your plan has limited MMS</string>
     <string name="about_help_edit_delete_title">Edit or delete a message</string>

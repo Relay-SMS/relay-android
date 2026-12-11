@@ -13,6 +13,7 @@ import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.mms.MmsDispatcher
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.profile.OwnProfileRepository
+import com.relay.sms.system.carrier.CarrierBlockStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,6 +101,10 @@ class ProfileSender @Inject constructor(
     // default keeps hand-built test senders on SMS chunks;
     // Hilt provides the real dispatcher.
     private val avatarMmsDispatcher: MmsDispatcher = MmsDispatcher.NoOp,
+    // Carrier blocking (2026-12-11): no profile/avatar burst
+    // into a carrier block. Nullable for hand-built tests;
+    // Hilt provides it.
+    private val carrierBlockStore: CarrierBlockStore? = null,
 ) {
 
     /**
@@ -220,7 +225,7 @@ class ProfileSender @Inject constructor(
         includeChunks: Boolean = true,
         forceChunks: Boolean = false,
     ): Boolean {
-        if (isBlocked(address)) {
+        if (isBlocked(address) || carrierBlocked(carrierBlockStore, address)) {
             return false
         }
         // Hard stop (Kristin 2026-12-08): no active
@@ -589,10 +594,15 @@ class ProfileSender @Inject constructor(
             // thread's peer must not be pinged on every
             // profile edit (2026-12-08 carrier-block notices).
             // They re-pull the profile on next thread open.
+            // Blocked and carrier-blocked peers earn no fan-out
+            // either (2026-12-11): this path sends the packet
+            // directly, bypassing [sendProfile]'s gates, so the
+            // same two checks filter the target list here.
+            val unblocked = addresses.filter { !isBlocked(it) && !carrierBlocked(carrierBlockStore, it) }
             val targets = if (recent == null) {
-                addresses
+                unblocked
             } else {
-                addresses.filter { it.canonicalPhone() in recent }
+                unblocked.filter { it.canonicalPhone() in recent }
             }
             val announced = targets.filter { address ->
                 runCatching { sendPacket(address, subId, packet) }.getOrDefault(false)
@@ -770,6 +780,10 @@ class ProfileSender @Inject constructor(
         chunkCount: Int,
         missingIndices: List<Int>,
     ): Boolean {
+        // Carrier blocking (2026-12-11): no automatic
+        // profile traffic into a carrier block. (User-blocked
+        // is gated by the signal-handler callers.)
+        if (carrierBlocked(carrierBlockStore, address)) return false
         val packet = runCatching {
             ProfileAvatarChunkRequestPacket.encode(
                 updatedAtMs,
@@ -804,6 +818,10 @@ class ProfileSender @Inject constructor(
         knownAvatarHashHex: String?,
         hasAvatarFile: Boolean,
     ): Boolean {
+        // Carrier blocking (2026-12-11): no automatic
+        // profile traffic into a carrier block. (User-blocked
+        // is gated by the signal-handler callers.)
+        if (carrierBlocked(carrierBlockStore, address)) return false
         val packet = runCatching {
             ProfileRequestPacket.encode(
                 knownUpdatedAtMs,
@@ -837,7 +855,13 @@ class ProfileSender @Inject constructor(
         subId: Int?,
         request: ProfileAvatarChunkRequestPacket.Decoded,
     ): Boolean {
-        val state = runCatching { peerRepository.state(address) }.getOrNull()
+        // Blocked / carrier-blocked (2026-12-11): no repair
+        // burst. The request handler already drops blocked
+        // senders; this is the same gate at the send funnel,
+        // folded into the state read (a blocked sender reads
+        // as not-encrypted and refuses below).
+        val senderBlocked = isBlocked(address) || carrierBlocked(carrierBlockStore, address)
+        val state = if (senderBlocked) null else runCatching { peerRepository.state(address) }.getOrNull()
         val snapshot = if (state == E2ePeerState.ENCRYPTED) {
             runCatching { ownProfileRepository.snapshot() }.getOrNull()
         } else {
@@ -1058,3 +1082,7 @@ private data class PendingAck(
     val attempts: Int,
     val lastSentAtMs: Long,
 )
+
+/** Carrier-blocking gate shared by [ProfileSender]'s funnels (2026-12-11). */
+private fun carrierBlocked(store: CarrierBlockStore?, address: String): Boolean =
+    store?.isBlocked(address) == true

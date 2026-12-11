@@ -46,6 +46,12 @@ import javax.inject.Singleton
 class ReadReceiptSender @Inject constructor(
     private val dataSmsSender: E2eDataSmsSender,
     private val groupSessions: E2eGroupSessionManager,
+    // Carrier blocking (2026-12-11): no automatic signal into
+    // a carrier block. Nullable with a null default so
+    // hand-constructed tests keep compiling; Hilt provides
+    // the real store.
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
     /**
      * Sends one read receipt to [address] — "everything dated
@@ -86,12 +92,14 @@ class ReadReceiptSender @Inject constructor(
     }
 
     /** One data SMS on the handshake port, under the read-receipt kind; `true` when accepted. */
-    private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean =
-        dataSmsSender.sendDataMessage(
+    private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean {
+        if (carrierBlockStore?.isBlocked(address) == true) return false
+        return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = data,
             kind = DataSmsKind.READ_RECEIPT,
         )
+    }
 }

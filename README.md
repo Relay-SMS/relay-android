@@ -46,8 +46,9 @@ Releases: [GitHub Releases](https://github.com/relay-sms/relay-android/releases/
 - **Emoji reactions** on message bubbles, sent as tapbacks.
 - **Presence, typing indicators and read receipts** between Relay users, each with its own toggle.
 - **HD photos, videos and stickers** between Relay users: media too large for one MMS is split
-  across several MMS and reassembled on the other phone (about 7 MB photos/GIFs, 14 MB video,
-  3.5 MB stickers). Requires MMS/carrier data.
+  across several MMS and reassembled on the other phone (large photos compress to HD at
+  1920 px, about 500 KB; photo/GIF limit about 7 MB, sticker about 3.5 MB, video about
+  14 MB). Requires MMS/carrier data.
 - **Sticker packs**: add packs from a link or a file, tap a sticker to send it.
 - **Categories and Vault**: organize conversations into categories; move sensitive ones into the
   Vault. Scheduled messages send later automatically.

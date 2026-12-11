@@ -47,6 +47,9 @@ interface E2eNoticeDao {
         insertAll(notices)
     }
 
+    @Query("UPDATE e2e_notices SET subject = :subject WHERE id = :id")
+    suspend fun updateSubject(id: Long, subject: String?)
+
     @Query(
         "UPDATE e2e_notices SET conversation_id = :toConversationId " +
             "WHERE conversation_id = :fromConversationId",

@@ -1031,6 +1031,15 @@ private fun ProbeResult.toActionResult(): ActionResult = when (this) {
             code = SyncProtocol.MessageFailed.DISCOVERY_OFF,
             message = "Encryption discovery is turned off on your phone.",
         )
+        // Carrier blocking (2026-12-11): also lifted for a
+        // manual retry — defensive only, shares the
+        // rate-limited code.
+        ProbeGate.CarrierBlocked -> ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.RATE_LIMITED,
+            message = "Your carrier is blocking messages to this contact " +
+                "right now — automatic checks are paused for a while.",
+        )
     }
     ProbeResult.SendFailed -> ActionResult(
         ok = false,

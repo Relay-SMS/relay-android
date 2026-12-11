@@ -264,6 +264,14 @@ enum class ProbeGate(val label: String) {
 
     /** The discovery toggle is off (automatic probes only — a manual retry lifts it). */
     DiscoveryOff("discovery is off"),
+
+    /**
+     * The carrier is blocking messages to this address
+     * (2026-12-11): automatic probes pause until the backoff
+     * lifts — probe traffic into a carrier block only deepens
+     * it. A manual retry lifts it, like the budget.
+     */
+    CarrierBlocked("carrier is blocking messages"),
 }
 
 /**
@@ -336,6 +344,12 @@ class E2eProbeManager @Inject constructor(
     // this manager — a direct edge here closes a Dagger cycle.
     // Resolved only when a missing profile actually needs asking.
     private val bootStatusRequester: dagger.Lazy<BootStatusRequester>,
+    // Carrier blocking (2026-12-11): automatic probes and
+    // profile bursts pause while the carrier blocks an address.
+    // Nullable with a null default, same precedent as
+    // [autoFallback]; Hilt always provides the real store.
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
     private val probeMutex = Mutex()
 
@@ -384,6 +398,9 @@ class E2eProbeManager @Inject constructor(
      * boot-status request an older peer understands.
      */
     private suspend fun requestMissingProfile(conversationId: Long, address: String) {
+        // Carrier blocking (2026-12-11): no profile-repair
+        // traffic into a carrier block.
+        if (carrierBlockStore?.isBlocked(address) == true) return
         val store = peerProfileStore
         val encrypted =
             runCatching { peers.state(address) }.getOrNull() == StoredPeerState.ENCRYPTED
@@ -443,6 +460,9 @@ class E2eProbeManager @Inject constructor(
      * gates on ENCRYPTED.
      */
     private suspend fun announceProfile(address: String) {
+        // Carrier blocking (2026-12-11): no profile/avatar
+        // burst into a carrier block.
+        if (carrierBlockStore?.isBlocked(address) == true) return
         val sender = profileSender?.get() ?: return
         val subId = runCatching { settings.hydratedOrNull()?.sending?.defaultSubId }
             .getOrNull()
@@ -1117,6 +1137,13 @@ class E2eProbeManager @Inject constructor(
             state == StoredPeerState.ENCRYPTED && !allowEncrypted ->
                 ProbeGate.AlreadyEncrypted
             manual -> null
+            // Carrier blocking (2026-12-11): every automatic
+            // probe — thread-open, send, rescue, evidence,
+            // sweep — pauses while the carrier blocks this
+            // address. Placed after the manual lift: an explicit
+            // Retry tap is the user's call.
+            carrierBlockStore?.isBlocked(address, now) == true ->
+                ProbeGate.CarrierBlocked
             rescue && lastProbeAt != null && now - lastProbeAt < RESCUE_MIN_INTERVAL_MS ->
                 ProbeGate.ProbeTooSoon
             rescue -> null

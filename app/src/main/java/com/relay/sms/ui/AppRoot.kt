@@ -423,6 +423,9 @@ fun AppRoot() {
                 // Sans risque de collision d'arguments : Conversations est forcément au
                 // sommet quand ce callback est invoqué, donc le 1er appel pousse toujours.
                 onOpenThread = { id -> nav.navigate(Thread(id)) { launchSingleTop = true } },
+                onOpenThreadAtMessage = { id, messageId ->
+                    nav.navigate(Thread(id, messageId)) { launchSingleTop = true }
+                },
                 // Notes — a note row opens the note thread (same
                 // single-top guard as a conversation row: a double
                 // tap must not stack two copies of the note).

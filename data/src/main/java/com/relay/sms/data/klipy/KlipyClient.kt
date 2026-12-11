@@ -15,6 +15,7 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.BuildConfig
 import com.relay.sms.data.stickers.PHOTO_MAX_CHUNKS
+import com.relay.sms.data.stickers.PHOTO_SEND_MAX_CHUNKS
 import com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.gif.GifItem
@@ -204,9 +205,10 @@ open class KlipyClient @Inject constructor(
      * and the staging cap check refuses it honestly.
      *
      * HD chunking — with [keepOversize] (encrypted Relay thread, HD
-     * sending on) the walk is skipped: the MEDIUM rendition stages
-     * oversize and chunks at send like an attached GIF, under the
-     * same photo chunk cap ([MAX_GIF_BYTES]). The staging guards
+     * sending on) a MEDIUM rendition under the GIF send cap
+     * ([MAX_GIF_BYTES], ~7 MB) stages oversize and chunks at
+     * send like an attached GIF; a larger MEDIUM walks down to a
+     * smaller rendition instead of failing. The staging guards
      * re-check encryption + the HD setting, so a stale flag here
      * can only end in the ordinary cap refusal, never a chunked
      * send to a plain peer.
@@ -239,8 +241,16 @@ open class KlipyClient @Inject constructor(
         // URL must never reach `downloadToFile`.
         val fallbacks = listOf("small" to item.thumbnailUrl, "xsmall" to item.extraSmallUrl)
             .distinctBy { it.second }
+        // HD path target is the GIF send cap, plain path the
+        // carrier cap: either way walk down until the file fits
+        // its target (a kept MEDIUM is one that already fits).
+        val targetBytes = if (keepOversize) {
+            MAX_GIF_BYTES
+        } else {
+            MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
+        }
         for ((suffix, url) in fallbacks) {
-            if (keepOversize || file.length() <= MmsConstants.CARRIER_PAYLOAD_CAP_BYTES) break
+            if (file.length() <= targetBytes) break
             if (url.isNotBlank() && url != item.downloadUrl && isHttpUrl(url)) {
                 val tempFile = File(file.parentFile, "klipy-$safeId-$suffix.gif")
                 val tempDownloaded = runCatching { downloadToFile(url, tempFile) }
@@ -326,7 +336,7 @@ open class KlipyClient @Inject constructor(
         return scheme == "http" || scheme == "https"
     }
 
-    /** Streams the GIF at [url] into [file]; `false` on a non-200 status or over [MAX_GIF_BYTES]. */
+    /** Streams the GIF at [url] into [file]; `false` on a non-200 or over the download ceiling. */
     private fun downloadToFile(url: String, file: File): Boolean {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -343,7 +353,7 @@ open class KlipyClient @Inject constructor(
                         val read = input.read(buffer)
                         if (read < 0) break
                         total += read
-                        if (total > MAX_GIF_BYTES) return false
+                        if (total > GIF_DOWNLOAD_CEILING_BYTES) return false
                         output.write(buffer, 0, read)
                     }
                 }
@@ -505,7 +515,14 @@ private const val CONNECT_TIMEOUT_MS = 10_000
 private const val READ_TIMEOUT_MS = 15_000
 private const val DOWNLOAD_BUFFER_BYTES = 8 * 1024
 
-// The photo HD chunk cap (32 chunks, ~7 MB): the largest MEDIUM
-// rendition worth downloading — over it, chunking would refuse
-// anyway, and the plain walk never needs a bigger source.
-private val MAX_GIF_BYTES = PHOTO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
+// The GIF HD send cap (32 chunks, ~7 MB): the largest rendition
+// worth downloading for a chunked send — over it, chunking would
+// refuse anyway, so the walk below tries a smaller rendition.
+private val MAX_GIF_BYTES = PHOTO_SEND_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
+
+// Download ceiling for the MEDIUM fetch itself, at the legacy
+// wire cap: a MEDIUM over the send cap must still download so
+// the rendition walk can replace it with a smaller tier instead
+// of failing the whole GIF.
+private val GIF_DOWNLOAD_CEILING_BYTES =
+    PHOTO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES

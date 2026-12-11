@@ -159,6 +159,17 @@ class StickerPackViewModel @Inject constructor(
     }
 
     /**
+     * Carrier-blocking backoff (2026-12-11), built from the
+     * context like the stores above: the pack chunk loop
+     * checks it before every chunk. The store re-reads its
+     * file on change, so this instance sees the receiver's
+     * writes.
+     */
+    private val carrierBlockStore by lazy {
+        com.relay.sms.system.carrier.CarrierBlockStore(context)
+    }
+
+    /**
      * A nameless pack assembled and waiting on the name field
      * ([InstallUiState.NeedsName]): held here, NOT installed, until
      * [confirmPackName] installs it under the chosen name or
@@ -473,6 +484,14 @@ class StickerPackViewModel @Inject constructor(
                 if (hdCancelStore.isCancelled(transferId)) {
                     return@withContext PackSendResult.Failed
                 }
+                // Carrier blocking (2026-12-11): stop the burst
+                // — remaining chunks only deepen the block.
+                if (carrierBlockStore.anyBlocked(recipients.map { it.raw })) {
+                    return@withContext PackSendResult.Failed
+                }
+                // Cumulative chunk pacing, like every chunk loop.
+                com.relay.sms.system.carrier.CarrierBlockStore
+                    .paceChunkSend()
                 val name = stickerPackChunkFileName(transferId, index + 1, chunks.size)
                 val file = File(dir, name)
                 file.outputStream().use { it.write(chunk) }

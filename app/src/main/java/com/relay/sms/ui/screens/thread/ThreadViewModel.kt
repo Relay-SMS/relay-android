@@ -194,10 +194,23 @@ class ThreadViewModel @Inject constructor(
         }.getOrElse { com.relay.sms.e2e.HdTransferCancelStore(context) }
     }
 
+    /**
+     * Carrier-blocking backoff (2026-12-11), built from the
+     * context like [hdCancelStore]: the chunk dispatch loops
+     * check it before every chunk and stop instead of bursting
+     * more MMS at a carrier that just said "blocking is
+     * active". The store re-reads its file on change, so this
+     * instance sees the receiver's writes.
+     */
+    private val carrierBlockStore by lazy {
+        com.relay.sms.system.carrier.CarrierBlockStore(context)
+    }
+
     val recentReactions: StateFlow<List<String>> = recentReactionsStore.flow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private val conversationId: Long = checkNotNull(savedStateHandle["conversationId"])
+    private val focusMessageId: Long = savedStateHandle["focusMessageId"] ?: 0L
 
     /**
      * Feedback round 6 — one-shot mark-read state (see [scheduleDeferredMarkRead]
@@ -1258,6 +1271,10 @@ class ThreadViewModel @Inject constructor(
     }
 
     init {
+        // List-search hit: open at the exact matched message
+        // and flash it — same jump as tapping a reply quote
+        // (window anchors around older matches).
+        if (focusMessageId > 0L) jumpToQuotedMessage(focusMessageId)
         // Contact-name live refresh — a provider change while the
         // thread is open re-resolves the header photo and the
         // cached group sender names (see [observeContactChanges]).
@@ -4060,46 +4077,45 @@ class ThreadViewModel @Inject constructor(
             isThreadEncryptedNow() &&
             chunkCapBytes != null
         if (chunkableMedia && chunkCapBytes != null) {
-            // Over the chunk cap (~7 MB photo / ~14 MB video):
-            // still send, in lower quality. A photo recompresses
-            // now to the cap (HD ladder, far above MMS quality);
-            // a video transcodes at send. The user hears about
-            // it either way. A GIF can't recompress without
-            // losing its animation, so it keeps the old refusal.
+            // Send caps stay ~7 MB photo/GIF and ~14 MB video.
+            // A large still photo nevertheless compresses toward
+            // ~500 KB at 1920 px (Kristin's reference: 3 MB at
+            // 5560×3712 → ~450 KB at 1920×1282), so a normal
+            // camera photo is a 2–3 chunk send, not a dozen.
+            // Already-small photos keep their original bytes.
+            // A video transcodes at send only over its cap; a
+            // GIF can't recompress without losing animation.
             val overCap = file.length() > chunkCapBytes
             val isGif = mime.equals("image/gif", ignoreCase = true)
-            if (overCap && mime.startsWith("image/") && !isGif) {
-                val reduced = compressImage(
-                    file,
-                    chunkCapBytes,
-                    intArrayOf(4096, 3200, 2560, 2048, 1600),
-                    intArrayOf(92, 85, 78, 70, 60, 50),
-                )
+            val photoTarget = com.relay.sms.data.stickers.HD_PHOTO_TARGET_BYTES
+            if (mime.startsWith("image/") && !isGif && file.length() > photoTarget) {
+                val reduced = compressHdPhoto(file, photoTarget)
                 if (reduced != null) {
-                    _events.tryEmit(
-                        Event.ShowSnackbar(
-                            context.getString(
-                                com.relay.sms.R.string.media_lower_quality_note,
-                            ),
-                        ),
-                    )
+                    val (reducedFile, reducedMime) = reduced
+                    val reducedExt = if (reducedMime == "image/webp") "webp" else "jpg"
                     _state.update {
                         it.copy(
                             pendingAttachments = it.pendingAttachments + PendingAttachment(
-                                file = reduced,
-                                mimeType = "image/jpeg",
+                                file = reducedFile,
+                                mimeType = reducedMime,
                                 displayName = displayName
-                                    .substringBeforeLast('.') + ".jpg",
-                                sizeBytes = reduced.length(),
+                                    .substringBeforeLast('.') + "." + reducedExt,
+                                sizeBytes = reducedFile.length(),
                                 chunkedMedia = true,
                             ),
                         )
                     }
                     return true
                 }
-                // Recompression failed: fall through to the
-                // plain compress-or-refuse path below.
-            } else if (!overCap || mime.startsWith("video/")) {
+                if (overCap) {
+                    // Recompression failed over the cap: fall
+                    // through to plain compress-or-refuse below.
+                    return false
+                }
+                // Under the cap, a failed target compression
+                // still stages the original below.
+            }
+            if (!overCap || mime.startsWith("video/")) {
                 if (overCap) {
                     _events.tryEmit(
                         Event.ShowSnackbar(
@@ -4459,6 +4475,68 @@ class ThreadViewModel @Inject constructor(
         }
 
     /**
+     * Compress one large still photo toward [budget] on the HD
+     * ladder (1920 px long edge first). Opaque photos encode as
+     * JPEG; a photo with real transparency encodes as WebP so
+     * its alpha survives. Returns file + MIME, or null when no
+     * ladder step fits (the caller then stages the original if
+     * it is under the send cap).
+     */
+    private suspend fun compressHdPhoto(
+        src: java.io.File,
+        budget: Long,
+    ): Pair<java.io.File, String>? =
+        kotlinx.coroutines.withContext(io) {
+            for (maxDim in com.relay.sms.data.stickers.HD_PHOTO_LADDER_DIMS) {
+                val scaled = decoderReduite(src, maxDim) ?: continue
+                try {
+                    val transparent = hasTransparentPixel(scaled)
+                    val format = when {
+                        !transparent -> android.graphics.Bitmap.CompressFormat.JPEG
+                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ->
+                            android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
+                        else -> {
+                            @Suppress("DEPRECATION")
+                            android.graphics.Bitmap.CompressFormat.WEBP
+                        }
+                    }
+                    val ext = if (transparent) "webp" else "jpg"
+                    val mime = if (transparent) "image/webp" else "image/jpeg"
+                    val out = java.io.File(
+                        src.parentFile,
+                        src.nameWithoutExtension + "-compressed." + ext,
+                    )
+                    for (quality in com.relay.sms.data.stickers.HD_PHOTO_LADDER_QUALITIES) {
+                        val encoded = runCatching {
+                            out.outputStream().use { os ->
+                                scaled.compress(format, quality, os)
+                            }
+                        }.getOrDefault(false)
+                        if (encoded && out.length() in 1..budget) {
+                            runCatching { src.delete() }
+                            return@withContext out to mime
+                        }
+                    }
+                    runCatching { out.delete() }
+                } finally {
+                    scaled.recycle()
+                }
+            }
+            null
+        }
+
+    /** True only when some pixel is actually translucent. */
+    private fun hasTransparentPixel(bitmap: android.graphics.Bitmap): Boolean {
+        if (!bitmap.hasAlpha()) return false
+        val row = IntArray(bitmap.width)
+        for (y in 0 until bitmap.height) {
+            bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+            if (row.any { android.graphics.Color.alpha(it) < 255 }) return true
+        }
+        return false
+    }
+
+    /**
      * Ré-encode l'image en JPEG jusqu'à tenir sous [budget] : quatre qualités décroissantes à
      * 1600 px, puis à 1024 px, puis à 800 px. Rend le fichier ré-encodé (même dossier) ou `null`
      * si rien n'y fait ; la source n'est supprimée que sur succès.
@@ -4522,21 +4600,69 @@ class ThreadViewModel @Inject constructor(
         val opts = android.graphics.BitmapFactory.Options()
         opts.inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
         opts.inSampleSize = echantillonnagePour(bornes.outWidth, bornes.outHeight, maxDim)
-        val bitmap = runCatching { android.graphics.BitmapFactory.decodeFile(src.absolutePath, opts) }
+        val decoded = runCatching { android.graphics.BitmapFactory.decodeFile(src.absolutePath, opts) }
             .getOrNull() ?: return null
+        val bitmap = applyExifOrientation(src, decoded)
         if (bitmap.width <= maxDim && bitmap.height <= maxDim) return bitmap
         val ratio = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
         return runCatching {
             android.graphics.Bitmap.createScaledBitmap(
                 bitmap,
-                (bitmap.width * ratio).toInt(),
-                (bitmap.height * ratio).toInt(),
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
                 true,
             )
         }.getOrElse {
             bitmap.recycle()
             return null
         }.also { if (it !== bitmap) bitmap.recycle() }
+    }
+
+    /**
+     * Bake EXIF orientation into [bitmap] before re-encoding —
+     * the JPEG/WebP written afterwards carries no EXIF, so an
+     * unrotated decode would send sideways. Non-JPEG sources
+     * simply report no orientation.
+     */
+    private fun applyExifOrientation(
+        src: java.io.File,
+        bitmap: android.graphics.Bitmap,
+    ): android.graphics.Bitmap {
+        val orientation = runCatching {
+            android.media.ExifInterface(src.absolutePath)
+                .getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL,
+                )
+        }.getOrDefault(android.media.ExifInterface.ORIENTATION_NORMAL)
+        val matrix = android.graphics.Matrix()
+        when (orientation) {
+            android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            android.media.ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            android.media.ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            else -> return bitmap
+        }
+        return runCatching {
+            android.graphics.Bitmap.createBitmap(
+                bitmap,
+                0,
+                0,
+                bitmap.width,
+                bitmap.height,
+                matrix,
+                true,
+            )
+        }.getOrDefault(bitmap).also { if (it !== bitmap) bitmap.recycle() }
     }
 
     /**
@@ -6071,7 +6197,7 @@ class ThreadViewModel @Inject constructor(
      * wire names) so the receiver reassembles one sticker, animation
      * preserved. Encrypted threads only — plain MMS keeps refusing,
      * and the guard re-checks here so no caller can chunk to a
-     * non-Relay peer. Cap: SINGLE_STICKER_MAX_CHUNKS chunks.
+     * non-Relay peer. Send cap: SINGLE_STICKER_SEND_MAX_CHUNKS chunks.
      */
     /**
      * Sends one HD photo/video as chunk MMS messages. Partial
@@ -6114,10 +6240,27 @@ class ThreadViewModel @Inject constructor(
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
             return
         }
+        // Carrier blocking (2026-12-11): while the carrier is
+        // blocking this address, a chunk burst only deepens the
+        // block. Refuse up front (before any transcode work)
+        // with the honest reason; the attachment re-stages so
+        // the user can retry after the pause.
+        if (carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })) {
+            finishOptimisticSend(optimisticSendId, success = false)
+            restage()
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.carrier_blocked_send_paused),
+                    isError = true,
+                ),
+            )
+            return
+        }
         _state.update { it.copy(isSending = true) }
         var cancelledByUser = false
         var lowerQualityFailed = false
         var encryptRefused = false
+        var carrierBlocked = false
         val ok = try {
             withContext(NonCancellable + io) {
                 var ext = pending.displayName.substringAfterLast('.', "").lowercase()
@@ -6211,6 +6354,26 @@ class ThreadViewModel @Inject constructor(
                             cancelledByUser = true
                             return@withContext false
                         }
+                        // Carrier blocking started mid-dispatch:
+                        // stop here — remaining chunks would only
+                        // deepen the block. The transfer fails
+                        // honestly and re-stages for a later retry.
+                        if (carrierBlockStore.anyBlocked(
+                                conv.addresses.map { it.raw },
+                            )
+                        ) {
+                            carrierBlocked = true
+                            return@withContext false
+                        }
+                        // Cumulative chunk pacing (2026-12-11):
+                        // the back-to-back MMS burst is what
+                        // trips carrier blocking, and repeated
+                        // small send/delete cycles accumulate —
+                        // the pacer is process-wide, so this
+                        // transfer shares one rate window with
+                        // every other chunk dispatch.
+                        com.relay.sms.system.carrier.CarrierBlockStore
+                            .paceChunkSend()
                         val name = com.relay.sms.data.stickers.mediaChunkFileName(
                             transferId,
                             index + 1,
@@ -6270,6 +6433,14 @@ class ThreadViewModel @Inject constructor(
                     isError = true,
                 ),
             )
+        } else if (carrierBlocked) {
+            restage()
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.carrier_blocked_send_paused),
+                    isError = true,
+                ),
+            )
         } else if (lowerQualityFailed) {
             restage()
             _events.tryEmit(
@@ -6315,15 +6486,25 @@ class ThreadViewModel @Inject constructor(
             )
             return
         }
-        if (!encrypted) {
-            _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge(), isError = true))
+        // Carrier blocking (2026-12-11) refuses here too: no
+        // chunk burst at a carrier that just said "blocking is
+        // active" — before the optimistic bubble, with the
+        // honest reason.
+        val carrierBlocked = carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })
+        if (!encrypted || carrierBlocked) {
+            val message = if (carrierBlocked && encrypted) {
+                context.getString(com.relay.sms.R.string.carrier_blocked_send_paused)
+            } else {
+                snackStickerTooLarge()
+            }
+            _events.tryEmit(Event.ShowSnackbar(message, isError = true))
             return
         }
-        // Over the chunk cap (~3.5 MB): refused even Relay-to-Relay,
+        // Over the send cap (~3.5 MB): refused even Relay-to-Relay,
         // with its own message — no invite pitch, they have Relay.
         val stickerBytes = com.relay.sms.data.stickers.StickerPackFiles
             .stickerFile(context, packId, itemFile).length()
-        if (stickerBytes > com.relay.sms.data.stickers.SINGLE_STICKER_MAX_CHUNKS *
+        if (stickerBytes > com.relay.sms.data.stickers.SINGLE_STICKER_SEND_MAX_CHUNKS *
             com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
         ) {
             _events.tryEmit(
@@ -6349,6 +6530,7 @@ class ThreadViewModel @Inject constructor(
         )
         viewModelScope.launch {
             var encryptRefused = false
+            var carrierBlocked = false
             var dispatchedTransferId: String? = null
             val ok = withContext(io) {
                 val source = com.relay.sms.data.stickers.StickerPackFiles
@@ -6387,6 +6569,18 @@ class ThreadViewModel @Inject constructor(
                         if (hdCancelStore.isCancelled(transferId)) {
                             return@withContext false
                         }
+                        // Carrier blocking started mid-dispatch:
+                        // stop — remaining chunks only deepen it.
+                        if (carrierBlockStore.anyBlocked(
+                                conv.addresses.map { it.raw },
+                            )
+                        ) {
+                            carrierBlocked = true
+                            return@withContext false
+                        }
+                        // Cumulative chunk pacing, like HD media.
+                        com.relay.sms.system.carrier.CarrierBlockStore
+                            .paceChunkSend()
                         val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
                             transferId,
                             index + 1,
@@ -6420,10 +6614,12 @@ class ThreadViewModel @Inject constructor(
             val cancelled = dispatchedTransferId
                 ?.let { hdCancelStore.isCancelled(it) } == true
             if (!ok && !cancelled) {
-                val message = if (encryptRefused) {
-                    context.getString(com.relay.sms.R.string.chunked_encrypt_failed)
-                } else {
-                    snackStickerTooLarge()
+                val message = when {
+                    encryptRefused ->
+                        context.getString(com.relay.sms.R.string.chunked_encrypt_failed)
+                    carrierBlocked ->
+                        context.getString(com.relay.sms.R.string.carrier_blocked_send_paused)
+                    else -> snackStickerTooLarge()
                 }
                 _events.tryEmit(Event.ShowSnackbar(message, isError = true))
             }
@@ -6534,6 +6730,19 @@ class ThreadViewModel @Inject constructor(
      */
     fun retryChunkedTransfer(transferId: String, extension: String, isSticker: Boolean) {
         val conv = _state.value.conversation ?: return
+        // Carrier blocking (2026-12-11): even a manual retry
+        // waits out the backoff — re-bursting chunks at a
+        // carrier that just refused only deepens the block.
+        // The card and its Retry stay; the reason is said plainly.
+        if (carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })) {
+            _events.tryEmit(
+                Event.ShowSnackbar(
+                    context.getString(com.relay.sms.R.string.carrier_blocked_send_paused),
+                    isError = true,
+                ),
+            )
+            return
+        }
         val preview = File(context.cacheDir, "chunked_media/$transferId.$extension")
         viewModelScope.launch {
             val retained = withContext(io) { chunkRetainedStore.get(transferId) }
@@ -6556,6 +6765,11 @@ class ThreadViewModel @Inject constructor(
                         indices = indices,
                         conversationId = conversationId,
                         isCancelled = { hdCancelStore.isCancelled(it) },
+                        isCarrierBlocked = {
+                            carrierBlockStore.anyBlocked(
+                                conv.addresses.map { it.raw },
+                            )
+                        },
                     )
                 }
                 if (!ok) {

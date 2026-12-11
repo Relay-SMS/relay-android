@@ -132,7 +132,14 @@ internal fun bottomMenuColors(
         )
     } else {
         BottomMenuColors(
-            selectedIcon = brandBlue,
+            // Light dynamic colours can give a dark active
+            // circle; a dark icon on it is unreadable (Kristin)
+            // — white there, brand blue on a light pill.
+            selectedIcon = if (primaryContainer.luminance() < 0.5f) {
+                Color.White
+            } else {
+                brandBlue
+            },
             unselectedIcon = onSurfaceVariant,
             selectedText = brandBlue,
             unselectedText = onSurfaceVariant,

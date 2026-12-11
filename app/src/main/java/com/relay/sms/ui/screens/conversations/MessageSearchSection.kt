@@ -35,7 +35,7 @@ internal fun LazyListScope.messageHitsSection(
     // The display-name override (1:1 pushed name / recomposed
     // group title), same map the conversation rows apply.
     peerDisplayNames: Map<Long, String> = emptyMap(),
-    onOpenThread: (Long) -> Unit,
+    onOpenThread: (Long, Long) -> Unit,
 ) {
     if (hits.isEmpty()) return
     item(key = "header-messages", contentType = "header") {
@@ -55,7 +55,11 @@ internal fun LazyListScope.messageHitsSection(
                     conversation = hit.conversation.copy(displayName = resolved),
                 )
             } ?: hit,
-            onClick = if (selectionMode) null else { { onOpenThread(hit.conversation.id) } },
+            onClick = if (selectionMode) {
+                null
+            } else {
+                { onOpenThread(hit.conversation.id, hit.messageId) }
+            },
             showAvatars = showAvatars,
             contactPhotoUri = contactPhotos[hit.conversation.id],
         )

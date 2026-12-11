@@ -9,7 +9,7 @@ package com.relay.sms.data.media
 
 /**
  * Pure planning for on-the-fly video downscaling: an over-cap video
- * to a Relay peer is transcoded to fit the chunk cap (~14 MB)
+ * to a Relay peer is transcoded to fit the send cap (~14 MB)
  * instead of being refused or crushed to plain-MMS quality.
  */
 

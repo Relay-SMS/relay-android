@@ -954,18 +954,19 @@ class E2eReceiveManager @Inject constructor(
 
     /** Round 54 — a decrypted group media key: decode + store, nothing else. */
     private suspend fun handleDecryptedGroupMediaKey(plaintext: String, now: Long) {
-        val key = E2eMediaKeyMessage.decode(plaintext)
-        if (key == null) {
+        val keys = decodeMediaKeys(plaintext)
+        if (keys.isEmpty()) {
             Timber.i("E2E: malformed group media key message dropped")
             return
         }
+        val key = keys.first()
         // Thumbnail file BEFORE the key row: storing the key
         // re-emits the thread/sync flows, and that emission must
         // already see the preview file — the other order left
         // the receiving card grey until the next chunk arrived
         // (Kristin 2026-12-06).
         captionRestorer?.storeChunkThumbnail(key)
-        mediaKeys.store(key, now)
+        keys.forEach { mediaKeys.store(it, now) }
         // Round 71 — the key-arrival caption restore: a group
         // MMS that arrived before its key gets its caption
         // restored into the body + preview now (see
@@ -1269,23 +1270,30 @@ class E2eReceiveManager @Inject constructor(
      * malformed key skips the re-probe.
      */
     private suspend fun handleDecryptedMediaKey(plaintext: String, now: Long) {
-        val key = E2eMediaKeyMessage.decode(plaintext)
-        if (key == null) {
+        val keys = decodeMediaKeys(plaintext)
+        if (keys.isEmpty()) {
             Timber.i("E2E: malformed media key message dropped")
             return
         }
+        val key = keys.first()
         // Thumbnail file BEFORE the key row: storing the key
         // re-emits the thread/sync flows, and that emission must
         // already see the preview file — the other order left
         // the receiving card grey until the next chunk arrived
         // (Kristin 2026-12-06).
         captionRestorer?.storeChunkThumbnail(key)
-        mediaKeys.store(key, now)
+        keys.forEach { mediaKeys.store(it, now) }
         // Round 71 — the key-arrival caption restore: an MMS
         // that arrived before its key gets its caption restored
         // into the body + preview now (see [restoreCaption]).
         restoreCaption(key.id)
     }
+
+    /** v1 single key, or v2 transfer envelope expanded to chunk keys. */
+    private fun decodeMediaKeys(plaintext: String): List<E2eMediaKeyMessage.MediaKey> =
+        E2eMediaKeyMessage.decodeTransfer(plaintext)
+            ?.let { E2eMediaKeyMessage.expandTransfer(it) }
+            ?: listOfNotNull(E2eMediaKeyMessage.decode(plaintext))
 
     /**
      * Chunk recovery — a decrypted missing-chunk request:

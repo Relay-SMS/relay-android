@@ -81,6 +81,7 @@ class E2eMediaGateImplTest {
 
         init {
             every { context.cacheDir } returns tempDir
+            every { context.filesDir } returns tempDir
             every { probeManager.probeForSend(any(), any()) } just Runs
             val keyJsonSlot = slot<String>()
             coEvery {
@@ -94,11 +95,14 @@ class E2eMediaGateImplTest {
         fun seedPeer(
             state: E2ePeerState = E2ePeerState.ENCRYPTED,
             mediaCapable: Boolean = true,
+            transferKeyCapable: Boolean = false,
+            address: String = BOB,
         ) {
-            peerDao.peers[BOB] = E2ePeerEntity(
-                address = BOB,
+            peerDao.peers[address] = E2ePeerEntity(
+                address = address,
                 state = state,
                 mediaCapable = mediaCapable,
+                transferKeyCapable = transferKeyCapable,
                 updatedAt = NOW,
             )
         }
@@ -468,5 +472,100 @@ class E2eMediaGateImplTest {
 
         assertThat(result).isInstanceOf(E2eMediaGate.PrepareResult.Refuse::class.java)
         assertThat(harness.keyJsons).isEmpty()
+    }
+
+    @Test
+    fun `transfer capable peer gets one envelope for all chunks`() = runTest {
+        val harness = Harness(tempDir)
+        harness.seedPeer(transferKeyCapable = true)
+        val tid = "0123456789abcdef"
+        for (index in 1..3) {
+            val file = mediaFile(
+                "relay-media-$tid-$index-of-3.mp4.part",
+                plaintextBytes(100),
+            )
+            val result = harness.gate.prepareMediaSend(
+                BOB,
+                listOf(MediaFileInput(file, "video/mp4")),
+                CAP,
+                NOW,
+                SUB_ID,
+            )
+            assertThat(result)
+                .isInstanceOf(E2eMediaGate.PrepareResult.Encrypted::class.java)
+        }
+
+        assertThat(harness.keyJsons).hasSize(1)
+        val transfer = E2eMediaKeyMessage.decodeTransfer(harness.keyJsons[0])!!
+        assertThat(transfer.total).isEqualTo(3)
+        assertThat(harness.mediaKeyDao.keys.values.map { it.chunkIndex })
+            .containsExactly(1, 2, 3)
+    }
+
+    @Test
+    fun `old peer keeps one v1 key per chunk`() = runTest {
+        val harness = Harness(tempDir)
+        harness.seedPeer(transferKeyCapable = false)
+        val tid = "0123456789abcdef"
+        for (index in 1..3) {
+            val file = mediaFile(
+                "relay-media-$tid-$index-of-3.mp4.part",
+                plaintextBytes(100),
+            )
+            harness.gate.prepareMediaSend(
+                BOB,
+                listOf(MediaFileInput(file, "video/mp4")),
+                CAP,
+                NOW,
+                SUB_ID,
+            )
+        }
+
+        assertThat(harness.keyJsons).hasSize(3)
+        assertThat(harness.keyJsons.map { E2eMediaKeyMessage.decode(it) })
+            .doesNotContain(null)
+    }
+
+    @Test
+    fun `one batch of chunks sends one envelope`() = runTest {
+        val harness = Harness(tempDir)
+        harness.seedPeer(transferKeyCapable = true)
+        val tid = "0123456789abcdef"
+        val files = (1..3).map { index ->
+            MediaFileInput(
+                mediaFile("relay-media-$tid-$index-of-3.mp4.part", plaintextBytes(100)),
+                "video/mp4",
+            )
+        }
+
+        val result = harness.gate.prepareMediaSend(BOB, files, CAP, NOW, SUB_ID)
+
+        assertThat(result).isInstanceOf(E2eMediaGate.PrepareResult.Encrypted::class.java)
+        assertThat(harness.keyJsons).hasSize(1)
+    }
+
+    @Test
+    fun `same transfer to a second peer gets its own envelope`() = runTest {
+        val harness = Harness(tempDir)
+        val carol = "+33698765432"
+        harness.seedPeer(transferKeyCapable = true)
+        harness.seedPeer(transferKeyCapable = true, address = carol)
+        val tid = "0123456789abcdef"
+        for (peer in listOf(BOB, carol)) {
+            val file = mediaFile("relay-media-$tid-1-of-3.mp4.part", plaintextBytes(100))
+            harness.gate.prepareMediaSend(
+                peer,
+                listOf(MediaFileInput(file, "video/mp4")),
+                CAP,
+                NOW,
+                SUB_ID,
+            )
+        }
+
+        assertThat(harness.keyJsons).hasSize(2)
+        val masters = harness.keyJsons.map {
+            E2eMediaKeyMessage.decodeTransfer(it)!!.master.toList()
+        }
+        assertThat(masters.distinct()).hasSize(2)
     }
 }

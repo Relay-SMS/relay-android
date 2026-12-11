@@ -95,6 +95,12 @@ class StickerPackOfferTest {
         assertThat(parseMediaChunk(name)!!.isVideo).isTrue()
         assertThat(parseMediaChunk(mediaChunkFileName(transfer, 1, PHOTO_MAX_CHUNKS + 1, "jpg")))
             .isNull()
+        // Legacy receive ceiling: an older build's 32-chunk photo
+        // and 64-chunk video still parse and split for re-sends.
+        assertThat(parseMediaChunk(mediaChunkFileName(transfer, 1, 32, "jpg"))).isNotNull()
+        assertThat(parseMediaChunk(mediaChunkFileName(transfer, 1, 64, "mp4"))).isNotNull()
+        assertThat(parseSingleStickerChunk(singleStickerChunkFileName(transfer, 1, 16, "webp")))
+            .isNotNull()
         assertThat(parseMediaChunk(mediaChunkFileName(transfer, 1, 2, "exe"))).isNull()
         assertThat(splitMediaChunks(ByteArray(STICKER_PACK_CHUNK_BYTES * 3), "jpg"))
             .hasSize(3)
@@ -105,10 +111,21 @@ class StickerPackOfferTest {
 
     @Test
     fun `chunk caps are byte targets for compression, unknown kinds have none`() {
+        // Send caps kept: photo/GIF 32 chunks (~7 MB), video 64 (~14 MB), sticker 16 (~3.5 MB).
         assertThat(mediaChunkCapBytes("jpg"))
-            .isEqualTo(PHOTO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES)
+            .isEqualTo(PHOTO_SEND_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES)
+        assertThat(mediaChunkCapBytes("gif"))
+            .isEqualTo(32L * STICKER_PACK_CHUNK_BYTES)
         assertThat(mediaChunkCapBytes("MP4"))
-            .isEqualTo(VIDEO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES)
+            .isEqualTo(VIDEO_SEND_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES)
+        assertThat(PHOTO_SEND_MAX_CHUNKS).isEqualTo(32)
+        assertThat(VIDEO_SEND_MAX_CHUNKS).isEqualTo(64)
+        assertThat(SINGLE_STICKER_SEND_MAX_CHUNKS).isEqualTo(16)
+        // Large stills target ~500 KB at 1920 px (Kristin's
+        // 5560x3712 / 3 MB -> 1920x1282 / ~450 KB reference).
+        assertThat(HD_PHOTO_TARGET_BYTES).isEqualTo(500L * 1024)
+        assertThat(HD_PHOTO_LADDER_DIMS.toList()).containsExactly(1920, 1600, 1280, 1024)
+        assertThat(HD_PHOTO_LADDER_QUALITIES.first()).isEqualTo(85)
         assertThat(mediaChunkCapBytes("exe")).isNull()
         assertThat(fitsMediaChunkCap(mediaChunkCapBytes("jpg")!!, "jpg")).isTrue()
         assertThat(fitsMediaChunkCap(mediaChunkCapBytes("jpg")!! + 1, "jpg")).isFalse()

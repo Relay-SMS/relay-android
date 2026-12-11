@@ -2618,6 +2618,7 @@ class ClientSyncEngine @Inject constructor(
         "group_member_left" -> E2eNoticeKind.GROUP_MEMBER_LEFT
         "group_left_self" -> E2eNoticeKind.GROUP_LEFT_SELF
         "group_member_rejoined" -> E2eNoticeKind.GROUP_MEMBER_REJOINED
+        "carrier_blocked" -> E2eNoticeKind.CARRIER_BLOCKED
         else -> null
     }
 

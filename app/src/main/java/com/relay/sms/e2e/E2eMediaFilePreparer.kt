@@ -33,6 +33,31 @@ import javax.inject.Singleton
  */
 data class PreparedMediaFile(val file: File, val keyJson: String, val key: E2eMediaKeyMessage.MediaKey)
 
+/** Parsed chunk wire name: kind:transferId identity plus position. */
+data class TransferChunk(val transferId: String, val index: Int, val total: Int, val extension: String)
+
+fun parseTransferChunk(fileName: String): TransferChunk? {
+    com.relay.sms.data.stickers.parseMediaChunk(fileName)?.let {
+        return TransferChunk("media:${it.transferId}", it.index, it.total, it.extension)
+    }
+    com.relay.sms.data.stickers.parseSingleStickerChunk(fileName)?.let {
+        return TransferChunk("sticker:${it.transferId}", it.index, it.total, it.extension)
+    }
+    com.relay.sms.data.stickers.parseStickerPackChunk(fileName)?.let {
+        return TransferChunk("pack:${it.transferId}", it.index, it.total, "zip")
+    }
+    return null
+}
+
+/** Master-secret context for one chunk of a transfer-envelope send. */
+data class TransferContext(
+    val chunk: TransferChunk,
+    val master: ByteArray,
+    val sendEnvelope: Boolean,
+    /** Recipient-scoped stored id (scope hash + wire id). */
+    val storageTransferId: String = chunk.transferId,
+)
+
 /**
  * The per-file encryption half of media sending (round 54,
  * extracted from [E2eMediaGateImpl.prepareOne] — no behaviour
@@ -88,6 +113,7 @@ class E2eMediaFilePreparer @Inject constructor(
         dir: File,
         caption: String? = null,
         messageId: String? = null,
+        transfer: TransferContext? = null,
     ): PrepareOneResult {
         val plaintext = runCatching { input.file.readBytes() }.getOrNull()
         return when {
@@ -95,9 +121,32 @@ class E2eMediaFilePreparer @Inject constructor(
                 PrepareOneResult.Failed("could not read the attachment")
             plaintext.isEmpty() -> PrepareOneResult.Failed("attachment is empty")
             else -> {
-                val id = E2eMediaKeyMessage.generateFileId()
-                val key = E2eMediaKeyMessage.generateKey()
-                when (val result = cipher.encryptRaw(key, plaintext)) {
+                val transferKey = transfer?.let {
+                    E2eMediaKeyMessage.TransferKey(
+                        transferId = it.chunk.transferId,
+                        master = it.master,
+                        total = it.chunk.total,
+                        mime = input.mimeType,
+                        leaderName = E2eMediaKeyMessage.chunkName(
+                            input.file.name,
+                            1,
+                            it.chunk.total,
+                        ),
+                        chunkBytes = com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES,
+                        totalSizeBytes = transferTotalSize(it.chunk),
+                        messageId = messageId,
+                    )
+                }
+                val id = transferKey?.let {
+                    E2eMediaKeyMessage.derivedFileId(it, transfer.chunk.index)
+                } ?: E2eMediaKeyMessage.generateFileId()
+                val key = transferKey?.let {
+                    E2eMediaKeyMessage.deriveChunkKey(it, transfer.chunk.index)
+                } ?: E2eMediaKeyMessage.generateKey()
+                val aad = transfer?.let {
+                    E2eMediaKeyMessage.chunkAad(it.chunk.transferId, it.chunk.index)
+                }
+                when (val result = cipher.encryptRaw(key, plaintext, aad)) {
                     is Outcome.Success -> {
                         val outFile = File(dir, E2eMediaKeyMessage.partFileName(id))
                         val staged = runCatching {
@@ -114,11 +163,21 @@ class E2eMediaFilePreparer @Inject constructor(
                             // the plain text part, which is empty
                             // anyway); a non-blank caption that
                             // fails to encrypt fails the file.
+                            val leaderKey = transferKey?.let {
+                                E2eMediaKeyMessage.deriveChunkKey(it, 1)
+                            } ?: key
+                            val leaderId = transferKey?.let {
+                                E2eMediaKeyMessage.derivedFileId(it, 1)
+                            } ?: id
                             val captionB64 = if (caption.isNullOrBlank()) {
                                 null
                             } else {
-                                E2eMediaKeyMessage.encryptCaption(cipher, key, id, caption)
-                                    ?: return PrepareOneResult.Failed("caption encryption failed")
+                                E2eMediaKeyMessage.encryptCaption(
+                                    cipher,
+                                    leaderKey,
+                                    leaderId,
+                                    caption,
+                                ) ?: return PrepareOneResult.Failed("caption encryption failed")
                             }
                             // Tiny blurry preview on the HD leader
                             // chunk's key: the receiver shows it at
@@ -130,8 +189,8 @@ class E2eMediaFilePreparer @Inject constructor(
                                 ?.let { thumb ->
                                     E2eMediaKeyMessage.encryptThumb(
                                         cipher,
-                                        key,
-                                        id,
+                                        leaderKey,
+                                        leaderId,
                                         thumb,
                                     )
                                 }
@@ -140,13 +199,27 @@ class E2eMediaFilePreparer @Inject constructor(
                                 key = key,
                                 mime = input.mimeType,
                                 sizeBytes = plaintext.size.toLong(),
-                                sha256Hex = sha256Hex(plaintext),
+                                sha256Hex = if (transfer != null) {
+                                    E2eMediaKeyMessage.TRANSFER_SHA256
+                                } else {
+                                    sha256Hex(plaintext)
+                                },
                                 fileName = input.file.name,
                                 captionB64 = captionB64,
                                 thumbB64 = thumbB64,
                                 messageId = messageId,
+                                transferId = transfer?.storageTransferId,
+                                chunkIndex = transfer?.chunk?.index,
+                                chunkTotal = transfer?.chunk?.total,
+                                transferMaster = transfer?.master,
                             )
-                            val keyJson = E2eMediaKeyMessage.encode(mediaKey)
+                            val keyJson = when {
+                                transfer == null -> E2eMediaKeyMessage.encode(mediaKey)
+                                !transfer.sendEnvelope -> ""
+                                else -> E2eMediaKeyMessage.encodeTransfer(
+                                    transferKey!!.copyWith(captionB64, thumbB64),
+                                )
+                            }
                             PrepareOneResult.Ok(PreparedMediaFile(outFile, keyJson, mediaKey))
                         }
                     }
@@ -154,6 +227,14 @@ class E2eMediaFilePreparer @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun transferTotalSize(chunk: TransferChunk): Long? {
+        val tid = chunk.transferId.substringAfter(':')
+        return listOf(
+            File(context.filesDir, "chunked_retained/$tid.${chunk.extension}"),
+            File(context.cacheDir, "chunked_media/$tid.${chunk.extension}"),
+        ).firstOrNull { it.isFile && it.length() > 0L }?.length()
     }
 
     /** Deletes staged temp files (best-effort — delete on an already-deleted file is a no-op). */

@@ -1421,6 +1421,23 @@ object Migrations {
         }
     }
 
+    /** Transfer-key envelope: peer flags2 bit 1 + media-key transfer columns. */
+    val MIGRATION_46_47: Migration = object : Migration(46, 47) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `transfer_key_capable` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `transfer_key_announced` INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL("ALTER TABLE `e2e_media_keys` ADD COLUMN `thumb_b64` TEXT")
+            db.execSQL("ALTER TABLE `e2e_media_keys` ADD COLUMN `transfer_id` TEXT")
+            db.execSQL("ALTER TABLE `e2e_media_keys` ADD COLUMN `chunk_index` INTEGER")
+            db.execSQL("ALTER TABLE `e2e_media_keys` ADD COLUMN `chunk_total` INTEGER")
+            db.execSQL("ALTER TABLE `e2e_media_keys` ADD COLUMN `transfer_master_b64` TEXT")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1468,5 +1485,6 @@ object Migrations {
         MIGRATION_43_44,
         MIGRATION_44_45,
         MIGRATION_45_46,
+        MIGRATION_46_47,
     )
 }

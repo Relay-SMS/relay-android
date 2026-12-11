@@ -161,6 +161,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
+    <string name="e2e_notice_carrier_blocked">Il tuo operatore sta bloccando i messaggi a %1$s in questo momento — gli invii di grandi dimensioni sono in pausa per un po\'.</string>
     <string name="ionicons_attribution">Icons: Ionicons, Copyright (c) 2015-present Ionic, licensed under the MIT License. Source: https://ionic.io/ionicons</string>
     <string name="details_share_failed">Impossibile condividere questo contatto</string>
     <string name="details_file_saved">Salvato</string>
@@ -1291,9 +1292,13 @@
     <string name="sticker_pack_bubble_waiting">In attesa del resto di questo pacchetto…</string>
     <string name="sticker_chunk_waiting">In attesa del resto di questo adesivo…</string>
     <string name="settings_chunked_hd_title">Invio HD ai contatti Relay</string>
-    <string name="settings_chunked_hd_desc">Quando invii un adesivo, una foto, una GIF o un video di grandi dimensioni a qualcuno su Relay, Relay lo divide in più messaggi MMS e lo ricompone sul suo telefono. I limiti a piena qualità sono circa 3,5 MB per un adesivo, 7 MB per una foto o GIF e 14 MB per un video. Le foto più grandi vengono compresse automaticamente e i video più grandi transcodificati per adattarsi; adesivi e GIF troppo grandi vengono rifiutati. I file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. Funziona solo da Relay a Relay e usa più messaggi MMS, quindi se il tuo piano ha SMS/MMS limitati potresti volerlo disattivare: i file grandi verranno compressi o rifiutati come prima. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati.</string>
+    <string name="settings_chunked_hd_desc">Quando invii un adesivo, una foto, una GIF o un video di grandi dimensioni a qualcuno su Relay, Relay lo divide in più messaggi MMS e lo ricompone sul suo telefono. I limiti sono circa 7 MB per una foto o una GIF, 3,5 MB per un adesivo e 14 MB per un video. Le foto grandi vengono compresse automaticamente in HD (1920 px, circa 500 KB) e i video più grandi transcodificati per adattarsi; adesivi e GIF troppo grandi vengono rifiutati. I file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. Funziona solo da Relay a Relay e usa più messaggi MMS, quindi se il tuo piano ha SMS/MMS limitati potresti volerlo disattivare: i file grandi verranno compressi o rifiutati come prima. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati.</string>
     <string name="chunked_hd_off">L\'invio HD è disattivato (Impostazioni → Invio).</string>
     <string name="chunked_encrypt_failed">Non è stato possibile cifrare questo per l\'invio, quindi non è stato inviato. Riprova.</string>
+    <string name="carrier_blocked_send_paused">Il tuo operatore sta bloccando i messaggi a questo contatto in questo momento — riprova più tardi.</string>
+    <string name="carrier_cooldown_title">Pausa operatore</string>
+    <string name="carrier_cooldown_body">Il tuo operatore ha segnalato invii rapidi o grandi a %1$s e sta bloccando i messaggi. Relay ha messo in pausa invii grandi, sticker, digitazione, presenza, conferme di lettura e profilo verso questo contatto, così il blocco può finire. Il testo normale resta disponibile, ma l’operatore potrebbe bloccarlo. %1$s potrebbe non vedere questo avviso e Relay non glielo comunica: altri messaggi aggiungerebbero solo traffico. L’invio riprende automaticamente.</string>
+    <string name="carrier_cooldown_banner">Pausa operatore — invii grandi in pausa. Tocca per saperne di più.</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
     <string name="sticker_too_large">Questo adesivo è troppo grande per essere inviato (oltre 280 KB). Se avessero Relay, potrebbe essere inviato in più parti.</string>
     <string name="sticker_over_parts_cap">Questo adesivo è troppo grande da inviare, anche in parti.</string>
@@ -1766,7 +1771,7 @@
     <string name="about_feat_e2e_label">Crittografia automatica end-to-end</string>
     <string name="about_feat_e2e_desc">Relay rileva gli altri utenti Relay e crittografa messaggi, foto e video via SMS/MMS, senza server centrale di messaggistica.</string>
     <string name="about_feat_hd_label">Media HD e sticker</string>
-    <string name="about_feat_hd_desc">Foto e GIF possono arrivare da Relay a Relay a piena qualità fino a circa 7 MB, i video fino a circa 14 MB e gli adesivi fino a circa 3,5 MB, oltre a pacchetti personali e importati. Le foto più grandi vengono compresse automaticamente e i video più grandi transcodificati per adattarsi; i file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati.</string>
+    <string name="about_feat_hd_desc">Le foto grandi arrivano da Relay a Relay in HD (1920 px, circa 500 KB), le GIF a piena qualità fino a circa 7 MB, gli adesivi fino a circa 3,5 MB e i video fino a circa 14 MB, oltre a pacchetti personali e importati. Le foto più grandi vengono compresse automaticamente e i video più grandi transcodificati per adattarsi; i file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati.</string>
     <string name="about_feat_linked_label">Dispositivi collegati</string>
     <string name="about_feat_linked_desc">Scrivi da tablet o computer mentre il telefono resta il dispositivo di messaggistica.</string>
     <string name="about_help_encryption_title">Come si collega la crittografia</string>
@@ -1780,7 +1785,7 @@
     <string name="about_help_stickers_step3">Quando qualcuno ti invia un pacchetto, tocca «Aggiungi sticker» per installarlo</string>
     <string name="about_help_stickers_step4">Apri il menu di un pacchetto per rinominarlo, condividerlo, inviarlo o rimuoverlo</string>
     <string name="about_help_hd_title">Inviare foto e video HD</string>
-    <string name="about_help_hd_step1">A un altro utente Relay, foto e GIF grandi fino a circa 7 MB, video fino a circa 14 MB e adesivi fino a circa 3,5 MB possono essere divisi tra MMS e ricostruiti a piena qualità. Le foto più grandi vengono compresse automaticamente e i video più grandi transcodificati per adattarsi; adesivi e GIF troppo grandi vengono rifiutati e i file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati.</string>
+    <string name="about_help_hd_step1">A un altro utente Relay, foto grandi in HD (1920 px, circa 500 KB), GIF fino a circa 7 MB, adesivi fino a circa 3,5 MB e video fino a circa 14 MB possono essere divisi tra MMS e ricostruiti. Le foto più grandi vengono compresse automaticamente e i video più grandi transcodificati per adattarsi; adesivi e GIF troppo grandi vengono rifiutati e i file oltre 64 MB mostrano prima un avviso e vengono poi compressi o transcodificati per adattarsi quando possibile; i file oltre 512 MB non possono essere selezionati. L’HD richiede MMS/dati dell’operatore e non ripiega sugli SMS dati.</string>
     <string name="about_help_hd_step2">L’avanzamento mostra le parti in arrivo; Relay richiede automaticamente quelle mancanti</string>
     <string name="about_help_hd_step3">Impostazioni → Invio → «Invio HD ai contatti Relay» può disattivarlo se il piano limita gli MMS</string>
     <string name="about_help_edit_delete_title">Modificare o eliminare un messaggio</string>

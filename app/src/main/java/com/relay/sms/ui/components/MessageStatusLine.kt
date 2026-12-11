@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -31,8 +30,6 @@ import com.relay.sms.R
 import com.relay.sms.domain.model.Message
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
-import com.relay.sms.ui.theme.bubbleStatusColor
-import com.relay.sms.ui.theme.isTextOnColoredBubble
 import com.relay.sms.ui.util.rememberChatFormatters
 import java.util.Date
 
@@ -150,11 +147,10 @@ internal fun BubbleTimestamp(
     // Un libellé d'échec et une bulle colorée gardent metaColor (voir le KDoc).
     // Round 47 — « colorée » inclut le vert des messages en clair (texte blanc) :
     // le gris de thème y serait illisible (3.35:1 / 1.87:1).
-    val statusColor = if (isFailed || isTextOnColoredBubble(textColor)) {
-        metaColor
-    } else {
-        bubbleStatusColor(MaterialTheme.colorScheme)
-    }
+    // Kristin: timestamp/status/Read match Edited + lock in
+    // light, dark, and dynamic colours — the theme grey was
+    // pale on a light dynamic bubble in dark mode.
+    val statusColor = metaColor
     val labelText = if (showLabel) label else null
     val editedText = if (showEdited) stringResource(R.string.thread_message_edited) else null
     val text = buildAnnotatedString {

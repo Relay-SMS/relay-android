@@ -52,7 +52,11 @@ import kotlinx.serialization.Serializable
 @Serializable data object SafetyCallSetup : Route
 @Serializable data object Emergency : Route
 @Serializable data object EmergencySetup : Route
-@Serializable data class Thread(val conversationId: Long) : Route
+@Serializable data class Thread(
+    val conversationId: Long,
+    /** List-search hit to open at + flash (0 = bottom). */
+    val focusMessageId: Long = 0L,
+) : Route
 
 /** Notes — one note's thread. The name contains "Thread" on purpose: AppRoot's
  * `route.contains("Thread")` checks (slide-back mirror, share/nav guards) treat

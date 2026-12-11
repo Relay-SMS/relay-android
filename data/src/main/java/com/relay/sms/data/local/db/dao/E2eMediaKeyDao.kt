@@ -45,6 +45,16 @@ interface E2eMediaKeyDao {
     @Query("SELECT * FROM e2e_media_keys WHERE file_id = :fileId LIMIT 1")
     suspend fun findByFileId(fileId: String): E2eMediaKeyEntity?
 
+    /** Leader row (master secret) for one chunked transfer. */
+    @Query(
+        "SELECT * FROM e2e_media_keys WHERE transfer_id = :transferId " +
+            "AND transfer_master_b64 IS NOT NULL ORDER BY chunk_index LIMIT 1",
+    )
+    suspend fun findTransferLeader(transferId: String): E2eMediaKeyEntity?
+
+    @Query("SELECT * FROM e2e_media_keys WHERE transfer_id = :transferId ORDER BY chunk_index")
+    suspend fun findByTransferId(transferId: String): List<E2eMediaKeyEntity>
+
     /**
      * Live view of one file's key row (null = no key yet). The
      * thread UI collects it: a pending ciphertext part flips to

@@ -18,7 +18,7 @@ package com.relay.sms.ui.screens.thread
  *
  * One absolute ceiling stays: [CEILING_BYTES]. Past it the copy
  * itself (and a transcode of that size) can fill the device
- * cache for a file that still has to shrink to ~14 MB, so the
+ * cache for a file that still has to shrink to ~7 MB, so the
  * picker refuses with its own message instead of warning.
  */
 internal object LargeAttachmentPolicy {

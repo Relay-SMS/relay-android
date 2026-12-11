@@ -181,7 +181,22 @@ class E2eMediaGateImpl @Inject constructor(
                 // not to a file: only the first file's key
                 // message carries it.
                 val fileCaption = if (index == 0) caption else null
-                when (val one = preparer.prepareOne(input, dir, fileCaption, mediaMessageId)) {
+                val transfer = mediaKeys.transferContext(
+                    parseTransferChunk(input.file.name),
+                    runCatching {
+                        peers.laterCapabilityFlags(address).transferKeyCapable
+                    }.getOrDefault(false),
+                    scope = address,
+                )
+                when (
+                    val one = preparer.prepareOne(
+                        input,
+                        dir,
+                        fileCaption,
+                        mediaMessageId,
+                        transfer,
+                    )
+                ) {
                     is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
                     is E2eMediaFilePreparer.PrepareOneResult.Failed -> return fallback(prepared, one.reason)
                 }
@@ -203,18 +218,26 @@ class E2eMediaGateImpl @Inject constructor(
             // yields the fallback as the `try` value.
             var keyFailure: String? = null
             for (item in prepared) {
-                val sent = sendManager.sendMediaKey(address, item.keyJson, date, subId)
-                if (sent is Outcome.Failure) {
-                    keyFailure = "the media key could not be sent"
-                    break
+                if (keyFailure == null) {
+                    // Empty keyJson = suppressed chunk of a transfer
+                    // whose one envelope another chunk carries.
+                    val sent = if (item.keyJson.isEmpty()) {
+                        Outcome.Success(Unit)
+                    } else {
+                        sendManager.sendMediaKey(address, item.keyJson, date, subId)
+                    }
+                    if (sent is Outcome.Failure) {
+                        keyFailure = "the media key could not be sent"
+                    } else {
+                        // Round 67 — retain the key we just sent, so a
+                        // later MEDIA_KEY_REQUEST for this file can be
+                        // answered with the SAME key (same id). Only
+                        // after the key message was accepted: a refused
+                        // key means a plain fallback, and no encrypted
+                        // part exists to ask about.
+                        mediaKeys.storeSent(item.key)
+                    }
                 }
-                // Round 67 — retain the key we just sent, so a
-                // later MEDIA_KEY_REQUEST for this file can be
-                // answered with the SAME key (same id). Only
-                // after the key message was accepted: a refused
-                // key means a plain fallback, and no encrypted
-                // part exists to ask about.
-                mediaKeys.storeSent(item.key)
             }
             if (keyFailure != null) {
                 fallback(prepared, keyFailure)
@@ -231,6 +254,7 @@ class E2eMediaGateImpl @Inject constructor(
                 )
             }
         } catch (ce: CancellationException) {
+            prepared.forEach { mediaKeys.releaseTransferClaim(it.key.transferId) }
             preparer.deleteAll(prepared)
             throw ce
         } catch (t: Throwable) {
@@ -246,6 +270,7 @@ class E2eMediaGateImpl @Inject constructor(
      * the originals plain. Never throws.
      */
     private fun fallback(prepared: List<PreparedMediaFile>, reason: String): E2eMediaGate.PrepareResult {
+        prepared.forEach { mediaKeys.releaseTransferClaim(it.key.transferId) }
         preparer.deleteAll(prepared)
         failureRecorder.recordEvent(
             MEDIA_FALLBACK_TAG,

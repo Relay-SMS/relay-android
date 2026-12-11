@@ -83,6 +83,22 @@ class E2eMediaKeyStore @Inject constructor(
      */
     private val cachedNames = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    private class PendingTransfer(
+        val master: ByteArray,
+        var claimed: Boolean,
+        var sent: Boolean,
+    )
+
+    /**
+     * Masters minted this process, keyed by recipient-scoped
+     * stored transfer id. [PendingTransfer.claimed] reserves the
+     * one envelope inside a multi-chunk prepare batch;
+     * [PendingTransfer.sent] flips when a derived row is retained
+     * after the envelope send (gates retain in send order, so a
+     * suppressed chunk is only retained after its envelope went).
+     */
+    private val pendingTransfers = java.util.concurrent.ConcurrentHashMap<String, PendingTransfer>()
+
     /** Known original names for [fileIds], synchronously; absent = unknown. */
     fun cachedNames(fileIds: List<String>): Map<String, String?> =
         fileIds.mapNotNull { fileId -> cachedNames[fileId]?.let { fileId to it } }
@@ -136,13 +152,97 @@ class E2eMediaKeyStore @Inject constructor(
                 // the stored row) still carries it.
                 captionB64 = key.captionB64,
                 e2eMessageId = key.messageId,
+                thumbB64 = key.thumbB64,
+                transferId = key.transferId,
+                chunkIndex = key.chunkIndex,
+                chunkTotal = key.chunkTotal,
+                transferMasterB64 = key.transferMaster?.let {
+                    Base64.getEncoder().encodeToString(it)
+                },
                 receivedAt = now,
             ),
         ) != -1L
         if (inserted) key.fileName?.let { cachedNames[key.id] = it }
         if (inserted && emitArrival) _keyArrivals.tryEmit(key.id)
+        if (key.transferId != null && key.transferMaster != null) {
+            synchronized(pendingTransfers) {
+                pendingTransfers[key.transferId]?.let {
+                    it.claimed = true
+                    it.sent = true
+                }
+            }
+        }
         return inserted
     }
+
+    /**
+     * Transfer context for one chunk send, or null for the
+     * per-chunk v1 path (not a chunk, or peer not capable).
+     * First chunk (or first after the retained row pruned)
+     * mints a master and sends the one envelope; later chunks
+     * reuse it and send no key message.
+     */
+    suspend fun transferContext(
+        chunk: TransferChunk?,
+        capable: Boolean,
+        scope: String = "",
+    ): TransferContext? {
+        if (chunk == null || !capable || chunk.total < 2) return null
+        // Recipient scope matters: the same chunked file forwarded
+        // to a second peer (or a group whose membership changed)
+        // needs its own envelope — and its own master, so derived
+        // part ids differ per recipient. Only a hash of the scope
+        // is stored, before a unit separator; the wire identity
+        // after it is unchanged (see wireTransferId).
+        val scopeHash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(scope.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        val storageId = "$scopeHash\u001f${chunk.transferId}"
+        transferLeader(storageId)?.transferMaster?.let { master ->
+            synchronized(pendingTransfers) {
+                pendingTransfers.putIfAbsent(
+                    storageId,
+                    PendingTransfer(master, claimed = true, sent = true),
+                )
+            }
+            return TransferContext(chunk, master, sendEnvelope = false, storageId)
+        }
+        return synchronized(pendingTransfers) {
+            val existing = pendingTransfers[storageId]
+            if (existing != null) {
+                val send = !existing.sent && !existing.claimed
+                if (send) existing.claimed = true
+                TransferContext(chunk, existing.master, send, storageId)
+            } else {
+                val master = E2eMediaKeyMessage.generateKey()
+                pendingTransfers[storageId] =
+                    PendingTransfer(master, claimed = true, sent = false)
+                TransferContext(chunk, master, sendEnvelope = true, storageId)
+            }
+        }
+    }
+
+    /**
+     * Releases a claimed-but-unsent envelope after a failed
+     * prepare/send, so a retry in this process sends it. A sent
+     * envelope stays sent.
+     */
+    fun releaseTransferClaim(storageTransferId: String?) {
+        if (storageTransferId == null) return
+        synchronized(pendingTransfers) {
+            pendingTransfers[storageTransferId]?.let {
+                if (!it.sent) it.claimed = false
+            }
+        }
+    }
+
+    /** Leader row for a transfer (master secret), or null. */
+    suspend fun transferLeader(transferId: String): MediaKey? =
+        dao.findTransferLeader(transferId)?.toMediaKey()
+
+    /** Every derived key stored for one transfer. */
+    suspend fun keysForTransfer(transferId: String): List<MediaKey> =
+        dao.findByTransferId(transferId).mapNotNull { it.toMediaKey() }
 
     /** The stored key for one file id, or null when no key arrived yet. */
     suspend fun get(fileId: String): MediaKey? = dao.findByFileId(fileId)?.toMediaKey()
@@ -243,7 +343,15 @@ private fun E2eMediaKeyEntity.toMediaKey(): MediaKey? {
             sha256Hex = sha256,
             fileName = name,
             captionB64 = captionB64,
+            thumbB64 = thumbB64,
             messageId = e2eMessageId,
+            transferId = transferId,
+            chunkIndex = chunkIndex,
+            chunkTotal = chunkTotal,
+            transferMaster = transferMasterB64?.let {
+                runCatching { Base64.getDecoder().decode(it) }.getOrNull()
+                    ?.takeIf { bytes -> bytes.size == E2eMediaKeyMessage.KEY_BYTES }
+            },
         )
     }.getOrNull()
 }

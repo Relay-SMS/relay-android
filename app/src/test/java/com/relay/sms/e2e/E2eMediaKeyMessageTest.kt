@@ -337,4 +337,72 @@ class E2eMediaKeyMessageTest {
         assertThat(decodedMalformed).isNotNull()
         assertThat(decodedMalformed!!.messageId).isNull()
     }
+
+    @Test
+    fun `transfer envelope expands to distinct derived chunk keys`() {
+        val transfer = E2eMediaKeyMessage.TransferKey(
+            transferId = "media:0123456789abcdef",
+            master = ByteArray(32) { (it + 1).toByte() },
+            total = 10,
+            mime = "video/mp4",
+            leaderName = "relay-media-0123456789abcdef-1-of-10.mp4.part",
+            chunkBytes = 220 * 1024,
+            totalSizeBytes = 2_100_000L,
+        )
+        val json = E2eMediaKeyMessage.encodeTransfer(transfer)
+        val decoded = E2eMediaKeyMessage.decodeTransfer(json)!!
+        val keys = E2eMediaKeyMessage.expandTransfer(decoded)
+
+        assertThat(keys).hasSize(10)
+        assertThat(keys.map { it.id }.distinct()).hasSize(10)
+        assertThat(keys.map { it.key.toList() }.distinct()).hasSize(10)
+        assertThat(keys[9].fileName)
+            .isEqualTo("relay-media-0123456789abcdef-10-of-10.mp4.part")
+        assertThat(keys[9].sizeBytes).isEqualTo(2_100_000L - 9L * 220 * 1024)
+        assertThat(json).doesNotContain("null")
+        assertThat(json.length).isLessThan(260)
+    }
+
+    @Test
+    fun `derived chunk ciphertext binds transfer and index`() {
+        val transfer = E2eMediaKeyMessage.TransferKey(
+            transferId = "media:0123456789abcdef",
+            master = ByteArray(32) { (it + 3).toByte() },
+            total = 3,
+            mime = "image/jpeg",
+            leaderName = "relay-media-0123456789abcdef-1-of-3.jpg.part",
+            chunkBytes = 220 * 1024,
+        )
+        val key = E2eMediaKeyMessage.expandTransfer(transfer)[1]
+        val plain = "chunk bytes".toByteArray()
+        val sealed = cipher.encryptRaw(
+            key.key,
+            plain,
+            E2eMediaKeyMessage.chunkAad(transfer.transferId, 2),
+        )
+        val opened = cipher.decryptRaw(
+            key.key,
+            (sealed as com.relay.sms.core.result.Outcome.Success).value,
+            E2eMediaKeyMessage.chunkAad(transfer.transferId, 2),
+        )
+        val wrongIndex = cipher.decryptRaw(
+            key.key,
+            (sealed as com.relay.sms.core.result.Outcome.Success).value,
+            E2eMediaKeyMessage.chunkAad(transfer.transferId, 3),
+        )
+
+        assertThat(
+            (opened as com.relay.sms.core.result.Outcome.Success).value,
+        ).isEqualTo(plain)
+        assertThat(wrongIndex)
+            .isInstanceOf(com.relay.sms.core.result.Outcome.Failure::class.java)
+    }
+
+    @Test
+    fun `v1 encode omits null optional fields`() {
+        val json = E2eMediaKeyMessage.encode(sampleKey(name = null))
+
+        assertThat(json).doesNotContain("null")
+        assertThat(E2eMediaKeyMessage.decode(json)).isEqualTo(sampleKey(name = null))
+    }
 }

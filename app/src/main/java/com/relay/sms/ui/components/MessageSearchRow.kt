@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -72,7 +73,16 @@ fun MessageSearchRow(
     val conversation = hit.conversation
     val formatters = rememberChatFormatters()
     val dateLabel = remember(hit.date) { formatters.relativeRowLabel(hit.date) }
-    val surligne = SpanStyle(fontWeight = FontWeight.SemiBold, color = cs.primary)
+    // Dark: white (accent blue was hard to see — Kristin);
+    // light: primary blue on white keeps strong contrast.
+    val surligne = SpanStyle(
+        fontWeight = FontWeight.Bold,
+        color = if (cs.background.luminance() < 0.5f) {
+            androidx.compose.ui.graphics.Color.White
+        } else {
+            cs.primary
+        },
+    )
     val extrait = remember(hit.excerpt, surligne) {
         // A Signal pack offer's excerpt carries its install URL;
         // the search preview shows the pack label instead (the

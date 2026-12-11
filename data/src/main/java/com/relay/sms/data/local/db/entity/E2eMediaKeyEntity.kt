@@ -68,6 +68,14 @@ data class E2eMediaKeyEntity(
      * part and key meet, so a later delete can name it.
      */
     @ColumnInfo(name = "e2e_message_id") val e2eMessageId: String? = null,
+    /** Tiny preview envelope (leader chunk only), base64. */
+    @ColumnInfo(name = "thumb_b64") val thumbB64: String? = null,
+    /** Chunked-transfer key (kind:transferId), null for single files. */
+    @ColumnInfo(name = "transfer_id") val transferId: String? = null,
+    @ColumnInfo(name = "chunk_index") val chunkIndex: Int? = null,
+    @ColumnInfo(name = "chunk_total") val chunkTotal: Int? = null,
+    /** Master secret, leader row only; derives every chunk key. */
+    @ColumnInfo(name = "transfer_master_b64") val transferMasterB64: String? = null,
     /** Epoch ms the key message arrived (pruning + ordering). */
     @ColumnInfo(name = "received_at") val receivedAt: Long,
 )

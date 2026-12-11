@@ -75,4 +75,18 @@ enum class E2eNoticeKind {
     GROUP_MEMBER_LEFT,
     GROUP_LEFT_SELF,
     GROUP_MEMBER_REJOINED,
+
+    /**
+     * Carrier blocking (2026-12-11): the carrier answered with a
+     * message-blocking notice ("Free Msg: Unable to send message
+     * - Message Blocking is active") that looked like it came
+     * from the peer: "Your carrier is blocking messages to NAME
+     * right now — large sends are paused for a while." The notice
+     * itself is never a bubble and never ends encryption; this
+     * pill is the one honest, deduped trace of the episode (see
+     * `E2eNoticeStore.recordCarrierBlocked`). Stored in the same
+     * table so it syncs to linked devices like every other
+     * system row, even though it is not an encryption event.
+     */
+    CARRIER_BLOCKED,
 }

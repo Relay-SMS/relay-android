@@ -25,6 +25,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
+import com.relay.sms.system.carrier.CarrierBlockStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import java.io.File
@@ -52,6 +53,11 @@ internal suspend fun resendRetainedChunks(
     conversationId: Long?,
     subId: Int? = null,
     isCancelled: (String) -> Boolean = { false },
+    // Carrier blocking (2026-12-11): checked before every
+    // chunk, like the cancel tombstone — a block that starts
+    // mid-resend stops the remaining indices instead of
+    // deepening it. The caller owns the address knowledge.
+    isCarrierBlocked: () -> Boolean = { false },
 ): Boolean {
     val bytes = runCatching { retained.file.readBytes() }.getOrNull()
     val chunks = bytes?.let { splitRetained(retained, it) }
@@ -60,9 +66,17 @@ internal suspend fun resendRetainedChunks(
     val dir = File(cacheDir, "chunked_resend/${retained.transferId}")
         .apply { mkdirs() }
     var ok = true
+    var sent = 0
     try {
-        // Cancelled mid-resend: remaining indices never go out.
-        for (index in indices.takeWhile { ok && !isCancelled(retained.transferId) }) {
+        // Cancelled (or carrier-blocked) mid-resend: remaining
+        // indices never go out.
+        for (index in indices.takeWhile {
+            ok && !isCancelled(retained.transferId) && !isCarrierBlocked()
+        }) {
+            // Cumulative chunk pacing, like the original
+            // dispatch: one process-wide rate window.
+            CarrierBlockStore.paceChunkSend()
+            sent++
             val name = retainedChunkFileName(retained, index)
             val file = File(dir, name)
             file.outputStream().use { it.write(chunks[index - 1]) }
@@ -84,6 +98,11 @@ internal suspend fun resendRetainedChunks(
                 break
             }
         }
+        // Stopped early by a carrier block: an honest failure,
+        // not a silent partial (the manual-retry caller shows
+        // its failure message; the automatic caller just waits
+        // for the peer's next request after the pause).
+        if (ok && sent < indices.size && isCarrierBlocked()) ok = false
     } finally {
         runCatching { dir.deleteRecursively() }
     }
@@ -164,6 +183,19 @@ class E2eChunkResender internal constructor(
     private val attachmentDao: AttachmentDao? = null,
     private val deletionForwarder:
     com.relay.sms.sync.MessageMutationSyncForwarder? = null,
+    // Carrier blocking (2026-12-11): a missing-chunk request
+    // from a carrier-blocked address is not answered until the
+    // backoff lifts — re-sending chunks is exactly the burst
+    // the carrier just refused. Nullable with a null default
+    // so hand-constructed tests keep compiling; Hilt provides
+    // the real store.
+    private val carrierBlockStore: CarrierBlockStore? = null,
+    // User-blocked peers likewise earn no re-send. The live
+    // request path is already cut (the receiver drops a
+    // blocked sender's fragments before decrypt), so this is
+    // the same gate at the send funnel, for any other caller.
+    private val blockedRepo:
+    com.relay.sms.domain.repository.BlockedNumberRepository? = null,
 ) : E2eChunkRequestHandler {
 
     @Inject
@@ -177,6 +209,8 @@ class E2eChunkResender internal constructor(
         cancelStore: HdTransferCancelStore,
         attachmentDao: AttachmentDao,
         deletionForwarder: com.relay.sms.sync.MessageMutationSyncForwarder,
+        carrierBlockStore: CarrierBlockStore,
+        blockedRepo: com.relay.sms.domain.repository.BlockedNumberRepository,
     ) : this(
         context.cacheDir,
         retainedStore,
@@ -187,6 +221,8 @@ class E2eChunkResender internal constructor(
         cancelStore,
         attachmentDao,
         deletionForwarder,
+        carrierBlockStore,
+        blockedRepo,
     )
 
     private data class ResendClock(val lastAt: Long, val count: Int)
@@ -210,6 +246,14 @@ class E2eChunkResender internal constructor(
     ) {
         runCatching {
             val requester = address.canonicalPhone()
+            // User-blocked (2026-12-11): no re-send, and no
+            // rate-limit slot claimed — the first request after
+            // unblocking is answered at once. Fail-closed on a
+            // blocked-read error, like the profile sender.
+            val userBlocked = blockedRepo?.let { repo ->
+                runCatching { repo.isBlocked(address) }.getOrDefault(true)
+            } == true
+            if (userBlocked) return@runCatching
             val validated = validate(requester, request, now)
                 ?: return@runCatching
             if (!claimResendSlot(requester, validated.retained.transferId, now)) {
@@ -233,6 +277,11 @@ class E2eChunkResender internal constructor(
                         subId = subId,
                         isCancelled = {
                             cancelStore?.isCancelled(it) == true
+                        },
+                        isCarrierBlocked = {
+                            carrierBlockStore?.anyBlocked(
+                                validated.retained.addresses,
+                            ) == true
                         },
                     )
                 } else {
@@ -334,6 +383,11 @@ class E2eChunkResender internal constructor(
     ): Validated? {
         // A cancelled transfer is never re-sent, whatever asks.
         if (cancelStore?.isCancelled(request.tid) == true) return null
+        // Carrier blocking (2026-12-11): never answer a chunk
+        // request from a blocked address — and never claim the
+        // rate-limit slot for it, so the peer's first request
+        // after the pause is answered at once.
+        if (carrierBlockStore?.isBlocked(requester, now) == true) return null
         val retained = retainedStore.getMeta(request.tid, now) ?: return null
         val missing = request.missing.distinct().sorted()
         val keyIds = request.key.distinct()
@@ -369,9 +423,14 @@ class E2eChunkResender internal constructor(
                 retainedStore.partBytes(retained.transferId, index)
                     ?.let { bytes -> index to bytes }
             }
+            var sent = 0
             for ((index, bytes) in available.takeWhile {
-                cancelStore?.isCancelled(retained.transferId) != true
+                cancelStore?.isCancelled(retained.transferId) != true &&
+                    carrierBlockStore?.anyBlocked(retained.addresses) != true
             }) {
+                // Cumulative chunk pacing, like every chunk loop.
+                CarrierBlockStore.paceChunkSend()
+                sent++
                 val name = retainedChunkFileName(retained, index)
                 val file = File(dir, name)
                 file.outputStream().use { it.write(bytes) }

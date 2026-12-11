@@ -271,6 +271,12 @@ internal class FakeE2ePeerDao : E2ePeerDao {
     override suspend fun setGroupRejoinAnnounced(address: String, announced: Boolean, updatedAt: Long) {
         peers[address]?.let { peers[address] = it.copy(groupRejoinAnnounced = announced, updatedAt = updatedAt) }
     }
+    override suspend fun setTransferKeyCapable(address: String, capable: Boolean, updatedAt: Long) {
+        peers[address]?.let { peers[address] = it.copy(transferKeyCapable = capable, updatedAt = updatedAt) }
+    }
+    override suspend fun setTransferKeyAnnounced(address: String, announced: Boolean, updatedAt: Long) {
+        peers[address]?.let { peers[address] = it.copy(transferKeyAnnounced = announced, updatedAt = updatedAt) }
+    }
     override suspend fun setHandshakeChannel(address: String, channel: String?, updatedAt: Long) {
         peers[address]?.let {
             peers[address] = it.copy(handshakeChannel = channel, updatedAt = updatedAt)
@@ -457,6 +463,12 @@ internal class FakeE2eNoticeDao : E2eNoticeDao {
     override fun observeAll(): Flow<List<E2eNoticeEntity>> =
         flowOf(notices.sortedBy { it.date })
 
+    override suspend fun updateSubject(id: Long, subject: String?) {
+        for (i in notices.indices) {
+            if (notices[i].id == id) notices[i] = notices[i].copy(subject = subject)
+        }
+    }
+
     override suspend fun reparentNotices(fromConversationId: Long, toConversationId: Long) {
         for (i in notices.indices) {
             if (notices[i].conversationId == fromConversationId) {
@@ -554,6 +566,14 @@ internal class FakeE2eMediaKeyDao : E2eMediaKeyDao {
     }
 
     override suspend fun findByFileId(fileId: String): E2eMediaKeyEntity? = keys[fileId]
+
+    override suspend fun findTransferLeader(transferId: String): E2eMediaKeyEntity? =
+        keys.values.filter { it.transferId == transferId && it.transferMasterB64 != null }
+            .minByOrNull { it.chunkIndex ?: Int.MAX_VALUE }
+
+    override suspend fun findByTransferId(transferId: String): List<E2eMediaKeyEntity> =
+        keys.values.filter { it.transferId == transferId }
+            .sortedBy { it.chunkIndex ?: Int.MAX_VALUE }
 
     override fun observeByFileId(fileId: String): Flow<E2eMediaKeyEntity?> =
         flows.getOrPut(fileId) { MutableStateFlow(keys[fileId]) }

@@ -27,9 +27,12 @@ import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eFailureRecorder
 import com.relay.sms.e2e.E2eHandshakeHandler
 import com.relay.sms.e2e.E2eHandshakeSmsGate
+import com.relay.sms.e2e.E2eNoticeStore
 import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.E2eReceiveManager
 import com.relay.sms.e2e.E2eWireFormat
+import com.relay.sms.system.carrier.CarrierBlockNoticeGate
+import com.relay.sms.system.carrier.CarrierBlockStore
 import com.relay.sms.system.notifications.IncomingMessageNotifier
 import com.relay.sms.system.scheduler.VerificationCodePurgeWorker
 import dagger.hilt.android.AndroidEntryPoint
@@ -112,6 +115,16 @@ class SmsDeliverReceiver : BroadcastReceiver() {
      * lazily like the rest; it reaches the peer store.
      */
     @Inject lateinit var probeManagerLazy: dagger.Lazy<E2eProbeManager>
+
+    /**
+     * Carrier blocking (2026-12-11) — the in-thread pill store
+     * and the per-address backoff for the carrier-notice branch
+     * (see [handleCarrierBlockNotice]). Resolved lazily like
+     * the rest; the notice store reaches the Room database.
+     */
+    @Inject lateinit var noticeStoreLazy: dagger.Lazy<E2eNoticeStore>
+
+    @Inject lateinit var carrierBlockStoreLazy: dagger.Lazy<CarrierBlockStore>
 
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
@@ -217,6 +230,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                         settings = settingsLazy.get(),
                         failureRecorder = failureRecorderLazy.get(),
                         probeManager = probeManagerLazy.get(),
+                        noticeStore = noticeStoreLazy.get(),
+                        carrierBlockStore = carrierBlockStoreLazy.get(),
                     )
                 }
                 val telephonyReader = deps.telephonyReader
@@ -235,6 +250,21 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                 if (deps.blockPolicy.doitEcarter(address)) {
                     droppedByBlocklist = true
                     Timber.i("Dropping incoming SMS from blocked sender")
+                    return@launch
+                }
+                // Carrier blocking (2026-12-11) — a carrier
+                // message-blocking notice ("Free Msg: Unable to
+                // send message - Message Blocking is active") is
+                // the carrier talking, not the peer, even though
+                // it arrives under the peer's number. It is never
+                // a visible message: system inbox only, a
+                // per-address sending backoff, and one deduped
+                // system pill — no bubble, notification, preview,
+                // unread, presence stamp, plain-SMS streak toward
+                // ending encryption, or evidence probe. Runs
+                // before every peer-authored branch below.
+                if (handleCarrierBlockNotice(deps, address, body, ts, subId)) {
+                    persistedToSystem = true
                     return@launch
                 }
                 // E2E — a ciphertext fragment is never a visible message: it
@@ -476,6 +506,28 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             deps.handshakeHandler,
             deps.failureRecorder,
         ).handle(address, body, ts, subId)
+
+    /**
+     * The carrier-blocking branch (2026-12-11): `true` when the
+     * body is a carrier message-blocking notice (handled — the
+     * caller returns). Thin glue: the decision lives in
+     * [CarrierBlockNoticeGate], testable on plain JVM like the
+     * handshake gate above.
+     */
+    private suspend fun handleCarrierBlockNotice(
+        deps: Collaborators,
+        address: String,
+        body: String,
+        ts: Long,
+        subId: Int?,
+    ): Boolean =
+        CarrierBlockNoticeGate(
+            deps.telephonyReader,
+            deps.conversationRepo,
+            deps.noticeStore,
+            deps.carrierBlockStore,
+            deps.failureRecorder,
+        ).handle(address, body, ts, subId)
 }
 
 /**
@@ -619,4 +671,7 @@ private class Collaborators(
     val failureRecorder: E2eFailureRecorder,
     // Invite/marker evidence auto-connect probe.
     val probeManager: E2eProbeManager,
+    // Carrier blocking (2026-12-11): the pill store + backoff.
+    val noticeStore: E2eNoticeStore,
+    val carrierBlockStore: CarrierBlockStore,
 )

@@ -127,8 +127,43 @@ class E2eMediaKeyRequester @Inject constructor(
             if (isRateLimited(resends, requester, fileId, now)) return
             val key = mediaKeys.get(fileId) ?: return
             markRequested(resends, requester, fileId, now)
-            sendManager.sendMediaKey(requester, E2eMediaKeyMessage.encode(key), now, subId)
+            val json = transferEnvelopeJson(key) ?: E2eMediaKeyMessage.encode(key)
+            sendManager.sendMediaKey(requester, json, now, subId)
         }.onFailure { Timber.w(it, "E2E: media key re-send failed") }
+    }
+
+    /** Rebuilds the one transfer envelope from the retained leader row. */
+    private suspend fun transferEnvelopeJson(
+        key: E2eMediaKeyMessage.MediaKey,
+    ): String? {
+        val transferId = key.transferId
+        val leader = transferId?.let { mediaKeys.transferLeader(it) }
+        val master = leader?.transferMaster
+        val total = leader?.chunkTotal
+        val leaderName = if (leader != null && total != null) {
+            leader.fileName?.let { E2eMediaKeyMessage.chunkName(it, 1, total) }
+        } else {
+            null
+        }
+        val complete = transferId != null && leader != null && master != null
+        val named = total != null && leaderName != null
+        return if (complete && named) {
+            E2eMediaKeyMessage.encodeTransfer(
+                E2eMediaKeyMessage.TransferKey(
+                    transferId = E2eMediaKeyMessage.wireTransferId(transferId),
+                    master = master,
+                    total = total,
+                    mime = leader.mime,
+                    leaderName = leaderName,
+                    chunkBytes = com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES,
+                    captionB64 = leader.captionB64,
+                    thumbB64 = leader.thumbB64,
+                    messageId = leader.messageId,
+                ),
+            )
+        } else {
+            null
+        }
     }
 
     private fun isRateLimited(

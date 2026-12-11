@@ -545,6 +545,7 @@ class E2eGroupSessionManager @Inject constructor(
                 mediaMessageId,
             )
             if (failure != null) {
+                prepared.forEach { mediaKeys.releaseTransferClaim(it.key.transferId) }
                 preparer.deleteAll(prepared)
                 failure
             } else {
@@ -560,10 +561,12 @@ class E2eGroupSessionManager @Inject constructor(
                 )
             }
         } catch (ce: CancellationException) {
+            prepared.forEach { mediaKeys.releaseTransferClaim(it.key.transferId) }
             preparer.deleteAll(prepared)
             throw ce
         } catch (t: Throwable) {
             Timber.w(t, "E2E: unexpected group media encryption failure")
+            prepared.forEach { mediaKeys.releaseTransferClaim(it.key.transferId) }
             preparer.deleteAll(prepared)
             E2eGroupSendGate.GroupMediaPrepareResult.Refuse("unexpected group media encryption failure")
         }
@@ -587,12 +590,25 @@ class E2eGroupSessionManager @Inject constructor(
         caption: String?,
         messageId: String?,
     ): E2eGroupSendGate.GroupMediaPrepareResult.Refuse? {
+        val allTransferCapable = memberAddresses.all { address ->
+            runCatching {
+                peers.laterCapabilityFlags(address).transferKeyCapable
+            }.getOrDefault(false)
+        }
         for ((index, input) in files.withIndex()) {
             // Round 69 — the caption belongs to the message,
             // not to a file: only the first file's key message
             // carries it.
             val fileCaption = if (index == 0) caption else null
-            when (val one = preparer.prepareOne(input, dir, fileCaption, messageId)) {
+            val transfer = mediaKeys.transferContext(
+                parseTransferChunk(input.file.name),
+                allTransferCapable,
+                scope = memberAddresses.map { it.canonicalPhone() }
+                    .distinct().sorted().joinToString(","),
+            )
+            when (
+                val one = preparer.prepareOne(input, dir, fileCaption, messageId, transfer)
+            ) {
                 is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file
                 is E2eMediaFilePreparer.PrepareOneResult.Failed -> {
                     return E2eGroupSendGate.GroupMediaPrepareResult.Refuse(
@@ -637,6 +653,10 @@ class E2eGroupSessionManager @Inject constructor(
     ): E2eGroupSendGate.GroupMediaPrepareResult.Refuse? {
         val threadMembers = memberAddresses.map { it.canonicalPhone() }.distinct()
         for (item in prepared) {
+            if (item.keyJson.isEmpty()) {
+                mediaKeys.storeSent(item.key)
+                continue
+            }
             val encrypted = encryptGroupMediaKey(memberAddresses, item.keyJson, subId, date)
             val fragments = when (encrypted) {
                 is Outcome.Success -> encrypted.value.fragments

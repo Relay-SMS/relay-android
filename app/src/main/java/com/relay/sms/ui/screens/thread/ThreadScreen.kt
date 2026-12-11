@@ -3068,6 +3068,48 @@ fun ThreadScreen(
                     // its delay window, the banner above the composer
                     // counts it down and offers Cancel (which restores
                     // the text to the composer).
+                    // Carrier cooldown: synced notice subject is
+                    // the blocked-until time (hub + tablet show
+                    // the same state). Plain text stays enabled;
+                    // tap explains. Peer is never notified.
+                    run {
+                        val blockedUntil = state.e2eNotices
+                            .lastOrNull {
+                                it.kind ==
+                                    com.relay.sms.data.local.db.entity
+                                        .E2eNoticeKind.CARRIER_BLOCKED
+                            }
+                            ?.subject?.toLongOrNull() ?: 0L
+                        var nowMs by remember(blockedUntil) {
+                            mutableStateOf(System.currentTimeMillis())
+                        }
+                        LaunchedEffect(blockedUntil) {
+                            val wait = blockedUntil - System.currentTimeMillis()
+                            if (wait > 0) {
+                                kotlinx.coroutines.delay(wait)
+                                nowMs = System.currentTimeMillis()
+                            }
+                        }
+                        if (blockedUntil > nowMs) {
+                            var showCooldown by remember { mutableStateOf(false) }
+                            Text(
+                                text = stringResource(
+                                    R.string.carrier_cooldown_banner,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showCooldown = true }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                            if (showCooldown) {
+                                com.relay.sms.ui.components
+                                    .CarrierCooldownDialog(
+                                        contactName = title,
+                                        onDismiss = { showCooldown = false },
+                                    )
+                            }
+                        }
+                    }
                     state.delayedSend?.let { delayed ->
                         DelayedSendBanner(
                             delayed = delayed,

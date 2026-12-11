@@ -381,4 +381,26 @@ class E2eNoticeStoreTest {
 
         assertThat(dao.notices).isEmpty()
     }
+
+    // -- Carrier blocking (2026-12-11): one pill per episode ----
+
+    @Test
+    fun `recordCarrierBlocked dedupes inside the window and re-arms after`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        val hour = 60 * 60 * 1000L
+
+        // The carrier burst: four notices, one pill.
+        assertThat(store.recordCarrierBlocked(conversationId, now)).isTrue()
+        assertThat(store.recordCarrierBlocked(conversationId, now + hour)).isFalse()
+        assertThat(store.recordCarrierBlocked(conversationId, now + 5 * hour)).isFalse()
+        assertThat(dao.notices).hasSize(1)
+        assertThat(dao.notices.single().kind)
+            .isEqualTo(E2eNoticeKind.CARRIER_BLOCKED)
+
+        // A fresh episode after the dedupe window is announced again.
+        val later = now + E2eNoticeStore.CARRIER_BLOCKED_DEDUPE_MS + hour
+        assertThat(store.recordCarrierBlocked(conversationId, later)).isTrue()
+        assertThat(dao.notices).hasSize(2)
+    }
 }

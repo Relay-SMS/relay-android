@@ -60,8 +60,15 @@ data class SingleStickerChunk(
     val extension: String,
 )
 
-/** Cap: 16 chunks ≈ 3.5 MB — beyond that the sticker is refused. */
+/** Wire/send ceiling for one sticker: 16 chunks ≈ 3.5 MB. */
 const val SINGLE_STICKER_MAX_CHUNKS = 16
+
+/**
+ * Send cap for one sticker, kept at the wire ceiling. A sticker
+ * is never recompressed (that would kill its animation/transparency),
+ * so over this it is refused with its own message, not flattened.
+ */
+const val SINGLE_STICKER_SEND_MAX_CHUNKS = SINGLE_STICKER_MAX_CHUNKS
 
 private val SINGLE_CHUNK_NAME = Regex(
     """relay-sticker-([0-9a-fA-F]{16,64})-(\d{1,3})-of-(\d{1,3})\.(webp|png|tgs)\.part""",
@@ -86,7 +93,7 @@ fun parseSingleStickerChunk(fileName: String?): SingleStickerChunk? {
     }
 }
 
-/** Splits one sticker's bytes, or null when over the chunk cap. */
+/** Splits one sticker's bytes at the legacy wire ceiling (retained re-sends included). */
 fun splitSingleSticker(bytes: ByteArray): List<ByteArray>? {
     if (bytes.isEmpty()) return null
     val total = (bytes.size + STICKER_PACK_CHUNK_BYTES - 1) / STICKER_PACK_CHUNK_BYTES
@@ -99,9 +106,8 @@ fun splitSingleSticker(bytes: ByteArray): List<ByteArray>? {
 
 /**
  * A chunked HD photo/video, same transport again: distinct wire
- * name carrying the media extension. Caps keep one send from
- * becoming dozens of MMS: photos 32 chunks (~7 MB), video 64
- * (~14 MB) at [STICKER_PACK_CHUNK_BYTES] each.
+ * name carrying the media extension. Send and receive ceilings
+ * ([PHOTO_MAX_CHUNKS]/[VIDEO_MAX_CHUNKS]) are 32/64 chunks.
  */
 data class MediaChunk(
     val transferId: String,
@@ -116,6 +122,29 @@ val PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif"
 val VIDEO_EXTENSIONS = setOf("mp4", "mov", "webm", "3gp", "mkv")
 const val PHOTO_MAX_CHUNKS = 32
 const val VIDEO_MAX_CHUNKS = 64
+
+/**
+ * Send caps, kept at the wire ceilings: photo/GIF 32 chunks
+ * (≈7 MB), video 64 chunks (≈14 MB). Large still photos are
+ * compressed toward [HD_PHOTO_TARGET_BYTES] before chunking;
+ * over-cap video transcodes to the video cap; an over-cap GIF is
+ * refused (re-encoding would kill its animation) — Klipy GIFs
+ * walk to a smaller rendition instead.
+ */
+const val PHOTO_SEND_MAX_CHUNKS = PHOTO_MAX_CHUNKS
+const val VIDEO_SEND_MAX_CHUNKS = VIDEO_MAX_CHUNKS
+
+/**
+ * Large still-photo compression target: at most 1920 px on the
+ * long edge and about 450–500 KB, matching Kristin's reference
+ * (5560×3712, 3 MB → 1920×1282, ~450 KB). Photos already at or
+ * under this byte target keep their original bytes.
+ */
+const val HD_PHOTO_TARGET_BYTES = 500L * 1024
+val HD_PHOTO_LADDER_DIMS = intArrayOf(1920, 1600, 1280, 1024)
+
+/** JPEG/WebP qualities tried at each ladder size, best first. */
+val HD_PHOTO_LADDER_QUALITIES = intArrayOf(85, 80, 75, 70, 62, 54)
 
 private val MEDIA_CHUNK_NAME = Regex(
     """relay-media-([0-9a-fA-F]{16,64})-(\d{1,3})-of-(\d{1,3})\.([a-z0-9]{3,4})\.part""",
@@ -141,15 +170,15 @@ fun parseMediaChunk(fileName: String?): MediaChunk? {
 }
 
 /**
- * Byte cap for one chunked transfer of [extension] (photo ~7 MB,
- * video ~14 MB), or null when the extension is not chunkable media.
- * Over-cap photos/videos are compressed/transcoded down to this
- * target before chunking, so they still beat plain-MMS quality;
- * over-cap stickers are refused instead (see [SINGLE_STICKER_MAX_CHUNKS]).
+ * Send byte cap for one chunked transfer of [extension]
+ * (photo/GIF ~7 MB, video ~14 MB), or null when the extension
+ * is not chunkable media. Large still photos compress toward
+ * [HD_PHOTO_TARGET_BYTES]; over-cap videos transcode to this
+ * cap; over-cap GIFs/stickers are refused instead.
  */
 fun mediaChunkCapBytes(extension: String): Long? = when (extension.lowercase()) {
-    in VIDEO_EXTENSIONS -> VIDEO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
-    in PHOTO_EXTENSIONS -> PHOTO_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
+    in VIDEO_EXTENSIONS -> VIDEO_SEND_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
+    in PHOTO_EXTENSIONS -> PHOTO_SEND_MAX_CHUNKS.toLong() * STICKER_PACK_CHUNK_BYTES
     else -> null
 }
 
@@ -159,7 +188,7 @@ fun fitsMediaChunkCap(sizeBytes: Long, extension: String): Boolean {
     return sizeBytes in 1..cap
 }
 
-/** Splits HD media bytes, or null when over the kind's chunk cap. */
+/** Splits HD media bytes at the wire ceiling (retained re-sends included). */
 fun splitMediaChunks(bytes: ByteArray, extension: String): List<ByteArray>? {
     if (bytes.isEmpty()) return null
     val cap = when (extension.lowercase()) {

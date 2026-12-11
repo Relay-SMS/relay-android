@@ -874,6 +874,17 @@ interface MessageDao {
      * aren't messages. An undecryptable placeholder (encrypted 1)
      * resets the streak: the peer sent encrypted, even if we couldn't
      * read it.
+     *
+     * Carrier message-blocking notices don't count either
+     * (2026-12-11): they are the carrier talking, not the peer,
+     * and a burst of them must never read as a plain streak. New
+     * notices never reach the mirror (the receiver and the bulk
+     * import both filter them), but rows mirrored before that
+     * filter existed still sit in the table — the LIKE pair below
+     * mirrors the two shapes of
+     * [com.relay.sms.domain.carrier.CarrierBlockNotice] (the
+     * `Free Msg` prefix, or the full canonical phrase pair) so
+     * those legacy rows stay out of the streak too.
      */
     @Query(
         """
@@ -883,6 +894,13 @@ interface MessageDao {
           AND m.type = 0
           AND m.encrypted = 0
           AND m.hidden = 0
+          AND NOT (
+            lower(m.body) LIKE '%message blocking is active%'
+            AND (
+              lower(m.body) LIKE 'free msg%'
+              OR lower(m.body) LIKE '%unable to send message%'
+            )
+          )
           AND m.date >= :since
           AND m.id > COALESCE(
             (SELECT MAX(id) FROM messages

@@ -251,6 +251,8 @@ internal fun duplicateNameSubtitleNumber(
 fun ConversationsScreen(
     archived: Boolean = false,
     onOpenThread: (Long) -> Unit,
+    /** Search hit: open at the exact matched message + flash. */
+    onOpenThreadAtMessage: (Long, Long) -> Unit = { id, _ -> onOpenThread(id) },
     /** Notes — a note row opens the note thread. */
     onOpenNote: (Long) -> Unit = {},
     onCompose: () -> Unit,
@@ -1149,7 +1151,7 @@ fun ConversationsScreen(
                             peerAvatarUris,
                         ),
                         peerDisplayNames = peerDisplayNames,
-                        onOpenThread = onOpenThread,
+                        onOpenThread = onOpenThreadAtMessage,
                     )
                 }
             }

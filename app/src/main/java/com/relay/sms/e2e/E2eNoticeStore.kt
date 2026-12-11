@@ -130,6 +130,39 @@ class E2eNoticeStore @Inject constructor(
     }
 
     /**
+     * Carrier blocking (2026-12-11): records the CARRIER_BLOCKED
+     * pill unless the conversation already has one inside
+     * [CARRIER_BLOCKED_DEDUPE_MS]. Carriers send the blocking
+     * notice in bursts (four in the device report) and again on
+     * every send attempt while the block lasts — the thread gets
+     * ONE pill per episode, not one per notice. Returns true
+     * when the pill was recorded.
+     */
+    suspend fun recordCarrierBlocked(
+        conversationId: Long,
+        now: Long = System.currentTimeMillis(),
+        blockedUntil: Long = 0L,
+    ): Boolean {
+        val latest = noticesForConversation(conversationId)
+            .lastOrNull { it.kind == E2eNoticeKind.CARRIER_BLOCKED }
+        // The subject carries the cooldown end (epoch ms) so
+        // linked tablet/desktop — which sync this notice over
+        // the device link — show the same composer warning and
+        // expiry. The PEER is never notified: the carrier
+        // notice may only reach the sender, and telling the
+        // peer would add traffic during the cooldown.
+        val subject = blockedUntil.takeIf { it > 0 }?.toString()
+        if (latest != null && now - latest.date < CARRIER_BLOCKED_DEDUPE_MS) {
+            if (subject != null && subject != latest.subject) {
+                noticeDao.updateSubject(latest.id, subject)
+            }
+            return false
+        }
+        record(conversationId, E2eNoticeKind.CARRIER_BLOCKED, now, subject)
+        return true
+    }
+
+    /**
      * Records a notice only when the conversation has none of this kind yet.
      * Returns true when the notice was recorded, false when one already existed.
      */
@@ -191,4 +224,15 @@ class E2eNoticeStore @Inject constructor(
     /** Deletes a conversation's notices (conversation deleted). */
     suspend fun deleteForConversation(conversationId: Long): Int =
         noticeDao.deleteForConversation(conversationId)
+
+    companion object {
+        /**
+         * One CARRIER_BLOCKED pill per conversation per this
+         * window: long enough that a block lasting hours (and
+         * the notice burst on every retry inside it) stays one
+         * pill, short enough that a fresh episode tomorrow is
+         * announced again.
+         */
+        const val CARRIER_BLOCKED_DEDUPE_MS: Long = 6L * 60 * 60 * 1000
+    }
 }

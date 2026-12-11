@@ -98,4 +98,17 @@ class BottomMenuColorsTest {
         assertThat(onNavy.indicator.luminance())
             .isGreaterThan(onBlack.indicator.luminance())
     }
+
+    @Test
+    fun `light dynamic dark pill gets a white active icon`() {
+        val colors = bottomMenuColors(
+            isDark = false,
+            surface = Color.White,
+            onSurface = Color.Black,
+            onSurfaceVariant = onSurfaceVariant,
+            primaryContainer = Color(0xFF2B2B2B),
+            brandBlue = Color(0xFF1B1B1B),
+        )
+        assertThat(colors.selectedIcon).isEqualTo(Color.White)
+    }
 }

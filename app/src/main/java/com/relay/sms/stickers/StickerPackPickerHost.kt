@@ -112,7 +112,7 @@ fun StickerPackPickerHost(
                     val chunkable = isE2eEncrypted && onChunkedSticker != null &&
                         com.relay.sms.data.stickers.StickerPackFiles
                             .stickerFile(context, pack.id, item.file).length() <=
-                        com.relay.sms.data.stickers.SINGLE_STICKER_MAX_CHUNKS *
+                        com.relay.sms.data.stickers.SINGLE_STICKER_SEND_MAX_CHUNKS *
                         com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
                     if (chunkable) {
                         detailPack = null

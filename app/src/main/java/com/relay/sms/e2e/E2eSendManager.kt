@@ -15,6 +15,7 @@ import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.e2e.E2eSendGate
 import com.relay.sms.domain.sender.SentSmsRecorder
 import com.relay.sms.domain.sender.SmsSender
+import com.relay.sms.system.carrier.CarrierBlockStore
 import timber.log.Timber
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -144,6 +145,19 @@ class E2eSendManager @Inject constructor(
         // the per-fragment inserts used to leave there.
         val dispatched = ArrayList<String>(plan.fragments.size)
         for ((index, fragment) in plan.fragments.withIndex()) {
+            // Carrier-rate pacing (2026-12-11): user text is
+            // never delayed (it only makes internal traffic
+            // yield after it); edit/delete mutations are
+            // internal traffic and take a per-peer slot, so a
+            // send/delete testing cycle cannot fire machine
+            // bursts at carrier-flagging rates.
+            if (payloadType == E2ePayloadType.MESSAGE_EDIT ||
+                payloadType == E2ePayloadType.MESSAGE_DELETE
+            ) {
+                CarrierBlockStore.paceInternalSend(address)
+            } else {
+                CarrierBlockStore.noteUserSend(address)
+            }
             val result = sender.sendFragment(
                 localMessageId = localMessageId,
                 destination = address,
@@ -444,7 +458,7 @@ class E2eSendManager @Inject constructor(
     )
 
     /** Dispatches one pre-built fragment set to one member (see [sendGroupMediaKey]). */
-    private fun sendFragmentSet(
+    private suspend fun sendFragmentSet(
         address: String,
         fragments: List<String>,
         date: Long,
@@ -454,6 +468,9 @@ class E2eSendManager @Inject constructor(
     ): Outcome<Unit> {
         val dispatched = ArrayList<String>(fragments.size)
         for (fragment in fragments) {
+            // Per-peer internal pacing (2026-12-11): group
+            // media keys / mutations are machine traffic.
+            CarrierBlockStore.paceInternalSend(address)
             val sent = dataSmsSender.sendTextMessage(
                 address = address,
                 subId = subId,
@@ -510,6 +527,10 @@ class E2eSendManager @Inject constructor(
         // (see [sendEncrypted]).
         val dispatched = ArrayList<String>(plan.fragments.size)
         for (fragment in plan.fragments) {
+            // Per-peer internal pacing (2026-12-11): media
+            // keys are 4 SMS fragments per chunk and were the
+            // dominant burst in the carrier-blocking thread.
+            CarrierBlockStore.paceInternalSend(address)
             val sent = dataSmsSender.sendTextMessage(
                 address = address,
                 subId = subId,

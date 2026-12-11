@@ -271,7 +271,15 @@ class E2eMediaResolver @Inject constructor(
         }
         val keyCopy = key.key.copyOf()
         try {
-            return when (val decrypted = cipher.decryptRaw(keyCopy, ciphertext)) {
+            val aad = if (key.transferId != null && key.chunkIndex != null) {
+                E2eMediaKeyMessage.chunkAad(
+                    E2eMediaKeyMessage.wireTransferId(key.transferId),
+                    key.chunkIndex,
+                )
+            } else {
+                null
+            }
+            return when (val decrypted = cipher.decryptRaw(keyCopy, ciphertext, aad)) {
                 is Outcome.Failure -> {
                     // Bad GCM tag (or a mangled envelope): the
                     // carrier re-encoded the part, or the key is
@@ -282,9 +290,11 @@ class E2eMediaResolver @Inject constructor(
                 }
                 is Outcome.Success -> {
                     val plaintext = decrypted.value
-                    if (plaintext.size.toLong() != key.sizeBytes ||
-                        sha256Hex(plaintext) != key.sha256Hex
-                    ) {
+                    val sizeOk = key.sizeBytes == 0L ||
+                        plaintext.size.toLong() == key.sizeBytes
+                    val shaOk = key.sha256Hex == E2eMediaKeyMessage.TRANSFER_SHA256 ||
+                        sha256Hex(plaintext) == key.sha256Hex
+                    if (!sizeOk || !shaOk) {
                         // The tag passed but the metadata
                         // disagrees — a key/file mismatch, not a
                         // transport error.

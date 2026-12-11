@@ -85,6 +85,14 @@ class ChunkRecoveryManager @Inject constructor(
     // never asked for again, and sendChunkCancel notifies the
     // peer. Null in tests that do not exercise cancel.
     private val cancelStore: HdTransferCancelStore? = null,
+    // Carrier blocking / user-blocked (2026-12-11): never ask
+    // a blocked sender for missing chunks — the ask is
+    // automatic traffic, and the answer is a chunk burst.
+    // Nullable for hand-built tests; Hilt provides both.
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    private val blockedRepo:
+    com.relay.sms.domain.repository.BlockedNumberRepository? = null,
 ) {
 
     /** One transfer's request clock: when, how many, at what progress. */
@@ -188,6 +196,16 @@ class ChunkRecoveryManager @Inject constructor(
                 key = keyMissing.isNotEmpty(),
             )
             if (!E2eChunkRequestMessage.isValid(request)) return@runCatching false
+            // Blocked / carrier-blocked sender (2026-12-11):
+            // no ask, and no request slot claimed — the first
+            // re-check after the pause/unblock asks at once.
+            if (carrierBlockStore?.isBlocked(sender, now) == true) {
+                return@runCatching false
+            }
+            val userBlocked = blockedRepo?.let { repo ->
+                runCatching { repo.isBlocked(sender) }.getOrDefault(true)
+            } == true
+            if (userBlocked) return@runCatching false
             if (peers.state(sender) != E2ePeerState.ENCRYPTED) return@runCatching false
             if (!peers.laterCapabilityFlags(sender).chunkRecoveryCapable) return@runCatching false
             if (!claimRequestSlot(clockKey, present.size, now)) return@runCatching false

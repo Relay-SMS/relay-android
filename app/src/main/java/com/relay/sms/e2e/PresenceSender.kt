@@ -45,6 +45,13 @@ import javax.inject.Singleton
 class PresenceSender @Inject constructor(
     private val dataSmsSender: E2eDataSmsSender,
     private val groupSessions: E2eGroupSessionManager,
+    // Carrier blocking (2026-12-11): no presence heartbeat into
+    // a carrier block — a VIEWING every 20 s is exactly the
+    // automatic traffic that deepens it. Nullable with a null
+    // default so hand-constructed tests keep compiling; Hilt
+    // provides the real store.
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
     /**
      * Sends one presence packet to [address] (VIEWING when
@@ -52,14 +59,16 @@ class PresenceSender @Inject constructor(
      * [subId] (`null` = the system default). Returns `true` when
      * the radio accepted the send.
      */
-    fun sendPresence(address: String, subId: Int?, viewing: Boolean): Boolean =
-        dataSmsSender.sendDataMessage(
+    fun sendPresence(address: String, subId: Int?, viewing: Boolean): Boolean {
+        if (carrierBlockStore?.isBlocked(address) == true) return false
+        return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = PresencePacket.encode(viewing),
             kind = DataSmsKind.PRESENCE,
         )
+    }
 
     /**
      * Round 72 — sends one group presence packet to every
@@ -92,12 +101,14 @@ class PresenceSender @Inject constructor(
     }
 
     /** One group presence data SMS on the handshake port; `true` when accepted. */
-    private fun sendGroupData(address: String, subId: Int?, data: ByteArray): Boolean =
-        dataSmsSender.sendDataMessage(
+    private fun sendGroupData(address: String, subId: Int?, data: ByteArray): Boolean {
+        if (carrierBlockStore?.isBlocked(address) == true) return false
+        return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = data,
             kind = DataSmsKind.PRESENCE,
         )
+    }
 }

@@ -15,9 +15,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,11 +78,49 @@ fun E2eNoticeRow(
         E2eNoticeKind.GROUP_LEFT_SELF -> stringResource(R.string.e2e_notice_group_left_self)
         E2eNoticeKind.GROUP_MEMBER_REJOINED ->
             stringResource(R.string.e2e_notice_group_member_rejoined, memberName)
+        // Carrier blocking: names the 1:1 peer (contactName) —
+        // the notice carries no subject.
+        E2eNoticeKind.CARRIER_BLOCKED ->
+            stringResource(R.string.e2e_notice_carrier_blocked, contactName)
     }
+    var showCarrierCooldown by remember { mutableStateOf(false) }
     E2eSystemRow(
         text = text,
-        onClick = if (notice.kind == E2eNoticeKind.KEY_CHANGED_VERIFIED) onVerify else null,
+        onClick = when (notice.kind) {
+            E2eNoticeKind.KEY_CHANGED_VERIFIED -> onVerify
+            E2eNoticeKind.CARRIER_BLOCKED -> ({ showCarrierCooldown = true })
+            else -> null
+        },
         modifier = modifier,
+    )
+    if (showCarrierCooldown) {
+        CarrierCooldownDialog(
+            contactName = contactName,
+            onDismiss = { showCarrierCooldown = false },
+        )
+    }
+}
+
+/**
+ * Carrier-cooldown explanation (tap the pill or the composer
+ * banner): what is paused, that plain text remains available,
+ * and that the peer is deliberately not notified — the carrier
+ * notice may only reach the sender, and telling them would add
+ * traffic during the cooldown.
+ */
+@Composable
+fun CarrierCooldownDialog(contactName: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.carrier_cooldown_title)) },
+        text = {
+            Text(stringResource(R.string.carrier_cooldown_body, contactName))
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(android.R.string.ok))
+            }
+        },
     )
 }
 

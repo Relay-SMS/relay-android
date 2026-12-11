@@ -30,6 +30,7 @@ import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.carrier.CarrierBlockNotice
 import com.relay.sms.domain.e2e.FirstTextMarker
 import com.relay.sms.domain.e2e.RelayEvidenceSink
 import com.relay.sms.domain.e2e.RelayInviteEvidence
@@ -2116,15 +2117,22 @@ class ConversationMirror @Inject constructor(
             // `E2eHandshakeSms.MAGIC`, which live in `:app` and are
             // unreachable from `:data`.
             val unmarked = group.filterNot {
+                // Blank incoming SMS rows (binary protocol
+                // packets stripped to empty) are not messages,
+                // and neither are carrier message-blocking
+                // notices (2026-12-11): the carrier talking, not
+                // the peer — a re-import (fresh install, resync,
+                // return import) must not resurrect them as
+                // bubbles, preview or unread; the live receiver
+                // filters them the same way. Incoming only: an
+                // outgoing row quoting the phrase is the user's
+                // own text.
+                val incomingSms = it.direction == MessageDirection.INCOMING &&
+                    it.type == MessageType.SMS
                 it.body.startsWith(E2E_FRAGMENT_PREFIX) ||
                     it.body.startsWith(E2E_HANDSHAKE_PREFIX) ||
-                    // Blank incoming SMS rows (binary protocol
-                    // packets stripped to empty) are not messages.
-                    (
-                        it.direction == MessageDirection.INCOMING &&
-                            it.type == MessageType.SMS &&
-                            it.body.isBlank()
-                        )
+                    (incomingSms && it.body.isBlank()) ||
+                    (incomingSms && CarrierBlockNotice.isCarrierBlockNotice(it.body))
             }
             if (unmarked.isEmpty()) return
             // First-text marker / invite evidence: an incoming row

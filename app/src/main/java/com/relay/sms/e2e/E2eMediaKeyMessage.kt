@@ -11,6 +11,7 @@ import com.relay.sms.core.crypto.AeadCipher
 import com.relay.sms.core.result.Outcome
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -96,6 +97,7 @@ import java.util.Base64
  * and the receiver treats a null key message as "no key" — the
  * ciphertext part stays pending, never garbage.
  */
+@Suppress("TooManyFunctions") // v1 keys + v2 transfer envelope share one wire contract
 object E2eMediaKeyMessage {
 
     /** JSON format version — the only version that exists. */
@@ -132,7 +134,10 @@ object E2eMediaKeyMessage {
     /** The ciphertext part filename suffix. */
     const val MEDIA_PART_SUFFIX: String = ".bin"
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+    }
 
     private val fileIdRegex = Regex("[0-9a-f]{$FILE_ID_HEX_CHARS}")
     private val sha256Regex = Regex("[0-9a-f]{$SHA256_HEX_CHARS}")
@@ -188,6 +193,12 @@ object E2eMediaKeyMessage {
          * derive the same UUID from the transfer id instead.
          */
         val messageId: String? = null,
+        /** Chunked-transfer identity (kind:transferId), if derived. */
+        val transferId: String? = null,
+        val chunkIndex: Int? = null,
+        val chunkTotal: Int? = null,
+        /** Master secret on the leader row only (never on the wire per chunk). */
+        val transferMaster: ByteArray? = null,
     ) {
 
         init {
@@ -211,7 +222,10 @@ object E2eMediaKeyMessage {
                 fileName == other.fileName &&
                 captionB64 == other.captionB64 &&
                 thumbB64 == other.thumbB64 &&
-                messageId == other.messageId
+                messageId == other.messageId &&
+                transferId == other.transferId &&
+                chunkIndex == other.chunkIndex &&
+                chunkTotal == other.chunkTotal
         }
 
         override fun hashCode(): Int {
@@ -332,7 +346,7 @@ object E2eMediaKeyMessage {
      */
     fun decryptCaption(cipher: AeadCipher, key: MediaKey): String? {
         val encoded = key.captionB64 ?: return null
-        val envelope = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+        val envelope = decodeBase64(encoded)
             ?: return null
         val plaintext = when (
             val result = cipher.decryptRaw(
@@ -347,8 +361,11 @@ object E2eMediaKeyMessage {
         return plaintext.toString(Charsets.UTF_8)
     }
 
-    /** Max tiny-preview JPEG bytes before base64 (fragment budget). */
-    const val MAX_THUMB_BYTES: Int = 2048
+    /** Max tiny-preview JPEG bytes we send (fragment budget). */
+    const val MAX_THUMB_BYTES: Int = 1024
+
+    /** Largest preview an older sender may have sent; still accepted. */
+    private const val MAX_RECEIVED_THUMB_BYTES: Int = 2048
 
     /** Encrypts a tiny preview JPEG under the file key (see [MediaKey.thumbB64]). */
     fun encryptThumb(
@@ -374,7 +391,7 @@ object E2eMediaKeyMessage {
     /** Decrypts [MediaKey.thumbB64]; null when absent/malformed. Never throws. */
     fun decryptThumb(cipher: AeadCipher, key: MediaKey): ByteArray? {
         val encoded = key.thumbB64 ?: return null
-        val envelope = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+        val envelope = decodeBase64(encoded)
             ?: return null
         val plaintext = when (
             val result = cipher.decryptRaw(
@@ -386,7 +403,7 @@ object E2eMediaKeyMessage {
             is Outcome.Success -> result.value
             is Outcome.Failure -> return null
         }
-        return plaintext.takeIf { it.isNotEmpty() && it.size <= MAX_THUMB_BYTES }
+        return plaintext.takeIf { it.isNotEmpty() && it.size <= MAX_RECEIVED_THUMB_BYTES }
     }
 
     /**
@@ -437,6 +454,203 @@ object E2eMediaKeyMessage {
             null
         }
     }
+
+    private val TRANSFER_ID_REGEX = Regex("(media|sticker|pack):[A-Za-z0-9._-]{1,64}")
+    private const val MAX_CAPTION_B64_CHARS: Int = 4096
+    private const val MAX_THUMB_B64_CHARS: Int = 4096
+
+    /**
+     * Sender-side stored transfer ids may carry a recipient-scope
+     * hash before a unit separator; the wire/AAD identity is the
+     * part after it. Received ids have no separator.
+     */
+    fun wireTransferId(storedTransferId: String): String =
+        storedTransferId.substringAfter('\u001f', storedTransferId)
+
+    /** Sentinel sha for derived chunks: GCM tag + AAD authenticate. */
+    val TRANSFER_SHA256: String = "0".repeat(SHA256_HEX_CHARS)
+
+    /**
+     * One envelope for a whole chunked transfer (v2): a random
+     * master secret from which every chunk key and part file id
+     * is HKDF-derived. Replaces one key message (about four SMS
+     * fragments) per chunk with one envelope per transfer.
+     * Capability-gated (flags2 bit 1); old peers keep v1 keys.
+     */
+    class TransferKey(
+        val transferId: String,
+        val master: ByteArray,
+        val total: Int,
+        val mime: String,
+        /** Leader chunk wire name; other names replace -1-of-N. */
+        val leaderName: String,
+        val chunkBytes: Int,
+        val totalSizeBytes: Long? = null,
+        val captionB64: String? = null,
+        val thumbB64: String? = null,
+        val messageId: String? = null,
+    ) {
+        fun copyWith(caption: String?, thumb: String?): TransferKey = TransferKey(
+            transferId, master, total, mime, leaderName, chunkBytes,
+            totalSizeBytes, caption, thumb, messageId,
+        )
+    }
+
+    fun encodeTransfer(key: TransferKey): String = json.encodeToString(
+        TransferKeyJson.serializer(),
+        TransferKeyJson(
+            v = 2,
+            t = key.transferId,
+            k = b64Url(key.master),
+            n = key.total,
+            m = mimeCode(key.mime),
+            f = key.leaderName,
+            c = key.chunkBytes,
+            s = key.totalSizeBytes,
+            cap = key.captionB64?.let { reencodeUrl(it) },
+            th = key.thumbB64?.let { reencodeUrl(it) },
+            mid = key.messageId,
+        ),
+    )
+
+    fun decodeTransfer(text: String): TransferKey? {
+        val parsed = runCatching {
+            json.decodeFromString(TransferKeyJson.serializer(), text)
+        }.getOrNull() ?: return null
+        val master = decodeBase64(parsed.k)
+        val shapeOk = parsed.v == 2 && master?.size == KEY_BYTES &&
+            parsed.t.matches(TRANSFER_ID_REGEX) && parsed.n in 2..64 &&
+            parsed.c in 1..(1024 * 1024)
+        val nameOk = parsed.f.length in 1..160 &&
+            parsed.f.contains("-1-of-${parsed.n}.")
+        val mimeOk = parsed.m.length in 1..64 && parsed.m.none { it.isISOControl() }
+        val sizeOk = parsed.s == null ||
+            parsed.s in 1..(parsed.n.toLong() * parsed.c.toLong())
+        val captionOk = (parsed.cap?.length ?: 0) <= MAX_CAPTION_B64_CHARS
+        val thumbOk = (parsed.th?.length ?: 0) <= MAX_THUMB_B64_CHARS
+        val ok = shapeOk && nameOk && mimeOk && sizeOk && captionOk && thumbOk
+        if (!ok || master == null) return null
+        return TransferKey(
+            transferId = parsed.t,
+            master = master,
+            total = parsed.n,
+            mime = mimeFromCode(parsed.m),
+            leaderName = parsed.f,
+            chunkBytes = parsed.c,
+            totalSizeBytes = parsed.s?.takeIf { it > 0 },
+            captionB64 = parsed.cap,
+            thumbB64 = parsed.th,
+            messageId = parsed.mid?.takeIf { MESSAGE_ID_REGEX.matches(it) },
+        )
+    }
+
+    /** Expands one transfer envelope into per-chunk media keys. */
+    fun expandTransfer(key: TransferKey): List<MediaKey> = (1..key.total).map { index ->
+        val size = key.totalSizeBytes?.let { total ->
+            val remaining = total - (index - 1).toLong() * key.chunkBytes
+            remaining.coerceIn(0, key.chunkBytes.toLong())
+        } ?: if (index < key.total) key.chunkBytes.toLong() else 0L
+        MediaKey(
+            id = derivedFileId(key, index),
+            key = deriveChunkKey(key, index),
+            mime = key.mime,
+            sizeBytes = size,
+            sha256Hex = TRANSFER_SHA256,
+            fileName = chunkName(key.leaderName, index, key.total),
+            captionB64 = if (index == 1) key.captionB64 else null,
+            thumbB64 = if (index == 1) key.thumbB64 else null,
+            messageId = key.messageId,
+            transferId = key.transferId,
+            chunkIndex = index,
+            chunkTotal = key.total,
+            transferMaster = if (index == 1) key.master else null,
+        )
+    }
+
+    fun derivedFileId(key: TransferKey, index: Int): String =
+        hkdf(key.master, key.transferId, "Relay transfer file id v1:$index", 8)
+            .joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    fun deriveChunkKey(key: TransferKey, index: Int): ByteArray =
+        hkdf(key.master, key.transferId, "Relay transfer chunk key v1:$index", KEY_BYTES)
+
+    /** AAD binding a derived chunk ciphertext to transfer + index. */
+    fun chunkAad(transferId: String, index: Int): ByteArray =
+        "Relay transfer chunk v1:$transferId:$index".toByteArray(Charsets.UTF_8)
+
+    fun chunkName(leaderName: String, index: Int, total: Int): String =
+        leaderName.replace("-1-of-$total.", "-$index-of-$total.")
+
+    private fun hkdf(master: ByteArray, saltText: String, info: String, length: Int): ByteArray {
+        val salt = MessageDigest.getInstance("SHA-256")
+            .digest(saltText.toByteArray(Charsets.UTF_8))
+        val prk = hmac(salt, master)
+        val out = ByteArray(length)
+        var previous = ByteArray(0)
+        var offset = 0
+        var counter = 1
+        while (offset < length) {
+            previous = hmac(prk, previous + info.toByteArray(Charsets.UTF_8) + counter.toByte())
+            val take = minOf(previous.size, length - offset)
+            previous.copyInto(out, offset, 0, take)
+            offset += take
+            counter++
+        }
+        return out
+    }
+
+    private fun hmac(key: ByteArray, data: ByteArray): ByteArray {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"))
+        return mac.doFinal(data)
+    }
+
+    private fun b64Url(bytes: ByteArray): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+    private fun reencodeUrl(encoded: String): String =
+        decodeBase64(encoded)?.let { b64Url(it) } ?: encoded
+
+    private fun decodeBase64(encoded: String): ByteArray? =
+        runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+            ?: runCatching { Base64.getUrlDecoder().decode(encoded) }.getOrNull()
+
+    private fun mimeCode(mime: String): String = when (mime) {
+        "image/jpeg" -> "j"
+        "image/png" -> "p"
+        "image/webp" -> "w"
+        "image/gif" -> "g"
+        "video/mp4" -> "v"
+        "application/octet-stream" -> "o"
+        "application/zip" -> "z"
+        else -> mime
+    }
+
+    private fun mimeFromCode(code: String): String = when (code) {
+        "j" -> "image/jpeg"
+        "p" -> "image/png"
+        "w" -> "image/webp"
+        "g" -> "image/gif"
+        "v" -> "video/mp4"
+        "o" -> "application/octet-stream"
+        "z" -> "application/zip"
+        else -> code
+    }
+
+    @Serializable
+    private data class TransferKeyJson(
+        val v: Int,
+        val t: String,
+        val k: String,
+        val n: Int,
+        val m: String,
+        val f: String,
+        val c: Int,
+        val s: Long? = null,
+        val cap: String? = null,
+        val th: String? = null,
+        val mid: String? = null,
+    )
 
     /**
      * The JSON wire shape. Field names are the contract — `v`,
