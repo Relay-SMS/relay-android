@@ -1,3 +1,5 @@
+![Relay on desktop and Android](assets/relay-banner.jpg)
+
 # Relay
 
 A modern, private SMS & MMS app for Android — built with Kotlin, Jetpack Compose and Material 3.
