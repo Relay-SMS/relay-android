@@ -434,6 +434,7 @@ class ConversationMirrorRound50Test {
         coEvery { conversationDao.update(any()) } just Runs
         coEvery { messageDao.insert(any()) } returns 201L
         // Re-scan guard: the tapback row is not mirrored yet.
+        coEvery { messageDao.findByMmsSystemId(any()) } returns null
         coEvery { messageDao.findByTelephonyUri(any()) } returns null
         coEvery { messageDao.findRecentForConversation(any(), any()) } returns listOf(target)
         coEvery { messageDao.setReactionWithAuthor(any(), any(), any(), any()) } just Runs
