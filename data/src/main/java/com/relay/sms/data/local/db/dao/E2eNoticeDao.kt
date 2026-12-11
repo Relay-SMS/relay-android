@@ -112,6 +112,10 @@ interface E2eNoticeDao {
     @Query("SELECT * FROM e2e_notices ORDER BY date ASC")
     fun observeAll(): Flow<List<E2eNoticeEntity>>
 
+    /** Deletes notices by id (expired carrier-blocked pills). */
+    @Query("DELETE FROM e2e_notices WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>): Int
+
     /** Deletes a conversation's notices (conversation deleted). */
     @Query("DELETE FROM e2e_notices WHERE conversation_id = :conversationId")
     suspend fun deleteForConversation(conversationId: Long): Int

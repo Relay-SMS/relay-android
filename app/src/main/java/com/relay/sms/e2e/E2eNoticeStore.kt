@@ -13,6 +13,7 @@ import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -203,7 +204,26 @@ class E2eNoticeStore @Inject constructor(
      * device-link snapshot source (the in-thread notice set).
      * One-shot, for the snapshot paths.
      */
-    suspend fun allNotices(): List<E2eNoticeEntity> = noticeDao.allNotices()
+    suspend fun allNotices(): List<E2eNoticeEntity> {
+        pruneExpiredCarrierBlocked()
+        return noticeDao.allNotices()
+    }
+
+    /**
+     * Carrier-blocked pills are temporary: once both cooldown
+     * gates have lifted the pill is deleted, not left in the
+     * thread as history. The deletion syncs to tablet/desktop
+     * through the full-set notice sync. Returns rows deleted.
+     */
+    suspend fun pruneExpiredCarrierBlocked(
+        now: Long = System.currentTimeMillis(),
+    ): Int {
+        val expired = noticeDao.allNotices()
+            .filter { isCarrierBlockedExpired(it, now) }
+            .map { it.id }
+        if (expired.isEmpty()) return 0
+        return noticeDao.deleteByIds(expired)
+    }
 
     /**
      * E2E sync (round 42) — the live version of [allNotices]:
@@ -211,7 +231,11 @@ class E2eNoticeStore @Inject constructor(
      * notice recorded while a desktop is linked re-sends the full
      * set to every linked device.
      */
-    fun observeAllNotices(): Flow<List<E2eNoticeEntity>> = noticeDao.observeAll()
+    fun observeAllNotices(): Flow<List<E2eNoticeEntity>> =
+        noticeDao.observeAll().map { notices ->
+            val now = System.currentTimeMillis()
+            notices.filterNot { isCarrierBlockedExpired(it, now) }
+        }
 
     /**
      * Gap 3 — replaces the whole notice set with the hub's full
@@ -240,5 +264,40 @@ class E2eNoticeStore @Inject constructor(
          * announced again.
          */
         const val CARRIER_BLOCKED_DEDUPE_MS: Long = 6L * 60 * 60 * 1000
+
+        /** Legacy carrier pills carry no expiry; 24h is the longest gate. */
+        const val CARRIER_BLOCKED_LEGACY_TTL_MS: Long = 24L * 60 * 60 * 1000
+
+        /** When both carrier gates lift for [notice], or 0 if unknown. */
+        fun carrierBlockedUntil(notice: E2eNoticeEntity): Long {
+            if (notice.kind != E2eNoticeKind.CARRIER_BLOCKED) return 0L
+            val parts = notice.subject?.split('|').orEmpty()
+            return maxOf(
+                parts.getOrNull(0)?.toLongOrNull() ?: 0L,
+                parts.getOrNull(1)?.toLongOrNull() ?: 0L,
+            )
+        }
+
+        fun isCarrierBlockedExpired(notice: E2eNoticeEntity, now: Long): Boolean =
+            isCarrierBlockedExpired(notice.kind, notice.date, notice.subject, now)
+
+        fun isCarrierBlockedExpired(
+            kind: E2eNoticeKind,
+            date: Long,
+            subject: String?,
+            now: Long,
+        ): Boolean {
+            if (kind != E2eNoticeKind.CARRIER_BLOCKED) return false
+            val parts = subject?.split('|').orEmpty()
+            val until = maxOf(
+                parts.getOrNull(0)?.toLongOrNull() ?: 0L,
+                parts.getOrNull(1)?.toLongOrNull() ?: 0L,
+            )
+            return if (until > 0) {
+                until <= now
+            } else {
+                date + CARRIER_BLOCKED_LEGACY_TTL_MS <= now
+            }
+        }
     }
 }

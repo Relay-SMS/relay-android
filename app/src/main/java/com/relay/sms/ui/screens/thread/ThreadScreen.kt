@@ -2388,7 +2388,9 @@ fun ThreadScreen(
                     videoImageLoader =
                         com.relay.sms.stickers.rememberVideoImageLoader(),
                     onCancel = compressing.transferId?.let { id ->
-                        { viewModel.cancelCompressingVideo(id) }
+                        {
+                            viewModel.cancelCompressingVideo(id)
+                        }
                     },
                 )
             }

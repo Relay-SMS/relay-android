@@ -12,6 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.relay.sms.MainActivity
 import com.relay.sms.R
+import com.relay.sms.core.ext.stripMmsAddressSuffix
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,7 +21,7 @@ import kotlin.math.absoluteValue
 /**
  * Audit R1/R2 (v1.14.8) — Notification d'échec de réception MMS.
  *
- * Avant : un MMS dont la taille dépassait le cap (1 MB par défaut) OU dont le download
+ * Avant : un MMS dont la taille dépassait le plafond interne de sanity (~100 MB) OU dont le download
  * échouait (timeout MMSC, PDU corrompu, perte signal) était simplement loggué et silencieusement
  * ignoré. L'utilisateur n'avait aucune information qu'un contact lui avait écrit. Désormais,
  * une notification non-intrusive (canal FAILED, IMPORTANCE_DEFAULT) est postée pour signaler
@@ -72,6 +73,9 @@ class MmsFailureNotifier @Inject constructor(
      *    l'information utile, et elle ne designe personne.
      */
     suspend fun notifyFailure(reason: Reason, senderAddress: String?, sizeBytes: Long? = null) {
+        // Gateway decoration ("/TYPE=PLMN") is never part of the sender's
+        // address: strip it before visibility checks, display, and IDs.
+        val cleanSenderAddress = senderAddress?.stripMmsAddressSuffix()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context, Manifest.permission.POST_NOTIFICATIONS,
@@ -79,10 +83,10 @@ class MmsFailureNotifier @Inject constructor(
             ) return
         }
         val anonyme = context.getString(R.string.mms_failure_notification_body_unknown_sender)
-        val sender = when (visibilite.verdictPour(senderAddress)) {
+        val sender = when (visibilite.verdictPour(cleanSenderAddress)) {
             CorrespondentVisibilityPolicy.Verdict.TAIRE -> return
             CorrespondentVisibilityPolicy.Verdict.ANONYMISER -> anonyme
-            CorrespondentVisibilityPolicy.Verdict.NOMMER -> senderAddress.orEmpty()
+            CorrespondentVisibilityPolicy.Verdict.NOMMER -> cleanSenderAddress.orEmpty()
         }
         val body = when (reason) {
             Reason.TOO_LARGE -> context.getString(
@@ -102,7 +106,7 @@ class MmsFailureNotifier @Inject constructor(
             context,
             // ID unique par (reason, sender) pour qu'un retry update la notif au lieu d'en
             // empiler une nouvelle. `absoluteValue` car Int.MIN_VALUE.absoluteValue est négatif.
-            (reason.ordinal * 31 + (senderAddress?.hashCode() ?: 0)).absoluteValue,
+            (reason.ordinal * 31 + (cleanSenderAddress?.hashCode() ?: 0)).absoluteValue,
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -122,7 +126,7 @@ class MmsFailureNotifier @Inject constructor(
             .build()
         runCatching {
             NotificationManagerCompat.from(context).notify(
-                NOTIF_ID_BASE + (reason.ordinal * 31 + (senderAddress?.hashCode() ?: 0)).absoluteValue % 10_000,
+                NOTIF_ID_BASE + (reason.ordinal * 31 + (cleanSenderAddress?.hashCode() ?: 0)).absoluteValue % 10_000,
                 notif,
             )
         }

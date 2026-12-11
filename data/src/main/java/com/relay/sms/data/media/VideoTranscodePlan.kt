@@ -86,7 +86,8 @@ fun plannedVideoTargetBytes(
     val over1080p = maxOf(width, height) > 1920 || minOf(width, height) > 1080
     val tooSmall = sizeBytes <= VIDEO_COMPRESS_TRIGGER_BYTES &&
         !(over1080p && sizeBytes > VIDEO_COMPRESS_MIN_SOURCE_BYTES)
-    if (durationMs <= 0 || width <= 0 || height <= 0 || tooSmall) return null
+    val invalid = durationMs <= 0 || width <= 0 || height <= 0
+    if (invalid || tooSmall) return null
     val videoBitrate = if (durationMs > TRANSCODE_LONG_VIDEO_SECONDS * 1000) {
         VIDEO_TARGET_BITRATE_480P
     } else {

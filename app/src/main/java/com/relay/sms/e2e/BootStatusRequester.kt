@@ -301,7 +301,9 @@ class BootStatusRequester @Inject constructor(
         val current = settings.hydratedOrNull() ?: AppSettings()
         if (carrierBlockStore?.isAutomaticBlocked() == true ||
             current.sending.carrierSafeMode
-        ) return false
+        ) {
+            return false
+        }
         if (knownUpdatedAtMs == 0L) {
             val packet = BootStatusRequestPacket.encode(
                 presenceRequested = true,

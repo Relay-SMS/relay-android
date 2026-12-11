@@ -482,6 +482,12 @@ internal class FakeE2eNoticeDao : E2eNoticeDao {
         notices.removeAll { it.conversationId == conversationId }
         return before - notices.size
     }
+
+    override suspend fun deleteByIds(ids: List<Long>): Int {
+        val before = notices.size
+        notices.removeAll { it.id in ids }
+        return before - notices.size
+    }
 }
 
 /** A [BlockedNumberRepository] that blocks exactly [blocked]. */

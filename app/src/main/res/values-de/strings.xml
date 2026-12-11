@@ -1453,7 +1453,7 @@
 
     <!-- v1.14.8 R1/R2 — incoming MMS failure notification (size cap or MMSC error). -->
     <string name="mms_failure_notification_title">MMS nicht empfangen</string>
-    <string name="mms_failure_notification_body_too_large">Nachricht von %1$s zu groß (%2$d KB). Tippen, um die MMS-Einstellungen zu öffnen.</string>
+    <string name="mms_failure_notification_body_too_large">Nachricht von %1$s war zu groß zum Herunterladen (%2$d KB).</string>
     <string name="mms_failure_notification_body_download_failed">MMS von %1$s konnte nicht geladen werden. Prüfen Sie den Empfang und versuchen Sie es erneut.</string>
     <string name="mms_failure_notification_body_unknown_sender">einem unbekannten Kontakt</string>
 

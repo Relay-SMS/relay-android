@@ -42,9 +42,9 @@ import timber.log.Timber
  *
  * Audit notes:
  *   - Malformed / truncated PDUs simply log a warning and bail (no crash).
- *   - We DO NOT auto-download messages larger than [MAX_AUTO_DOWNLOAD_BYTES] (default 1 MB) to
- *     guard against runaway data usage — the user can re-trigger from the conversation later.
- *     For Relay's voice-only flow we should never hit that ceiling (clips capped at 300 KB).
+ *   - There is no user-facing auto-download size limit: ordinary MMS (including HD
+ *     chunks) downloads automatically. [MAX_AUTO_DOWNLOAD_BYTES] is only an internal
+ *     ~100 MB sanity cap against a malformed or abusive size header.
  */
 class MmsWapPushReceiver : BroadcastReceiver() {
 
@@ -142,7 +142,7 @@ class MmsWapPushReceiver : BroadcastReceiver() {
                 val sizeAcceptable = size in 1..MAX_AUTO_DOWNLOAD_BYTES
                 if (sizeUnknown || sizeAcceptable) {
                     val transactionId = parsed.transactionId?.let { String(it) }
-                    val sender = parsed.from?.string
+                    val sender = fromAddress
                     val res = downloader.download(contentLocation, transactionId, sender, subId)
                     // v1.6.1 (audit SEC-06) — `loc=%s` retiré : `contentLocation` est
                     // l'URL MMSC opérateur qui peut contenir un token de session ou un
@@ -150,15 +150,12 @@ class MmsWapPushReceiver : BroadcastReceiver() {
                     // c'était lisible par toute app détentrice de READ_LOGS.
                     Timber.i("MMS auto-download triggered size=%d outcome=%s", size, res)
                 } else {
-                    // Audit R1 (v1.14.8) — avant : silence total côté user. Maintenant on
-                    // notifie : "MMS de %sender% trop volumineux (%size% KB) — touchez pour
-                    // ouvrir les paramètres MMS". L'user peut soit augmenter le cap dans les
-                    // settings opérateur, soit demander à l'expéditeur de réduire/refragmenter.
+                    // Only the internal sanity cap lands here; there is no MMS
+                    // size setting for the user to raise.
                     Timber.w("MMS auto-download skipped (size=%d > %d)", size, MAX_AUTO_DOWNLOAD_BYTES)
-                    val sender = parsed.from?.string
                     failureNotifier.notifyFailure(
                         reason = MmsFailureNotifier.Reason.TOO_LARGE,
-                        senderAddress = sender,
+                        senderAddress = fromAddress,
                         sizeBytes = size,
                     )
                 }
@@ -176,7 +173,7 @@ class MmsWapPushReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        /** 1 MiB safety ceiling. Relay voice clips are ≤ 300 KB, this is a defence in depth. */
-        private const val MAX_AUTO_DOWNLOAD_BYTES: Long = 1024L * 1024L
+        /** Internal sanity cap only (~100 MB); not a user-facing MMS size limit. */
+        internal const val MAX_AUTO_DOWNLOAD_BYTES: Long = 100L * 1024L * 1024L
     }
 }

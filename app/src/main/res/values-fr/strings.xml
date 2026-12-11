@@ -1443,7 +1443,7 @@
 
     <!-- v1.14.8 R1/R2 — notification d\'échec MMS entrant (taille trop grande ou erreur MMSC). -->
     <string name="mms_failure_notification_title">MMS non reçu</string>
-    <string name="mms_failure_notification_body_too_large">MMS de %1$s trop volumineux (%2$d Ko). Touchez pour ouvrir les paramètres MMS.</string>
+    <string name="mms_failure_notification_body_too_large">Le MMS de %1$s était trop volumineux pour être téléchargé (%2$d Ko).</string>
     <string name="mms_failure_notification_body_download_failed">Échec du téléchargement du MMS de %1$s. Vérifiez la couverture réseau et réessayez.</string>
     <string name="mms_failure_notification_body_unknown_sender">un contact inconnu</string>
 

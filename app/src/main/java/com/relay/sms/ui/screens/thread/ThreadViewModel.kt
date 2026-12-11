@@ -1879,11 +1879,22 @@ class ThreadViewModel @Inject constructor(
                     _state.update { it.copy(e2eMemberLabels = labels) }
                 }
                 .launchIn(viewModelScope)
+            // Carrier-blocked pills expire with the cooldown:
+            // prune the row (the deletion syncs to linked
+            // devices) and never render an expired one.
+            viewModelScope.launch {
+                runCatching { e2e.noticeStore().pruneExpiredCarrierBlocked() }
+            }
             e2e.noticeStore().observeNotices(conversationId)
                 .onEach { notices ->
+                    val nowMs = System.currentTimeMillis()
+                    val visible = notices.filterNot { notice ->
+                        com.relay.sms.e2e.E2eNoticeStore
+                            .isCarrierBlockedExpired(notice, nowMs)
+                    }
                     _state.update {
                         it.copy(
-                            e2eNotices = notices.map { notice ->
+                            e2eNotices = visible.map { notice ->
                                 E2eNoticeUi(
                                     id = notice.id,
                                     kind = notice.kind,
@@ -1892,6 +1903,35 @@ class ThreadViewModel @Inject constructor(
                                 )
                             },
                         )
+                    }
+                    val nextExpiry = visible
+                        .map {
+                            com.relay.sms.e2e.E2eNoticeStore
+                                .carrierBlockedUntil(it)
+                        }
+                        .filter { it > nowMs }
+                        .minOrNull()
+                    if (nextExpiry != null) {
+                        viewModelScope.launch {
+                            kotlinx.coroutines.delay(nextExpiry - nowMs + 50)
+                            runCatching {
+                                e2e.noticeStore().pruneExpiredCarrierBlocked()
+                            }
+                            val afterMs = System.currentTimeMillis()
+                            _state.update { state ->
+                                state.copy(
+                                    e2eNotices = state.e2eNotices.filterNot {
+                                        com.relay.sms.e2e.E2eNoticeStore
+                                            .isCarrierBlockedExpired(
+                                                it.kind,
+                                                it.date,
+                                                it.subject,
+                                                afterMs,
+                                            )
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
                 .launchIn(viewModelScope)

@@ -115,6 +115,37 @@ class E2eNoticeStoreTest {
         assertThat(dao.notices.filter { it.kind == E2eNoticeKind.ACTIVATED }).hasSize(2)
     }
 
+    @Test
+    fun `expired carrier pill is pruned once both gates lift`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        store.record(
+            conversationId,
+            E2eNoticeKind.CARRIER_BLOCKED,
+            now,
+            "${now + 1000}|${now + 5000}",
+        )
+        store.record(conversationId, E2eNoticeKind.ACTIVATED, now)
+
+        assertThat(store.pruneExpiredCarrierBlocked(now + 4999)).isEqualTo(0)
+        assertThat(dao.notices).hasSize(2)
+        assertThat(store.pruneExpiredCarrierBlocked(now + 5000)).isEqualTo(1)
+        assertThat(dao.notices.map { it.kind })
+            .containsExactly(E2eNoticeKind.ACTIVATED)
+    }
+
+    @Test
+    fun `legacy carrier pill without expiry prunes after 24 hours`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        store.record(conversationId, E2eNoticeKind.CARRIER_BLOCKED, now)
+
+        val ttl = E2eNoticeStore.CARRIER_BLOCKED_LEGACY_TTL_MS
+        assertThat(store.pruneExpiredCarrierBlocked(now + ttl - 1)).isEqualTo(0)
+        assertThat(store.pruneExpiredCarrierBlocked(now + ttl)).isEqualTo(1)
+        assertThat(dao.notices).isEmpty()
+    }
+
     // -- Round 48: thread-open ACTIVATED backfill ----------------------
 
     private fun peer(

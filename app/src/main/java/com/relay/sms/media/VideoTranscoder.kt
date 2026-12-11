@@ -60,7 +60,9 @@ object VideoTranscoder {
                 val format = extractor.getTrackFormat(track)
                 val durationMs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
                     format.getLong(MediaFormat.KEY_DURATION) / 1000
-                } else 0L
+                } else {
+                    0L
+                }
                 plannedVideoTargetBytes(
                     source.length(),
                     format.getInteger(MediaFormat.KEY_WIDTH),
