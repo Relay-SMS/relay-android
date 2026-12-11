@@ -13,6 +13,8 @@ import com.relay.sms.R
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.repository.SyncedMessageResult
+import com.relay.sms.data.stickers.gifPreviewLabel
+import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.sync.SyncedAttachment
 import com.relay.sms.sync.SyncedMessage
@@ -149,15 +151,16 @@ class ClientNotificationRelay @Inject constructor(
 
 /**
  * Client mode C4 — the media label for a text-less message, from the
- * first attachment's MIME type (the desktop's `mediaOnlyLabel`,
- * ported): `image/gif` reads as GIF (the desktop's sync path calls
- * every image a photo); the AMR / 3GPP family reads as a voice
+ * first attachment (the desktop's `mediaOnlyLabel`, ported). An HD
+ * chunk part is octet-stream, so its wire name decides first:
+ * a video chunk reads as Video, never File/Attachment. Otherwise
+ * `image/gif` reads as GIF; the AMR / 3GPP family reads as a voice
  * message; anything else unrecognized reads as a file. Null when the
  * message has no attachments at all.
  *
- * No sticker label: nothing on the wire distinguishes a sticker from
- * a photo (both arrive as an image attachment), so a sticker reads as
- * a photo here — the same gap the desktop's sync path has.
+ * No sticker label: an ordinary sticker still arrives as an image
+ * attachment here, and chunked stickers are labelled by the chunk
+ * gate on completion.
  */
 internal enum class MediaLabel(@StringRes val resId: Int) {
     PHOTO(R.string.client_notif_media_photo),
@@ -170,8 +173,13 @@ internal enum class MediaLabel(@StringRes val resId: Int) {
 
 /** Client mode C4 — the media label for a text-less message (see [MediaLabel]). */
 internal fun mediaLabelFor(attachments: List<SyncedAttachment>): MediaLabel? {
-    val mime = attachments.firstOrNull()?.mimeType?.lowercase(Locale.ROOT) ?: return null
+    val attachment = attachments.firstOrNull() ?: return null
+    val mime = attachment.mimeType.lowercase(Locale.ROOT)
+    val chunkLabel = parseChunkTransfer(attachment.fileName)?.label
     return when {
+        chunkLabel == "🎞️ Video" -> MediaLabel.VIDEO
+        chunkLabel == "🖼️ Photo" -> MediaLabel.PHOTO
+        gifPreviewLabel(attachment.fileName, mime) != null -> MediaLabel.GIF
         mime == MIME_GIF -> MediaLabel.GIF
         mime.startsWith(MIME_IMAGE_PREFIX) -> MediaLabel.PHOTO
         mime.startsWith(MIME_VIDEO_PREFIX) -> MediaLabel.VIDEO

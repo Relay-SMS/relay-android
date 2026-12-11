@@ -66,6 +66,7 @@ import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.isVideoPreview
 import com.relay.sms.ui.screens.conversations.categoryLabel
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.FixedTypeSize
@@ -192,18 +193,32 @@ fun NoteRow(
                     Spacer(Modifier.size(3.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val draftText = note.draft
+                        val preview = hideSignalPackLink(
+                            note.lastMessagePreview.orEmpty(),
+                        )
+                        val videoPreview = draftText.isNullOrBlank() &&
+                            isVideoPreview(preview)
+                        if (videoPreview) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_videocam),
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier
+                                    .align(Alignment.Top)
+                                    .padding(top = 1.dp)
+                                    .size(16.dp),
+                            )
+                            Spacer(Modifier.size(4.dp))
+                        }
                         Text(
                             text = if (!draftText.isNullOrBlank()) {
                                 stringResource(R.string.conversations_draft_prefix, draftText)
+                            } else if (videoPreview) {
+                                stringResource(R.string.client_notif_media_video)
+                            } else if (preview.isBlank() && note.lastMessageAt != null) {
+                                stringResource(R.string.conversations_preview_attachment)
                             } else {
-                                val preview = hideSignalPackLink(
-                                    note.lastMessagePreview.orEmpty(),
-                                )
-                                if (preview.isBlank() && note.lastMessageAt != null) {
-                                    stringResource(R.string.conversations_preview_attachment)
-                                } else {
-                                    preview
-                                }
+                                preview
                             },
                             style = previewStyle,
                             color = cs.onSurfaceVariant,

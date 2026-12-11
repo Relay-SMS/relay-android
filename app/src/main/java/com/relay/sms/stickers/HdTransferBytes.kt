@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
 import com.relay.sms.ui.theme.FixedTypeSize
@@ -68,6 +69,24 @@ data class HdTransferBytes(
     val transferredBytes: Long,
     val totalBytes: Long,
 )
+
+/** Exact HD media tile box shared by Processing, Sending and complete states. */
+internal const val HD_MEDIA_TILE_WIDTH_DP = 240
+internal const val HD_MEDIA_TILE_HEIGHT_DP = 325
+
+/**
+ * Decode size for every HD tile state. One size plus one cache
+ * key per transfer ([hdTileCacheKey]) means Processing,
+ * Sending, the complete placeholder and the sent bubble all
+ * paint the SAME cached bitmap: no reload, no blank/grey
+ * flash at either transition (Kristin 2026-12-10, HD image
+ * send flashed Processing→Sending and progress→sent).
+ */
+internal const val HD_TILE_DECODE_PX = 480
+
+/** Shared Coil cache key for one HD transfer's tile bitmap. */
+internal fun hdTileCacheKey(transferId: String): String =
+    "relay-hd-tile-$transferId"
 
 /**
  * Byte counts for the HD status pill. Present chunks carry their
@@ -429,13 +448,19 @@ internal fun CompressingVideoTile(
     ) {
         Box(
             modifier = Modifier
-                .width(240.dp)
-                .height(325.dp)
+                .width(HD_MEDIA_TILE_WIDTH_DP.dp)
+                .height(HD_MEDIA_TILE_HEIGHT_DP.dp)
                 .clip(RoundedCornerShape(24.dp)),
         ) {
             TransferShimmerBackground(modifier = Modifier.fillMaxSize())
             AsyncImage(
-                model = file,
+                model = ImageRequest.Builder(
+                    androidx.compose.ui.platform.LocalContext.current,
+                )
+                    .data(file)
+                    .size(HD_TILE_DECODE_PX)
+                    .crossfade(false)
+                    .build(),
                 imageLoader = videoImageLoader,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,

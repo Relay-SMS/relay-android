@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,18 +31,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.model.Message
+import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
+import com.relay.sms.stickers.HD_MEDIA_TILE_WIDTH_DP
+import com.relay.sms.stickers.HD_TILE_DECODE_PX
 import com.relay.sms.stickers.IndeterminateTransferProgress
 import com.relay.sms.stickers.StickerImage
+import com.relay.sms.stickers.hdTileCacheKey
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
 import java.io.File
@@ -70,6 +79,25 @@ import java.io.File
  * when the tap happened, so an older row with the same name can
  * never retire the tile early.
  */
+/** Plain sticker final box: 240dp square, timestamp pill overlaid. */
+internal const val PLAIN_STICKER_TILE_DP = 240
+
+/** Chunked sticker final box: 180dp square, timestamp row below. */
+internal const val CHUNKED_STICKER_TILE_DP = 180
+
+/**
+ * Plain sticker status pill inset, matching the real bubble's
+ * overlay timestamp pill (bottom-end, 8dp in from both edges).
+ */
+internal const val STICKER_STATUS_OVERLAY_INSET_DP = 8
+
+/**
+ * Chunked sticker status row gap, matching the real bubble's
+ * timestamp row below the sticker (4dp top padding, one
+ * BubbleMeta line, no pill padding of its own).
+ */
+internal const val CHUNKED_STICKER_STATUS_TOP_DP = 4
+
 data class OptimisticSend(
     val id: Long,
     /** Staged / sticker-pack file to preview, when one exists. */
@@ -167,8 +195,8 @@ internal fun pruneLandedOptimisticSends(
  * The instant bubble itself: the media / sticker preview at the
  * outgoing side with the transfer loader and a status pill
  * ("Processing…" for a video, "Sending…" otherwise),
- * sized like the bubble that replaces it (240dp sticker, 240dp
- * media tile like the compressing-video tile). The caption, when
+ * sized like the bubble that replaces it (240dp sticker, exact
+ * 240x325dp media tile like the HD sending/complete card). The caption, when
  * there is one, sits under the preview inside the tile so the
  * tap reads as the message that was just sent.
  */
@@ -193,37 +221,96 @@ internal fun OptimisticSendTile(
         horizontalArrangement = Arrangement.End,
     ) {
         if (send.isSticker) {
-            // Final sticker size (240dp square, like the real
-            // bubble) and the animated renderer, so the tile is
-            // the sticker itself — no smaller duplicate, no size
-            // jump when the real row takes over. The Sending
-            // spinner sits below it, where the timestamp lands.
-            Column(horizontalAlignment = Alignment.End) {
-                StickerImage(
-                    model = model,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(if (send.isChunkedSticker) 180.dp else 240.dp),
-                )
-                SendingPill(
-                    label = sending,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+            // Exact final row from the first frame (Kristin
+            // 2026-12-10, slight flash/drop on tap-send): a plain
+            // sticker's real bubble is the 240dp square alone,
+            // its timestamp/lock pill OVERLAID bottom-end 8dp in
+            // — the Sending pill overlays at that same spot, so
+            // the swap changes no height and moves nothing. A
+            // chunked sticker's real card is 180dp with the
+            // timestamp row BELOW it (4dp gap, one BubbleMeta
+            // line) — the Sending pill sits in that row with no
+            // vertical padding of its own, reserving exactly
+            // that height. Before, both pills sat below the
+            // sticker with pill padding, so the row shrank by
+            // the extra status height when the real row landed.
+            if (send.isChunkedSticker) {
+                Column(horizontalAlignment = Alignment.End) {
+                    StickerImage(
+                        model = model,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(CHUNKED_STICKER_TILE_DP.dp),
+                    )
+                    SendingPill(
+                        label = sending,
+                        verticalPadding = 0.dp,
+                        modifier = Modifier.padding(
+                            top = CHUNKED_STICKER_STATUS_TOP_DP.dp,
+                        ),
+                    )
+                }
+            } else {
+                Box(modifier = Modifier.size(PLAIN_STICKER_TILE_DP.dp)) {
+                    StickerImage(
+                        model = model,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    SendingPill(
+                        label = sending,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                end = STICKER_STATUS_OVERLAY_INSET_DP.dp,
+                                bottom = STICKER_STATUS_OVERLAY_INSET_DP.dp,
+                            ),
+                    )
+                }
             }
         } else {
+            // Exact final HD card box (240x325): Processing and
+            // Sending (MB pill + cancel overlay) must not resize
+            // or flash when the real chunk row takes over. The
+            // tile bitmap decodes once under the transfer's
+            // shared cache key at the shared size, so Sending
+            // and the sent bubble paint it from cache instead
+            // of reloading through a blank tile (Kristin
+            // 2026-12-10 HD image flashes).
+            val tilePainter = ColorPainter(
+                MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+            val tileCacheKey = if (send.matchByToken) {
+                send.matchNames.firstOrNull()?.let { hdTileCacheKey(it) }
+            } else {
+                null
+            }
             Box(
                 modifier = Modifier
-                    .width(240.dp)
-                    .height(300.dp)
-                    .clip(RoundedCornerShape(24.dp)),
+                    .width(HD_MEDIA_TILE_WIDTH_DP.dp)
+                    .height(HD_MEDIA_TILE_HEIGHT_DP.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
             ) {
                 AsyncImage(
-                    model = model,
+                    model = ImageRequest.Builder(LocalContext.current)
+                        .data(model)
+                        .size(HD_TILE_DECODE_PX)
+                        .crossfade(false)
+                        .memoryCacheKey(tileCacheKey)
+                        .diskCacheKey(tileCacheKey)
+                        .build(),
                     // The shared video-frame loader also decodes
                     // still images (it only adds a decoder).
                     imageLoader = videoImageLoader,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    placeholder = tilePainter,
+                    error = tilePainter,
+                    fallback = tilePainter,
                     modifier = Modifier
                         .fillMaxSize()
                         .alpha(0.5f),
@@ -279,15 +366,24 @@ internal fun OptimisticSendTile(
     }
 }
 
-/** Tiny spinner + "Sending…" pill, like the compressing pill. */
+/**
+ * Tiny spinner + "Sending…" pill, like the compressing pill.
+ * [verticalPadding] is zero only in the chunked-sticker status
+ * row, where the pill must reserve exactly the real timestamp
+ * row's one BubbleMeta line.
+ */
 @Composable
-private fun SendingPill(label: String, modifier: Modifier = Modifier) {
+private fun SendingPill(
+    label: String,
+    modifier: Modifier = Modifier,
+    verticalPadding: Dp = 2.dp,
+) {
     FixedTypeSize {
         Row(
             modifier = modifier
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color.Black.copy(alpha = 0.5f))
-                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .padding(horizontal = 6.dp, vertical = verticalPadding)
                 .clearAndSetSemantics { contentDescription = label },
             verticalAlignment = Alignment.CenterVertically,
         ) {

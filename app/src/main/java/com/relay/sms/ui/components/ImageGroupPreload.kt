@@ -11,6 +11,7 @@ package com.relay.sms.ui.components
 
 import coil.request.ImageRequest
 import com.relay.sms.domain.model.Attachment
+import com.relay.sms.stickers.hdTileCacheKey
 import com.relay.sms.stickers.stickerImageLoader
 
 /**
@@ -29,7 +30,8 @@ import com.relay.sms.stickers.stickerImageLoader
 internal fun imagePreviewCrossfade(
     uniformTile: Boolean,
     naturalAspect: Boolean,
-): Boolean = !uniformTile && !naturalAspect
+    isHdTile: Boolean = false,
+): Boolean = !uniformTile && !naturalAspect && !isHdTile
 
 /**
  * The Coil memory/disk cache key for a plain photo preview:
@@ -37,9 +39,30 @@ internal fun imagePreviewCrossfade(
  * path reloads (see [ImagePreview]). The group preload uses
  * the same key, or it would warm a cache entry the expanded
  * members never read.
+ *
+ * A reassembled HD tile (`chunked_media/<transferId>.<ext>`)
+ * instead keys by transfer id alone — the same key the
+ * Processing/Sending tile decoded under — so the sent bubble
+ * paints the cached bitmap on its first frame instead of
+ * reloading and flashing blank (Kristin 2026-12-10).
  */
-internal fun imagePreviewCacheKey(attachment: Attachment): String =
-    "${attachment.localUri}:${attachment.sizeBytes}"
+internal fun imagePreviewCacheKey(attachment: Attachment): String {
+    val transferId = hdTileTransferId(attachment.localUri)
+    return if (transferId != null) {
+        hdTileCacheKey(transferId)
+    } else {
+        "${attachment.localUri}:${attachment.sizeBytes}"
+    }
+}
+
+/** Transfer id of a reassembled HD tile path, or null for any other file. */
+internal fun hdTileTransferId(localUri: String): String? {
+    if (!localUri.contains("/chunked_media/")) return null
+    val stem = localUri.substringAfterLast('/').substringBefore('.')
+    val isTransferId = stem.length == 32 &&
+        stem.all { it in '0'..'9' || it in 'a'..'f' }
+    return stem.takeIf { isTransferId }
+}
 
 /**
  * The attachments a stack tap warms before the spill: the

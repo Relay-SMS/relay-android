@@ -88,11 +88,27 @@ import com.relay.sms.ui.components.ContactIntents
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySnackbarHost
+import com.relay.sms.ui.components.isVideoPreview
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.theme.RelayColors
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.textFieldCursorColor
 import kotlinx.coroutines.launch
+
+/**
+ * Note/group subtitle preview: an HD video preview reads
+ * "Video", never the stored film-emoji sentinel or a chunk
+ * wire name (Kristin 2026-12-10).
+ */
+@Composable
+private fun composePreviewSubtitle(preview: String?): String? =
+    preview?.let {
+        if (isVideoPreview(it)) {
+            stringResource(R.string.client_notif_media_video)
+        } else {
+            it
+        }
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -377,7 +393,9 @@ fun ComposeScreen(
                         items(visibleNotes, key = { "note-${it.id}" }) { note ->
                             ContactActionRow(
                                 title = note.title,
-                                subtitle = note.lastMessagePreview,
+                                subtitle = composePreviewSubtitle(
+                                    note.lastMessagePreview,
+                                ),
                                 icon = painterResource(R.drawable.ic_note),
                                 onClick = { onNoteCreated(note.id) },
                             )
@@ -395,7 +413,9 @@ fun ComposeScreen(
                         items(visibleGroups, key = { "group-${it.id}" }) { group ->
                             ContactActionRow(
                                 title = group.title,
-                                subtitle = group.lastMessagePreview,
+                                subtitle = composePreviewSubtitle(
+                                    group.lastMessagePreview,
+                                ),
                                 icon = painterResource(R.drawable.ic_new_group),
                                 onClick = { onConversationCreated(group.id) },
                             )

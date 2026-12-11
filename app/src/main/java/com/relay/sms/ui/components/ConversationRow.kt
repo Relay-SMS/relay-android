@@ -331,6 +331,28 @@ fun ConversationRow(
                                         conversation.lastMessagePreview.orEmpty(),
                                     ),
                                 )
+                            // Video preview: our videocam glyph +
+                            // "Video", never the film emoji, the
+                            // file name, or a generic attachment
+                            // label for an HD video.
+                            val videoPreview = draftText.isNullOrBlank() &&
+                                isVideoPreview(
+                                    hideSignalPackLink(
+                                        conversation.lastMessagePreview.orEmpty(),
+                                    ),
+                                )
+                            if (videoPreview) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_videocam),
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.Top)
+                                        .padding(top = 1.dp)
+                                        .size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                            }
                             if (gifPreview) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_gif),
@@ -405,6 +427,10 @@ fun ConversationRow(
                                         androidx.compose.ui.res.stringResource(
                                             id = com.relay.sms.R.string.conversations_preview_attachment,
                                         )
+                                    } else if (videoPreview) {
+                                        androidx.compose.ui.res.stringResource(
+                                            id = com.relay.sms.R.string.client_notif_media_video,
+                                        )
                                     } else if (gifPreview) {
                                         "GIF"
                                     } else if (stickerPreview) {
@@ -464,6 +490,33 @@ internal fun isGifPreview(preview: String): Boolean {
     return preview == "🖼️ GIF" ||
         (legacyName && preview.endsWith(".gif", ignoreCase = true))
 }
+
+/**
+ * Whether a stored preview is a video label: the current
+ * "🎞️ Video" sentinel, a legacy film/paperclip + video-file
+ * preview, or an HD chunk wire name that reached the preview.
+ * Plain user text that merely mentions a video file is not a
+ * media preview, so a label prefix (or the chunk name itself)
+ * is required.
+ */
+internal fun isVideoPreview(preview: String): Boolean {
+    val trimmed = preview.trim()
+    if (trimmed.startsWith("🎞️")) return true
+    val labelledName = trimmed.startsWith("📎 ") || trimmed.startsWith("🖼️ ")
+    val chunkName = trimmed.contains("relay-media-") &&
+        trimmed.endsWith(".part", ignoreCase = true)
+    if (!labelledName && !chunkName) return false
+    val name = trimmed.removeSuffix(".part").lowercase()
+    return VIDEO_PREVIEW_EXTENSIONS.any { name.endsWith(it) }
+}
+
+private val VIDEO_PREVIEW_EXTENSIONS = listOf(
+    ".mp4",
+    ".mov",
+    ".webm",
+    ".3gp",
+    ".mkv",
+)
 
 /**
  * The leading avatar of a list row: two overlapping member avatars for a

@@ -3605,14 +3605,21 @@ fun ThreadScreen(
             currentConversationId = conversationId,
             onDismiss = { forwardingMessage = null },
             onPickConversation = { destId ->
-                viewModel.stageForward(msg)
-                forwardingMessage = null
-                onForwardToConversation(destId)
+                // stageForward is suspend (HD reassembly / decrypt):
+                // await it BEFORE navigating so the destination
+                // thread consumes the real media, not an empty holder.
+                scope.launch {
+                    viewModel.stageForward(msg)
+                    forwardingMessage = null
+                    onForwardToConversation(destId)
+                }
             },
             onPickNewContact = {
-                viewModel.stageForward(msg)
-                forwardingMessage = null
-                onForwardToNewContact()
+                scope.launch {
+                    viewModel.stageForward(msg)
+                    forwardingMessage = null
+                    onForwardToNewContact()
+                }
             },
         )
     }

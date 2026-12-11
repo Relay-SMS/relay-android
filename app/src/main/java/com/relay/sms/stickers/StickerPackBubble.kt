@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -1699,9 +1700,10 @@ private fun ChunkedCompletePlaceholder(
         ) {
             Box(
                 modifier = Modifier
-                    .width(240.dp)
-                    .height(325.dp)
+                    .width(HD_MEDIA_TILE_WIDTH_DP.dp)
+                    .height(HD_MEDIA_TILE_HEIGHT_DP.dp)
                     .clip(RoundedCornerShape(24.dp))
+                    .background(cs.surfaceContainerHigh)
                     .combinedClickable(
                         onClick = {
                             openAttachment(
@@ -1734,11 +1736,30 @@ private fun ChunkedCompletePlaceholder(
                         onLongClick = { menuExpanded = true },
                     ),
             ) {
+                // Same shared tile bitmap as Processing/Sending
+                // when the preview is the full file; a blurry
+                // thumb preview keeps its own key so it can
+                // never poison the sent bubble's cache entry.
+                val tilePainter = ColorPainter(cs.surfaceContainerHigh)
+                val tileCacheKey = if (preview?.name == fullFile.name) {
+                    hdTileCacheKey(ui.transfer.transferId)
+                } else {
+                    null
+                }
                 coil.compose.AsyncImage(
-                    model = preview,
+                    model = ImageRequest.Builder(context)
+                        .data(preview)
+                        .size(HD_TILE_DECODE_PX)
+                        .crossfade(false)
+                        .memoryCacheKey(tileCacheKey)
+                        .diskCacheKey(tileCacheKey)
+                        .build(),
                     imageLoader = videoImageLoader,
                     contentDescription = null,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    placeholder = tilePainter,
+                    error = tilePainter,
+                    fallback = tilePainter,
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (ext in com.relay.sms.data.stickers.VIDEO_EXTENSIONS) {
@@ -1829,6 +1850,8 @@ private fun ChunkedReceivingThumbBox(
     val thumbRequest = remember(thumb.absolutePath, thumb.length()) {
         ImageRequest.Builder(context)
             .data(thumb)
+            .size(HD_TILE_DECODE_PX)
+            .crossfade(false)
             .memoryCacheKey(
                 "${thumb.absolutePath}:${thumb.length()}",
             )
@@ -1839,8 +1862,8 @@ private fun ChunkedReceivingThumbBox(
     }
     Box(
         modifier = Modifier
-            .width(240.dp)
-            .height(325.dp)
+            .width(HD_MEDIA_TILE_WIDTH_DP.dp)
+            .height(HD_MEDIA_TILE_HEIGHT_DP.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(cs.surfaceContainerHigh),
     ) {
@@ -1848,6 +1871,9 @@ private fun ChunkedReceivingThumbBox(
             model = thumbRequest,
             contentDescription = null,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            placeholder = ColorPainter(cs.surfaceContainerHigh),
+            error = ColorPainter(cs.surfaceContainerHigh),
+            fallback = ColorPainter(cs.surfaceContainerHigh),
             modifier = Modifier.fillMaxSize().alpha(0.5f),
         )
         val isVideo = transfer.mediaExtension in
@@ -1913,20 +1939,42 @@ private fun ChunkedSendingCard(
     // not decode leaves the grey shimmer card.
     Box(
         modifier = Modifier
-            .width(240.dp)
-            .height(325.dp)
+            .width(HD_MEDIA_TILE_WIDTH_DP.dp)
+            .height(HD_MEDIA_TILE_HEIGHT_DP.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(cs.surfaceContainerHigh),
     ) {
         if (preview != null) {
             // No icon underneath: through the 50% preview it
             // showed behind the progress bar (Kristin
-            // 2026-12-04).
+            // 2026-12-04). Shared tile cache key/size with
+            // Processing and the sent bubble when the preview
+            // is the full sender copy — the tablet's blurry
+            // thumb fallback keeps its own key. Without this
+            // the card reloaded through a blank grey tile
+            // (Kristin 2026-12-10 HD image flash).
+            val tilePainter = ColorPainter(cs.surfaceContainerHigh)
+            val tileCacheKey = if (
+                preview.name == "${transfer.transferId}.$ext"
+            ) {
+                hdTileCacheKey(transfer.transferId)
+            } else {
+                null
+            }
             coil.compose.AsyncImage(
-                model = preview,
+                model = ImageRequest.Builder(context)
+                    .data(preview)
+                    .size(HD_TILE_DECODE_PX)
+                    .crossfade(false)
+                    .memoryCacheKey(tileCacheKey)
+                    .diskCacheKey(tileCacheKey)
+                    .build(),
                 imageLoader = videoImageLoader,
                 contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                placeholder = tilePainter,
+                error = tilePainter,
+                fallback = tilePainter,
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(0.5f),
@@ -2596,7 +2644,7 @@ private suspend fun reassemblePackZip(
  */
 internal suspend fun reassembleChunkAttachments(
     context: Context,
-    resolver: E2eMediaResolver,
+    resolver: E2eMediaResolver?,
     attachments: List<Attachment>,
 ): ByteArray? {
     val out = java.io.ByteArrayOutputStream()
@@ -2615,11 +2663,11 @@ internal suspend fun reassembleChunkAttachments(
  */
 private suspend fun readChunkBytes(
     context: Context,
-    resolver: E2eMediaResolver,
+    resolver: E2eMediaResolver?,
     attachment: Attachment,
 ): ByteArray? {
     if (RelayMediaFilename.isEncryptedPart(attachment.mimeType, attachment.fileName)) {
-        if (resolver.keyFor(attachment) == null) return null
+        if (resolver == null || resolver.keyFor(attachment) == null) return null
         return when (val decrypted = resolver.decryptToMemory(attachment)) {
             is Outcome.Success -> decrypted.value
             is Outcome.Failure -> null

@@ -5891,47 +5891,36 @@ class ThreadViewModel @Inject constructor(
      * The payload mirrors what the share-target flow produces for [android.content
      * .Intent.ACTION_SEND]:
      *   - `text` = the message body (trimmed, `null` if blank);
-     *   - `uris` = the first attachment's URI if any (image / file / audio / video). The
-     *     URI is built from the stored `localUri` — either a `content://` (system MMS
-     *     parts) used as-is, or a `file://` for our own cache (intra-process consume,
-     *     no FileUriExposedException because no [Intent] crosses).
-     *   - `mimeType` = the attachment's MIME (drives the `AttachmentKind` selection in
-     *     [onAttachmentPicked]).
+     *   - `uris` = the first attachment resolved by [resolveForwardMedia]: an HD
+     *     chunk row stages the REASSEMBLED file (never one octet-stream part),
+     *     an encrypted part stages decrypted plaintext, a plain part its URI.
+     *   - `mimeType` = the resolved real MIME (drives the `AttachmentKind`
+     *     selection in [onAttachmentPicked]). Suspend: reassembly/decrypt is IO;
+     *     the caller awaits before navigating, like the note forward.
      */
-    fun stageForward(message: com.relay.sms.domain.model.Message) {
+    suspend fun stageForward(message: com.relay.sms.domain.model.Message) {
         val text = message.body.trim().takeIf { it.isNotBlank() }
         val attachment = message.attachments.firstOrNull()
-        val uris = buildList {
-            if (attachment != null && attachment.localUri.isNotBlank()) {
-                // v1.4.0 (S1) — local file paths are wrapped via FileProvider so the
-                // resulting `content://` URI stays safe even if a future caller stuffs it
-                // into an outgoing Intent. Using `Uri.fromFile` here was technically OK
-                // (the consumer is intra-process via `ContentResolver.openInputStream`),
-                // but the `file://` pattern is a known FileUriExposedException landmine
-                // and we standardise on FileProvider throughout the app already (cf.
-                // [MediaAttachmentBubble.toShareableUri]).
-                val uri = if (attachment.localUri.startsWith("content://")) {
-                    android.net.Uri.parse(attachment.localUri)
-                } else {
-                    val file = java.io.File(attachment.localUri)
-                    if (file.exists()) {
-                        runCatching {
-                            androidx.core.content.FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.fileprovider",
-                                file,
-                            )
-                        }.getOrNull()
-                    } else {
-                        null
-                    }
-                }
-                if (uri != null) add(uri)
-            }
+        // Never stage a chunk part or ciphertext: resolveForwardMedia
+        // reassembles HD transfers and decrypts ordinary encrypted
+        // media, preserving the real name/MIME (video stays video).
+        val resolver = runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context,
+                E2eMediaResolverEntryPoint::class.java,
+            ).mediaResolver()
+        }.getOrNull()
+        val payload = attachment?.let {
+            resolveForwardMedia(
+                context = context,
+                attachment = it,
+                threadMessages = _state.value.messages,
+                resolver = resolver,
+            )
         }
         val pending = com.relay.sms.system.share.IncomingShareHolder.Pending(
-            uris = uris,
-            mimeType = attachment?.mimeType,
+            uris = listOfNotNull(payload?.uri),
+            mimeType = payload?.mimeType ?: attachment?.mimeType,
             text = text,
             // Round 56 — marque le transfert comme interne : le garde
             // d'AppRoot (SEC-03) ne doit pas l'effacer, voir

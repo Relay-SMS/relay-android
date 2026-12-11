@@ -32,4 +32,17 @@ class ConversationRowPreviewTest {
         assertThat(isGifPreview("🖼️ photo.jpg")).isFalse()
         assertThat(isGifPreview("GIF")).isFalse()
     }
+
+    @Test fun `video preview labels read as video`() {
+        assertThat(isVideoPreview("🎞️ Video")).isTrue()
+        assertThat(isVideoPreview("🎞️ clip.mp4")).isTrue()
+        assertThat(isVideoPreview("📎 clip.MOV")).isTrue()
+        assertThat(
+            isVideoPreview("relay-media-0123456789abcdef-1-of-4.mp4.part"),
+        ).isTrue()
+        assertThat(isVideoPreview("🖼️ Photo")).isFalse()
+        assertThat(isVideoPreview("📎 report.pdf")).isFalse()
+        assertThat(isVideoPreview("watch clip.mp4 later")).isFalse()
+        assertThat(isVideoPreview("Video")).isFalse()
+    }
 }

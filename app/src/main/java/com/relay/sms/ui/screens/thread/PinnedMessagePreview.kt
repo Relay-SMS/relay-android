@@ -8,6 +8,8 @@
 package com.relay.sms.ui.screens.thread
 
 import com.relay.sms.data.stickers.hideSignalPackLink
+import com.relay.sms.data.stickers.parseMediaChunk
+import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.NoteMessage
 
@@ -38,12 +40,13 @@ fun pinnedPreviewText(
 ): String {
     if (message.body.isNotBlank()) return hideSignalPackLink(message.body)
     val attachment = message.attachments.firstOrNull() ?: return fileLabel
-    return when {
-        attachment.isAudio -> voiceLabel
-        attachment.isImage -> photoLabel
-        attachment.mimeType.startsWith("video/", ignoreCase = true) -> videoLabel
-        else -> attachment.fileName?.takeIf { it.isNotBlank() } ?: fileLabel
-    }
+    return pinnedAttachmentPreviewText(
+        attachment,
+        photoLabel,
+        videoLabel,
+        voiceLabel,
+        fileLabel,
+    )
 }
 
 /**
@@ -61,12 +64,13 @@ fun pinnedPreviewText(
 ): String {
     if (message.body.isNotBlank()) return hideSignalPackLink(message.body)
     val attachment = message.attachments.firstOrNull() ?: return fileLabel
-    return when {
-        attachment.isAudio -> voiceLabel
-        attachment.isImage -> photoLabel
-        attachment.mimeType.startsWith("video/", ignoreCase = true) -> videoLabel
-        else -> attachment.fileName?.takeIf { it.isNotBlank() } ?: fileLabel
-    }
+    return pinnedAttachmentPreviewText(
+        attachment,
+        photoLabel,
+        videoLabel,
+        voiceLabel,
+        fileLabel,
+    )
 }
 
 /**
@@ -85,4 +89,25 @@ fun pinnedSenderLabel(
     message.isOutgoing -> youLabel
     isGroup -> memberNames[message.address] ?: message.address
     else -> title
+}
+
+private fun pinnedAttachmentPreviewText(
+    attachment: Attachment,
+    photoLabel: String,
+    videoLabel: String,
+    voiceLabel: String,
+    fileLabel: String,
+): String {
+    // An HD chunk part is octet-stream under a wire name: the
+    // name carries the kind, so it previews as Video/Photo,
+    // never as the chunk file name or a generic attachment.
+    parseMediaChunk(attachment.fileName)?.let { chunk ->
+        return if (chunk.isVideo) videoLabel else photoLabel
+    }
+    return when {
+        attachment.isAudio -> voiceLabel
+        attachment.isImage -> photoLabel
+        attachment.mimeType.startsWith("video/", ignoreCase = true) -> videoLabel
+        else -> attachment.fileName?.takeIf { it.isNotBlank() } ?: fileLabel
+    }
 }

@@ -12,6 +12,8 @@ package com.relay.sms.ui.screens.thread
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
+import com.relay.sms.stickers.HD_MEDIA_TILE_HEIGHT_DP
+import com.relay.sms.stickers.HD_MEDIA_TILE_WIDTH_DP
 import org.junit.jupiter.api.Test
 
 /**
@@ -22,6 +24,30 @@ import org.junit.jupiter.api.Test
  * retire it early.
  */
 class OptimisticSendTest {
+
+    @Test
+    fun `sticker tile reserves the exact final row geometry`() {
+        // Kristin 2026-12-10: tap-send sticker dropped/flashed
+        // when the Sending pill below it swapped to the real
+        // row. Plain: 240dp square alone, status pill overlaid
+        // bottom-end 8dp in like the timestamp/lock pill.
+        // Chunked: 180dp square plus the timestamp row below
+        // (4dp gap, one meta line, no pill padding).
+        assertThat(PLAIN_STICKER_TILE_DP).isEqualTo(240)
+        assertThat(CHUNKED_STICKER_TILE_DP).isEqualTo(180)
+        assertThat(STICKER_STATUS_OVERLAY_INSET_DP).isEqualTo(8)
+        assertThat(CHUNKED_STICKER_STATUS_TOP_DP).isEqualTo(4)
+    }
+
+    @Test
+    fun `processing tile reserves the exact final HD card box`() {
+        // Kristin 2026-12-10: Processing (300dp) -> Sending
+        // (325dp + MB pill + close X) grew and flashed. One
+        // shared 240x325 box through both states; the pill and
+        // cancel are overlays inside it.
+        assertThat(HD_MEDIA_TILE_WIDTH_DP).isEqualTo(240)
+        assertThat(HD_MEDIA_TILE_HEIGHT_DP).isEqualTo(325)
+    }
 
     private fun message(
         id: Long,

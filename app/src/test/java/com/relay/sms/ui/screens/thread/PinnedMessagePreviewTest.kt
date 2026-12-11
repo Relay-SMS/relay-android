@@ -81,6 +81,31 @@ class PinnedMessagePreviewTest {
         assertThat(preview(msg(1, "", attachments = listOf(attachment("audio/mp4"))))).isEqualTo("Voice message")
     }
 
+    @Test fun `HD chunk name previews as Video or Photo despite octet-stream MIME`() {
+        val video = msg(
+            1,
+            "",
+            attachments = listOf(
+                attachment(
+                    "application/octet-stream",
+                    "relay-media-0123456789abcdef-1-of-4.mp4.part",
+                ),
+            ),
+        )
+        assertThat(preview(video)).isEqualTo("Video")
+        val photo = msg(
+            2,
+            "",
+            attachments = listOf(
+                attachment(
+                    "application/octet-stream",
+                    "relay-media-0123456789abcdef-1-of-4.jpg.part",
+                ),
+            ),
+        )
+        assertThat(preview(photo)).isEqualTo("Photo")
+    }
+
     @Test fun `unknown attachment shows its file name, or Attachment when nameless`() {
         val named = msg(1, "", attachments = listOf(attachment("application/pdf", "menu.pdf")))
         assertThat(preview(named)).isEqualTo("menu.pdf")

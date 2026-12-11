@@ -3,7 +3,7 @@
 # Relay
 
 A modern, private SMS & MMS app for Android — built with Kotlin, Jetpack Compose and Material 3.
-No ads, no trackers, no analytics, no Google services. Internet is used only for GIF search (Klipy) and link previews. Desktop linking runs over your local network only — no cloud, no account. The SMS Tech engine is Apache-2.0; Relay's own code and brand are reserved — see License & Copyright.
+No ads, no trackers, no analytics, no Google services. Internet is used only when you ask for it: GIF search and download (Klipy), link previews (can be turned off), and downloading a sticker pack you choose to add. Desktop linking runs over your local network only — no cloud, no account. The SMS Tech engine is Apache-2.0; Relay's own code and brand are reserved — see License & Copyright.
 
 > **Fork note:** Relay is based on [SMS Tech](https://github.com/gitubpatrice/SMS-TECH) by Patrice Haltaya (Files Tech). It keeps the SMS Tech engine; Relay's UI and new features are © 2026 Relay Messaging.
 
@@ -12,13 +12,16 @@ Releases: [GitHub Releases](https://github.com/relay-sms/relay-android/releases/
 
 ## ✨ Features
 
-- Default SMS / MMS app for Android 8.0 and later (tested up to Android 16), with a one-time import
+- Default SMS / MMS app for Android 8.0 and later, with a one-time import
   of your existing messages.
+- **RCS messaging is not supported:** Relay currently supports SMS and MMS messaging. RCS messaging is
+  not yet available to third-party messaging apps through Android's public APIs. For RCS conversations,
+  you may need to use Google Messages.
 - Single-Activity Compose UI, Material 3 with dynamic colors, AMOLED true-black and
   System / Light / Dark themes.
 - **End-to-end encryption between Relay users**: texts, reactions, photos, videos, voice messages
   and files in 1:1 chats, and texts, reactions, photos, videos, voice messages and files in groups where
-  every member uses Relay — automatic, with no central server and no account (vodozemac). Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Encrypted conversations carry a lock, and safety
+  every member uses Relay — automatic, with no central server and no account (vodozemac). Encrypted texts, captions, reactions, presence, typing indicators, read receipts, and names travel by SMS and need no Wi-Fi, mobile data, or internet. Photos, videos, GIFs and stickers travel by MMS; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Avatar updates use MMS as the fast path with SMS fallback. Encrypted conversations carry a lock, and safety
   numbers let you verify a contact.
 - **Link your desktop, tablet, or a second phone** over your local network: read and send from any
   linked device, with calls through the phone. The phone stays the messaging device; pairing is a
@@ -44,6 +47,16 @@ Releases: [GitHub Releases](https://github.com/relay-sms/relay-android/releases/
 - Named groups and group MMS, contextual replies with quotes, inline reply from notifications.
 - **Pinned messages**: pin a message in a thread and jump back to it from the banner.
 - **Emoji reactions** on message bubbles, sent as tapbacks.
+- **Presence, typing indicators and read receipts** between Relay users, each with its own toggle.
+- **HD photos, videos and stickers** between Relay users: media too large for one MMS is split
+  across several MMS and reassembled on the other phone (about 7 MB photos/GIFs, 14 MB video,
+  3.5 MB stickers). Requires MMS/carrier data.
+- **Sticker packs**: add packs from a link or a file, tap a sticker to send it.
+- **Categories and Vault**: organize conversations into categories; move sensitive ones into the
+  Vault. Scheduled messages send later automatically.
+- **Group Leave and Invite**: leave an encrypted group (the remaining members keep the group name
+  and their history) or a plain group (the thread is deleted and the group blocked; unblock to
+  return), and invite a plain group to Relay with a message you can edit before sending.
 - **Smart actions**: one-tap actions on what a message contains — OTP / login codes (copy), phone
   numbers (call), email addresses (send email), physical addresses (get directions in your maps app),
   dates and times (add to calendar), and tracking numbers (track the
@@ -67,13 +80,15 @@ We collect **nothing**. No analytics, no crash reporting, no remote logging.
 **End-to-end encryption.** Messages between people who both use Relay are end-to-end encrypted with
 [vodozemac](https://github.com/matrix-org/vodozemac), the open-source encryption library from Matrix,
 independently audited by Least Authority in 2022. The encryption runs over SMS and MMS directly —
-there is no central Relay messaging server and no account involved. Encrypted texts, presence, typing indicators, read receipts, and avatars travel by SMS and need no Wi-Fi, mobile data, or internet; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Your encryption keys are
+there is no central Relay messaging server and no account involved. Encrypted texts, captions, reactions, presence, typing indicators, read receipts, and names travel by SMS and need no Wi-Fi, mobile data, or internet. Photos, videos, GIFs and stickers travel by MMS; HD photos and videos require MMS/carrier data and do not fall back to data SMS. Avatar updates use MMS as the fast path with SMS fallback. Your encryption keys are
 created on your phone and never leave it.
 
 In a 1:1 conversation, texts, reactions, photos, videos, voice messages and files are all encrypted
 once the session is established. In a group, texts, reactions, photos, videos, voice messages and files are
-encrypted when every member uses Relay. A text caption typed on an encrypted photo or video stays
-plain — only the media itself is encrypted. A lock marks encrypted conversations and messages. The first
+encrypted when every member uses Relay. A text caption typed on an encrypted photo or video is encrypted too: it rides inside the encrypted
+media-key message, in 1:1 chats, encrypted groups, and chunked HD sends alike. A caption too long
+to encrypt that way is refused rather than sent plain. (Captions sent by older Relay versions,
+before this was added, were plain.) A lock marks encrypted conversations and messages. The first
 message to a new contact may go out plain while the key exchange runs in the background; from then
 on, everything encrypts automatically. Messages sent before the other person had Relay stay plain —
 they can't be retroactively encrypted.
@@ -92,11 +107,25 @@ content over the encrypted link.
 **On this device.** Messages are stored in an encrypted database (SQLCipher), with the master key
 wrapped by the AndroidKeyStore.
 
-Relay holds the `INTERNET` permission for two features only: GIF search via Klipy — the words you
-type are sent to Klipy (`api.klipy.com`) and the GIF you tap is downloaded from there — and link
-previews. Nothing else in the app uses the network, and the app still works if the permission is
-blocked (GIF search just returns nothing). MMS are carried by Android's own MMS service, which talks
-to your carrier's MMSC.
+Relay holds the `INTERNET` permission for these uses only:
+
+- **GIF search and download** via Klipy — the words you type are sent to Klipy (`api.klipy.com`),
+  thumbnails load from there, and the GIF you tap is downloaded from there.
+- **Link previews** — when a message contains a link, Relay contacts that site once to fetch its
+  title and image for a preview card. The site can see that a preview was requested. This can be
+  turned off in Settings; links still open when you tap them.
+- **Sticker packs you choose to add** — adding a pack from a link downloads it from that pack's
+  host (for example `cdn.signal.org` for packs shared from there). Nothing is downloaded until
+  you tap Add.
+- **Linked devices on your local network** — the phone listens on your Wi-Fi network so your
+  desktop, tablet, or second phone can connect. That traffic stays on your local network; there
+  is no Relay cloud server and no account.
+
+Nothing else in the app uses the network: no analytics, no crash reporting, no update check
+(the About screen's links simply open in your browser when you tap them). The app still works if
+the permission is blocked — GIF search returns nothing, links show no preview, sticker packs
+cannot download, and no device can link. MMS are carried by Android's own MMS service, which
+talks to your carrier's MMSC.
 
 See the [privacy policy](PRIVACY.md), the [terms of use](TERMS.md) and
 [PERMISSIONS.md](PERMISSIONS.md). Security model: [SECURITY.md](SECURITY.md)
@@ -111,23 +140,6 @@ Italian and Spanish; English and French are authoritative.
 ```
 
 Requires JDK 17. Min SDK 26 (Android 8.0), compile SDK 37, target SDK 35.
-
-## 🏗️ Architecture
-
-```
-core/      Result, AppError, crypto (AES-GCM + Keystore + PBKDF2), Timber wrapper
-data/      Room (entities, DAOs, FTS4), DataStore, ContentResolver wrappers, repositories
-domain/    Immutable models, repository interfaces, UseCases
-system/    Receivers (SMS_DELIVER, WAP_PUSH, sent/delivered, boot), Services
-           (HeadlessSmsSendService), Notifications (channels, MessagingStyle, inline reply),
-           Schedulers (WorkManager)
-security/  AppLockManager, AutoLockObserver (ProcessLifecycleOwner), VaultManager, PanicService
-e2e/       End-to-end encryption (vodozemac sessions, handshake, fragments, safety numbers)
-sync/      Device linking (LAN server, QR pairing, client mode, encrypted device link)
-ui/        Theme (M3, dynamic, AMOLED), Navigation (type-safe), Screens (Compose), ViewModels
-```
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full picture and the end-to-end flow of a received SMS.
 
 ## License & Copyright
 

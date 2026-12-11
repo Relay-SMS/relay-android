@@ -247,6 +247,32 @@ class MediaAttachmentBubbleTest {
     }
 
     /**
+     * Kristin 2026-12-10 — HD image send flashed at
+     * Processing→Sending and progress→sent: each state
+     * reloaded the tile under a different cache key. The
+     * reassembled tile keys by transfer id (the key the
+     * Processing/Sending tile decoded under) and never
+     * crossfades; ordinary files keep URI + size.
+     */
+    @Test
+    fun `hd tile keys by transfer and never crossfades`() {
+        val tid = "0123456789abcdef0123456789abcdef"
+        assertThat(
+            hdTileTransferId("/data/cache/chunked_media/$tid.jpg"),
+        ).isEqualTo(tid)
+        assertThat(
+            hdTileTransferId("/data/cache/chunked_media/$tid.thumb.jpg"),
+        ).isEqualTo(tid)
+        assertThat(hdTileTransferId("/data/files/photo.jpg")).isNull()
+        assertThat(
+            hdTileTransferId("/data/cache/chunked_media/photo.jpg"),
+        ).isNull()
+        assertThat(
+            imagePreviewCrossfade(false, false, isHdTile = true),
+        ).isFalse()
+    }
+
+    /**
      * The stack-tap preload warms the shared cache under the
      * exact key the expanded members read (URI + size), skips
      * attachments without bytes on disk, and caps how many

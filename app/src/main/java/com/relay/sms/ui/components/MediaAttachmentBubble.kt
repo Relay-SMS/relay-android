@@ -2030,6 +2030,14 @@ private fun ImagePreview(
         )
     }
     val isStickerCandidate = attachment.isAnimatedStickerCandidate()
+    // Reassembled HD tile: same cached bitmap the Sending card
+    // painted, no crossfade and a neutral surface behind it —
+    // never the bubble-colour fallback tile that flashed
+    // progress→sent (Kristin 2026-12-10).
+    val isHdTile = !hasOverride && hdTileTransferId(attachment.localUri) != null
+    val hdTilePainter = ColorPainter(
+        MaterialTheme.colorScheme.surfaceContainerHigh,
+    )
     Box(
         modifier = Modifier
             .widthIn(min = 80.dp, max = MEDIA_IMAGE_WIDTH)
@@ -2047,7 +2055,15 @@ private fun ImagePreview(
                     shape,
                 ),
             )
-            .then(if (showPlaceholderBackground) Modifier.background(bgColor) else Modifier)
+            .then(
+                when {
+                    showPlaceholderBackground -> Modifier.background(bgColor)
+                    isHdTile -> Modifier.background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                    else -> Modifier
+                },
+            )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         // v1.3.10 (P5) — Coil `.size(px)` cap so multi-megapixel incoming MMS images (2048×1536
@@ -2087,7 +2103,11 @@ private fun ImagePreview(
                     .data(modelOverride ?: attachment.modeleImage())
                     .size(THUMBNAIL_PX)
                     .crossfade(
-                        imagePreviewCrossfade(uniformTile, naturalAspect),
+                        imagePreviewCrossfade(
+                            uniformTile,
+                            naturalAspect,
+                            isHdTile = isHdTile,
+                        ),
                     )
                     // HD stack front/peek: the reassembled cache
                     // file lands AFTER first compose at the same
@@ -2138,8 +2158,9 @@ private fun ImagePreview(
                 // Telephony est purgé (réinstallation, changement temporaire d'app SMS par défaut,
                 // suppression cross-app), l'URI devient invalide → Coil échoue. On rend alors un
                 // tile neutre (au lieu d'un trou blanc) et on logue pour diagnostic.
-                error = ColorPainter(bgColor),
-                fallback = ColorPainter(bgColor),
+                placeholder = if (isHdTile) hdTilePainter else null,
+                error = if (isHdTile) hdTilePainter else ColorPainter(bgColor),
+                fallback = if (isHdTile) hdTilePainter else ColorPainter(bgColor),
                 onError = {
                     Timber.w("MMS thumbnail load failed for attachment %d", attachment.id)
                 },

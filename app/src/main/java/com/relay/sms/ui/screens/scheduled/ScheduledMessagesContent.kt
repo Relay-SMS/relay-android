@@ -48,6 +48,7 @@ import com.relay.sms.ui.components.GroupMemberAvatar
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayGroupAvatar
 import com.relay.sms.ui.components.SmartActionPill
+import com.relay.sms.ui.screens.thread.ScheduledInline
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
@@ -302,7 +303,13 @@ private fun ScheduledRow(
                             color = bubbleColors.text,
                         )
                         ScheduledBubbleContent.AttachmentOnly -> Text(
-                            text = stringResource(R.string.conversations_preview_attachment),
+                            text = stringResource(
+                                message.attachments.firstOrNull()?.let { attachment ->
+                                    ScheduledInline.scheduledAttachmentLabelRes(
+                                        attachment.mimeType,
+                                    )
+                                } ?: R.string.conversations_preview_attachment,
+                            ),
                             style = RelayText.MessageBody.copy(
                                 fontStyle = FontStyle.Italic,
                             ),

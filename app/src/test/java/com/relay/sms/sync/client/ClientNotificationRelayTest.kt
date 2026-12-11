@@ -275,6 +275,29 @@ class ClientNotificationRelayTest {
         assertThat(mediaLabelFor(listOf(attachment("x-weird/thing")))).isEqualTo(MediaLabel.FILE)
     }
 
+    @Test fun `media label reads an HD video chunk name before its octet-stream MIME`() {
+        assertThat(
+            mediaLabelFor(
+                listOf(
+                    attachment(
+                        "application/octet-stream",
+                        "relay-media-0123456789abcdef-1-of-4.mp4.part",
+                    ),
+                ),
+            ),
+        ).isEqualTo(MediaLabel.VIDEO)
+        assertThat(
+            mediaLabelFor(
+                listOf(
+                    attachment(
+                        "application/octet-stream",
+                        "relay-media-0123456789abcdef-1-of-4.jpg.part",
+                    ),
+                ),
+            ),
+        ).isEqualTo(MediaLabel.PHOTO)
+    }
+
     private companion object {
         const val LOCAL_MESSAGE_ID = 11L
         const val LOCAL_CONVERSATION_ID = 7L
@@ -325,10 +348,10 @@ class ClientNotificationRelayTest {
             clientMessageId = clientMessageId,
         )
 
-        fun attachment(mimeType: String) = SyncedAttachment(
+        fun attachment(mimeType: String, fileName: String? = null) = SyncedAttachment(
             id = "5",
             mimeType = mimeType,
-            fileName = null,
+            fileName = fileName,
             sizeBytes = 100,
             width = null,
             height = null,

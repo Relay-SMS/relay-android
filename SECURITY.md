@@ -2,7 +2,8 @@
 
 English · 🇫🇷 [Version française](SECURITY.fr.md)
 
-Current release : **v1.29.2** (2026-11-03)
+Current development version: **1.0.0** (Relay versioning; see `version.properties`).
+The audit history below records earlier upstream versions under their original numbers.
 
 This document describes the threat model Relay protects against, the cryptographic
 primitives it uses, the architectural choices that make those primitives meaningful, and the
@@ -10,6 +11,52 @@ known limits beyond which the app cannot defend (because no app can).
 
 If you find a vulnerability, please disclose it to **support@getrelaysms.com** with the subject
 `Relay security report`. We respond within 5 working days.
+
+---
+
+## Current security model
+
+**End-to-end encryption between Relay users.** When both people use Relay, messages are
+end-to-end encrypted with [vodozemac](https://github.com/matrix-org/vodozemac), the open-source
+encryption library from Matrix, independently audited by Least Authority in 2022. There is no
+central Relay messaging server and no account: encrypted texts, captions, reactions, presence,
+typing indicators, read receipts, and names travel by SMS and need no Wi-Fi, mobile data, or
+internet. Photos, videos, GIFs and stickers travel by MMS (carrier data); HD media split across
+several MMS does not fall back to data SMS. Avatar updates use MMS as the fast path with SMS
+fallback. A caption on an encrypted photo or video is encrypted inside the media-key message —
+1:1, encrypted groups, and chunked HD sends — and a caption too long to encrypt that way is
+refused rather than sent plain. (Captions sent by older Relay versions were plain.)
+
+Scope and limits:
+
+- 1:1 chats encrypt texts, reactions, photos, videos, voice messages and files once the session
+  is established; groups encrypt the same when every member uses Relay. The first message to a
+  new contact may go out plain while the key exchange runs; messages sent before the other
+  person had Relay stay plain and cannot be retroactively encrypted.
+- Messages to people without Relay are plain SMS/MMS. The carrier sees metadata — who messaged
+  whom, when, and roughly how much — for encrypted and plain messages alike. Encryption hides
+  content, not metadata.
+- Verification is optional: safety numbers can be compared in person or over another channel.
+  Messaging works encrypted whether or not a contact is verified, so an active attacker who can
+  intercept the first key exchange is only caught by verifying.
+- Edit and delete-for-everyone are cooperative: they remove Relay's copies on the other phone,
+  not screenshots, exports, or copies outside Relay.
+
+**Keys and storage.** Encryption keys are created on the hub phone and never leave it; they are
+stored in the SQLCipher-encrypted database, whose master key is wrapped by the AndroidKeyStore.
+Linked devices (desktop, tablet, second phone) receive decrypted content over the end-to-end
+encrypted device link on the local network; the keys themselves stay on the phone.
+
+**Network use.** Relay holds the `INTERNET` permission for: GIF search and download via Klipy
+(`api.klipy.com`); link previews (Relay contacts the linked site once for its title and image —
+the site can see a preview was requested; can be turned off in Settings); downloading a sticker
+pack you choose to add, from that pack's host (for example `cdn.signal.org`, whose certificate
+Relay pins); and listening on your local network for linked devices. There is no analytics, no
+crash reporting, no remote logging, and no update check. MMS are carried by Android's own MMS
+service to your carrier's MMSC. See [PERMISSIONS.md](PERMISSIONS.md) for every permission.
+
+**Reporting.** If you find a vulnerability, please disclose it to **support@getrelaysms.com**
+with the subject `Relay security report`. We respond within 5 working days.
 
 ---
 
@@ -29,7 +76,7 @@ If you find a vulnerability, please disclose it to **support@getrelaysms.com** w
 | Replay of a successful biometric scan | Bypass of the lock state via a stolen "auth event" | Single-use challenge token issued by `AppLockManager.beginBiometricChallenge()`, consumed atomically (`AtomicReference.getAndSet(null)`) by `markBiometricUnlocked(token)`. A second call with a stale token is a no-op. |
 | Brute-force PIN | Online guessing of a short PIN | PBKDF2-HMAC-SHA512 with calibrated iterations (>= 210 k) + salted hash. Exponential lockout (5 s, 10 s, 30 s, 1 min, 2 min, 5 min) starting at 5 failures. `setLockoutUntil` clamped to a 24 h forward horizon so a tainted backup restore cannot brick the app. |
 | Malicious component on the same device sending an Intent | Forge a `MmsSent` / `SmsSent` broadcast to manipulate row status | Every result-callback `PendingIntent` uses **explicit** `Intent.setClass(context, ReceiverClass)` rather than implicit `setPackage`. Receivers stay `exported = false`. |
-| Carrier-side / MITM | Intercept message bytes in flight | **Not in scope.** SMS / MMS is unencrypted by protocol; we cannot fix that. Users who need transport encryption should use Signal or similar. |
+| Carrier-side / MITM | Intercept message bytes in flight | Relay-to-Relay messages are end-to-end encrypted over SMS/MMS (see Current security model). Plain SMS/MMS to people without Relay is unencrypted by protocol; the carrier can read it and sees metadata (numbers, timing, sizes) either way. |
 | Unwanted automatic Safety call SMS during coercion (v1.9.0) | The deadman feature firing while the victim is forced into the `PanicDecoy` session — which would reveal her emergency contacts to the attacker | `SafetyCallTriggerService` and `SafetyCallWorker` both check `AppLockManager.LockState.PanicDecoy` and short-circuit before any send. Worker tick retries automatically once decoy state is left. |
 | Spoofed Safety call reset intent (v1.9.0) | A third-party app on the device crafting `ACTION_SAFETY_CALL_RESET` (the activity is `exported=true` because of the SMS role) to neutralise the deadman remotely | `SafetyCallIntentToken` rotates a `SecureRandom` 63-bit nonce on every warning notification; `MainActivity` validates the extra against the in-process token and burns it on consume. A forged intent with no/wrong token is logged and ignored. |
 | Coerced reset of Safety call timer via app opening (v1.9.0) | An attacker who knows the app icon could open Relay repeatedly (without PIN) to neutralise the deadman | `MainActivity.onResume` only resets `lastActivityAt` when `AppLockManager.LockState` is `Unlocked` or `Disabled`. `Locked` / `PanicDecoy` sessions never reset the timer. |

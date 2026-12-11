@@ -189,7 +189,16 @@ fun ForwardMessageSheet(
                                 // carry a Signal pack URL.
                                 ?.let { preview ->
                                     {
-                                        Text(hideSignalPackLink(preview), maxLines = 1)
+                                        Text(
+                                            if (isVideoPreview(preview)) {
+                                                stringResource(
+                                                    R.string.client_notif_media_video,
+                                                )
+                                            } else {
+                                                hideSignalPackLink(preview)
+                                            },
+                                            maxLines = 1,
+                                        )
                                     }
                                 },
                             leadingContent = avatarContent,
