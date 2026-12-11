@@ -56,8 +56,8 @@ class MissingMmsRepairTest {
     )
 
     private fun stubReader(rows: List<TelephonyReader.MmsImportRow>, complete: Boolean = true) {
-        coEvery { reader.readMmsBatched(any(), any()) } coAnswers {
-            val onPage = secondArg<suspend (List<TelephonyReader.MmsImportRow>) -> Unit>()
+        coEvery { reader.readMmsBatched(any(), any(), any()) } coAnswers {
+            val onPage = thirdArg<suspend (List<TelephonyReader.MmsImportRow>) -> Unit>()
             if (rows.isNotEmpty()) onPage(rows)
             complete
         }
@@ -104,6 +104,6 @@ class MissingMmsRepairTest {
 
         assertThat(result).isEqualTo(MissingMmsRepair.Result(repaired = 0, complete = false))
         coVerify(exactly = 0) { mirror.bulkImportMmsFromTelephony(any()) }
-        coVerify(exactly = 0) { reader.readMmsBatched(any(), any()) }
+        coVerify(exactly = 0) { reader.readMmsBatched(any(), any(), any()) }
     }
 }
