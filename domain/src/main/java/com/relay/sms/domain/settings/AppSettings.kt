@@ -730,12 +730,35 @@ data class AdvancedSettings(
      * Last observed default-SMS role state (`null` = never observed).
      * A `false -> true` transition means the user switched back to
      * Relay from another SMS app: messages that landed in the system
-     * store while Relay was away must be re-imported (full SMS+MMS
-     * reconciliation, deduped by telephony URI), because the SMS
-     * cursor may already sit past rows that were skipped and MMS
-     * has no delta cursor at all.
+     * store while Relay was away must be imported (incremental
+     * SMS+MMS pass from the away watermarks below, deduped by
+     * telephony URI), because the SMS cursor may already sit
+     * past rows that were skipped while away.
      */
     val lastKnownDefaultSmsApp: Boolean? = null,
+    /**
+     * Highest `content://mms` `_id` covered by a completed MMS
+     * import pass. The MMS counterpart of [lastSyncedSmsId]: a
+     * return import (default role regained) reads only MMS rows
+     * past this watermark instead of re-walking the whole MMS
+     * table. `0L` on installs that predate the watermark — the
+     * sync manager then derives it from the highest mirrored MMS
+     * URI once [mmsImportCompleted] is set.
+     */
+    val lastSyncedMmsId: Long = 0L,
+    /**
+     * Provider high-water marks snapshotted when Relay was
+     * observed LOSING the default-SMS role (`null` = no away
+     * period in progress). A return import re-reads from
+     * `min(cursor, watermark)`: rows that landed while another
+     * app held the role are caught even if a sync that ran while
+     * away already advanced the cursor past them (blocked-filter
+     * skips included), and dedupe by telephony URI makes the
+     * small overlap harmless. Cleared after a completed return
+     * import.
+     */
+    val awaySmsWatermark: Long? = null,
+    val awayMmsWatermark: Long? = null,
     /**
      * v1.3.7 — `true` une fois que le splash de présentation a été vu (à la première
      * ouverture après install). Tant que `false`, l'ouverture de l'app passe par

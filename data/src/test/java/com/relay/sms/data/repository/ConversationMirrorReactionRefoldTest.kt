@@ -13,6 +13,7 @@ import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
+import com.relay.sms.data.local.db.entity.AttachmentEntity
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.MessageEntity
 import com.relay.sms.data.sms.PhoneIdentity
@@ -21,6 +22,7 @@ import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.model.MessageType
 import com.relay.sms.domain.notification.ConversationNotificationCanceller
 import com.relay.sms.domain.reaction.IncomingReactionDecoder.DecodedReaction.Kind
+import com.relay.sms.domain.reaction.ReactionTargetMedia
 import com.relay.sms.domain.repository.ContactRepository
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -51,13 +53,14 @@ class ConversationMirrorReactionRefoldTest {
     private val conversationDao = mockk<ConversationDao>()
     private val messageDao = mockk<MessageDao>()
     private val phoneIdentity = mockk<PhoneIdentity>()
+    private val attachmentDao = mockk<AttachmentDao>()
 
     private fun mirror() = ConversationMirror(
         database = db,
         conversationDao = conversationDao,
         messageDao = messageDao,
         scheduledMessageDao = mockk<ScheduledMessageDao>(),
-        attachmentDao = mockk<AttachmentDao>(),
+        attachmentDao = attachmentDao,
         contacts = mockk<ContactRepository>(),
         phoneIdentity = phoneIdentity,
         notifications = mockk<ConversationNotificationCanceller>(),
@@ -81,6 +84,7 @@ class ConversationMirrorReactionRefoldTest {
         reactionEmoji: String? = null,
         reactionByAddress: String? = null,
         reactionIsOwn: Boolean = false,
+        attachmentsCount: Int = 0,
     ) = MessageEntity(
         id = id,
         conversationId = 9L,
@@ -95,6 +99,7 @@ class ConversationMirrorReactionRefoldTest {
         reactionEmoji = reactionEmoji,
         reactionByAddress = reactionByAddress,
         reactionIsOwn = reactionIsOwn,
+        attachmentsCount = attachmentsCount,
     )
 
     private fun stubConversation() {
@@ -248,5 +253,56 @@ class ConversationMirrorReactionRefoldTest {
 
         assertThat(applied).isNotNull()
         assertThat(applied!!.wasAlreadyPresent).isFalse()
+    }
+
+    @Test
+    fun `media reaction binds the video, not the sticker sent after it`() = runTest {
+        // Kristin 2026-12-10: partner liked the HD video; the
+        // sticker below it is more recent and used to steal the
+        // badge because the tapback named no target.
+        stubConversation()
+        stubBump()
+        val sticker = messageEntity(
+            id = 43L,
+            direction = MessageDirection.OUTGOING,
+            body = "",
+            date = 2000L,
+            attachmentsCount = 1,
+        )
+        val video = messageEntity(
+            id = 42L,
+            direction = MessageDirection.OUTGOING,
+            body = "",
+            date = 1000L,
+            attachmentsCount = 1,
+        )
+        coEvery { messageDao.findRecentForConversation(9L, any()) } returns
+            listOf(sticker, video)
+        coEvery { attachmentDao.findForMessageEffectiveNames(43L) } returns listOf(
+            AttachmentEntity(
+                id = 1L, messageId = 43L, mimeType = "image/webp",
+                fileName = "sticker-thumb.webp", sizeBytes = 1L, localUri = "file:///s",
+            ),
+        )
+        coEvery { attachmentDao.findForMessageEffectiveNames(42L) } returns listOf(
+            AttachmentEntity(
+                id = 2L, messageId = 42L, mimeType = "application/octet-stream",
+                fileName = "relay-media-0123456789abcdef-1-of-9.mp4.part",
+                sizeBytes = 1L, localUri = "file:///v",
+            ),
+        )
+
+        val applied = mirror().applyIncomingReaction(
+            address = "+33600000001",
+            emoji = "👍",
+            bodyPrefix = null,
+            kind = Kind.Tapback,
+            targetsImage = true,
+            targetMedia = ReactionTargetMedia.VIDEO,
+        )
+
+        assertThat(applied).isNotNull()
+        assertThat(applied!!.targetMessageId).isEqualTo(42L)
+        coVerify { messageDao.setReactionWithAuthor(42L, "👍", "+33600000001", false) }
     }
 }

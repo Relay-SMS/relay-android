@@ -109,6 +109,20 @@ class GroupHeaderMembersTest {
         ).isNull()
     }
 
+    @Test fun `recomposed title wins over the stored display name`() {
+        // Address-book photos off: the members line shows the
+        // Relay name, not the stored contact-joined name.
+        val line = namedGroupMembersLine(
+            conversation(
+                customName = "Family",
+                displayName = "Robert, Michelle",
+                addresses = listOf("+15551234567", "+33612345678"),
+            ),
+            recomposedTitle = "Bob, Michelle",
+        )
+        assertThat(line).isEqualTo("Bob, Michelle")
+    }
+
     @Test fun `null conversation returns null`() {
         assertThat(namedGroupMembersLine(null)).isNull()
     }

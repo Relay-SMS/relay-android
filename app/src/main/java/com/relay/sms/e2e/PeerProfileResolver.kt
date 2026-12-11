@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.datastore.PeerProfileStore
+import com.relay.sms.domain.model.GroupTitle
 import java.io.File
 
 /**
@@ -187,6 +188,78 @@ object PeerProfileResolver {
         val pushed = pushedName?.trim()?.takeIf { it.isNotEmpty() }
         return if (useAddressBookPhotos) contact ?: pushed else pushed ?: contact
     }
+
+    /** One group member's two candidate names. */
+    data class GroupMemberNames(
+        val rawAddress: String,
+        val contactName: String?,
+        val pushedName: String?,
+    )
+
+    /**
+     * A group's title under the same toggle: each member's
+     * name resolves through [resolveName] (toggle OFF puts a
+     * Relay member's pushed name in the title; a member with
+     * no pushed profile keeps their contact name), joined by
+     * [GroupTitle] exactly like the stored title. The stored
+     * `displayName` is composed from contact names only, so
+     * without this a group row kept the contact name in its
+     * title while its member photos already switched to the
+     * Relay avatars (Kristin, 2026-12-10). Null when no
+     * member resolves to a name — the caller keeps the
+     * numbers, as [GroupTitle] does.
+     */
+    fun resolveGroupTitle(
+        useAddressBookPhotos: Boolean,
+        members: List<GroupMemberNames>,
+    ): String? = GroupTitle.of(
+        members.map { member ->
+            member.rawAddress to resolveName(
+                useAddressBookPhotos,
+                member.contactName,
+                member.pushedName,
+            )
+        },
+    )
+
+    /** One group row awaiting a recomposed title. */
+    data class GroupTitleInput<T>(
+        val key: T,
+        val addresses: List<String>,
+        val storedTitle: String?,
+    )
+
+    /**
+     * The recomposed titles for a list of group rows (key →
+     * title), for the surfaces that list conversations (main
+     * list, Vault, forward picker): only groups where a member
+     * pushed a Relay name are recomposed — with none, the
+     * stored contact-joined title stands and no contact
+     * lookups run — and only a title that differs from the
+     * stored one is emitted. Callers exclude custom-named
+     * groups (their name is the title either way).
+     */
+    suspend fun <T> resolveGroupTitles(
+        useAddressBookPhotos: Boolean,
+        groups: List<GroupTitleInput<T>>,
+        pushedName: (String) -> String?,
+        contactName: suspend (String) -> String?,
+    ): Map<T, String> = groups.mapNotNull { group ->
+        val pushedNames = group.addresses.map { raw ->
+            pushedName(raw)?.takeIf { it.isNotBlank() }
+        }
+        if (pushedNames.all { it == null }) return@mapNotNull null
+        val members = group.addresses.mapIndexed { index, raw ->
+            GroupMemberNames(
+                rawAddress = raw,
+                contactName = contactName(raw),
+                pushedName = pushedNames[index],
+            )
+        }
+        resolveGroupTitle(useAddressBookPhotos, members)
+            ?.takeIf { it != group.storedTitle }
+            ?.let { group.key to it }
+    }.toMap()
 
     /**
      * The pushed thumbnail file to display for [rawAddress]:

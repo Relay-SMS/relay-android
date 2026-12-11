@@ -341,6 +341,21 @@ interface ConversationRepository {
     suspend fun findAttachmentsForMessage(messageId: Long): List<Attachment>
 
     /**
+     * Attachments of a reaction target, with the EFFECTIVE file
+     * name: an encrypted media row stores only its
+     * `relay-media-….bin` part name, and the original name (the
+     * chunk wire name for HD media, `sticker-…` for a sticker)
+     * lives in the media-key table. The reaction sender
+     * classifies the medium from that name (`Liked a video`);
+     * the stored name would read as a generic attachment and the
+     * badge could land on a later sticker. Default: the stored
+     * rows as-is (fakes, linked devices whose synced rows carry
+     * the effective name already).
+     */
+    suspend fun findAttachmentsForReactionTarget(messageId: Long): List<Attachment> =
+        findAttachmentsForMessage(messageId)
+
+    /**
      * v1.3.1 — pose / change / retire la réaction emoji locale sur [messageId] et retourne
      * le type de transition pour permettre au caller (ViewModel) de décider d'un éventuel
      * envoi SMS en aval. Sémantique :

@@ -47,6 +47,7 @@ import com.relay.sms.e2e.E2eThreadEntryPoint
 import com.relay.sms.e2e.E2eWireFormat
 import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.HandshakeChannel
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.e2e.PlainReason
 import com.relay.sms.e2e.PresenceEntryPoint
 import com.relay.sms.e2e.PresenceManager
@@ -652,6 +653,19 @@ class ThreadViewModel @Inject constructor(
          * groups and for peers that never pushed a name.
          */
         val peerDisplayName: String? = null,
+        /**
+         * The recomposed group title (joined member names under
+         * the address-book toggle), set only for a group where
+         * at least one member pushed a Relay name: the stored
+         * `displayName` is joined from contact names only, so
+         * with the toggle OFF the header kept the contact name
+         * while the member photos switched to the Relay
+         * avatars. The header title and the named group's
+         * members line prefer it; a custom group name still
+         * wins the title itself. Null for 1:1 threads and
+         * groups with no pushed name (the stored title stands).
+         */
+        val groupDisplayName: String? = null,
         /**
          * Details action row — the 1:1 contact behind this thread
          * (null for groups/unknown): [contactId] shares the
@@ -1508,6 +1522,32 @@ class ThreadViewModel @Inject constructor(
                 } else {
                     null
                 }
+                // The group title under the same toggle (see
+                // [UiState.groupDisplayName]): only recomposed
+                // when a member actually pushed a name — with
+                // none, the stored contact-joined title stands
+                // (and a denied contacts lookup can never
+                // degrade it to numbers).
+                val groupDisplayName = if (!isGroup) {
+                    null
+                } else {
+                    val members = numbers.map { raw ->
+                        PeerProfileResolver.GroupMemberNames(
+                            rawAddress = raw,
+                            contactName = contacts[raw]?.displayName,
+                            pushedName = peerProfiles[raw.canonicalPhone()]
+                                ?.displayName,
+                        )
+                    }
+                    if (members.any { !it.pushedName.isNullOrBlank() }) {
+                        PeerProfileResolver.resolveGroupTitle(
+                            useAddressBookPhotos,
+                            members,
+                        )
+                    } else {
+                        null
+                    }
+                }
                 _state.update {
                     it.copy(
                         hasContact = firstContact != null,
@@ -1545,6 +1585,7 @@ class ThreadViewModel @Inject constructor(
                         // Round 74 — the pushed display name for a
                         // 1:1 thread with no contact (see the field).
                         peerDisplayName = peerDisplayName,
+                        groupDisplayName = groupDisplayName,
                         contactId = if (isGroup) null else firstContact?.id,
                         contactName = if (isGroup) {
                             null

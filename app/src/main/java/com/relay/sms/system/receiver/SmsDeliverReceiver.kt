@@ -127,6 +127,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         // comportement historique (aucune colonne SIM écrite).
         val subId = intent.extractIncomingSubId()
         val pending = goAsync()
+        // ANR guard (2026-12-10): release the broadcast before
+        // Android's ~10 s deadline even if import/avatar contention
+        // suspends the processing below past it. The work itself is
+        // not cancelled — see PendingBroadcastGuard.
+        val guard = PendingBroadcastGuard("SmsDeliverReceiver", pending::finish)
+        guard.arm(scope, ioDispatcher)
         scope.launch {
             // v1.27.2 (audit externe 2026-08-04 #2) — état partagé avec le `catch` pour le filet
             // de dernier recours : tant que le SMS n'a été ni écrit dans la boîte système ni
@@ -408,7 +414,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     }
                 }
             } finally {
-                pending.finish()
+                guard.finish()
             }
         }
     }
@@ -522,6 +528,7 @@ internal suspend fun foldPlainReaction(
             wasTruncated = decoded.wasTruncated,
             isRemoval = decoded.isRemoval,
             targetsImage = decoded.targetsImage,
+            targetMedia = decoded.targetMedia,
             reactionDateMs = ts,
         )
     } catch (ce: kotlinx.coroutines.CancellationException) {

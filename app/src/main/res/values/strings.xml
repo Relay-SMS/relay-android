@@ -189,6 +189,7 @@
     <string name="conversations_importing_patient">Please be patient; this may take a while. If syncing restarts, disable screen timeout until the import is complete. Note: RCS messages cannot be imported.</string>
     <string name="conversations_importing_phase_mms">Photos, videos and voice messages</string>
     <string name="conversations_importing_phase_sms">Text messages</string>
+    <string name="conversations_return_importing_label">Importing</string>
     <string name="conversations_delete_confirm_title">Delete this conversation?</string>
     <string name="conversations_delete_confirm_body">All messages in this conversation will be permanently removed from this device. Other conversations are not affected.</string>
     <!-- v1.28.9 — une conversation du coffre n'est plus supprimee si sa copie systeme resiste : elle reviendrait hors du coffre. -->

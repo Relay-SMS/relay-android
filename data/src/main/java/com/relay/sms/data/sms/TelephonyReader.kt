@@ -121,6 +121,41 @@ class TelephonyReader @Inject constructor(
     data class SmsFingerprint(val count: Int, val maxId: Long)
 
     /**
+     * SMS rows past [sinceId] — the incremental return-import
+     * total, so the loader counts only the rows that pass will
+     * actually read, never the whole store. 0 on query failure
+     * (caller degrades to the indeterminate bar).
+     */
+    fun snapshotSmsCountSince(sinceId: Long): Int {
+        var count = 0
+        resolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf("COUNT(${Telephony.Sms._ID}) AS c"),
+            "${Telephony.Sms._ID} > ?",
+            arrayOf(sinceId.toString()),
+            null,
+        )?.use { c ->
+            if (c.moveToFirst()) count = c.getInt(0)
+        }
+        return count
+    }
+
+    /** Highest `content://mms` `_id`, 0 when empty/unreadable. */
+    fun snapshotMmsMaxId(): Long {
+        var maxId = 0L
+        resolver.query(
+            Uri.parse("content://mms"),
+            arrayOf("MAX(_id) AS m"),
+            null,
+            null,
+            null,
+        )?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) maxId = c.getLong(0)
+        }
+        return maxId
+    }
+
+    /**
      * Round 55 — cheap MMS row count for the first-run import
      * progress: the aggregate touches only the SQLite metadata,
      * like [snapshotSmsFingerprint]; no row bodies. 0 when the
@@ -128,13 +163,13 @@ class TelephonyReader @Inject constructor(
      * treat 0 as "unknown" and degrade that phase to the spinner
      * rather than blocking the import.
      */
-    fun snapshotMmsCount(): Int {
+    fun snapshotMmsCount(sinceId: Long = 0L): Int {
         var count = 0
         resolver.query(
             Uri.parse("content://mms"),
             arrayOf("COUNT(_id) AS c"),
-            null,
-            null,
+            if (sinceId > 0L) "_id > ?" else null,
+            if (sinceId > 0L) arrayOf(sinceId.toString()) else null,
             null,
         )?.use { c ->
             if (c.moveToFirst()) count = c.getInt(0)
@@ -658,7 +693,11 @@ class TelephonyReader @Inject constructor(
      * meme motif que `readAllSmsIds()` rendant un tableau vide sur echec — le jumeau qui n'avait
      * pas ete corrige.
      */
-    suspend fun readMmsBatched(pageSize: Int, onPage: suspend (List<MmsImportRow>) -> Unit): Boolean {
+    suspend fun readMmsBatched(
+        pageSize: Int,
+        sinceId: Long = 0L,
+        onPage: suspend (List<MmsImportRow>) -> Unit,
+    ): Boolean {
         if (pageSize <= 0) return false
         var complete = true
         // v1.2.7 audit P5 — 2 passes par page : on collecte d'abord les métadonnées + adresse
@@ -675,8 +714,8 @@ class TelephonyReader @Inject constructor(
         val mainCursor = resolver.query(
             Uri.parse("content://mms"),
             arrayOf("_id", "thread_id", "date", "read", "msg_box", "sub_id"),
-            null,
-            null,
+            if (sinceId > 0L) "_id > ?" else null,
+            if (sinceId > 0L) arrayOf(sinceId.toString()) else null,
             "date DESC",
         ) ?: return false
         mainCursor.use { c ->

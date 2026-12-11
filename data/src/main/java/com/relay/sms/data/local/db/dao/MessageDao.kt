@@ -1247,6 +1247,20 @@ interface MessageDao {
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE type = 1 LIMIT 1)")
     suspend fun hasAnyMms(): Boolean
 
+    /**
+     * Highest mirrored MMS provider id (`content://mms/<id>`),
+     * null when no MMS is mirrored. Seeds the MMS import
+     * watermark on installs that predate it, so a return import
+     * stays incremental instead of re-walking the MMS table.
+     */
+    @Query(
+        """
+        SELECT MAX(CAST(substr(telephony_uri, 15) AS INTEGER)) FROM messages
+        WHERE telephony_uri LIKE 'content://mms/%'
+        """,
+    )
+    suspend fun maxMirroredMmsId(): Long?
+
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun delete(id: Long)
 

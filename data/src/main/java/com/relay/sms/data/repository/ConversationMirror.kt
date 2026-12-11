@@ -41,6 +41,7 @@ import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.PhoneAddress.Companion.toCsv
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
 import com.relay.sms.domain.reaction.IncomingReactionDecoder.DecodedReaction.Kind
+import com.relay.sms.domain.reaction.ReactionTargetMedia
 import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
@@ -569,6 +570,7 @@ class ConversationMirror @Inject constructor(
         isOwnReaction: Boolean = false,
         /** `Liked an image`: target the most recent attachment message. */
         targetsImage: Boolean = false,
+        targetMedia: ReactionTargetMedia? = null,
     ): ReactionApplied? = withContext(io) {
         val addr = PhoneAddress.of(address)
         if (addr.normalized.isEmpty()) return@withContext null
@@ -611,6 +613,7 @@ class ConversationMirror @Inject constructor(
                 excludeMessageId = excludeMessageId,
                 isOwnReaction = isOwnReaction,
                 targetsImage = targetsImage,
+                targetMedia = targetMedia,
             ) ?: continue
             // Round 70 — re-fold signal, computed BEFORE the rewrite
             // below (the stored badge is the pre-fold state): `true`
@@ -790,6 +793,7 @@ class ConversationMirror @Inject constructor(
                     wasTruncated = decoded.wasTruncated,
                     isRemoval = decoded.isRemoval,
                     targetsImage = decoded.targetsImage,
+                    targetMedia = decoded.targetMedia,
                     reactionDateMs = row.date,
                     // The reaction row itself already sits in Room: without
                     // this, a no-preview reaction ("Reacted ❤️" to a photo)
@@ -901,6 +905,7 @@ class ConversationMirror @Inject constructor(
         excludeMessageId: Long? = null,
         isOwnReaction: Boolean = false,
         targetsImage: Boolean = false,
+        targetMedia: ReactionTargetMedia? = null,
     ): MessageEntity? {
         fun withinTolerance(entity: MessageEntity): Boolean =
             maxDateMs == null || entity.date <= maxDateMs
@@ -968,15 +973,46 @@ class ConversationMirror @Inject constructor(
                             }
                     }
                 } else if (targetsImage) {
-                    // `Liked an image`: the most recent message
-                    // carrying an attachment, guards as below.
-                    messageDao.findRecentForConversation(
+                    // `Liked a video`: the most recent message
+                    // carrying media OF THAT KIND — a sticker sent
+                    // after the video must not steal the badge
+                    // (Kristin 2026-12-10). Legacy `an attachment`
+                    // (and a null kind) keeps any-attachment. A
+                    // non-anchor chunk row is a hidden part, never
+                    // the visible target: only chunk 1 anchors.
+                    var found: MessageEntity? = null
+                    for (entity in messageDao.findRecentForConversation(
                         conversationId = conversationId,
                         limit = TAPBACK_FALLBACK_LOOKUP_LIMIT,
-                    ).firstOrNull { entity ->
-                        notExcluded(entity) && withinTolerance(entity) &&
-                            directionOk(entity) && entity.attachmentsCount > 0
+                    )) {
+                        if (!notExcluded(entity) || !withinTolerance(entity) ||
+                            !directionOk(entity) || entity.attachmentsCount == 0
+                        ) {
+                            continue
+                        }
+                        val attachments =
+                            attachmentDao.findForMessageEffectiveNames(entity.id)
+                        val kinds = attachments.mapNotNull { attachment ->
+                            val chunk = parseChunkTransfer(attachment.fileName)
+                            if (chunk != null && chunk.index != 1) {
+                                null
+                            } else {
+                                ReactionTargetMedia.classify(
+                                    attachment.mimeType,
+                                    attachment.fileName,
+                                )
+                            }
+                        }
+                        if (kinds.isEmpty()) continue
+                        if (targetMedia == null ||
+                            targetMedia == ReactionTargetMedia.ATTACHMENT ||
+                            targetMedia in kinds
+                        ) {
+                            found = entity
+                            break
+                        }
                     }
+                    found
                 } else {
                     if (isOwnReaction || excludeMessageId != null) {
                         // Own reaction, or the reparse: `findMostRecent`
@@ -3443,6 +3479,7 @@ internal suspend fun ConversationMirror.foldImportedTapback(
             wasTruncated = decoded.wasTruncated,
             isRemoval = decoded.isRemoval,
             targetsImage = decoded.targetsImage,
+            targetMedia = decoded.targetMedia,
             reactionDateMs = date,
             isOwnReaction = direction == MessageDirection.OUTGOING,
         )

@@ -40,6 +40,7 @@ import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.SortMode
 import com.relay.sms.domain.usecase.ToggleConversationStateUseCase
 import com.relay.sms.e2e.E2ePeerRepository
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.security.AppLockManager
 import com.relay.sms.sync.client.ClientSyncEngine
 import com.relay.sms.sync.client.ClientSyncUiState
@@ -907,11 +908,11 @@ class ConversationsViewModel @Inject constructor(
      * NOT a contact: the contact name (the row's `displayName`,
      * resolved by the mirror) always wins — this map only
      * fills rows with no contact name, so a pushed name never
-     * overrides a contact name. A pushed name with no record,
-     * or a group conversation, leaves no entry (the row falls
-     * back to the number, as before).
+     * overrides a contact name. A pushed name with no record
+     * leaves no entry (the row falls back to the number, as
+     * before).
      */
-    val peerDisplayNames: StateFlow<Map<Long, String>> =
+    private val oneToOnePeerDisplayNames: StateFlow<Map<Long, String>> =
         combine(state, peerProfiles) { ui, profiles ->
             ui.conversations
                 .filter {
@@ -924,6 +925,81 @@ class ConversationsViewModel @Inject constructor(
                     profiles[canonical]?.displayName?.takeIf { it.isNotBlank() }
                         ?.let { conv.id to it }
                 }.toMap()
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * The recomposed title per group conversation (conversation
+     * id → joined member names), for groups where at least one
+     * member pushed a Relay name: the stored `displayName` is
+     * joined from contact names only, so with address-book
+     * photos OFF the group photos switched to the Relay
+     * avatars while the title kept the contact name (Kristin,
+     * 2026-12-10). Each member resolves through
+     * [PeerProfileResolver.resolveGroupTitle] — toggle OFF a
+     * Relay member shows their pushed name, a member with no
+     * pushed profile keeps their contact name. A custom group
+     * name keeps the title (no entry), and an entry is emitted
+     * only when the recomposed title differs from the stored
+     * one. Same shape as [groupMemberPhotos]: keys projection,
+     * tick, LRU-cached lookups on IO.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val groupDisplayNames: StateFlow<Map<Long, String>> =
+        combine(state, contactPhotoTick, peerProfiles) { ui, tick, profiles ->
+            Triple(tick, ui, profiles)
+        }
+            .map { (tick, ui, profiles) ->
+                Triple(
+                    tick,
+                    ui.conversations
+                        .filter { it.isGroup && it.customName.isNullOrBlank() }
+                        .map {
+                            Triple(
+                                it.id,
+                                it.addresses.map { addr -> addr.raw },
+                                it.displayName,
+                            )
+                        },
+                    profiles to ui.settings.conversations.useAddressBookPhotos,
+                )
+            }
+            .distinctUntilChanged()
+            .mapLatest { (_, keys, profileState) ->
+                val (profiles, useAddressBookPhotos) = profileState
+                withContext(io) {
+                    PeerProfileResolver.resolveGroupTitles(
+                        useAddressBookPhotos = useAddressBookPhotos,
+                        groups = keys.map { (id, phones, storedTitle) ->
+                            PeerProfileResolver.GroupTitleInput(
+                                key = id,
+                                addresses = phones,
+                                storedTitle = storedTitle,
+                            )
+                        },
+                        pushedName = { raw ->
+                            profiles[raw.canonicalPhone()]?.displayName
+                        },
+                        contactName = { raw ->
+                            runCatching {
+                                contacts.lookupByPhone(raw)?.displayName
+                            }.getOrNull()
+                        },
+                    )
+                }
+            }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * The display-name override per conversation row: the 1:1
+     * pushed name ([oneToOnePeerDisplayNames]) and the
+     * recomposed group title ([groupDisplayNames]) in one map,
+     * so the screen applies both the same way.
+     */
+    val peerDisplayNames: StateFlow<Map<Long, String>> =
+        combine(oneToOnePeerDisplayNames, groupDisplayNames) { oneToOne, groups ->
+            oneToOne + groups
         }.distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 

@@ -533,6 +533,9 @@ class SettingsRepository(
                 lastSyncedSmsId = p[K.lastSyncedSmsId] ?: 0L,
                 mmsImportCompleted = p[K.mmsImportCompleted] ?: false,
                 lastKnownDefaultSmsApp = p[K.lastKnownDefaultSmsApp],
+                lastSyncedMmsId = p[K.lastSyncedMmsId] ?: 0L,
+                awaySmsWatermark = p[K.awaySmsWatermark],
+                awayMmsWatermark = p[K.awayMmsWatermark],
                 splashShown = p[K.splashShown] ?: false,
                 // Onboarding permissions — absent keys on an install
                 // that already saw the splash mean an existing user:
@@ -727,6 +730,11 @@ class SettingsRepository(
         this[K.mmsImportCompleted] = s.advanced.mmsImportCompleted
         s.advanced.lastKnownDefaultSmsApp?.let { this[K.lastKnownDefaultSmsApp] = it }
             ?: remove(K.lastKnownDefaultSmsApp)
+        this[K.lastSyncedMmsId] = s.advanced.lastSyncedMmsId
+        s.advanced.awaySmsWatermark?.let { this[K.awaySmsWatermark] = it }
+            ?: remove(K.awaySmsWatermark)
+        s.advanced.awayMmsWatermark?.let { this[K.awayMmsWatermark] = it }
+            ?: remove(K.awayMmsWatermark)
         this[K.splashShown] = s.advanced.splashShown
         this[K.onboardingSetupCompleted] = s.advanced.onboardingSetupCompleted
         this[K.onboardingCoreSmsAsked] = s.advanced.onboardingCoreSmsAsked
@@ -996,6 +1004,9 @@ class SettingsRepository(
          */
         val mmsImportCompleted = booleanPreferencesKey("advanced.mmsImportCompleted")
         val lastKnownDefaultSmsApp = booleanPreferencesKey("advanced.lastKnownDefaultSmsApp")
+        val lastSyncedMmsId = longPreferencesKey("advanced.lastSyncedMmsId")
+        val awaySmsWatermark = longPreferencesKey("advanced.awaySmsWatermark")
+        val awayMmsWatermark = longPreferencesKey("advanced.awayMmsWatermark")
 
         /**
          * Versioned gate for the retroactive reaction reparse (v2 folds our

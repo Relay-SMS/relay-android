@@ -1149,6 +1149,7 @@ fun ConversationsScreen(
                             contactPhotos,
                             peerAvatarUris,
                         ),
+                        peerDisplayNames = peerDisplayNames,
                         onOpenThread = onOpenThread,
                     )
                 }

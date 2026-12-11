@@ -178,6 +178,24 @@ class IncomingReactionDecoderTest {
         assertThat(IncomingReactionDecoder.decode("Liked an image of a cat")).isNull()
     }
 
+    @Test fun `decodes media tapback naming the kind`() {
+        // Kristin 2026-12-10: partner liked an HD video, a sticker
+        // landed after it, badge showed on the sticker — the kind
+        // must survive decode so the matcher can skip the sticker.
+        val video = IncomingReactionDecoder.decode("Liked a video")
+        assertThat(video!!.targetMedia).isEqualTo(ReactionTargetMedia.VIDEO)
+        assertThat(video.targetsImage).isTrue()
+        val removal = IncomingReactionDecoder.decode("Removed a like from a video")
+        assertThat(removal!!.targetMedia).isEqualTo(ReactionTargetMedia.VIDEO)
+        assertThat(removal.isRemoval).isTrue()
+        val generic = IncomingReactionDecoder.decode("Reacted 🔥 to a sticker")
+        assertThat(generic!!.emoji).isEqualTo("🔥")
+        assertThat(generic.targetMedia).isEqualTo(ReactionTargetMedia.STICKER)
+        val genericRemoval = IncomingReactionDecoder.decode("Removed 🔥 from a GIF")
+        assertThat(genericRemoval!!.targetMedia).isEqualTo(ReactionTargetMedia.GIF)
+        assertThat(genericRemoval.isRemoval).isTrue()
+    }
+
     @Test fun `decodes emoji-with-quote with a long full quote`() {
         // Kristin 2026-12-03: group MMS heart quoting the full
         // ~230-char original stayed a bubble — the preview cap

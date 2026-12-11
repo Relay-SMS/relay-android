@@ -170,27 +170,38 @@ class PostImportBackfillTest {
     }
 
     @Test
-    fun `return import re-reads sms from zero and mms despite completed import`() = runTest {
+    fun `return import reads only past the away watermarks`() = runTest {
         stubEmptySync()
-        // Return import counts totals up front and re-reads MMS
-        // even though the first MMS import already completed.
-        every { telephonyReader.snapshotSmsFingerprint() } returns
-            TelephonyReader.SmsFingerprint(count = 7, maxId = 9L)
-        every { telephonyReader.snapshotMmsCount() } returns 3
-        coEvery { telephonyReader.readMmsBatched(any(), any()) } returns true
-        val (settings, _) = fakeSettings(
+        // Incremental totals: only rows past the watermarks are
+        // counted, never the whole store.
+        every { telephonyReader.snapshotSmsCountSince(3L) } returns 2
+        every { telephonyReader.snapshotMmsCount(2L) } returns 1
+        every { telephonyReader.snapshotMmsMaxId() } returns 9L
+        coEvery { telephonyReader.readMmsBatched(any(), any(), any()) } returns true
+        val (settings, state) = fakeSettings(
             AppSettings().copy(
-                advanced = advanced(mmsImportCompleted = true, backfilledPostImport = true),
+                advanced = advanced(mmsImportCompleted = true, backfilledPostImport = true)
+                    .copy(
+                        lastSyncedMmsId = 4L,
+                        awaySmsWatermark = 3L,
+                        awayMmsWatermark = 2L,
+                    ),
             ),
         )
 
         manager(settings, this).requestReturnImport()
         advanceUntilIdle()
 
-        // Full SMS re-scan from 0 (cursor was 5), deduped by the
-        // mirror's telephony-URI ignore — never a delta.
-        coVerify(exactly = 1) { telephonyReader.readSmsSince(0L, any(), any()) }
-        coVerify(exactly = 1) { telephonyReader.readMmsBatched(any(), any()) }
+        // Cursor was 5, away watermark 3: re-read from 3 (rows a
+        // sync-while-away skipped), deduped by the mirror — never
+        // a full re-scan from 0. MMS likewise from its watermark.
+        coVerify(exactly = 1) { telephonyReader.readSmsSince(3L, any(), any()) }
+        coVerify(exactly = 1) { telephonyReader.readMmsBatched(any(), 2L, any()) }
+        // Completed return import clears the away watermarks and
+        // advances the MMS watermark.
+        assertThat(state.value.advanced.awaySmsWatermark).isNull()
+        assertThat(state.value.advanced.awayMmsWatermark).isNull()
+        assertThat(state.value.advanced.lastSyncedMmsId).isEqualTo(9L)
     }
 
     @Test

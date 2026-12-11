@@ -29,6 +29,31 @@ interface AttachmentDao {
     suspend fun findForMessage(messageId: Long): List<AttachmentEntity>
 
     /**
+     * Attachments with the EFFECTIVE file name: an encrypted
+     * media row stores only its `relay-media-….bin` part name;
+     * the original name resolves through the media-key row (same
+     * join as [chunkNameForMessage], without the chunk-only
+     * filter). Reaction targeting classifies the medium from
+     * this name — the stored part name reads as a generic
+     * attachment, and a `Liked a video` badge must not land on
+     * a later sticker.
+     */
+    @Query(
+        """
+        SELECT a.id, a.message_id, a.mime_type,
+               COALESCE(k.name, a.file_name) AS file_name,
+               a.size_bytes, a.local_uri, a.width, a.height,
+               a.duration_ms, a.hub_attachment_id
+        FROM attachments a
+        LEFT JOIN e2e_media_keys k
+          ON a.file_name LIKE 'relay-media-%.bin'
+         AND k.file_id = substr(a.file_name, 13, 16)
+        WHERE a.message_id = :messageId
+        """,
+    )
+    suspend fun findForMessageEffectiveNames(messageId: Long): List<AttachmentEntity>
+
+    /**
      * Slice 4 — lookup ponctuel d'une pièce jointe par id, pour le
      * téléchargement vers un appareil lié. Aucune garde coffre ici :
      * la colle vérifie l'appartenance (message + conversation

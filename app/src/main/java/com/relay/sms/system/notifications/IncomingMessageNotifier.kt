@@ -45,6 +45,7 @@ import com.relay.sms.domain.settings.PreviewMode
 import com.relay.sms.domain.smartactions.SmartAction
 import com.relay.sms.domain.smartactions.SmartActionDetector
 import com.relay.sms.domain.smartactions.SmartActionMatch
+import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.smartactions.SmartActionIntents
 import com.relay.sms.ui.components.PHONE_DIGITS_MAX
 import com.relay.sms.ui.components.PHONE_DIGITS_MIN
@@ -477,7 +478,15 @@ class IncomingMessageNotifier @Inject constructor(
         val isGroup = addresses.size > 1
         val title = conv?.customName?.takeIf { it.isNotBlank() }
             ?: if (isGroup) {
-                conv?.displayName?.takeIf { it.isNotBlank() } ?: senderName
+                // The stored title is joined from contact names
+                // only; recompose it under the address-book
+                // toggle when a member pushed a Relay name, so
+                // the notification matches the list/thread
+                // title (toggle OFF: the Relay name, not the
+                // contact name).
+                resolveGroupTitle(addresses, useAddressBookPhotos)
+                    ?: conv?.displayName?.takeIf { it.isNotBlank() }
+                    ?: senderName
             } else {
                 senderName
             }
@@ -523,6 +532,38 @@ class IncomingMessageNotifier @Inject constructor(
     } else {
         // Toggle OFF: Relay only, never the contact photo.
         loadPeerAvatarBitmap(address)
+    }
+
+    /**
+     * The group title recomposed under the address-book
+     * toggle, or null when no member pushed a Relay name (the
+     * stored contact-joined title stands, and no extra contact
+     * lookups run).
+     */
+    private suspend fun resolveGroupTitle(
+        addresses: List<String>,
+        useAddressBookPhotos: Boolean,
+    ): String? {
+        val profiles = runCatching { peerProfileStore.flow.first() }
+            .getOrNull().orEmpty()
+        val pushedNames = addresses.map { member ->
+            profiles[member.canonicalPhone()]?.displayName
+                ?.takeIf { it.isNotBlank() }
+        }
+        if (pushedNames.all { it == null }) return null
+        val members = addresses.mapIndexed { index, member ->
+            PeerProfileResolver.GroupMemberNames(
+                rawAddress = member,
+                contactName = runCatching {
+                    contacts.lookupByPhone(member)?.displayName
+                }.getOrNull(),
+                pushedName = pushedNames[index],
+            )
+        }
+        return PeerProfileResolver.resolveGroupTitle(
+            useAddressBookPhotos,
+            members,
+        )
     }
 
     /**

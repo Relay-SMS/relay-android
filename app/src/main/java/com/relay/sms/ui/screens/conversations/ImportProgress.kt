@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.conversations
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -167,22 +168,23 @@ fun ReturnImportBarIfNeeded(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Text(
-            text = if (total != null && total > 0) {
-                stringResource(R.string.client_sync_count, imported, total)
-            } else {
-                stringResource(
-                    when (phase) {
-                        TelephonySyncManager.ImportPhase.MMS ->
-                            R.string.conversations_importing_phase_mms
-                        TelephonySyncManager.ImportPhase.SMS ->
-                            R.string.conversations_importing_phase_sms
-                    },
+        // Kristin 2026-12-10: "Importing" on the left, the
+        // numbers on the right.
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.conversations_return_importing_label),
+                style = RelayText.Preview,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (total != null && total > 0) {
+                Text(
+                    text = stringResource(R.string.client_sync_count, imported, total),
+                    style = RelayText.Preview,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            },
-            style = RelayText.Preview,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+            }
+        }
         Spacer(modifier = Modifier.height(6.dp))
         if (total != null && total > 0) {
             ChunkTransferProgress(
@@ -201,5 +203,8 @@ fun ReturnImportBarIfNeeded(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        // Kristin 2026-12-10: breathing room under the bar,
+        // matching the space above the label line.
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }

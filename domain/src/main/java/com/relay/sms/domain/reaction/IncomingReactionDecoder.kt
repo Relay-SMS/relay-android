@@ -101,6 +101,14 @@ object IncomingReactionDecoder {
          * most recent message.
          */
         val targetsImage: Boolean = false,
+        /**
+         * The media kind named by the tapback (`Liked a video`),
+         * so the matcher binds the most recent message of that
+         * kind — a sticker sent after the video must not steal
+         * the badge (Kristin 2026-12-10). Null for text targets
+         * and legacy bare `Reacted <emoji>` bodies.
+         */
+        val targetMedia: ReactionTargetMedia? = null,
     ) {
         enum class Kind { Tapback, EmojiOnly }
     }
@@ -355,7 +363,7 @@ object IncomingReactionDecoder {
      */
     private fun decodeIosMediaTapback(trimmed: String): DecodeAttempt =
         IOS_MEDIA_TAPBACK_REGEXES.firstNotNullOfOrNull { (regex, emoji, isRemoval) ->
-            regex.matchEntire(trimmed)?.let {
+            regex.matchEntire(trimmed)?.let { m ->
                 DecodeAttempt.Found(
                     DecodedReaction(
                         emoji = emoji,
@@ -363,10 +371,37 @@ object IncomingReactionDecoder {
                         kind = DecodedReaction.Kind.Tapback,
                         isRemoval = isRemoval,
                         targetsImage = true,
+                        targetMedia = ReactionTargetMedia.fromNounPhrase(m.groupValues[1]),
                     ),
                 )
             }
-        } ?: DecodeAttempt.NotMatched
+        } ?: decodeGenericMediaTapback(trimmed)
+
+    /**
+     * Generic-emoji media forms Relay emits for non-classic
+     * emoji: `Reacted 🔥 to a video` / `Removed 🔥 from a video`.
+     * Same guards as [decodeGenericRemoval]: the emoji token must
+     * carry a non-ASCII codepoint.
+     */
+    private fun decodeGenericMediaTapback(trimmed: String): DecodeAttempt {
+        val add = GENERIC_MEDIA_ADD_REGEX.matchEntire(trimmed)
+        val remove = if (add == null) GENERIC_MEDIA_REMOVE_REGEX.matchEntire(trimmed) else null
+        val match = add ?: remove ?: return DecodeAttempt.NotMatched
+        val emoji = stripFormatChars(match.groupValues[1])
+        if (emoji.isEmpty() || emoji.all { it.code < 128 } || !hasBaseEmoji(emoji)) {
+            return DecodeAttempt.NotMatched
+        }
+        return DecodeAttempt.Found(
+            DecodedReaction(
+                emoji = emoji,
+                previewPrefix = null,
+                kind = DecodedReaction.Kind.Tapback,
+                isRemoval = remove != null,
+                targetsImage = true,
+                targetMedia = ReactionTargetMedia.fromNounPhrase(match.groupValues[2]),
+            ),
+        )
+    }
 
     /**
      * Apple Messages tapbacks (English): `Loved / Liked / Disliked / Laughed
@@ -718,6 +753,11 @@ object IncomingReactionDecoder {
         return text.substring(start, clusterEnd)
     }
 
+    /** Media noun phrases a tapback can name (see [ReactionTargetMedia]). */
+    private const val MEDIA_NOUN_PHRASES: String =
+        "an image|a photo|a video|a sticker|a GIF|a voice message|" +
+            "an audio message|an attachment"
+
     /** Lone Unicode horizontal ellipsis Relay appends when the preview was truncated. */
     private const val TRUNCATION_MARKER: String = "…"
 
@@ -789,7 +829,7 @@ object IncomingReactionDecoder {
                 Triple(
                     Regex(
                         "^${Regex.escape(tapback.addVerb)}\\s+" +
-                            "(?:an image|a photo|an attachment)$",
+                            "($MEDIA_NOUN_PHRASES)$",
                     ),
                     tapback.emoji,
                     false,
@@ -797,13 +837,23 @@ object IncomingReactionDecoder {
                 Triple(
                     Regex(
                         "^${Regex.escape(tapback.removeVerb)}\\s+" +
-                            "(?:an image|a photo|an attachment)$",
+                            "($MEDIA_NOUN_PHRASES)$",
                     ),
                     tapback.emoji,
                     true,
                 ),
             )
         }
+
+    /** Generic-emoji media add: `Reacted 🔥 to a video`. */
+    private val GENERIC_MEDIA_ADD_REGEX = Regex(
+        """^Reacted\s+(\S+)\s+to\s+($MEDIA_NOUN_PHRASES)$""",
+    )
+
+    /** Generic-emoji media removal: `Removed 🔥 from a video`. */
+    private val GENERIC_MEDIA_REMOVE_REGEX = Regex(
+        """^Removed\s+(\S+)\s+from\s+($MEDIA_NOUN_PHRASES)$""",
+    )
 
     /**
      * Apple Messages generic removal: `Removed <emoji> from "…"`. The emoji

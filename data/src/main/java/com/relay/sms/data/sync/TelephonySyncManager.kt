@@ -236,14 +236,15 @@ class TelephonySyncManager @Inject constructor(
 
     /**
      * Relay just became the default SMS app again after another
-     * app held the role. Queue a full reconciliation import:
-     * every system SMS/MMS row is re-read and only the missing
-     * ones insert (`telephony_uri` UNIQUE + IGNORE, reaction
-     * sentinels skip re-folding), so nothing duplicates. A plain
-     * delta is not enough here — the SMS cursor can already sit
-     * past rows skipped while away (blocked filter, a sync that
-     * ran without the role), and MMS has no delta cursor: rows
-     * that arrived in the other app were never re-read at all.
+     * app held the role. Queue an INCREMENTAL return import:
+     * only rows past the away watermarks (snapshotted when the
+     * role was lost — see [checkDefaultSmsReturn]) are re-read,
+     * never the whole store. `min(cursor, watermark)` catches
+     * rows a sync that ran while away already advanced the
+     * cursor past (blocked-filter skips included); dedupe by
+     * `telephony_uri` UNIQUE + IGNORE (reaction sentinels skip
+     * re-folding) makes the overlap harmless. MMS reads past
+     * its own watermark the same way.
      */
     fun requestReturnImport() {
         pendingReturnImport = true
@@ -261,10 +262,28 @@ class TelephonySyncManager @Inject constructor(
      */
     suspend fun checkDefaultSmsReturn() {
         val now = runCatching { defaultSmsAppManager.isDefault() }.getOrNull() ?: return
-        val previous = settings.flow.first().advanced.lastKnownDefaultSmsApp
+        val advanced = settings.flow.first().advanced
+        val previous = advanced.lastKnownDefaultSmsApp
         if (previous != now) {
+            // Losing the role: snapshot the provider high-water
+            // marks NOW, so the return import later reads only
+            // what landed while away — even if a sync in between
+            // advances the cursors past skipped rows.
+            val losingRole = !now && previous != false
+            val smsWatermark = if (losingRole) {
+                runCatching { telephonyReader.snapshotSmsFingerprint().maxId }.getOrNull()
+            } else null
+            val mmsWatermark = if (losingRole) {
+                runCatching { telephonyReader.snapshotMmsMaxId() }.getOrNull()
+            } else null
             settings.update { s ->
-                s.copy(advanced = s.advanced.copy(lastKnownDefaultSmsApp = now))
+                s.copy(
+                    advanced = s.advanced.copy(
+                        lastKnownDefaultSmsApp = now,
+                        awaySmsWatermark = smsWatermark ?: s.advanced.awaySmsWatermark,
+                        awayMmsWatermark = mmsWatermark ?: s.advanced.awayMmsWatermark,
+                    ),
+                )
             }
         }
         if (previous == false && now) {
@@ -292,11 +311,15 @@ class TelephonySyncManager @Inject constructor(
      * empty: the UI renders an indeterminate bar instead. A failure
      * here must never block the import itself.
      */
-    private fun firstRunTotal(countTotal: Boolean): Int? {
+    private fun firstRunTotal(countTotal: Boolean, sinceId: Long = 0L): Int? {
         if (!countTotal) return null
-        return runCatching { telephonyReader.snapshotSmsFingerprint().count }
-            .getOrNull()
-            ?.takeIf { it > 0 }
+        return runCatching {
+            if (sinceId > 0L) {
+                telephonyReader.snapshotSmsCountSince(sinceId)
+            } else {
+                telephonyReader.snapshotSmsFingerprint().count
+            }
+        }.getOrNull()?.takeIf { it > 0 }
     }
 
     /**
@@ -314,9 +337,9 @@ class TelephonySyncManager @Inject constructor(
      * the count fails or is empty: the MMS phase renders a spinner
      * instead. A failure here must never block the import itself.
      */
-    private fun firstRunMmsTotal(countTotal: Boolean): Int? {
+    private fun firstRunMmsTotal(countTotal: Boolean, sinceId: Long = 0L): Int? {
         if (!countTotal) return null
-        return runCatching { telephonyReader.snapshotMmsCount() }
+        return runCatching { telephonyReader.snapshotMmsCount(sinceId) }
             .getOrNull()
             ?.takeIf { it > 0 }
     }
@@ -359,10 +382,34 @@ class TelephonySyncManager @Inject constructor(
             // bar is determinate.
             val returnImport = pendingReturnImport
             pendingReturnImport = false
-            val totalMessages = firstRunTotal(isFirstRun || returnImport)
+            // Incremental return import: read only past the away
+            // watermarks (see requestReturnImport). Without a
+            // snapshot (install predates them, or the role was
+            // lost while the process was dead) the cursors
+            // themselves are the watermarks — still never a
+            // full-store re-scan.
+            val smsSince = if (returnImport) {
+                minOf(current, advanced.awaySmsWatermark ?: current)
+            } else {
+                current
+            }
+            val mmsBase = when {
+                advanced.lastSyncedMmsId > 0L -> advanced.lastSyncedMmsId
+                advanced.mmsImportCompleted ->
+                    runCatching { messageDao.maxMirroredMmsId() }.getOrNull() ?: 0L
+                else -> 0L
+            }
+            val mmsSince = if (returnImport && advanced.mmsImportCompleted) {
+                minOf(mmsBase, advanced.awayMmsWatermark ?: mmsBase)
+            } else if (advanced.mmsImportCompleted) {
+                mmsBase
+            } else {
+                0L
+            }
+            val totalMessages = firstRunTotal(isFirstRun || returnImport, sinceId = smsSince)
             // Round 55 — the MMS total, counted up front the same
             // cheap way, so the media phase gets a moving bar too.
-            val totalMms = firstRunMmsTotal(isFirstRun || returnImport)
+            val totalMms = firstRunMmsTotal(isFirstRun || returnImport, sinceId = mmsSince)
             // MMS import : the SMS-cursor delta (below) doesn't catch `content://mms` rows
             // and re-reading the entire MMS table on every sync would be wasteful. We trigger
             // it when EITHER the cursor is still zero (first install) OR Room currently has
@@ -399,7 +446,13 @@ class TelephonySyncManager @Inject constructor(
             )
             Timber.i("runSync(%s) starting; cursor=%d firstRun=%b", reason, current, isFirstRun)
 
+            var mmsPassComplete = !needsMmsImport
             if (needsMmsImport) {
+                // Watermark candidate read BEFORE the pass: rows
+                // landing during the import stay past it and are
+                // caught by the next pass, never skipped.
+                val mmsHighWater = runCatching { telephonyReader.snapshotMmsMaxId() }
+                    .getOrDefault(0L)
                 runCatching {
                     // v1.2.4 audit P3: paged read + per-chunk insert. The previous
                     // `readAllMms()` materialised the entire MMS table (with all part bytes
@@ -408,7 +461,7 @@ class TelephonySyncManager @Inject constructor(
                     // 5-10 s. The chunk size is 200, balancing transaction lock duration
                     // against per-page overhead.
                     var imported = 0
-                    val complete = telephonyReader.readMmsBatched(pageSize = 200) { page ->
+                    val complete = telephonyReader.readMmsBatched(pageSize = 200, sinceId = mmsSince) { page ->
                         // v1.8.0 (post-audit fix badges fresh install S24) — au 1er
                         // sync (Room vide), tous les messages historiques sont
                         // considérés comme déjà vus. Sans ça, l'user voit des
@@ -447,9 +500,18 @@ class TelephonySyncManager @Inject constructor(
                     //
                     // `readMmsBatched` rend desormais un drapeau explicite : curseur principal,
                     // adresses et parts doivent TOUS avoir ete lus pour qu'il vaille `true`.
+                    mmsPassComplete = complete
                     if (complete) {
                         settings.update { s ->
-                            s.copy(advanced = s.advanced.copy(mmsImportCompleted = true))
+                            s.copy(
+                                advanced = s.advanced.copy(
+                                    mmsImportCompleted = true,
+                                    lastSyncedMmsId = maxOf(
+                                        s.advanced.lastSyncedMmsId,
+                                        mmsHighWater,
+                                    ),
+                                ),
+                            )
                         }
                     } else {
                         Timber.w(
@@ -513,14 +575,14 @@ class TelephonySyncManager @Inject constructor(
                 showProgress = returnImport,
             )
             val newCursor = try {
-                // Return import re-reads from 0: rows the cursor
-                // already passed while Relay was away (skipped by
-                // the blocked filter, or never seen) insert now;
-                // rows already mirrored conflict-ignore. Reaction
-                // rows fold through the same bulk importer, with
+                // Return import reads from smsSince (away
+                // watermark, never 0 on an established install):
+                // rows that landed while away insert now; rows
+                // already mirrored conflict-ignore. Reaction rows
+                // fold through the same bulk importer, with
                 // sentinels preventing any re-fold.
                 telephonyReader.readSmsSince(
-                    sinceId = if (returnImport) 0L else current,
+                    sinceId = smsSince,
                     pageSize = 500,
                 ) { page ->
                     val filtered = page.filterNot { isBlockedAddress(it.entity.address) }
@@ -564,6 +626,20 @@ class TelephonySyncManager @Inject constructor(
                 Timber.i("runSync(%s) done; imported=%d skipped(blocked)=%d cursor=%d→%d", reason, imported, skipped, current, newCursor)
             } else {
                 Timber.i("runSync(%s) done; no new rows (skipped(blocked)=%d)", reason, skipped)
+            }
+            if (returnImport && mmsPassComplete) {
+                // Away period reconciled: drop the watermarks so
+                // the next switch snapshots fresh ones. Kept when
+                // the MMS pass was incomplete — the retry then
+                // re-reads the same small window, deduped.
+                settings.update { s ->
+                    s.copy(
+                        advanced = s.advanced.copy(
+                            awaySmsWatermark = null,
+                            awayMmsWatermark = null,
+                        ),
+                    )
+                }
             }
             reconcileDeletions()
             // Round 50 — post-import sticky backfill (Part 3). A failure

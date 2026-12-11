@@ -185,6 +185,7 @@
     <string name="conversations_importing_patient">Merci de patienter ; cela peut prendre un moment. Si la synchronisation redémarre, désactivez la mise en veille de l\'écran jusqu\'à la fin de l\'importation. Remarque : les messages RCS ne peuvent pas être importés.</string>
     <string name="conversations_importing_phase_mms">Photos, vidéos et messages vocaux</string>
     <string name="conversations_importing_phase_sms">Messages texte</string>
+    <string name="conversations_return_importing_label">Importation</string>
     <string name="conversations_delete_confirm_title">Supprimer cette conversation ?</string>
     <string name="conversations_delete_confirm_body">Tous les messages de cette conversation seront définitivement supprimés de cet appareil. Les autres conversations ne sont pas affectées.</string>
     <!-- v1.28.9 — une conversation du coffre n'est plus supprimee si sa copie systeme resiste : elle reviendrait hors du coffre. -->

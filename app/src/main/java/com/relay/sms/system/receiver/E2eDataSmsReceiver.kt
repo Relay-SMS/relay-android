@@ -75,6 +75,11 @@ class E2eDataSmsReceiver : BroadcastReceiver() {
         if (intent.action != Telephony.Sms.Intents.DATA_SMS_RECEIVED_ACTION) return
         val subId = intent.extractIncomingSubId()
         val pending = goAsync()
+        // ANR guard: same shape as SmsDeliverReceiver — a contended
+        // handler must not hold the broadcast past Android's ~10 s
+        // deadline. Processing continues; see PendingBroadcastGuard.
+        val guard = PendingBroadcastGuard("E2eDataSmsReceiver", pending::finish)
+        guard.arm(scope, ioDispatcher)
         scope.launch {
             try {
                 // The parse runs FIRST, before the gate's mode check
@@ -122,7 +127,7 @@ class E2eDataSmsReceiver : BroadcastReceiver() {
             } catch (t: Throwable) {
                 Timber.w(t, "E2E: data SMS handling failed")
             } finally {
-                pending.finish()
+                guard.finish()
             }
         }
     }

@@ -1593,6 +1593,13 @@ class ConversationRepositoryImpl @Inject constructor(
         attachmentDao.findForMessage(messageId).map { it.toDomain() }
     }
 
+    // Reaction targeting — effective file names (media-key join),
+    // so an HD video classifies as a video, not a generic part.
+    override suspend fun findAttachmentsForReactionTarget(messageId: Long): List<Attachment> =
+        withContext(io) {
+            attachmentDao.findForMessageEffectiveNames(messageId).map { it.toDomain() }
+        }
+
     // Slice 2 — sync reads. All of them refuse vault conversations
     // UNCONDITIONALLY: vault content never leaves the phone, even in
     // an unlocked session (unlike the UI paths, which unmask once the

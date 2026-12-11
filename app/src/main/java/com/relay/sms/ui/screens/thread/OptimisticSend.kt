@@ -87,36 +87,81 @@ data class OptimisticSend(
     val baselineMaxMessageId: Long = 0L,
 )
 
+/**
+ * True when [message] is this send's real row: a newer outgoing
+ * row carrying the send's attachment name (plain / sticker) or
+ * transfer-id token (chunked).
+ *
+ * Encrypted rows carry a wire name instead of the display name,
+ * so the name match misses them (the duplicate-sticker bug,
+ * Kristin 2026-12-10) and the tile used to retire only in
+ * `finishOptimisticSend` — a separate state update from the
+ * window emission that lands the real row. Between the two, the
+ * thread had neither bubble anchored at the bottom and jumped
+ * up to the pre-send position for a frame or two: the whole
+ * screen flash on sticker tap-send (Kristin 2026-12-10). A
+ * newer outgoing ENCRYPTED row with an attachment of the same
+ * mime family therefore also counts as landed, so the tile
+ * prunes in the same emission that lands its row and the swap
+ * is atomic. [pruneLandedOptimisticSends] lets each landed row
+ * retire only one tile, so two quick taps cannot both retire
+ * on the first row.
+ */
+internal fun optimisticSendMatchesRow(
+    send: OptimisticSend,
+    message: Message,
+): Boolean {
+    if (message.id <= send.baselineMaxMessageId || message.isIncoming) {
+        return false
+    }
+    val nameMatches = send.matchNames.isNotEmpty() &&
+        message.attachments.any { attachment ->
+            val name = attachment.fileName ?: return@any false
+            if (send.matchByToken) {
+                send.matchNames.any { token -> name.contains(token) }
+            } else {
+                name in send.matchNames
+            }
+        }
+    if (nameMatches) return true
+    if (!message.encrypted) return false
+    val family = send.mimeType.substringBefore('/').lowercase()
+    return message.attachments.any { attachment ->
+        attachment.mimeType.substringBefore('/').lowercase() == family
+    }
+}
+
 /** True when [messages] already carries this send's real row. */
 internal fun optimisticSendLanded(
     send: OptimisticSend,
     messages: List<Message>,
-): Boolean {
-    if (send.matchNames.isEmpty()) return false
-    return messages.any { message ->
-        message.id > send.baselineMaxMessageId &&
-            !message.isIncoming &&
-            message.attachments.any { attachment ->
-                val name = attachment.fileName ?: return@any false
-                if (send.matchByToken) {
-                    send.matchNames.any { token -> name.contains(token) }
-                } else {
-                    name in send.matchNames
-                }
-            }
-    }
-}
+): Boolean = messages.any { optimisticSendMatchesRow(send, it) }
 
-/** The optimistic sends whose real row has not landed yet. */
+/**
+ * The optimistic sends whose real row has not landed yet. Each
+ * landed row retires only the oldest tile it matches: with two
+ * sends in flight, the first row must not retire both tiles
+ * (the second bubble would vanish until its own row lands).
+ */
 internal fun pruneLandedOptimisticSends(
     sends: List<OptimisticSend>,
     messages: List<Message>,
-): List<OptimisticSend> =
-    if (sends.isEmpty()) {
-        sends
-    } else {
-        sends.filterNot { optimisticSendLanded(it, messages) }
+): List<OptimisticSend> {
+    if (sends.isEmpty()) return sends
+    val consumedRowIds = mutableSetOf<Long>()
+    return sends.filter { send ->
+        val landedRow = messages.firstOrNull { message ->
+            message.id !in consumedRowIds &&
+                optimisticSendMatchesRow(send, message)
+        }
+        if (landedRow == null) {
+            true
+        } else {
+            consumedRowIds += landedRow.id
+            false
+        }
     }
+}
 
 /**
  * The instant bubble itself: the media / sticker preview at the

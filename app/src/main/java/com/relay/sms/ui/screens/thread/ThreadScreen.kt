@@ -1562,13 +1562,21 @@ fun ThreadScreen(
     }
     // Instant media/sticker tiles lead the same way: a just-sent
     // video (or photo/sticker) must come into view on send, not
-    // land below the viewport. Growth only — a tile retiring
-    // when its real row lands must not yank the reader.
+    // land below the viewport. Growth always scrolls (the user's
+    // own send). A tile RETIRING re-pins only when the reader is
+    // at the bottom: the tile was the bottom anchor item, and
+    // LazyColumn preserves scroll by item key, so its removal
+    // can restore the pre-send position for a frame or two —
+    // the whole-screen flash on sticker tap-send (Kristin
+    // 2026-12-10) — before the real row's auto-scroll lands.
+    // The `wasAtBottom` SNAPSHOT guards it, so a reader who
+    // scrolled up during the send is never yanked down.
     var previousOptimisticCount by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     LaunchedEffect(visibleOptimisticSends.size) {
         val grew = visibleOptimisticSends.size > previousOptimisticCount
+        val shrank = visibleOptimisticSends.size < previousOptimisticCount
         previousOptimisticCount = visibleOptimisticSends.size
-        if (grew) {
+        if (grew || (shrank && wasAtBottom)) {
             listState.scrollToItem(0)
         }
     }
@@ -1836,14 +1844,24 @@ fun ThreadScreen(
     val peerName = state.peerDisplayName?.takeIf {
         state.conversation?.isGroup != true
     }
-    val title = (peerName ?: state.conversation?.title.orEmpty()).formatPhoneNumberForDisplay()
+    // A group's recomposed title (member names under the
+    // address-book toggle) replaces the stored contact-joined
+    // name — unless the group has a custom name, which is the
+    // title either way and keeps the recomposed names for the
+    // members line below.
+    val groupName = state.groupDisplayName?.takeIf {
+        state.conversation?.isGroup == true &&
+            state.conversation?.customName.isNullOrBlank()
+    }
+    val title = (peerName ?: groupName ?: state.conversation?.title.orEmpty())
+        .formatPhoneNumberForDisplay()
     // Round 71 — the members line under a NAMED group's title ("Mark,
     // Michelle, (467) 46..."): the same joined names/numbers the
     // header shows when the group has no name (see
     // [namedGroupMembersLine]). Null everywhere else — the header
     // shows the number (1:1) or nothing (unnamed group) as today.
-    val groupMembersLine = remember(state.conversation) {
-        namedGroupMembersLine(state.conversation)
+    val groupMembersLine = remember(state.conversation, state.groupDisplayName) {
+        namedGroupMembersLine(state.conversation, state.groupDisplayName)
     }
     // v1.23.x — numéro en sous-titre de l'en-tête pour une conversation 1-to-1 QUI A un nom de
     // contact (sinon le titre EST déjà le numéro, inutile de le répéter). Permet de voir tout de

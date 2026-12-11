@@ -10,6 +10,7 @@ package com.relay.sms.domain.usecase
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.reaction.IncomingReactionDecoder
+import com.relay.sms.domain.reaction.ReactionTargetMedia
 import org.junit.jupiter.api.Test
 
 /**
@@ -170,6 +171,28 @@ class SendReactionUseCaseTest {
         assertThat(out).doesNotContain("“")
         assertThat(out).doesNotContain("”")
         assertThat(out.all { it.code < 128 }).isTrue()
+    }
+
+    @Test fun `media tapback names the kind and round-trips`() {
+        assertThat(buildMediaTapbackBody("👍", ReactionTargetMedia.VIDEO))
+            .isEqualTo("Liked a video")
+        assertThat(buildMediaTapbackBody("👍", ReactionTargetMedia.VIDEO, isRemoval = true))
+            .isEqualTo("Removed a like from a video")
+        assertThat(buildMediaTapbackBody("🔥", ReactionTargetMedia.STICKER))
+            .isEqualTo("Reacted 🔥 to a sticker")
+        // Chunk part names classify by their inner extension.
+        assertThat(
+            ReactionTargetMedia.classify(
+                "application/octet-stream",
+                "relay-media-0123456789abcdef-1-of-9.mp4.part",
+            ),
+        ).isEqualTo(ReactionTargetMedia.VIDEO)
+        assertThat(
+            ReactionTargetMedia.classify(
+                "application/octet-stream",
+                "relay-sticker-0123456789abcdef-1-of-3.webp.part",
+            ),
+        ).isEqualTo(ReactionTargetMedia.STICKER)
     }
 
     @Test fun `ios tapback falls back to generic Reacted form for other emojis`() {

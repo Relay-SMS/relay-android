@@ -22,9 +22,18 @@ import com.relay.sms.domain.model.Conversation
  * the joined member names in [Conversation.displayName] are not a
  * name, they are what the header shows instead when unnamed).
  */
-fun namedGroupMembersLine(conversation: Conversation?): String? {
+fun namedGroupMembersLine(
+    conversation: Conversation?,
+    recomposedTitle: String? = null,
+): String? {
     val conv = conversation?.takeIf { it.isGroup && !it.customName.isNullOrBlank() } ?: return null
-    return conv.displayName?.takeIf { it.isNotBlank() }?.let { display ->
+    // The recomposed title (member names under the
+    // address-book toggle) wins over the stored
+    // contact-joined name, same as the unnamed group's
+    // header title.
+    val joined = recomposedTitle?.takeIf { it.isNotBlank() }
+        ?: conv.displayName?.takeIf { it.isNotBlank() }
+    return joined?.let { display ->
         display.split(", ").joinToString(", ") { it.formatPhoneNumberForDisplay() }
     } ?: conv.addresses.joinToString { it.raw.formatPhoneNumberForDisplay() }
 }

@@ -27,6 +27,8 @@ class OptimisticSendTest {
         id: Long,
         incoming: Boolean = false,
         fileName: String? = null,
+        encrypted: Boolean = false,
+        mimeType: String = "image/jpeg",
     ): Message = Message(
         id = id,
         conversationId = 1L,
@@ -47,12 +49,13 @@ class OptimisticSendTest {
         attachmentsCount = if (fileName == null) 0 else 1,
         subId = null,
         scheduledAt = null,
+        encrypted = encrypted,
         attachments = listOfNotNull(
             fileName?.let {
                 Attachment(
                     id = id,
                     messageId = id,
-                    mimeType = "image/jpeg",
+                    mimeType = mimeType,
                     fileName = it,
                     sizeBytes = 10L,
                     localUri = "file:///tmp/$it",
@@ -134,5 +137,80 @@ class OptimisticSendTest {
             listOf(message(11L, fileName = "photo.jpg")),
         )
         assertThat(pruned).containsExactly(waiting)
+    }
+
+    @Test
+    fun `encrypted wire-name row lands the tile in the same emission`() {
+        // Kristin 2026-12-10 — the encrypted row's attachment
+        // carries a wire name, not the sticker's display name;
+        // without this match the tile retired in a separate
+        // update and the thread flashed to its pre-send position.
+        val send = OptimisticSend(
+            id = 5L,
+            mimeType = "image/png",
+            isSticker = true,
+            matchNames = setOf("thumbs-up.webp"),
+            baselineMaxMessageId = 10L,
+        )
+        val row = message(
+            11L,
+            fileName = "relay-media-9f2c.bin",
+            encrypted = true,
+            mimeType = "image/webp",
+        )
+        assertThat(optimisticSendLanded(send, listOf(row))).isTrue()
+    }
+
+    @Test
+    fun `encrypted incoming or other-family rows do not land the tile`() {
+        val send = OptimisticSend(
+            id = 6L,
+            mimeType = "image/png",
+            isSticker = true,
+            matchNames = setOf("thumbs-up.webp"),
+            baselineMaxMessageId = 10L,
+        )
+        val messages = listOf(
+            message(
+                11L,
+                incoming = true,
+                fileName = "relay-media-9f2c.bin",
+                encrypted = true,
+                mimeType = "image/webp",
+            ),
+            message(
+                12L,
+                fileName = "relay-media-77ab.bin",
+                encrypted = true,
+                mimeType = "video/mp4",
+            ),
+            message(
+                9L,
+                fileName = "relay-media-11cd.bin",
+                encrypted = true,
+                mimeType = "image/webp",
+            ),
+        )
+        assertThat(optimisticSendLanded(send, messages)).isFalse()
+    }
+
+    @Test
+    fun `one landed row retires only the oldest of two tiles`() {
+        val first = OptimisticSend(
+            id = 7L,
+            mimeType = "image/png",
+            isSticker = true,
+            matchNames = setOf("a.webp"),
+            baselineMaxMessageId = 10L,
+        )
+        val second = first.copy(id = 8L, matchNames = setOf("b.webp"))
+        val row = message(
+            11L,
+            fileName = "relay-media-9f2c.bin",
+            encrypted = true,
+            mimeType = "image/webp",
+        )
+        val pruned = pruneLandedOptimisticSends(listOf(first, second), listOf(row))
+        assertThat(pruned).containsExactly(second)
     }
 }

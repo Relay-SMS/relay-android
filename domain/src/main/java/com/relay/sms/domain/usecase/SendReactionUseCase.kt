@@ -18,6 +18,7 @@ import com.relay.sms.domain.e2e.E2ePayloadType
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.ReactionFormat
 import com.relay.sms.domain.model.SendReport
+import com.relay.sms.domain.reaction.ReactionTargetMedia
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.sender.SenderNameProvider
 import javax.inject.Inject
@@ -321,7 +322,26 @@ class SendReactionUseCase @Inject constructor(
         // The formatted tapback body, built once: the group gate
         // decides on it below, and both the encrypted and the plain
         // send carry the identical string.
-        val tapbackBody = if (isRemoval) {
+        // Caption-less media: name the medium (`Liked a video`).
+        // The old bare `Reacted 👍` carried no target, so the
+        // receiver folded it onto the most recent message — a
+        // sticker sent after the video stole the badge (Kristin
+        // 2026-12-10). EMOJI_ONLY keeps its bare form: that mode
+        // trades target context away by design.
+        val mediaKind = if (
+            message.body.isBlank() && message.attachmentsCount > 0 &&
+            (isRemoval || effectiveFormat != ReactionFormat.EMOJI_ONLY)
+        ) {
+            conversationRepo.findAttachmentsForReactionTarget(message.id)
+                .map { ReactionTargetMedia.classify(it.mimeType, it.fileName) }
+                .distinct()
+                .singleOrNull() ?: ReactionTargetMedia.ATTACHMENT
+        } else {
+            null
+        }
+        val tapbackBody = if (mediaKind != null) {
+            buildMediaTapbackBody(emoji, mediaKind, isRemoval)
+        } else if (isRemoval) {
             buildIosTapbackBody(emoji, message.body, isRemoval = true)
         } else {
             when (effectiveFormat) {
@@ -746,6 +766,27 @@ fun buildIosTapbackBody(
         buildVerbTapback(verb, sanitized, isRemoval)
     } else {
         buildGenericTapback(emoji, sanitized, isRemoval)
+    }
+}
+
+/**
+ * Media form: `Liked a video` / `Removed a like from a video`
+ * for the six classic emoji, `Reacted 🔥 to a video` /
+ * `Removed 🔥 from a video` otherwise. Decoded by
+ * [com.relay.sms.domain.reaction.IncomingReactionDecoder]'s media
+ * arms, which bind the most recent message of that kind.
+ */
+fun buildMediaTapbackBody(
+    emoji: String,
+    media: ReactionTargetMedia,
+    isRemoval: Boolean = false,
+): String {
+    val verb = iosTapbackVerbFor(emoji)
+    return when {
+        verb != null && isRemoval -> "${verb.removeVerb} ${media.nounPhrase}"
+        verb != null -> "${verb.addVerb} ${media.nounPhrase}"
+        isRemoval -> "Removed $emoji from ${media.nounPhrase}"
+        else -> "Reacted $emoji to ${media.nounPhrase}"
     }
 }
 

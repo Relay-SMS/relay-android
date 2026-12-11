@@ -242,9 +242,9 @@ class ForwardPickerViewModel @Inject constructor(
      * wins: no contact name (the row's `displayName`, resolved by
      * the mirror), or the address-book toggle off. The sheet
      * applies it over the row label; a custom name still wins
-     * there. Groups keep their joined title.
+     * there.
      */
-    val peerDisplayNames: StateFlow<Map<Long, String>> =
+    private val oneToOnePeerDisplayNames: StateFlow<Map<Long, String>> =
         combine(_state, peerProfiles, useAddressBookPhotos) { state, profiles, useAddressBook ->
             state.conversations
                 .filter {
@@ -257,6 +257,60 @@ class ForwardPickerViewModel @Inject constructor(
                     profiles[canonical]?.displayName?.takeIf { it.isNotBlank() }
                         ?.let { conv.id to it }
                 }.toMap()
+        }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /**
+     * The recomposed title per group row, same rule as the
+     * main list: the stored title is joined from contact
+     * names only, so toggle OFF a Relay member's pushed name
+     * belongs in it (their photo already switches).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val groupDisplayNames: StateFlow<Map<Long, String>> = combine(
+        _state,
+        peerProfiles,
+        useAddressBookPhotos,
+    ) { state, profiles, useAddressBook -> Triple(state, profiles, useAddressBook) }
+        .map { (state, profiles, useAddressBook) ->
+            Triple(
+                state.conversations
+                    .filter { it.isGroup && it.customName.isNullOrBlank() }
+                    .map {
+                        PeerProfileResolver.GroupTitleInput(
+                            key = it.id,
+                            addresses = it.addresses.map { addr -> addr.raw },
+                            storedTitle = it.displayName,
+                        )
+                    },
+                profiles,
+                useAddressBook,
+            )
+        }
+        .distinctUntilChanged()
+        .mapLatest { (groups, profiles, useAddressBook) ->
+            withContext(io) {
+                PeerProfileResolver.resolveGroupTitles(
+                    useAddressBookPhotos = useAddressBook,
+                    groups = groups,
+                    pushedName = { raw ->
+                        profiles[raw.canonicalPhone()]?.displayName
+                    },
+                    contactName = { raw ->
+                        runCatching {
+                            contacts.lookupByPhone(raw)?.displayName
+                        }.getOrNull()
+                    },
+                )
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
+
+    /** The display-name override per row: 1:1 pushed names + group titles. */
+    val peerDisplayNames: StateFlow<Map<Long, String>> =
+        combine(oneToOnePeerDisplayNames, groupDisplayNames) { oneToOne, groups ->
+            oneToOne + groups
         }.distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 

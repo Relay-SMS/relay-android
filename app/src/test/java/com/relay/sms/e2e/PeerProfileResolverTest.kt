@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.data.local.datastore.PeerProfileStore
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
 /**
@@ -239,6 +240,83 @@ class PeerProfileResolverTest {
             PeerProfileResolver.resolveName(false, "Robert", null),
         ).isEqualTo("Robert")
         assertThat(PeerProfileResolver.resolveName(true, null, null)).isNull()
+    }
+
+    @Test
+    fun `resolveGroupTitle - toggle off puts the Relay name in the group title`() {
+        // Kristin, 2026-12-10: an SMS group (one Relay member,
+        // one not) switched its photo to the Relay avatar with
+        // address-book photos off, but the title kept the
+        // contact name. The non-Relay member keeps theirs.
+        val members = listOf(
+            PeerProfileResolver.GroupMemberNames(number, "Robert", "Bob"),
+            PeerProfileResolver.GroupMemberNames("+15551234567", "Michelle", null),
+        )
+        assertThat(
+            PeerProfileResolver.resolveGroupTitle(false, members),
+        ).isEqualTo("Bob, Michelle")
+        assertThat(
+            PeerProfileResolver.resolveGroupTitle(true, members),
+        ).isEqualTo("Robert, Michelle")
+    }
+
+    @Test
+    fun `resolveGroupTitle - unknown member keeps the number, none named is null`() {
+        assertThat(
+            PeerProfileResolver.resolveGroupTitle(
+                false,
+                listOf(
+                    PeerProfileResolver.GroupMemberNames(number, "Robert", "Bob"),
+                    PeerProfileResolver.GroupMemberNames("+15551234567", null, null),
+                ),
+            ),
+        ).isEqualTo("Bob, +15551234567")
+        assertThat(
+            PeerProfileResolver.resolveGroupTitle(
+                false,
+                listOf(
+                    PeerProfileResolver.GroupMemberNames(number, null, null),
+                    PeerProfileResolver.GroupMemberNames("+15551234567", " ", null),
+                ),
+            ),
+        ).isNull()
+    }
+
+    @Test
+    fun `resolveGroupTitles - only a differing pushed-name group is emitted`() = runTest {
+        val groups = listOf(
+            PeerProfileResolver.GroupTitleInput(
+                key = 1L,
+                addresses = listOf(number, "+15551234567"),
+                storedTitle = "Robert, Michelle",
+            ),
+            PeerProfileResolver.GroupTitleInput(
+                key = 2L,
+                addresses = listOf("+15557654321", "+15551234567"),
+                storedTitle = "Alice, Michelle",
+            ),
+        )
+        val contactNames = mapOf(
+            number to "Robert",
+            "+15551234567" to "Michelle",
+            "+15557654321" to "Alice",
+        )
+        val titles = PeerProfileResolver.resolveGroupTitles(
+            useAddressBookPhotos = false,
+            groups = groups,
+            pushedName = { raw -> if (raw == number) "Bob" else null },
+            contactName = { raw -> contactNames[raw] },
+        )
+        // Group 2 has no pushed name: no entry, stored title stands.
+        assertThat(titles).containsExactly(1L, "Bob, Michelle")
+        // Toggle on recomposes to the stored title: no entry.
+        val titlesOn = PeerProfileResolver.resolveGroupTitles(
+            useAddressBookPhotos = true,
+            groups = groups,
+            pushedName = { raw -> if (raw == number) "Bob" else null },
+            contactName = { raw -> contactNames[raw] },
+        )
+        assertThat(titlesOn).isEmpty()
     }
 
     @Test
