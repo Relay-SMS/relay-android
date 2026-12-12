@@ -23,6 +23,9 @@ enum class SettingsDestination {
     /** Opens a sub-screen inside Settings (same Scaffold, same ViewModel). */
     SUB_SCREEN,
 
+    /** Opens the Relay Pro license screen (above Linked devices). */
+    PRO_LICENSE,
+
     /** Opens the existing Linked devices screen. */
     LINKED_DEVICES,
 
@@ -62,6 +65,10 @@ enum class SettingsSection(
     @StringRes val titleRes: Int,
     val destination: SettingsDestination,
 ) {
+    // Barebones licensing — Relay Pro sits above Linked devices
+    // (Kristin, 2026-12-11): linking is a Pro feature, so the plan
+    // row comes first.
+    PRO_LICENSE(R.string.pro_title, SettingsDestination.PRO_LICENSE),
     LINKED_DEVICES(R.string.settings_section_linked_devices, SettingsDestination.LINKED_DEVICES),
 
     // Round 74 — Encryption moved OUT of Security & privacy
@@ -250,6 +257,7 @@ enum class SettingsItem(
     APP_LANGUAGE_OPEN_SYSTEM("action.openSystemLanguage", SettingsSection.APP_LANGUAGE),
 
     // The four rows that open existing screens straight from the landing.
+    PRO_LICENSE_OPEN("action.openProLicense", SettingsSection.PRO_LICENSE),
     LINKED_DEVICES_OPEN("action.openLinkedDevices", SettingsSection.LINKED_DEVICES),
 
     // Client mode — the mode row on the Linked devices screen: "Link
@@ -341,6 +349,7 @@ object SettingsLandingGroups {
 
     /** Which of the three landing groups a section belongs to (1, 2, or 3). */
     fun groupOf(section: SettingsSection): Int = when (section) {
+        SettingsSection.PRO_LICENSE,
         SettingsSection.LINKED_DEVICES,
         SettingsSection.ENCRYPTION,
         -> 1

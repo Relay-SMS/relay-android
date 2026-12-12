@@ -238,4 +238,9 @@ fun ScheduledMessageEntity.toDomain(): ScheduledMessage = ScheduledMessage(
     // marker for a hub schedule whose files never crossed
     // (the marker decodes to no payloads above).
     hasAttachments = !attachmentsJson.isNullOrBlank(),
+    recurrence = com.relay.sms.domain.scheduler.RecurrenceRule.parse(
+        recurrence,
+        fallbackAnchorDay = java.time.Instant.ofEpochMilli(scheduledAt)
+            .atZone(java.time.ZoneId.systemDefault()).dayOfMonth,
+    ),
 )

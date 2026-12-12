@@ -53,8 +53,9 @@ class ConversationsOptionalDeps @Inject constructor(
     val customCategoryRepo: CustomCategoryRepository?,
     val scheduledRepo: ScheduledMessageRepository?,
     val peerProfileStore: PeerProfileStore?,
-    // Avatar self-heal — the profile-refresh trigger for
-    // list resume ([E2eProbeManager.onConversationListVisible]);
-    // null in tests reads as no refresh.
+    // Formerly the list-resume profile-refresh trigger; the
+    // list no longer pings peers (2026-12-12 — profile
+    // self-heal is thread-open only). Kept in the deps shape
+    // so construction sites do not churn; unused.
     val probeManager: E2eProbeManager?,
 )

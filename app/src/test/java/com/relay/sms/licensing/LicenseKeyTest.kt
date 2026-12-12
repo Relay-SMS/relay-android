@@ -1,0 +1,115 @@
+/*
+ * Copyright 2026 Relay Messaging. All rights reserved.
+ *
+ * This file is proprietary to Relay Messaging and is not licensed under the
+ * Apache License 2.0. See LICENSE-RELAY for the terms.
+ */
+
+package com.relay.sms.licensing
+
+import com.google.common.truth.Truth.assertThat
+import org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator
+import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
+import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
+import org.bouncycastle.crypto.signers.Ed25519Signer
+import org.junit.jupiter.api.Test
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * Barebones licensing — signed offline keys. A throwaway keypair stands
+ * in for the future backend issuer (never shipped); the embedded
+ * public key is empty until the backend exists, so production keys
+ * refuse as [LicenseKey.Result.VerificationUnavailable], never as a
+ * forgery accusation, and nothing in the app can mint a valid key.
+ */
+class LicenseKeyTest {
+
+    private val keyPair = Ed25519KeyPairGenerator().apply {
+        init(Ed25519KeyGenerationParameters(SecureRandom()))
+    }.generateKeyPair()
+    private val privateKey = keyPair.private as Ed25519PrivateKeyParameters
+    private val publicKeyBase64: String = Base64.getEncoder()
+        .encodeToString((keyPair.public as Ed25519PublicKeyParameters).encoded)
+
+    private fun mint(payloadJson: String): String {
+        val payload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
+        val signed = "RELAY1.$payload".toByteArray(Charsets.US_ASCII)
+        val signer = Ed25519Signer()
+        signer.init(true, privateKey)
+        signer.update(signed, 0, signed.size)
+        val signature = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(signer.generateSignature())
+        return "RELAY1.$payload.$signature"
+    }
+
+    @Test
+    fun `a correctly signed pro key verifies with its claims`() {
+        val key = mint("""{"v":1,"tier":"pro","exp":1893456000000,"sub":"sub_123"}""")
+        val result = LicenseKey.verify(key, publicKeyBase64)
+        assertThat(result).isInstanceOf(LicenseKey.Result.Valid::class.java)
+        val claims = (result as LicenseKey.Result.Valid).claims
+        assertThat(claims.tier).isEqualTo("pro")
+        assertThat(claims.expiresAtMs).isEqualTo(1893456000000L)
+        assertThat(claims.subject).isEqualTo("sub_123")
+    }
+
+    @Test
+    fun `a lifetime cloud key verifies without expiry`() {
+        val key = mint("""{"v":1,"tier":"cloud"}""")
+        val result = LicenseKey.verify(key, publicKeyBase64)
+        val claims = (result as LicenseKey.Result.Valid).claims
+        assertThat(claims.tier).isEqualTo("cloud")
+        assertThat(claims.expiresAtMs).isNull()
+    }
+
+    @Test
+    fun `a tampered payload fails the signature`() {
+        val key = mint("""{"v":1,"tier":"pro","exp":1000}""")
+        val parts = key.split(".")
+        val forgedPayload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"v":1,"tier":"cloud"}""".toByteArray(Charsets.UTF_8))
+        val forged = "RELAY1.$forgedPayload.${parts[2]}"
+        assertThat(LicenseKey.verify(forged, publicKeyBase64))
+            .isEqualTo(LicenseKey.Result.BadSignature)
+    }
+
+    @Test
+    fun `a key signed by another keypair fails`() {
+        val other = Ed25519KeyPairGenerator().apply {
+            init(Ed25519KeyGenerationParameters(SecureRandom()))
+        }.generateKeyPair()
+        val otherPublic = Base64.getEncoder()
+            .encodeToString((other.public as Ed25519PublicKeyParameters).encoded)
+        val key = mint("""{"v":1,"tier":"pro"}""")
+        assertThat(LicenseKey.verify(key, otherPublic))
+            .isEqualTo(LicenseKey.Result.BadSignature)
+    }
+
+    @Test
+    fun `malformed keys are refused as malformed`() {
+        assertThat(LicenseKey.verify("hello", publicKeyBase64))
+            .isEqualTo(LicenseKey.Result.Malformed)
+        assertThat(LicenseKey.verify("RELAY1.@@@.@@@", publicKeyBase64))
+            .isEqualTo(LicenseKey.Result.Malformed)
+        assertThat(LicenseKey.verify("", publicKeyBase64))
+            .isEqualTo(LicenseKey.Result.Malformed)
+    }
+
+    @Test
+    fun `an unknown tier is refused even when signed`() {
+        val key = mint("""{"v":1,"tier":"gold"}""")
+        assertThat(LicenseKey.verify(key, publicKeyBase64))
+            .isEqualTo(LicenseKey.Result.UnknownTier)
+    }
+
+    @Test
+    fun `with no backend public key embedded nothing verifies`() {
+        assertThat(LicenseKey.LICENSE_PUBLIC_KEY_BASE64).isEmpty()
+        val key = mint("""{"v":1,"tier":"pro"}""")
+        assertThat(LicenseKey.verify(key))
+            .isEqualTo(LicenseKey.Result.VerificationUnavailable)
+    }
+}

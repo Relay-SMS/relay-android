@@ -14,9 +14,11 @@ import com.relay.sms.data.local.db.dao.ScheduledMessageDao
 import com.relay.sms.data.local.db.mapper.toDomain
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.ScheduledState
+import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
+import com.relay.sms.domain.sync.ScheduledSyncSink
 import com.relay.sms.domain.usecase.EnvoyerMessageUseCase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +50,12 @@ class ScheduledSendAttempt @Inject constructor(
     // is a hub-mode settings source, so the existing tests (which
     // never pass settings) keep testing the hub path unchanged.
     private val settings: AppSettingsSource = HubModeSettings,
+    // Relay Pro — arming + broadcasting the next occurrence of a
+    // recurring schedule. Defaults are no-ops so the existing
+    // tests (which never pass them) keep the one-time path; Hilt
+    // injects the real scheduler and the sync forwarder.
+    private val scheduler: ScheduledMessageScheduler = NoOpScheduledMessageScheduler,
+    private val scheduledSyncSink: ScheduledSyncSink = DefaultScheduledSyncSink,
 ) {
 
     /**
@@ -191,6 +199,18 @@ class ScheduledSendAttempt @Inject constructor(
                     )
                 }
                 dao.setState(id, ScheduledState.SENT)
+                // Relay Pro — a recurring schedule spawns its next
+                // occurrence now that this one sent (never on a
+                // failure: the retry path re-fires this same row,
+                // recurrence intact). See RecurringScheduleSpawner
+                // for the lapse / failure rules.
+                RecurringScheduleSpawner.spawnNext(
+                    fired = entity,
+                    now = now,
+                    dao = dao,
+                    scheduler = scheduler,
+                    sink = scheduledSyncSink,
+                )
                 Verdict.SENT
             }
             // v1.28.3 (F21, troisieme passage) — un BLOCAGE ne se retente pas.

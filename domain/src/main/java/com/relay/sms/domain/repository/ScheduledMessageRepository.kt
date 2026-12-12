@@ -11,6 +11,7 @@ package com.relay.sms.domain.repository
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.ScheduledMessage
+import com.relay.sms.domain.scheduler.RecurrenceRule
 import kotlinx.coroutines.flow.Flow
 
 interface ScheduledMessageRepository {
@@ -62,6 +63,31 @@ interface ScheduledMessageRepository {
      * `schedule_message` portant la même clé retrouve la ligne existante au lieu d'en
      * créer une deuxième.
      */
+    /**
+     * Relay Pro — [schedule] with a [recurrence]: the row carries
+     * the rule and the send path spawns the next occurrence after
+     * a successful send. The default ignores the rule (test
+     * fakes); the real store persists it.
+     */
+    suspend fun schedule(
+        conversationId: Long?,
+        addresses: List<PhoneAddress>,
+        body: String,
+        scheduledAt: Long,
+        subId: Int?,
+        attachments: List<com.relay.sms.domain.usecase.SendMediaMmsUseCase.AttachmentPayload>,
+        clientMessageId: String?,
+        recurrence: RecurrenceRule?,
+    ): Outcome<Long> = schedule(
+        conversationId,
+        addresses,
+        body,
+        scheduledAt,
+        subId,
+        attachments,
+        clientMessageId,
+    )
+
     suspend fun findByClientMessageId(clientMessageId: String): ScheduledMessage?
 
     /**

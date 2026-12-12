@@ -30,6 +30,20 @@ import org.junit.jupiter.api.Test
  */
 class VaultGuardsTest {
 
+    // Vault expiry policy: moving INTO the Vault needs Pro, so these
+    // guard tests run as Pro; the free cases publish FREE explicitly.
+    @org.junit.jupiter.api.BeforeEach fun publishPro() {
+        com.relay.sms.domain.licensing.ProEntitlement.publish(
+            com.relay.sms.domain.licensing.Entitlement(pro = true),
+        )
+    }
+
+    @org.junit.jupiter.api.AfterEach fun resetEntitlement() {
+        com.relay.sms.domain.licensing.ProEntitlement.publish(
+            com.relay.sms.domain.licensing.Entitlement.FREE,
+        )
+    }
+
     private val io = UnconfinedTestDispatcher()
     private val repo = mockk<ConversationRepository>(relaxed = true)
 
@@ -156,6 +170,34 @@ class VaultGuardsTest {
     }
 
     // ──────────── Cas limite ────────────
+
+    // ──────────── Vault expiry policy (Kristin, 2026-12-12) ────────────
+
+    @Test fun `free cannot move INTO the vault by any path`() = runTest {
+        com.relay.sms.domain.licensing.ProEntitlement.publish(
+            com.relay.sms.domain.licensing.Entitlement.FREE,
+        )
+        val (manager, _) = vault(AppLockManager.LockState.Unlocked, sessionUnlocked = true)
+
+        assertThat(manager.requestMoveToVault(1L, intoVault = true))
+            .isInstanceOf(Outcome.Failure::class.java)
+        assertThat(manager.requestBulkMoveToVault(listOf(1L), intoVault = true))
+            .isInstanceOf(Outcome.Failure::class.java)
+        assertThat(manager.moveToVault(1L)).isInstanceOf(Outcome.Failure::class.java)
+    }
+
+    @Test fun `free can still move OUT of the vault`() = runTest {
+        com.relay.sms.domain.licensing.ProEntitlement.publish(
+            com.relay.sms.domain.licensing.Entitlement.FREE,
+        )
+        val (manager, _) = vault(AppLockManager.LockState.Unlocked, sessionUnlocked = true)
+
+        assertThat(manager.requestMoveToVault(1L, intoVault = false))
+            .isInstanceOf(Outcome.Success::class.java)
+        assertThat(manager.requestBulkMoveToVault(listOf(1L), intoVault = false))
+            .isInstanceOf(Outcome.Success::class.java)
+        assertThat(manager.moveOutOfVault(1L)).isInstanceOf(Outcome.Success::class.java)
+    }
 
     @Test fun `an empty bulk move is a no-op success`() = runTest {
         val (manager, session) = vault(AppLockManager.LockState.Unlocked, sessionUnlocked = false)

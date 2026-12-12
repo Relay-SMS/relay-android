@@ -7,7 +7,9 @@
 
 package com.relay.sms.ui.components
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Lock
@@ -25,7 +27,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.brandBlue
 
 /**
@@ -227,9 +233,15 @@ private fun RowScope.BottomMenuItem(
         BottomMenuDestination.VAULT -> stringResource(R.string.tab_vault)
         BottomMenuDestination.SCHEDULED -> stringResource(R.string.bottom_menu_scheduled)
     }
+    // Barebones licensing — Vault is Pro: its tab dims to 50% with
+    // the PRO pill for free users. The tap still switches tabs (an
+    // already-populated Vault stays viewable); the Vault screen
+    // explains Pro when it is empty, and moving items in is gated.
+    val vaultGated = destination == BottomMenuDestination.VAULT && !rememberIsPro()
     NavigationBarItem(
         selected = selected,
         onClick = { onSelect(destination) },
+        modifier = Modifier.proDim(!vaultGated),
         icon = {
             if (destination == BottomMenuDestination.SCHEDULED) {
                 Icon(
@@ -247,10 +259,15 @@ private fun RowScope.BottomMenuItem(
             }
         },
         label = {
-            Text(
-                text = label,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            )
+            Row {
+                Text(
+                    text = label,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                if (vaultGated) {
+                    ProPill(modifier = Modifier.padding(start = 4.dp))
+                }
+            }
         },
         colors = NavigationBarItemDefaults.colors(
             selectedIconColor = colors.selectedIcon,

@@ -89,6 +89,9 @@ fun CustomCategoriesScreen(
     val items by viewModel.items.collectAsStateWithLifecycle()
     val retention by viewModel.retention.collectAsStateWithLifecycle()
     val isClientMode by viewModel.isClientMode.collectAsStateWithLifecycle()
+    val filterRules by viewModel.filterRules.collectAsStateWithLifecycle()
+    val customCategories by viewModel.customCategories.collectAsStateWithLifecycle()
+    val isPro by viewModel.isPro.collectAsStateWithLifecycle()
     var createOpen by remember { mutableStateOf(false) }
     var renameFor by remember { mutableStateOf<CategoryManageItem?>(null) }
     var confirmDeleteFor by remember { mutableStateOf<CategoryManageItem?>(null) }
@@ -147,6 +150,18 @@ fun CustomCategoriesScreen(
                     },
                     onToggleAutoDelete = { viewModel.toggleAutoDelete(item) },
                     onSetRetention = viewModel::setVerificationCodeRetention,
+                )
+            }
+            // Relay Pro — the custom filter rules, below the
+            // category boxes they file into.
+            item(key = "custom_filters") {
+                CustomFiltersSection(
+                    rules = filterRules,
+                    customCategories = customCategories,
+                    isPro = isPro,
+                    onSave = viewModel::saveFilterRule,
+                    onSetEnabled = viewModel::setFilterRuleEnabled,
+                    onDelete = viewModel::deleteFilterRule,
                 )
             }
         }

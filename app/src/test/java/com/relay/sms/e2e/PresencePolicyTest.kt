@@ -25,6 +25,43 @@ class PresencePolicyTest {
     }
 
     @Test
+    fun `heartbeat backs off when the peer never answers`() {
+        // First two minutes: the live 20 s cadence.
+        assertThat(PresencePolicy.heartbeatIntervalMs(0L)).isEqualTo(20_000L)
+        assertThat(PresencePolicy.heartbeatIntervalMs(119_999L)).isEqualTo(20_000L)
+        // Then a minute, then five minutes for a long stare.
+        assertThat(PresencePolicy.heartbeatIntervalMs(120_000L)).isEqualTo(60_000L)
+        assertThat(PresencePolicy.heartbeatIntervalMs(599_999L)).isEqualTo(60_000L)
+        assertThat(PresencePolicy.heartbeatIntervalMs(600_000L)).isEqualTo(300_000L)
+        assertThat(PresencePolicy.heartbeatIntervalMs(3_600_000L)).isEqualTo(300_000L)
+    }
+
+    @Test
+    fun `backoff heartbeat due reads the episode age`() {
+        val start = 1_000_000L
+        // 30 s into the episode, 20 s since the last send: due.
+        assertThat(
+            PresencePolicy.heartbeatDue(start + 10_000L, start, start + 30_000L),
+        ).isTrue()
+        // Five minutes in, 30 s since the last send: not due
+        // (the interval is a minute by then).
+        assertThat(
+            PresencePolicy.heartbeatDue(
+                start + 270_000L,
+                start,
+                start + 300_000L,
+            ),
+        ).isFalse()
+        assertThat(
+            PresencePolicy.heartbeatDue(
+                start + 270_000L,
+                start,
+                start + 330_000L,
+            ),
+        ).isTrue()
+    }
+
+    @Test
     fun `active holds for 45 seconds, then drops`() {
         assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 46_000L)).isTrue()
         assertThat(PresencePolicy.isActive(lastSeenMs = 1_000L, nowMs = 46_001L)).isFalse()

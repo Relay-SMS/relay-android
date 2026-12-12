@@ -18,6 +18,7 @@ import com.relay.sms.data.local.db.dao.ClientSyncStateDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.CustomCategoryDao
 import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
+import com.relay.sms.data.local.db.dao.CustomFilterRuleDao
 import com.relay.sms.data.local.db.dao.E2eAccountDao
 import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
@@ -99,6 +100,11 @@ object DatabaseModule {
     @Provides
     fun customCategorySyncDao(db: AppDatabase): CustomCategorySyncDao =
         db.customCategorySyncDao()
+
+    // Relay Pro (schema v48) — the custom filter rules table.
+    @Provides
+    fun customFilterRuleDao(db: AppDatabase): CustomFilterRuleDao =
+        db.customFilterRuleDao()
 
     // E2E encryption (schema v22) — the Account, peer, session, fragment, notice tables.
     @Provides fun e2eAccountDao(db: AppDatabase): E2eAccountDao = db.e2eAccountDao()

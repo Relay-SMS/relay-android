@@ -25,6 +25,20 @@ import org.junit.jupiter.api.Test
  */
 class VaultGroupMembersTest {
 
+    // Vault expiry policy: moving INTO the Vault needs Pro, so these
+    // guard tests run as Pro; the free cases publish FREE explicitly.
+    @org.junit.jupiter.api.BeforeEach fun publishPro() {
+        com.relay.sms.domain.licensing.ProEntitlement.publish(
+            com.relay.sms.domain.licensing.Entitlement(pro = true),
+        )
+    }
+
+    @org.junit.jupiter.api.AfterEach fun resetEntitlement() {
+        com.relay.sms.domain.licensing.ProEntitlement.publish(
+            com.relay.sms.domain.licensing.Entitlement.FREE,
+        )
+    }
+
     private val io = UnconfinedTestDispatcher()
     private val repo = mockk<ConversationRepository>(relaxed = true)
 

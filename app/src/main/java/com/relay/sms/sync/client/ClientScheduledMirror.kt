@@ -14,6 +14,7 @@ import com.relay.sms.data.local.db.entity.ScheduledMessageEntity
 import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.model.ScheduledState
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.sync.toStoredString
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -82,6 +83,8 @@ class ClientScheduledMirror @Inject constructor(
                 entry.body,
                 entry.sendAt,
                 entry.hasAttachments,
+                recurrence = entry.recurrence?.toStoredString(entry.sendAt),
+                recurrenceAuthoritative = true,
             )
         }
         val existing = runCatching {
@@ -108,8 +111,15 @@ class ClientScheduledMirror @Inject constructor(
     suspend fun applyNew(value: SyncProtocol.ScheduledMessageNew) {
         // No `has_attachments` on the live frame: null keeps
         // whatever the snapshot last stored (see [toEntity]).
-        val entry = resolve(value.messageId, value.conversationId, value.body, value.sendAt, null)
-            ?: return
+        val entry = resolve(
+            value.messageId,
+            value.conversationId,
+            value.body,
+            value.sendAt,
+            null,
+            recurrence = value.recurrence?.toStoredString(value.sendAt),
+            recurrenceAuthoritative = false,
+        ) ?: return
         val previous = runCatching {
             scheduledDao.findByClientMessageId(entry.key)
         }.getOrNull()
@@ -143,6 +153,8 @@ class ClientScheduledMirror @Inject constructor(
         body: String,
         sendAt: Long,
         hasAttachments: Boolean?,
+        recurrence: String? = null,
+        recurrenceAuthoritative: Boolean = false,
     ): ResolvedEntry? {
         if (messageId.toLongOrNull() == null) return null
         val hubConversationId = conversationId.toLongOrNull() ?: return null
@@ -155,6 +167,8 @@ class ClientScheduledMirror @Inject constructor(
             body,
             sendAt,
             hasAttachments,
+            recurrence,
+            recurrenceAuthoritative,
         )
     }
 
@@ -196,6 +210,15 @@ class ClientScheduledMirror @Inject constructor(
                 false -> null
                 null -> previous?.attachmentsJson
             },
+            // Relay Pro — the snapshot is authoritative (absent =
+            // one-time); a live frame from an older hub says
+            // nothing, so keep the previous row's rule rather
+            // than blanking a series the snapshot already named.
+            recurrence = when {
+                entry.recurrenceAuthoritative -> entry.recurrence
+                entry.recurrence != null -> entry.recurrence
+                else -> previous?.recurrence
+            },
         )
     }
 
@@ -210,5 +233,7 @@ class ClientScheduledMirror @Inject constructor(
         val body: String,
         val sendAt: Long,
         val hasAttachments: Boolean?,
+        val recurrence: String? = null,
+        val recurrenceAuthoritative: Boolean = false,
     )
 }

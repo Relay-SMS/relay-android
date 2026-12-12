@@ -156,8 +156,11 @@ fun ScheduledInlineItem(
                     // with. It was bodyMedium (14sp) in full-opacity bubble
                     // text before.
                     FixedTypeSize {
+                        val repeatsLabel =
+                            com.relay.sms.ui.components.recurrenceLabel(scheduled.recurrence)
                         Text(
-                            text = stringResource(R.string.scheduled_when, whenLabel),
+                            text = stringResource(R.string.scheduled_when, whenLabel) +
+                                (repeatsLabel?.let { " · $it" } ?: ""),
                             style = RelayText.BubbleMeta,
                             color = metaColor,
                             textAlign = TextAlign.End,

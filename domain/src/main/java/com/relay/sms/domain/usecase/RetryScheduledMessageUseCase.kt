@@ -76,7 +76,20 @@ class RetryScheduledMessageUseCase @Inject constructor(
             }
             val sendAt = System.currentTimeMillis() + RETRY_DELAY_MS
             return when (
-                val created = scheduleMessage(row.conversationId, row.addresses, row.body, sendAt, row.subId)
+                val created = scheduleMessage(
+                    row.conversationId,
+                    row.addresses,
+                    row.body,
+                    sendAt,
+                    row.subId,
+                    // A fresh series anchored at the retry: the
+                    // old anchor/series key belong to the failed
+                    // row's series, not this new schedule.
+                    recurrence = row.recurrence?.copy(
+                        anchorMs = sendAt,
+                        seriesKey = null,
+                    ),
+                )
             ) {
                 is Outcome.Success -> {
                     runCatching { repo.delete(id) }

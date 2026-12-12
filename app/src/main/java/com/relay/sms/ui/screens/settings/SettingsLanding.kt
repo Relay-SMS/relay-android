@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +38,9 @@ import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberEntitlement
 
 // ============================================================================
 // Round 24 — the Settings landing. It shows ONLY the ten [SettingsSection]
@@ -93,6 +97,8 @@ internal fun SettingsLandingContent(
     // Client mode — a linked device hides the Sending and Backup rows.
     isClientMode: Boolean = false,
     onOpenSection: (SettingsSection) -> Unit,
+    // Barebones licensing — Relay Pro, above Linked devices.
+    onOpenProLicense: () -> Unit = {},
     onOpenLinkedDevices: () -> Unit,
     // Round 74 — Encryption opens the existing Encryption screen
     // (AppRoot `Encryption` destination), not a sub-screen.
@@ -110,6 +116,7 @@ internal fun SettingsLandingContent(
     val onTap: (SettingsSection) -> Unit = { section ->
         when (section.destination) {
             SettingsDestination.SUB_SCREEN -> onOpenSection(section)
+            SettingsDestination.PRO_LICENSE -> onOpenProLicense()
             SettingsDestination.LINKED_DEVICES -> onOpenLinkedDevices()
             SettingsDestination.ENCRYPTION -> onOpenEncryption()
             SettingsDestination.SYSTEM_LANGUAGE -> onOpenLanguage()
@@ -134,10 +141,37 @@ internal fun SettingsLandingContent(
         ) {
             for (section in sections) {
                 item(onClick = { onTap(section) }) {
+                    val entitlement = rememberEntitlement()
+                    // Barebones licensing — Linked devices is Pro: dimmed
+                    // with the PRO pill for free users. The tap still
+                    // opens the screen (an already-linked device must
+                    // stay manageable / disconnectable); enabling the
+                    // server or pairing explains Pro there.
+                    val gatedRow = section == SettingsSection.LINKED_DEVICES &&
+                        !entitlement.pro
                     RelaySettingRow(
                         icon = landingIcon(section),
                         title = stringResource(section.titleRes),
+                        subtitle = if (section == SettingsSection.PRO_LICENSE) {
+                            stringResource(
+                                when {
+                                    entitlement.onTrial ->
+                                        R.string.pro_row_subtitle_trial
+                                    entitlement.pro ->
+                                        R.string.pro_row_subtitle_active
+                                    else -> R.string.pro_row_subtitle_free
+                                },
+                            )
+                        } else {
+                            null
+                        },
                         chevron = true,
+                        modifier = Modifier.proDim(!gatedRow),
+                        trailing = if (gatedRow) {
+                            { ProPill() }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -164,6 +198,7 @@ internal fun SettingsLandingContent(
  * card had no single icon.
  */
 private fun landingIcon(section: SettingsSection): ImageVector = when (section) {
+    SettingsSection.PRO_LICENSE -> Icons.Outlined.WorkspacePremium
     SettingsSection.LINKED_DEVICES -> Icons.Outlined.Devices
     SettingsSection.ENCRYPTION -> Icons.Outlined.Lock
     SettingsSection.APPEARANCE -> Icons.Outlined.Palette

@@ -4,6 +4,8 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.core.result.map
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.licensing.ProEntitlement
+import com.relay.sms.domain.licensing.VaultAccessPolicy
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.vault.VaultMover
 import kotlinx.coroutines.CoroutineDispatcher
@@ -118,6 +120,11 @@ class VaultManager @Inject constructor(
      * footgun.
      */
     override suspend fun moveToVault(conversationId: Long): Outcome<Unit> = withContext(io) {
+        // Vault expiry policy (Kristin, 2026-12-12): adding to the
+        // Vault needs Pro; seeing it and moving out stay free.
+        if (!VaultAccessPolicy.canMoveIntoVault(ProEntitlement.current)) {
+            return@withContext Outcome.Failure(AppError.Validation("vault_requires_pro"))
+        }
         if (!session.isUnlocked) return@withContext Outcome.Failure(AppError.Locked())
         // v1.28.5 — l'entrée s'inscrit sous le verrou de la barrière, elle ne se contente plus
         // de le lire : cf. [VaultPurgeBarrier.enEntrant].
@@ -219,6 +226,9 @@ class VaultManager @Inject constructor(
         if (!intoVault && !session.isUnlocked) {
             return@withContext Outcome.Failure(AppError.Locked())
         }
+        if (intoVault && !VaultAccessPolicy.canMoveIntoVault(ProEntitlement.current)) {
+            return@withContext Outcome.Failure(AppError.Validation("vault_requires_pro"))
+        }
         // v1.28.4 (F13) — la barrière ne ferme que l'ENTRÉE : sortir pendant une purge ne peut
         // que réduire ce qu'elle doit détruire.
         deplacerSousLaBarriere(listOf(conversationId), intoVault).map { }
@@ -285,6 +295,9 @@ class VaultManager @Inject constructor(
         // exige le second facteur, et plus d'auto-`markUnlocked()`.
         if (!intoVault && !session.isUnlocked) {
             return@withContext Outcome.Failure(AppError.Locked())
+        }
+        if (intoVault && !VaultAccessPolicy.canMoveIntoVault(ProEntitlement.current)) {
+            return@withContext Outcome.Failure(AppError.Validation("vault_requires_pro"))
         }
         deplacerSousLaBarriere(ids, intoVault)
     }

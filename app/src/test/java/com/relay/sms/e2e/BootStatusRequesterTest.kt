@@ -156,7 +156,7 @@ class BootStatusRequesterTest {
         assertThat(bobSend.port).isEqualTo(E2eHandshake.E2E_DATA_SMS_PORT)
         assertThat(bobSend.kind).isEqualTo(DataSmsKind.BOOT_STATUS_REQUEST)
         assertThat(BootStatusRequestPacket.decode(bobSend.data)).isEqualTo(
-            BootStatusRequestPacket.Decoded(presenceRequested = true, readRequested = true),
+            BootStatusRequestPacket.Decoded(presenceRequested = false, readRequested = true),
         )
     }
 
@@ -187,25 +187,20 @@ class BootStatusRequesterTest {
         assertThat(harness.sender.sent).hasSize(1)
     }
 
-    // Round 72 — presence is always requested: receiving it
-    // is never gated on our own toggle (the toggle controls
-    // whether this phone SENDS presence, not whether it sees
-    // the peer's), so even with both toggles off the request
-    // goes out asking for presence.
+    // Presence is thread-active only (2026-12-12): boot never
+    // asks for it, and with read receipts off there is nothing
+    // left to ask — no boot ping at all.
     @Test
-    fun `both toggles off still asks for presence`() = runTest {
+    fun `both toggles off sends no boot request`() = runTest {
         val harness = Harness(presenceIndicators = false, readReceipts = false)
         harness.addPeer(BOB, E2ePeerState.ENCRYPTED)
 
-        assertThat(harness.requester.requestOnBoot()).isEqualTo(1)
-        assertThat(harness.sender.sent).hasSize(1)
-        assertThat(BootStatusRequestPacket.decode(harness.sender.sent.single().data)).isEqualTo(
-            BootStatusRequestPacket.Decoded(presenceRequested = true, readRequested = false),
-        )
+        assertThat(harness.requester.requestOnBoot()).isEqualTo(0)
+        assertThat(harness.sender.sent).isEmpty()
     }
 
     @Test
-    fun `presence off still asks for presence`() = runTest {
+    fun `presence off still asks for read state only`() = runTest {
         val harness = Harness(presenceIndicators = false, readReceipts = true)
         harness.addPeer(BOB, E2ePeerState.ENCRYPTED)
 
@@ -213,21 +208,17 @@ class BootStatusRequesterTest {
 
         assertThat(harness.sender.sent).hasSize(1)
         assertThat(BootStatusRequestPacket.decode(harness.sender.sent.single().data)).isEqualTo(
-            BootStatusRequestPacket.Decoded(presenceRequested = true, readRequested = true),
+            BootStatusRequestPacket.Decoded(presenceRequested = false, readRequested = true),
         )
     }
 
     @Test
-    fun `read receipts off asks for presence only`() = runTest {
+    fun `read receipts off sends no boot request`() = runTest {
         val harness = Harness(presenceIndicators = true, readReceipts = false)
         harness.addPeer(BOB, E2ePeerState.ENCRYPTED)
 
-        harness.requester.requestOnBoot()
-
-        assertThat(harness.sender.sent).hasSize(1)
-        assertThat(BootStatusRequestPacket.decode(harness.sender.sent.single().data)).isEqualTo(
-            BootStatusRequestPacket.Decoded(presenceRequested = true, readRequested = false),
-        )
+        assertThat(harness.requester.requestOnBoot()).isEqualTo(0)
+        assertThat(harness.sender.sent).isEmpty()
     }
 
     @Test
@@ -289,7 +280,7 @@ class BootStatusRequesterTest {
             assertThat(GroupBootStatusRequestPacket.decode(send.data)).isEqualTo(
                 GroupBootStatusRequestPacket.Decoded(
                     groupIdHex = expectedGroupId,
-                    presenceRequested = true,
+                    presenceRequested = false,
                     readRequested = true,
                 ),
             )
@@ -373,10 +364,10 @@ class BootStatusRequesterTest {
         assertThat(harness.sender.sent).hasSize(2)
     }
 
-    // Round 72 — the group pass asks for presence too, even
-    // with both toggles off (same rule as the 1:1 pass).
+    // Same rule as the 1:1 pass: no boot presence, and with
+    // read receipts off no group boot request either.
     @Test
-    fun `both toggles off still asks for group presence`() = runTest {
+    fun `both toggles off sends no group boot request`() = runTest {
         val harness = Harness(presenceIndicators = false, readReceipts = false)
         harness.addPeer(EVE, E2ePeerState.ENCRYPTED, groupCapable = true)
         harness.addPeer(FRANK, E2ePeerState.ENCRYPTED, groupCapable = true)
@@ -385,18 +376,8 @@ class BootStatusRequesterTest {
         coEvery { harness.groupSessions.resolveMemberList(listOf(EVE, FRANK)) } returns
             listOf(EVE, FRANK, OWN)
 
-        assertThat(harness.requester.requestOnBoot()).isEqualTo(2)
-        assertThat(harness.sender.sent).hasSize(2)
-        val expectedGroupId = E2eGroupWireFormat.deriveGroupIdHex(listOf(EVE, FRANK, OWN))
-        for (sent in harness.sender.sent) {
-            assertThat(GroupBootStatusRequestPacket.decode(sent.data)).isEqualTo(
-                GroupBootStatusRequestPacket.Decoded(
-                    groupIdHex = expectedGroupId,
-                    presenceRequested = true,
-                    readRequested = false,
-                ),
-            )
-        }
+        assertThat(harness.requester.requestOnBoot()).isEqualTo(0)
+        assertThat(harness.sender.sent).isEmpty()
     }
 
     @Test

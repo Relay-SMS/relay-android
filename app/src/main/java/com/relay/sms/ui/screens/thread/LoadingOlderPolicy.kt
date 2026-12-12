@@ -30,6 +30,30 @@ internal fun loadingOlderAfterWindow(
  * user gesture at all (a short or heavily grouped feed), and
  * that must not paginate — only a genuine user scroll does.
  */
+/**
+ * Whether a user-started "load newer" (below an anchored jump
+ * window) is still in flight after a window emission: only until
+ * the widened newer side lands or the thread's end is reached.
+ */
+internal fun loadingNewerAfterWindow(
+    pendingCount: Int?,
+    loadedNewerCount: Int,
+    hasMoreNewer: Boolean,
+): Boolean = pendingCount != null && hasMoreNewer && loadedNewerCount < pendingCount
+
+/**
+ * Whether the thread may auto-load the next newer page below an
+ * anchored jump window. Same genuine-scroll rule as older paging:
+ * landing on the match puts the bottom edge near the newest loaded
+ * row, and that alone must not page — only scrolling down does.
+ */
+internal fun shouldAutoLoadNewer(
+    nearBottom: Boolean,
+    hasMoreNewer: Boolean,
+    isLoadingNewer: Boolean,
+    isScrollInProgress: Boolean,
+): Boolean = nearBottom && hasMoreNewer && !isLoadingNewer && isScrollInProgress
+
 internal fun shouldAutoLoadOlder(
     nearTop: Boolean,
     hasMore: Boolean,

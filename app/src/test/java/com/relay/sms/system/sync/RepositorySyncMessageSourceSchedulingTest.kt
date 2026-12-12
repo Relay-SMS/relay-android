@@ -259,9 +259,31 @@ class RepositorySyncMessageSourceSchedulingTest {
 
     @Test fun `cancel of an unknown key acks without touching the delete path`() = runTest {
         coEvery { scheduledMessages.findByClientMessageId(CLIENT_KEY) } returns null
+        coEvery { scheduledMessages.allUnsettled() } returns emptyList()
 
         assertThat(source.cancelScheduledMessage(CLIENT_KEY)).isEqualTo(CancelResult.Cancelled)
         coVerify(exactly = 0) { deleteScheduled.invoke(any()) }
+    }
+
+    @Test fun `cancel by key after the first fire deletes the spawned series row`() = runTest {
+        // The first occurrence fired and spawned a keyless next
+        // row carrying the series key: cancelling by the client
+        // key must cancel the whole series, not ack a no-op.
+        coEvery { scheduledMessages.findByClientMessageId(CLIENT_KEY) } returns null
+        coEvery { scheduledMessages.allUnsettled() } returns listOf(
+            scheduled(id = 4243L, clientMessageId = null).copy(
+                recurrence = com.relay.sms.domain.scheduler.RecurrenceRule(
+                    com.relay.sms.domain.scheduler.RecurrenceCadence.DAILY,
+                    count = 2,
+                    anchorMs = SEND_AT,
+                    seriesKey = CLIENT_KEY,
+                ),
+            ),
+        )
+        coEvery { deleteScheduled.invoke(4243L) } returns Outcome.Success(Unit)
+
+        assertThat(source.cancelScheduledMessage(CLIENT_KEY)).isEqualTo(CancelResult.Cancelled)
+        coVerify(exactly = 1) { deleteScheduled.invoke(4243L) }
     }
 
     @Test fun `cancel of an already fired schedule acks and deletes its trace row`() = runTest {

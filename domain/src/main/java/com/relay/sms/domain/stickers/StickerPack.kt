@@ -244,17 +244,19 @@ enum class StickerPackInstallSource {
 }
 
 /**
- * Round A — the install gate hook. ONLY the plus-icon install flow
- * consults this; sharing, sending from an installed pack, receiving a
- * friend's pack and the built-in pack are never gated.
+ * The install gate. ONLY the plus-icon install flow consults this;
+ * sharing, sending from an installed pack, receiving a friend's pack
+ * and the built-in pack are never gated.
  *
- * The v1 implementation always returns `true` — no licence
- * infrastructure is built now. When the Pro tier ships, the real
- * implementation answers from the entitlement store, and NOTHING else
- * changes: trial end / Pro lapse never revokes installed packs, only
- * the ability to install NEW packs via the plus icon.
+ * Barebones licensing: free up to three packs, unlimited with Relay
+ * Pro (custom uploads are self-imports, so they count the same way).
+ * Trial end / Pro lapse never revokes installed packs, only the
+ * ability to install NEW packs via the plus icon.
  */
 interface StickerPackGate {
-    /** True when the user may install a new pack via the plus icon. */
-    fun canAddStickerPack(): Boolean
+    /**
+     * True when the user may install a new pack via the plus icon,
+     * given how many packs are already installed.
+     */
+    fun canAddStickerPack(currentPackCount: Int): Boolean
 }

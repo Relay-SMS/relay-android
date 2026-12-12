@@ -9,8 +9,10 @@ package com.relay.sms.domain.clientmode
 
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
+import com.relay.sms.domain.scheduler.RecurrenceRule
 
 /**
  * Client mode C3 — the domain-facing send gateway: everything a linked
@@ -77,6 +79,36 @@ interface ClientSendGateway {
         sendAt: Long,
         clientMessageId: String,
     ): Boolean
+
+    /**
+     * Relay Pro — [scheduleMessage] with a [recurrence] (the
+     * `schedule_message` frame's optional `recurrence` field). The
+     * default drops the rule (test fakes / NoOp); the real manager
+     * carries it to the hub, which owns the series.
+     */
+    suspend fun scheduleMessage(
+        localConversationId: Long?,
+        recipients: List<PhoneAddress>,
+        body: String,
+        sendAt: Long,
+        clientMessageId: String,
+        recurrence: RecurrenceRule?,
+    ): Boolean = scheduleMessage(
+        localConversationId,
+        recipients,
+        body,
+        sendAt,
+        clientMessageId,
+    )
+
+    /**
+     * Relay Pro — replaces the hub's custom filter rules wholesale
+     * (the `set_custom_filter_rules` frame): a rule edited on a
+     * linked tablet lands on the phone, which re-broadcasts the
+     * full state on `custom_categories`. Returns false when the
+     * frame could not be sent (offline). The default refuses.
+     */
+    suspend fun setCustomFilterRules(rules: List<CustomFilterRule>): Boolean = false
 
     /**
      * Sends the `cancel_scheduled` frame for a schedule identified by

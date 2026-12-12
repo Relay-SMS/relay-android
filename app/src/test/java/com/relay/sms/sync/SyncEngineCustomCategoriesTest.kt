@@ -53,9 +53,10 @@ class SyncEngineCustomCategoriesTest {
             val types = sent.map { it.frameType() }
             assertThat(types).contains("custom_categories")
             // After sync_complete: category_mutes, maps_provider,
-            // scheduled_messages, then the custom categories last.
+            // license_entitlement, scheduled_messages, then the
+            // custom categories last.
             assertThat(types.indexOf("custom_categories"))
-                .isEqualTo(types.indexOf("sync_complete") + 4)
+                .isEqualTo(types.indexOf("sync_complete") + 5)
             val frame = sent.first { it.frameType() == "custom_categories" }.asObject()
             val categories = frame["categories"]!!.jsonArray.map { it.jsonObject }
             assertThat(categories).hasSize(1)
@@ -206,6 +207,111 @@ class SyncEngineCustomCategoriesTest {
             assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
             assertThat(result["code"]?.jsonPrimitive?.content)
                 .isEqualTo("unknown_conversation")
+        }
+    }
+
+    // -- Relay Pro: custom filters + recurring schedules ---------
+
+    private fun sampleFilters() = SyncProtocol.CustomFilters(
+        rules = listOf(
+            SyncProtocol.CustomFilterWire(
+                id = "42",
+                name = "Invoices",
+                enabled = true,
+                kind = "keyword",
+                pattern = "invoice",
+                targetCategoryKey = "builtin:transactions",
+                sortOrder = 0,
+            ),
+        ),
+    )
+
+    @Test fun `a sync sends custom_filters after custom_categories`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.snapshot = listOf(sampleConversation(id = 1, messageCount = 0))
+        source.customFiltersSnapshot = sampleFilters()
+        runEngine(source) { engine, sent ->
+            engine.onSyncRequest(SyncProtocol.SyncRequest(mode = "full"))
+            advanceUntilIdle()
+            val types = sent.map { it.frameType() }
+            assertThat(types.indexOf("custom_filters"))
+                .isEqualTo(types.indexOf("custom_categories") + 1)
+            val frame = sent.first { it.frameType() == "custom_filters" }.asObject()
+            val rules = frame["rules"]!!.jsonArray.map { it.jsonObject }
+            assertThat(rules).hasSize(1)
+            assertThat(rules[0]["kind"]?.jsonPrimitive?.content).isEqualTo("keyword")
+            assertThat(rules[0]["target_category_key"]?.jsonPrimitive?.content)
+                .isEqualTo("builtin:transactions")
+        }
+    }
+
+    @Test fun `set_custom_filters answers action_result then the snapshot`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            engine.onSetCustomFilters(
+                SyncProtocol.SetCustomFilters(rules = sampleFilters().rules),
+            )
+            advanceUntilIdle()
+            assertThat(source.setCustomFiltersCalls).hasSize(1)
+            val types = sent.map { it.frameType() }
+            val result = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(result["action"]?.jsonPrimitive?.content)
+                .isEqualTo("set_custom_filters")
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("true")
+            // The snapshot acknowledgement follows the ack (the
+            // collector broadcast may add another; at least one
+            // snapshot carrying the rule must land after it).
+            val ackIndex = types.indexOf("action_result")
+            assertThat(types.drop(ackIndex + 1)).contains("custom_filters")
+        }
+    }
+
+    @Test fun `a refused set_custom_filters still sends the authoritative snapshot`() = runTest {
+        val source = FakeSyncMessageSource()
+        source.customFiltersSnapshot = sampleFilters()
+        source.setCustomFiltersResult = ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.PRO_REQUIRED,
+            message = "Custom filters are Relay Pro.",
+        )
+        runEngine(source) { engine, sent ->
+            engine.start()
+            advanceUntilIdle()
+            engine.onSetCustomFilters(SyncProtocol.SetCustomFilters(rules = emptyList()))
+            advanceUntilIdle()
+            val result = sent.first { it.frameType() == "action_result" }.asObject()
+            assertThat(result["ok"]?.jsonPrimitive?.content).isEqualTo("false")
+            assertThat(result["code"]?.jsonPrimitive?.content).isEqualTo("pro_required")
+            val frame = sent.last { it.frameType() == "custom_filters" }.asObject()
+            assertThat(frame["rules"]!!.jsonArray).hasSize(1)
+        }
+    }
+
+    @Test fun `schedule_message recurrence echoes in message_scheduled`() = runTest {
+        val source = FakeSyncMessageSource()
+        runEngine(source) { engine, sent ->
+            engine.onScheduleMessage(
+                SyncProtocol.ScheduleMessage(
+                    clientMessageId = "k1",
+                    conversationId = "123",
+                    body = "Rent is due",
+                    sendAt = 1_800_000_000_000L,
+                    recurrence = SyncProtocol.RecurrenceWire(
+                        freq = "monthly",
+                        interval = 1,
+                        untilMs = 1_900_000_000_000L,
+                    ),
+                ),
+            )
+            advanceUntilIdle()
+            val frame = sent.first { it.frameType() == "message_scheduled" }.asObject()
+            val recurrence = frame["recurrence"]!!.jsonObject
+            assertThat(recurrence["freq"]?.jsonPrimitive?.content).isEqualTo("monthly")
+            assertThat(recurrence["until_ms"]?.jsonPrimitive?.content)
+                .isEqualTo("1900000000000")
+            assertThat(source.schedules[0].recurrence?.freq).isEqualTo("monthly")
         }
     }
 }

@@ -95,6 +95,11 @@ import kotlinx.serialization.Serializable
 // QR pairing), reached from Settings.
 @Serializable data object LinkedDevices : Route
 
+// Barebones licensing — Relay Pro license screen, reached from Settings
+// (above Linked devices) and from every Pro gate's explain dialog. Not
+// the copyright `License` route above.
+@Serializable data object ProLicense : Route
+
 // E2E — Encryption screen, reached from Settings → Security & Privacy.
 // Status, own fingerprint, verified contacts (design §7.1).
 @Serializable data object Encryption : Route

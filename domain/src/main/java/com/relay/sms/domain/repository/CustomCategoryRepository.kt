@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.Flow
  * categories at once, and deleting a category only unassigns its
  * conversations — it never deletes them.
  */
-interface CustomCategoryRepository {
+interface CustomCategoryRepository : CustomFilterRuleRepository {
 
     /** Every custom category, in the user's order. */
     fun observeAll(): Flow<List<CustomCategory>>
@@ -100,11 +100,11 @@ interface CustomCategoryRepository {
     suspend fun unassign(conversationId: Long, categoryId: Long)
 
     /**
-     * Round 64 — the paid gate's hook point. The license check goes
-     * here when the paid tier ships; until then it always returns
-     * `true` (custom categories are free while the gate is decided).
-     * The three call sites are: creating a category, assigning a
-     * conversation, and opening the categories management screen.
+     * The paid gate: custom categories / smart-filter rules are Relay
+     * Pro, so this returns the live entitlement. The three call sites
+     * are: creating a category, assigning a conversation, and opening
+     * the categories management screen. Existing categories keep
+     * showing and filtering either way.
      */
     fun isCustomCategoriesAllowed(): Boolean
 }

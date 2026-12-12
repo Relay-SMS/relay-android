@@ -12,9 +12,11 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoOpClientSendGateway
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.mms.OutgoingAttachmentStore
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ScheduledMessageRepository
+import com.relay.sms.domain.scheduler.RecurrenceRule
 import com.relay.sms.domain.scheduler.ScheduledMessageScheduler
 import com.relay.sms.domain.sync.NoOpScheduledSyncSink
 import com.relay.sms.domain.sync.ScheduledSyncSink
@@ -78,9 +80,24 @@ class ScheduleMessageUseCase @Inject constructor(
          * depuis le téléphone.
          */
         clientMessageId: String? = null,
+        /**
+         * Relay Pro — how the schedule repeats after it sends
+         * (null = one-time, free). Gated here, the one path every
+         * creation rides (phone UI, tablet wire branch, hub
+         * applying a linked device's frame), so no entry point can
+         * start a series without Pro. An existing series is not
+         * re-gated at send time beyond spawning its next
+         * occurrence (see ScheduledSendAttempt).
+         */
+        recurrence: RecurrenceRule? = null,
     ): Outcome<Long> {
-        if (clientSend.isClientMode()) {
-            return scheduleFromClient(
+        // One early-exit expression (Detekt return cap): the Pro
+        // gate and the client wire branch both settle here.
+        val early: Outcome<Long>? = when {
+            recurrence != null && !ProEntitlement.isPro -> Outcome.Failure(
+                AppError.Validation("recurring scheduled messages are Relay Pro"),
+            )
+            clientSend.isClientMode() -> scheduleFromClient(
                 conversationId,
                 addresses,
                 body,
@@ -88,8 +105,11 @@ class ScheduleMessageUseCase @Inject constructor(
                 subId,
                 attachments,
                 clientMessageId,
+                recurrence,
             )
+            else -> null
         }
+        if (early != null) return early
         for (a in attachments) {
             if (!a.file.exists() || a.file.length() == 0L) {
                 return Outcome.Failure(AppError.Validation("attachment file missing or empty"))
@@ -112,6 +132,7 @@ class ScheduleMessageUseCase @Inject constructor(
             subId,
             durable,
             clientMessageId,
+            recurrence,
         )
         return when (scheduled) {
             is Outcome.Success -> {
@@ -130,6 +151,7 @@ class ScheduleMessageUseCase @Inject constructor(
                         conversationId,
                         body,
                         whenEpochMillis,
+                        recurrence,
                     )
                 }
                 scheduled
@@ -153,6 +175,7 @@ class ScheduleMessageUseCase @Inject constructor(
         subId: Int?,
         attachments: List<SendMediaMmsUseCase.AttachmentPayload>,
         clientMessageId: String?,
+        recurrence: RecurrenceRule?,
     ): Outcome<Long> {
         // Media first, then blank body — the same validation order
         // the inline branch had before the extraction.
@@ -163,12 +186,29 @@ class ScheduleMessageUseCase @Inject constructor(
         }
         if (invalid != null) return Outcome.Failure(invalid)
         val key = clientMessageId ?: UUID.randomUUID().toString()
-        val created = repo.schedule(conversationId, addresses, body, whenEpochMillis, subId, emptyList(), key)
+        val created = repo.schedule(
+            conversationId,
+            addresses,
+            body,
+            whenEpochMillis,
+            subId,
+            emptyList(),
+            key,
+            recurrence,
+        )
         if (created is Outcome.Failure) return created
         val rowId = (created as Outcome.Success).value
         // Offline: no record. A local row with no wire schedule
         // would sit in the list pretending the phone will fire it.
-        if (!clientSend.scheduleMessage(conversationId, addresses, body, whenEpochMillis, key)) {
+        if (!clientSend.scheduleMessage(
+                conversationId,
+                addresses,
+                body,
+                whenEpochMillis,
+                key,
+                recurrence,
+            )
+        ) {
             runCatching { repo.delete(rowId) }
             return Outcome.Failure(AppError.ClientOffline)
         }

@@ -79,6 +79,8 @@ internal data class RecordedSchedule(
     val body: String,
     val sendAt: Long,
     val clientMessageId: String,
+    // Relay Pro — the repeat rule carried to the hub, if any.
+    val recurrence: com.relay.sms.domain.scheduler.RecurrenceRule? = null,
 )
 
 internal class FakeClientSendGateway(
@@ -138,8 +140,31 @@ internal class FakeClientSendGateway(
         body: String,
         sendAt: Long,
         clientMessageId: String,
+    ): Boolean = scheduleMessage(
+        localConversationId,
+        recipients,
+        body,
+        sendAt,
+        clientMessageId,
+        recurrence = null,
+    )
+
+    override suspend fun scheduleMessage(
+        localConversationId: Long?,
+        recipients: List<PhoneAddress>,
+        body: String,
+        sendAt: Long,
+        clientMessageId: String,
+        recurrence: com.relay.sms.domain.scheduler.RecurrenceRule?,
     ): Boolean {
-        scheduleCalls += RecordedSchedule(localConversationId, recipients, body, sendAt, clientMessageId)
+        scheduleCalls += RecordedSchedule(
+            localConversationId,
+            recipients,
+            body,
+            sendAt,
+            clientMessageId,
+            recurrence,
+        )
         return scheduleResult
     }
 

@@ -20,6 +20,7 @@ import com.relay.sms.domain.model.PhoneAddress.Companion.toCsv
 import com.relay.sms.domain.model.ScheduledMessage
 import com.relay.sms.domain.model.ScheduledState
 import com.relay.sms.domain.repository.ScheduledMessageRepository
+import com.relay.sms.domain.scheduler.RecurrenceRule
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
@@ -107,6 +108,26 @@ class ScheduledMessageRepositoryImpl @Inject constructor(
         subId: Int?,
         attachments: List<com.relay.sms.domain.usecase.SendMediaMmsUseCase.AttachmentPayload>,
         clientMessageId: String?,
+    ): Outcome<Long> = schedule(
+        conversationId,
+        addresses,
+        body,
+        scheduledAt,
+        subId,
+        attachments,
+        clientMessageId,
+        recurrence = null,
+    )
+
+    override suspend fun schedule(
+        conversationId: Long?,
+        addresses: List<PhoneAddress>,
+        body: String,
+        scheduledAt: Long,
+        subId: Int?,
+        attachments: List<com.relay.sms.domain.usecase.SendMediaMmsUseCase.AttachmentPayload>,
+        clientMessageId: String?,
+        recurrence: RecurrenceRule?,
     ): Outcome<Long> = withContext(io) {
         // v1.26.0 — un corps vide est desormais valide s'il y a une piece jointe : un MMS ne
         // portant qu'une image, sans legende, est un envoi parfaitement normal. La regle
@@ -130,6 +151,7 @@ class ScheduledMessageRepositoryImpl @Inject constructor(
                 state = ScheduledState.PENDING,
                 createdAt = now,
                 clientMessageId = clientMessageId,
+                recurrence = recurrence?.wireValue,
             ),
         )
         Outcome.Success(id)

@@ -10,15 +10,19 @@ package com.relay.sms.data.categories
 import androidx.room.withTransaction
 import com.relay.sms.data.local.db.AppDatabase
 import com.relay.sms.data.local.db.dao.CustomCategoryDao
+import com.relay.sms.data.local.db.dao.CustomFilterRuleDao
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -33,15 +37,17 @@ import javax.inject.Singleton
  * leaves a gap, which is harmless (the order is what matters, not the
  * density), and a create always appends after the current max.
  *
- * Custom categories are phone-only in v1: no sync frame carries them
- * (the classifier categories do not sync either), and the paid gate is
- * not implemented — [isCustomCategoriesAllowed] stays open until the
- * paid tier ships.
+ * The paid gate ([isCustomCategoriesAllowed]) reads the live
+ * entitlement: custom categories and smart-filter rules are Relay Pro,
+ * the built-in categories stay free. Existing custom categories keep
+ * showing and filtering when Pro lapses — only creating / assigning is
+ * gated, so nothing is lost.
  */
 @Singleton
 class CustomCategoryRepositoryImpl @Inject constructor(
     private val database: AppDatabase,
     private val dao: CustomCategoryDao,
+    private val filterRuleDao: CustomFilterRuleDao,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : CustomCategoryRepository {
 
@@ -154,7 +160,35 @@ class CustomCategoryRepositoryImpl @Inject constructor(
         dao.deleteCrossRef(conversationId, categoryId)
     }
 
-    override fun isCustomCategoriesAllowed(): Boolean = true
+    // -- Relay Pro: custom filter rules -----------------------------
+
+    override fun observeFilterRules(): Flow<List<CustomFilterRule>> =
+        filterRuleDao.observeAll()
+            .map { rows -> rows.mapNotNull { it.toRuleOrNull() } }
+            .flowOn(io)
+
+    override suspend fun createFilterRule(rule: CustomFilterRule): Long = withContext(io) {
+        val nextOrder = (filterRuleDao.maxSortOrder() ?: -1) + 1
+        filterRuleDao.insert(rule.toEntity(sortOrder = nextOrder).copy(id = 0))
+    }
+
+    override suspend fun updateFilterRule(rule: CustomFilterRule) = withContext(io) {
+        // Keep the creation order: an edit never re-prioritises a rule.
+        val existingOrder = filterRuleDao.findById(rule.id)?.sortOrder ?: 0
+        filterRuleDao.update(rule.toEntity(sortOrder = existingOrder))
+    }
+
+    override suspend fun deleteFilterRule(id: Long) = withContext(io) {
+        filterRuleDao.deleteById(id)
+    }
+
+    override suspend fun replaceFilterRules(rules: List<CustomFilterRule>) = withContext(io) {
+        filterRuleDao.replaceAll(
+            rules.mapIndexed { index, rule -> rule.toEntity(sortOrder = index) },
+        )
+    }
+
+    override fun isCustomCategoriesAllowed(): Boolean = ProEntitlement.isPro
 }
 
 private fun CustomCategoryEntity.toDomain(): CustomCategory =

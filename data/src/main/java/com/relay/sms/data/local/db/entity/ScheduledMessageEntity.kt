@@ -58,4 +58,12 @@ data class ScheduledMessageEntity(
      * au routeur à l'échéance, qui la tamponne sur la ligne de message produite. Index UNIQUE.
      */
     @ColumnInfo(name = "client_message_id") val clientMessageId: String? = null,
+    /**
+     * Relay Pro (schema v48) — how this schedule repeats after it
+     * sends: the [com.relay.sms.domain.scheduler.RecurrenceRule]
+     * wire string (`daily` / `weekly` / `monthly:31`), or null for
+     * the one-time schedule. Strictly additive; existing rows
+     * project NULL.
+     */
+    @ColumnInfo(name = "recurrence") val recurrence: String? = null,
 )

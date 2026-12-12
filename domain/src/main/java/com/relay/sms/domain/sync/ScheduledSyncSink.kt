@@ -7,6 +7,8 @@
 
 package com.relay.sms.domain.sync
 
+import com.relay.sms.domain.scheduler.RecurrenceRule
+
 /**
  * Round 72 — the hub-side live scheduled-message sink: what the
  * phone tells its linked devices when a phone-created schedule
@@ -42,6 +44,22 @@ interface ScheduledSyncSink {
         body: String,
         sendAt: Long,
     )
+
+    /**
+     * Relay Pro — [onScheduledCreated] with the schedule's
+     * [recurrence], so linked devices render the repeat. The
+     * default drops the rule; the server forwarder carries it on
+     * the `scheduled_message_new` frame.
+     */
+    suspend fun onScheduledCreated(
+        messageId: Long,
+        conversationId: Long,
+        body: String,
+        sendAt: Long,
+        recurrence: RecurrenceRule?,
+    ) {
+        onScheduledCreated(messageId, conversationId, body, sendAt)
+    }
 
     /**
      * The schedule with the phone's row id [messageId] is gone —

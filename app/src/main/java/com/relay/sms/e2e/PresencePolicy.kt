@@ -62,6 +62,42 @@ object PresencePolicy {
     fun heartbeatDue(lastSentAtMs: Long, nowMs: Long): Boolean =
         nowMs - lastSentAtMs >= HEARTBEAT_MS
 
+    /**
+     * No-response backoff (2026-12-12): presence has no ack, so a
+     * peer whose Relay is off (or who switched default SMS app)
+     * never answers — heartbeating every 20 s into that void is
+     * exactly the ping stream that surfaced in the other SMS app.
+     * The interval therefore grows with the viewing episode's
+     * age: 20 s for the first two minutes (a live peer shows
+     * "Active now" promptly), then a minute, then five minutes
+     * for a long stare. A fresh episode (thread reopened) starts
+     * fast again; the receiver's 45 s window simply expires
+     * between the slow beats, which is honest — nothing proved
+     * the peer is still there.
+     */
+    fun heartbeatIntervalMs(episodeAgeMs: Long): Long = when {
+        episodeAgeMs < 2 * 60_000L -> HEARTBEAT_MS
+        episodeAgeMs < 10 * 60_000L -> 60_000L
+        else -> 5 * 60_000L
+    }
+
+    /** Whether a heartbeat is due under the no-response backoff. */
+    fun heartbeatDue(
+        lastSentAtMs: Long,
+        episodeStartedAtMs: Long,
+        nowMs: Long,
+    ): Boolean =
+        nowMs - lastSentAtMs >= heartbeatIntervalMs(nowMs - episodeStartedAtMs)
+
+    /**
+     * Coalescing window for VIEWING starts (2026-12-12): thread
+     * open/close flapping (back-stack returns, list↔thread
+     * browsing) must not emit a VIEWING per flap. A VIEWING to
+     * the same peer inside this window, with no STOP between,
+     * is a duplicate of a signal the peer already holds.
+     */
+    const val VIEWING_COALESCE_MS: Long = 45_000L
+
     /** Whether the peer counts as active from a signal last seen at [lastSeenMs]. */
     fun isActive(lastSeenMs: Long, nowMs: Long): Boolean =
         nowMs - lastSeenMs <= ACTIVE_WINDOW_MS

@@ -324,8 +324,11 @@ private fun ScheduledRow(
                     // pinned to a 1x font scale by [FixedTypeSize]. It was
                     // RelayText.Timestamp (13sp) before.
                     FixedTypeSize {
+                        val repeatsLabel =
+                            com.relay.sms.ui.components.recurrenceLabel(message.recurrence)
                         Text(
-                            text = stringResource(whenLabelRes, whenLabel),
+                            text = stringResource(whenLabelRes, whenLabel) +
+                                (repeatsLabel?.let { " · $it" } ?: ""),
                             style = RelayText.BubbleMeta,
                             color = if (bubbleColors.text == Color.White) {
                                 bubbleColors.text.copy(alpha = 0.85f)

@@ -25,8 +25,10 @@ import org.junit.jupiter.api.Test
 class SettingsSectionsTest {
 
     @Test
-    fun `landing order is exactly the eleven sections in Kristin's order`() {
+    fun `landing order is exactly the twelve sections in Kristin's order`() {
         assertThat(SettingsSection.entries).containsExactly(
+            // Barebones licensing — Relay Pro above Linked devices.
+            SettingsSection.PRO_LICENSE,
             SettingsSection.LINKED_DEVICES,
             // Round 74 — Encryption moved out of Security &
             // privacy to Group 1, right under Linked devices.
@@ -51,8 +53,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 61 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(61)
+    fun `total item count is 62 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(62)
     }
 
     @Test
@@ -180,6 +182,8 @@ class SettingsSectionsTest {
 
     @Test
     fun `single-row sections hold exactly their one row`() {
+        assertThat(SettingsSectionMapping.itemsFor(SettingsSection.PRO_LICENSE))
+            .containsExactly(SettingsItem.PRO_LICENSE_OPEN)
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.APP_LANGUAGE))
             .containsExactly(SettingsItem.APP_LANGUAGE_OPEN_SYSTEM)
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.ADVANCED))
@@ -192,6 +196,8 @@ class SettingsSectionsTest {
 
     @Test
     fun `destinations route each landing row to the right screen`() {
+        assertThat(SettingsSection.PRO_LICENSE.destination)
+            .isEqualTo(SettingsDestination.PRO_LICENSE)
         assertThat(SettingsSection.LINKED_DEVICES.destination)
             .isEqualTo(SettingsDestination.LINKED_DEVICES)
         // Round 74 — Encryption is a destination of its own (it
@@ -221,6 +227,8 @@ class SettingsSectionsTest {
 
     @Test
     fun `titles reuse the existing section strings in all locales`() {
+        assertThat(SettingsSection.PRO_LICENSE.titleRes)
+            .isEqualTo(R.string.pro_title)
         assertThat(SettingsSection.LINKED_DEVICES.titleRes)
             .isEqualTo(R.string.settings_section_linked_devices)
         // Round 74 — Encryption reuses the existing encryption
@@ -308,8 +316,9 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `group one is linked devices plus encryption`() {
+    fun `group one is relay pro plus linked devices plus encryption`() {
         assertThat(SettingsLandingGroups.sectionsFor(1)).containsExactly(
+            SettingsSection.PRO_LICENSE,
             SettingsSection.LINKED_DEVICES,
             SettingsSection.ENCRYPTION,
         ).inOrder()

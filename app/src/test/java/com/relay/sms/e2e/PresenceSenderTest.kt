@@ -51,6 +51,42 @@ class PresenceSenderTest {
     }
 
     @Test
+    fun `repeat VIEWING inside the coalesce window sends once`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk(), nowMs = { now })
+
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        // Thread open/close flapping: repeats inside 45 s are
+        // coalesced (reported sent, nothing on the radio).
+        now += 10_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        now += 30_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(1)
+
+        // Past the window the heartbeat goes out again.
+        now += 10_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+    }
+
+    @Test
+    fun `STOP clears coalescing so a genuine return re-sends`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender()
+        val presence = PresenceSender(sender, mockk(), nowMs = { now })
+
+        presence.sendPresence(address, subId = null, viewing = true)
+        now += 5_000L
+        presence.sendPresence(address, subId = null, viewing = false)
+        now += 5_000L
+        presence.sendPresence(address, subId = null, viewing = true)
+        // VIEWING, STOP, VIEWING — none coalesced across a STOP.
+        assertThat(sender.sent).hasSize(3)
+    }
+
+    @Test
     fun `a refused send returns false`() {
         val sender = RecordingDataSmsSender(result = false)
         val presence = PresenceSender(sender, mockk())

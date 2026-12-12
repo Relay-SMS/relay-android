@@ -68,6 +68,9 @@ import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.isVideoPreview
 import com.relay.sms.ui.screens.conversations.categoryLabel
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
@@ -473,6 +476,11 @@ private fun NoteActionsSheet(
                 },
                 modifier = Modifier.clickable(onClick = onToggleArchive),
             )
+            // Vault expiry policy: moving a note INTO the Vault is
+            // disabled/grayed with the PRO pill for free users;
+            // moving out stays free and full-strength.
+            val noteVaultIsPro = rememberIsPro()
+            val noteVaultGated = !noteVaultIsPro && !note.inVault
             ListItem(
                 leadingContent = {
                     Icon(Icons.Outlined.Lock, contentDescription = null)
@@ -488,7 +496,14 @@ private fun NoteActionsSheet(
                         ),
                     )
                 },
-                modifier = Modifier.clickable(onClick = onToggleVault),
+                trailingContent = if (noteVaultGated) {
+                    ({ ProPill() })
+                } else {
+                    null
+                },
+                modifier = Modifier
+                    .proDim(!noteVaultGated)
+                    .clickable(onClick = onToggleVault),
             )
             ListItem(
                 leadingContent = {

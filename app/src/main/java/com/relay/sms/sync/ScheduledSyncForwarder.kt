@@ -7,6 +7,7 @@
 
 package com.relay.sms.sync
 
+import com.relay.sms.domain.scheduler.RecurrenceRule
 import com.relay.sms.domain.sync.ScheduledSyncSink
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -59,6 +60,16 @@ class ScheduledSyncForwarder @Inject constructor(
         body: String,
         sendAt: Long,
     ) {
+        onScheduledCreated(messageId, conversationId, body, sendAt, recurrence = null)
+    }
+
+    override suspend fun onScheduledCreated(
+        messageId: Long,
+        conversationId: Long,
+        body: String,
+        sendAt: Long,
+        recurrence: RecurrenceRule?,
+    ) {
         runCatching {
             server.get().broadcastScheduledMessageNew(
                 SyncProtocol.ScheduledMessageNew(
@@ -67,6 +78,7 @@ class ScheduledSyncForwarder @Inject constructor(
                     body = body,
                     sendAt = sendAt,
                     state = PENDING_STATE,
+                    recurrence = recurrence?.toWire(),
                 ),
             )
         }

@@ -8,6 +8,8 @@
 
 package com.relay.sms.domain.model
 
+import com.relay.sms.domain.scheduler.RecurrenceRule
+
 data class ScheduledMessage(
     val id: Long,
     val conversationId: Long?,
@@ -48,6 +50,13 @@ data class ScheduledMessage(
      * `hasAttachments || attachments.isNotEmpty()`.
      */
     val hasAttachments: Boolean = false,
+    /**
+     * Relay Pro — how this schedule repeats after it sends
+     * (daily / weekly / monthly), or null for the one-time
+     * schedule. The next occurrence is a fresh row spawned at
+     * send time, so this row still settles SENT like any other.
+     */
+    val recurrence: RecurrenceRule? = null,
 ) {
     /**
      * v1.28.3 (F20) — [INTERRUPTED] rejoint les quatre états d'origine.

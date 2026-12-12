@@ -12,7 +12,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.clientmode.ClientSendGateway
+import com.relay.sms.domain.clientmode.NoOpClientSendGateway
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.settings.DeviceMode
@@ -62,6 +66,10 @@ class CustomCategoriesViewModel @Inject constructor(
     private val conversationRepo: ConversationRepository,
     private val settings: SettingsRepository,
     @ApplicationContext private val context: Context,
+    // Relay Pro — filter-rule edits on a linked tablet ride to
+    // the hub through the gateway. Default no-op for tests;
+    // Hilt injects the real client send manager.
+    private val clientSend: ClientSendGateway = NoOpClientSendGateway,
 ) : ViewModel() {
 
     /**
@@ -119,16 +127,13 @@ class CustomCategoriesViewModel @Inject constructor(
      * is [CustomCategoryRepository.conversationIdsForCategory], a
      * single cross-ref query.
      */
-    private suspend fun builtinConversationIdsFor(category: MessageCategory): List<Long> {
-        val conversations = conversationRepo.observeAll(includeArchived = false).first()
-        val builtinAssigns = repo.observeAllBuiltinAssignments().first()
-        val customAssigns = repo.observeAllAssignments().first()
-        return categoryConversationIds(
-            conversations,
-            builtinAssigns,
-            customAssigns.values.flatten().toSet(),
-        )[category].orEmpty()
-    }
+    private suspend fun builtinConversationIdsFor(category: MessageCategory): List<Long> =
+        resolveBuiltinCategoryConversationIds(
+            conversationRepo,
+            repo,
+            archived = false,
+            category = category,
+        )
 
     /** Round 67 — the built-in boxes' sheet actions (mark / delete / auto-delete). */
     val categoryActions = CategoryActionsHandler(
@@ -143,7 +148,9 @@ class CustomCategoriesViewModel @Inject constructor(
         repo = conversationRepo,
         settings = settings,
         scope = viewModelScope,
-        customCategoryConversationIds = { categoryId -> repo.conversationIdsForCategory(categoryId) },
+        customCategoryConversationIds = { categoryId ->
+            resolveCustomCategoryConversationIds(repo, categoryId, conversationRepo)
+        },
     )
 
     fun create(name: String, colorArgb: Int?) = viewModelScope.launch {
@@ -337,6 +344,73 @@ class CustomCategoriesViewModel @Inject constructor(
      * UI from Settings → Sending): choosing Keep also cancels the
      * pending one-shot purges.
      */
+    // -- Relay Pro: custom filter rules -----------------------------
+
+    /** The filter rules, in creation order (first match wins). */
+    val filterRules: StateFlow<List<CustomFilterRule>> = repo.observeFilterRules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** The custom categories a rule can target (the editor's list). */
+    val customCategories: StateFlow<List<CustomCategory>> = repo.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Whether Pro is active (authoring rules is Pro; see below). */
+    val isPro: StateFlow<Boolean> = ProEntitlement.state
+        .map { it.pro }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /**
+     * Creates ([CustomFilterRule.id] 0) or replaces one rule.
+     * Authoring is Pro: without it the save is refused here as
+     * well as dimmed in the UI, so no path creates or edits a
+     * rule for free. Disabling and deleting stay free (below),
+     * and existing rules keep filing after a lapse.
+     */
+    fun saveFilterRule(rule: CustomFilterRule) = viewModelScope.launch {
+        if (!repo.isCustomCategoriesAllowed()) return@launch
+        val trimmed = rule.copy(matchValue = rule.matchValue.trim())
+        if (trimmed.matchValue.isEmpty()) return@launch
+        if (trimmed.id == 0L) {
+            repo.createFilterRule(trimmed)
+        } else {
+            repo.updateFilterRule(trimmed)
+        }
+        pushFilterRulesToHub()
+    }
+
+    /**
+     * Flips one rule on or off. Switching OFF is always allowed
+     * (a lapsed user can stop a rule); switching ON is authoring
+     * and needs Pro.
+     */
+    fun setFilterRuleEnabled(rule: CustomFilterRule, enabled: Boolean) =
+        viewModelScope.launch {
+            if (enabled && !repo.isCustomCategoriesAllowed()) return@launch
+            repo.updateFilterRule(rule.copy(enabled = enabled))
+            pushFilterRulesToHub()
+        }
+
+    /** Deletes one rule. Always allowed, Pro or not. */
+    fun deleteFilterRule(rule: CustomFilterRule) = viewModelScope.launch {
+        repo.deleteFilterRule(rule.id)
+        pushFilterRulesToHub()
+    }
+
+    /**
+     * Client mode: the hub owns the rule set, so the whole set
+     * rides `set_custom_filter_rules` after a local edit and the
+     * hub's `custom_categories` broadcast (with `filter_rules`)
+     * replaces the local mirror — the convergence path. Offline
+     * or refused, the local edit stands only until the next
+     * broadcast overwrites it; it never silently diverges
+     * forever. Hub mode: the categories collector broadcasts
+     * the change itself, nothing to send.
+     */
+    private suspend fun pushFilterRulesToHub() {
+        if (!clientSend.isClientMode()) return
+        clientSend.setCustomFilterRules(repo.observeFilterRules().first())
+    }
+
     fun setVerificationCodeRetention(retention: VerificationCodeRetention) {
         viewModelScope.launch {
             settings.update {

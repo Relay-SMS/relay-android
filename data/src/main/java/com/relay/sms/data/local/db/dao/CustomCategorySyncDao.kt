@@ -15,6 +15,7 @@ import androidx.room.Transaction
 import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
+import com.relay.sms.data.local.db.entity.CustomFilterRuleEntity
 
 /**
  * Round 67 item 14 — the linked tablet's mirror-replace for the
@@ -45,13 +46,31 @@ interface CustomCategorySyncDao {
         categories: List<CustomCategoryEntity>,
         customRefs: List<ConversationCategoryCrossRef>,
         builtinRefs: List<ConversationBuiltinCategoryCrossRef>,
+        // Relay Pro — the hub's filter rules ride the same frame
+        // and replace wholesale in the same transaction, so the
+        // tablet never files by a rule whose target category the
+        // frame just deleted. Empty (an older hub's frame, or no
+        // rules) clears the local set: the hub is the truth.
+        filterRules: List<CustomFilterRuleEntity> = emptyList(),
     ) {
         deleteAllCategories()
         deleteAllCrossRefs()
         deleteAllBuiltinCrossRefs()
+        deleteAllFilterRules()
         insertAllCategories(categories)
         insertAllCrossRefs(customRefs)
         insertAllBuiltinCrossRefs(builtinRefs)
+        insertAllFilterRules(filterRules)
+    }
+
+    /**
+     * Relay Pro — the `custom_filters` snapshot replace: the
+     * hub's rule set wholesale, categories untouched.
+     */
+    @Transaction
+    suspend fun replaceFilterRules(rules: List<CustomFilterRuleEntity>) {
+        deleteAllFilterRules()
+        insertAllFilterRules(rules)
     }
 
     @Query("DELETE FROM custom_categories")
@@ -73,4 +92,10 @@ interface CustomCategorySyncDao {
     suspend fun insertAllBuiltinCrossRefs(
         crossRefs: List<ConversationBuiltinCategoryCrossRef>,
     )
+
+    @Query("DELETE FROM custom_filter_rules")
+    suspend fun deleteAllFilterRules()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllFilterRules(rules: List<CustomFilterRuleEntity>)
 }

@@ -8,9 +8,11 @@
 package com.relay.sms.di
 
 import com.relay.sms.domain.sync.ChatBackgroundSyncSink
+import com.relay.sms.domain.sync.DuplicateDeletionSink
 import com.relay.sms.domain.sync.ScheduledSyncSink
 import com.relay.sms.e2e.TypingSyncSink
 import com.relay.sms.sync.ChatBackgroundSyncForwarder
+import com.relay.sms.sync.DuplicateDeletionForwarder
 import com.relay.sms.sync.ScheduledSyncForwarder
 import com.relay.sms.sync.TypingSyncForwarder
 import dagger.Binds
@@ -67,4 +69,14 @@ abstract class SyncSinkModule {
      */
     @Binds @Singleton
     abstract fun bindChatBackgroundSyncSink(impl: ChatBackgroundSyncForwarder): ChatBackgroundSyncSink
+
+    /**
+     * Duplicate-heal deletions (2026-12-12): the healer in
+     * `:data` reports removed echo rows through the
+     * [DuplicateDeletionSink] seam; this binds it to the
+     * forwarder that broadcasts `message_deleted` + records
+     * hub tombstones, so desktop/tablet drop the duplicate too.
+     */
+    @Binds @Singleton
+    abstract fun bindDuplicateDeletionSink(impl: DuplicateDeletionForwarder): DuplicateDeletionSink
 }

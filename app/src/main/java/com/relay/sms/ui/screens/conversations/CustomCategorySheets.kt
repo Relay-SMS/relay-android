@@ -47,12 +47,17 @@ import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.BubbleColorPalette
 import com.relay.sms.ui.theme.RelayText
 
@@ -214,6 +219,10 @@ fun CategoryAssignSheet(
     onDismiss: () -> Unit,
 ) {
     var createOpen by remember { mutableStateOf(false) }
+    // Barebones licensing — custom categories are Pro (built-ins
+    // above stay free; unassigning an existing custom stays open).
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
     // The sheet is keyed on the conversation: a new long-press target
     // resets the local checkboxes to that conversation's effective
     // categories instead of keeping the previous target's edits.
@@ -266,33 +275,37 @@ fun CategoryAssignSheet(
             }
             for (category in categories) {
                 val assigned = category.id in checkedCustoms
+                val toggle = {
+                    when {
+                        assigned -> checkedCustoms = checkedCustoms - category.id
+                        isPro -> checkedCustoms = checkedCustoms + category.id
+                        else -> proExplainOpen = true
+                    }
+                }
                 ListItem(
-                    headlineContent = { Text(category.name) },
-                    trailingContent = {
-                        Checkbox(
-                            checked = assigned,
-                            onCheckedChange = {
-                                checkedCustoms = if (assigned) {
-                                    checkedCustoms - category.id
-                                } else {
-                                    checkedCustoms + category.id
-                                }
-                            },
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        checkedCustoms = if (assigned) {
-                            checkedCustoms - category.id
-                        } else {
-                            checkedCustoms + category.id
+                    headlineContent = {
+                        Row {
+                            Text(category.name)
+                            if (!isPro) ProPill(Modifier.padding(start = 8.dp))
                         }
                     },
+                    trailingContent = {
+                        Checkbox(checked = assigned, onCheckedChange = { toggle() })
+                    },
+                    modifier = Modifier.proDim(isPro || assigned).clickable { toggle() },
                 )
             }
             ListItem(
                 leadingContent = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                headlineContent = { Text(stringResource(R.string.custom_category_new)) },
-                modifier = Modifier.clickable { createOpen = true },
+                headlineContent = {
+                    Row {
+                        Text(stringResource(R.string.custom_category_new))
+                        if (!isPro) ProPill(Modifier.padding(start = 8.dp))
+                    }
+                },
+                modifier = Modifier.proDim(isPro).clickable {
+                    if (isPro) createOpen = true else proExplainOpen = true
+                },
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -311,6 +324,9 @@ fun CategoryAssignSheet(
                 )
             }
         }
+    }
+    if (proExplainOpen) {
+        ProExplainDialog(ProFeature.CUSTOM_CATEGORIES) { proExplainOpen = false }
     }
     if (createOpen) {
         CustomCategoryEditDialog(

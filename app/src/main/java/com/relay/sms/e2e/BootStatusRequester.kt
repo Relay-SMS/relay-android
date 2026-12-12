@@ -132,27 +132,32 @@ class BootStatusRequester @Inject constructor(
      * peer whose 1:1 lookup throws is skipped without failing
      * the rest.
      *
-     * Round 72 — presence is ALWAYS requested now: receiving
-     * presence is never gated on our own toggle (the toggle
-     * controls whether THIS phone sends its presence, not
-     * whether it sees the peer's), so asking for it is always
-     * right — the peer's responder still gates its answer on
-     * THEIR toggle. Read state stays gated on our read-receipts
-     * toggle (unchanged: read receipts are not this item). The
-     * request always asks for at least presence, so there is
-     * no longer a both-off early return.
+     * Presence is never requested at boot (2026-12-12, see
+     * [requestAll]): it is a live thread-active signal, and a
+     * boot fan-out pinged peers whose Relay was off. Read
+     * state stays gated on our read-receipts toggle; with it
+     * off, no boot request goes out at all.
      */
     private suspend fun requestAll(): Int {
         val current = settings.hydratedOrNull() ?: AppSettings()
         if (current.sending.carrierSafeMode) return 0
         val encryption = current.encryption
+        // Presence is a live, thread-active signal only
+        // (2026-12-12): boot is not a thread being viewed, so a
+        // boot request never asks for presence — the fan-out to
+        // every recent peer is what surfaced as pings on a phone
+        // whose Relay was off / not the default SMS app. Read
+        // state still refreshes on boot (it reports durable
+        // state, not activity); with read receipts off there is
+        // nothing left to ask, so no request goes out at all.
+        if (!encryption.readReceipts) return 0
         val subId = current.sending.defaultSubId
         return requestOneToOne(
-            presenceRequested = true,
+            presenceRequested = false,
             encryption.readReceipts,
             subId,
         ) + requestGroups(
-            presenceRequested = true,
+            presenceRequested = false,
             encryption.readReceipts,
             subId,
         )

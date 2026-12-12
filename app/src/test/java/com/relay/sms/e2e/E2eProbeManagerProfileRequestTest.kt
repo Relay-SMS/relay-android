@@ -127,29 +127,6 @@ class E2eProbeManagerProfileRequestTest {
         assertThat(calls).isEqualTo(2)
     }
 
-    @Test
-    fun `list visible asks each encrypted peer once per throttle window`() = runTest {
-        var calls = 0
-        val requester = mockk<BootStatusRequester>()
-        coEvery {
-            requester.requestProfile(any(), any(), any(), any(), any())
-        } answers {
-            calls++
-            true
-        }
-        val manager = manager(this, requester)
-
-        // The list is where a stale avatar is seen: resume
-        // asks without the thread ever opening.
-        manager.onConversationListVisible(listOf(11L to ALICE))
-        advanceUntilIdle()
-        assertThat(calls).isEqualTo(1)
-
-        manager.onConversationListVisible(listOf(11L to ALICE))
-        advanceUntilIdle()
-        assertThat(calls).isEqualTo(1)
-    }
-
     private companion object {
         const val ALICE = "+33612345678"
     }

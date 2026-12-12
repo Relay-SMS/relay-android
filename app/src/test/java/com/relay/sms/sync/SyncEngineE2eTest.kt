@@ -136,8 +136,8 @@ class SyncEngineE2eTest {
             // display settings, then the vault PIN state, then
             // the own profile and the
             // peer profiles, then the scheduled snapshot —
-            // the custom categories stay the last post-snapshot
-            // frame.
+            // the custom categories and then the filter rules
+            // stay the last post-snapshot frames.
             val numbers = types.indexOf("e2e_safety_numbers")
             val notices = types.indexOf("e2e_notices")
             val snapshot = types.indexOf("presence_snapshot")
@@ -146,17 +146,21 @@ class SyncEngineE2eTest {
             val vaultPin = types.indexOf("vault_pin")
             val ownProfile = types.indexOf("own_profile")
             val peerProfiles = types.indexOf("peer_profiles")
+            val entitlement = types.indexOf("license_entitlement")
             val scheduled = types.indexOf("scheduled_messages")
             val categories = types.indexOf("custom_categories")
+            val filters = types.indexOf("custom_filters")
             assertThat(notices).isEqualTo(numbers + 1)
             assertThat(snapshot).isEqualTo(notices + 1)
             assertThat(settings).isEqualTo(snapshot + 1)
             assertThat(display).isEqualTo(settings + 1)
             assertThat(vaultPin).isEqualTo(display + 1)
-            assertThat(ownProfile).isEqualTo(vaultPin + 1)
+            assertThat(entitlement).isEqualTo(vaultPin + 1)
+            assertThat(ownProfile).isEqualTo(entitlement + 1)
             assertThat(peerProfiles).isEqualTo(ownProfile + 1)
             assertThat(scheduled).isEqualTo(peerProfiles + 1)
             assertThat(categories).isEqualTo(scheduled + 1)
+            assertThat(filters).isEqualTo(categories + 1)
 
             val frame = sent.first { it.frameType() == "presence_snapshot" }.asObject()
             val entries = frame["entries"]!!.jsonArray.map { it.jsonObject }

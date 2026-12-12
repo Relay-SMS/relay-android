@@ -198,9 +198,10 @@ class SyncEngineChatBackgroundTest {
             val frames = sent.filter { it.frameType() == "set_chat_background" }
             assertThat(frames).hasSize(2)
             // The background frames ride last, after the custom
-            // categories — the last post-snapshot frame.
+            // categories and the Relay Pro filter snapshot — the
+            // last post-snapshot frames.
             assertThat(types.indexOf("set_chat_background"))
-                .isEqualTo(types.indexOf("custom_categories") + 1)
+                .isEqualTo(types.indexOf("custom_filters") + 1)
             assertThat(types.last()).isEqualTo("set_chat_background")
             val image = frames[0].asObject()
             assertThat(image["conversation_id"]?.jsonPrimitive?.content).isEqualTo("123")

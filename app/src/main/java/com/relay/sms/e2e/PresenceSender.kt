@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,7 +53,45 @@ class PresenceSender @Inject constructor(
     // provides the real store.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Clock seam for the coalescing gate's tests.
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
+    // VIEWING coalescing (2026-12-12): last accepted VIEWING per
+    // canonical peer. Thread open/close flapping across screens
+    // (each with its own ViewModel) previously emitted a VIEWING
+    // per flap; the peer already holds the signal inside
+    // [PresencePolicy.VIEWING_COALESCE_MS], so a repeat is
+    // dropped here, at the one sender every path shares. A STOP
+    // clears the entry, so leaving and genuinely returning
+    // re-sends at once. Heartbeats (20 s+) inside a live episode
+    // are also coalesced at 45 s — the receiver's active window
+    // is 45 s, so the signal never lapses, and the ping rate to
+    // an unresponsive peer halves before the policy backoff
+    // slows it further.
+    private val lastViewingAtMs = mutableMapOf<String, Long>()
+
+    /** True when this VIEWING is a coalesced duplicate (and records a fresh one). */
+    private fun coalesceViewing(address: String): Boolean {
+        val canonical = address.canonicalPhone()
+        val now = nowMs()
+        return synchronized(lastViewingAtMs) {
+            val last = lastViewingAtMs[canonical]
+            if (last != null && now - last < PresencePolicy.VIEWING_COALESCE_MS) {
+                true
+            } else {
+                lastViewingAtMs[canonical] = now
+                false
+            }
+        }
+    }
+
+    /** A STOP ends the episode: the next VIEWING is never coalesced. */
+    private fun clearViewing(address: String) {
+        synchronized(lastViewingAtMs) {
+            lastViewingAtMs.remove(address.canonicalPhone())
+        }
+    }
+
     /**
      * Sends one presence packet to [address] (VIEWING when
      * [viewing] is true, STOP when false), from the subscription
@@ -61,6 +100,8 @@ class PresenceSender @Inject constructor(
      */
     fun sendPresence(address: String, subId: Int?, viewing: Boolean): Boolean {
         if (carrierBlockStore?.isAutomaticBlocked() == true) return false
+        if (viewing && coalesceViewing(address)) return true
+        if (!viewing) clearViewing(address)
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
@@ -95,14 +136,21 @@ class PresenceSender @Inject constructor(
         }.getOrNull() ?: return false
         var anySent = false
         for (address in memberAddresses) {
-            if (sendGroupData(address, subId, packet)) anySent = true
+            if (sendGroupData(address, subId, packet, viewing)) anySent = true
         }
         return anySent
     }
 
     /** One group presence data SMS on the handshake port; `true` when accepted. */
-    private fun sendGroupData(address: String, subId: Int?, data: ByteArray): Boolean {
+    private fun sendGroupData(
+        address: String,
+        subId: Int?,
+        data: ByteArray,
+        viewing: Boolean,
+    ): Boolean {
         if (carrierBlockStore?.isAutomaticBlocked() == true) return false
+        if (viewing && coalesceViewing(address)) return true
+        if (!viewing) clearViewing(address)
         return dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,

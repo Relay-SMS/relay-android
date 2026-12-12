@@ -43,6 +43,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 
 /**
  * Round 11 — the category tab row above the conversation list.
@@ -130,20 +133,30 @@ fun CategoryTabRow(
 @Composable
 private fun ManageCategoriesPill(onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(cs.surfaceContainerHigh)
-            .combinedClickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Add,
-            contentDescription = stringResource(R.string.custom_categories_manage),
-            tint = cs.onSurface,
-            modifier = Modifier.size(24.dp),
-        )
+    // Barebones licensing — custom categories are Pro: dimmed to 50%
+    // with the PRO pill for free users; the tap explains (the caller
+    // intercepts) instead of opening the management screen.
+    val isPro = rememberIsPro()
+    Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(cs.surfaceContainerHigh)
+                .combinedClickable(onClick = onClick)
+                .proDim(isPro),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = stringResource(R.string.custom_categories_manage),
+                tint = cs.onSurface,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        if (!isPro) {
+            ProPill(modifier = Modifier.align(Alignment.TopEnd))
+        }
     }
 }
 

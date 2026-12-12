@@ -8,18 +8,38 @@
 package com.relay.sms.stickers
 
 import com.google.common.truth.Truth.assertThat
+import com.relay.sms.domain.licensing.Entitlement
+import com.relay.sms.domain.licensing.FREE_STICKER_PACK_LIMIT
+import com.relay.sms.domain.licensing.ProEntitlement
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 
 /**
- * Round A — the install gate hook, v1: always open. When the Pro
- * tier ships, [StickerPackGateImpl] is the ONE place that changes;
- * this test pins the v1 behaviour (plus-icon installs are allowed,
- * so the install flow never dead-ends before the tier exists).
+ * Barebones licensing — the sticker install gate: free up to
+ * [FREE_STICKER_PACK_LIMIT] packs, unlimited with Pro. Installed packs
+ * are never revoked; only adding another self-imported pack gates.
  */
 class StickerPackGateImplTest {
 
+    @AfterEach
+    fun resetEntitlement() {
+        ProEntitlement.publish(Entitlement.FREE)
+    }
+
     @Test
-    fun `the v1 gate allows adding a sticker pack`() {
-        assertThat(StickerPackGateImpl().canAddStickerPack()).isTrue()
+    fun `free users may add packs up to the limit`() {
+        val gate = StickerPackGateImpl()
+        assertThat(gate.canAddStickerPack(0)).isTrue()
+        assertThat(gate.canAddStickerPack(FREE_STICKER_PACK_LIMIT - 1)).isTrue()
+        assertThat(gate.canAddStickerPack(FREE_STICKER_PACK_LIMIT)).isFalse()
+        assertThat(gate.canAddStickerPack(FREE_STICKER_PACK_LIMIT + 5)).isFalse()
+    }
+
+    @Test
+    fun `pro users may add unlimited packs`() {
+        ProEntitlement.publish(Entitlement(pro = true))
+        val gate = StickerPackGateImpl()
+        assertThat(gate.canAddStickerPack(FREE_STICKER_PACK_LIMIT)).isTrue()
+        assertThat(gate.canAddStickerPack(100)).isTrue()
     }
 }
