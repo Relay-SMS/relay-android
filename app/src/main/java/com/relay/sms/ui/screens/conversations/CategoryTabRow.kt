@@ -10,6 +10,7 @@ package com.relay.sms.ui.screens.conversations
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
+import com.relay.sms.ui.theme.brandBlue
 
 /**
  * Round 11 — the category tab row above the conversation list.
@@ -53,7 +55,9 @@ import com.relay.sms.ui.screens.license.rememberIsPro
  * One fully rounded pill per visible category (plus All), horizontally
  * scrollable. A pill is ALWAYS a full pill: the corner radius stays 24dp
  * when selected — it never morphs squarer. Only the colours animate
- * (selected = `primaryContainer`, unselected = `surfaceContainerHigh`).
+ * Categories overhaul — bordered pills like the sticker pills:
+ * unselected = surface + outline, selected = filled with the
+ * category colour (brand blue when it has none).
  *
  * Tap selects the category (tapping the selected pill again, or All,
  * clears the filter). Long-press opens the category menu (bottom
@@ -101,6 +105,7 @@ fun CategoryTabRow(
                 unreadCount = tab.unreadCount,
                 muted = tab.muted,
                 selected = tab.category == selectedCategory,
+                colorArgb = tab.colorArgb,
                 onSelect = { onSelect(tab.category) },
                 onLongPress = { tab.category?.let(onCategoryMenu) },
             )
@@ -142,7 +147,8 @@ private fun ManageCategoriesPill(onClick: () -> Unit) {
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(cs.surfaceContainerHigh)
+                .background(cs.surface)
+                .border(1.5.dp, cs.outline, CircleShape)
                 .combinedClickable(onClick = onClick)
                 .proDim(isPro),
             contentAlignment = Alignment.Center,
@@ -172,36 +178,42 @@ private fun CategoryPill(
     onLongPress: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    // Round 67 — the whole-background colour: when the category has a
-    // colour, the ENTIRE pill takes it (selected = the full colour,
-    // unselected = the same colour at low alpha, so the selected /
-    // unselected distinction survives). The little colour dot is gone.
-    // The palette is WCAG AA against white text, so the selected pill
-    // reads white-on-colour; the tinted pill reads the theme's
-    // onSurface. Without a colour, the pill keeps the theme colours.
+    // Categories overhaul — bordered pills, like the sticker
+    // pills: an unselected pill is surface with a 1.5dp outline
+    // (the category's colour when it has one, label in that
+    // colour); the selected pill fills with its colour — the
+    // custom colour, or the brand blue when it has none — with
+    // white text (the palette is WCAG AA against white).
     val customColor = colorArgb?.let { Color(it) }
     val containerColor by animateColorAsState(
         targetValue = when {
-            customColor != null && selected -> customColor
-            customColor != null -> customColor.copy(alpha = 0.28f)
-            selected -> cs.primaryContainer
-            else -> cs.surfaceContainerHigh
+            selected -> customColor ?: brandBlue()
+            else -> cs.surface
         },
         label = "categoryPillContainer",
     )
     val contentColor by animateColorAsState(
         targetValue = when {
-            customColor != null && selected -> Color.White
-            selected -> cs.onPrimaryContainer
+            selected -> Color.White
+            customColor != null -> customColor
             else -> cs.onSurface
         },
         label = "categoryPillContent",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            selected -> customColor ?: brandBlue()
+            customColor != null -> customColor
+            else -> cs.outline
+        },
+        label = "categoryPillBorder",
     )
     Box(
         modifier = Modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(24.dp))
             .background(containerColor)
+            .border(1.5.dp, borderColor, RoundedCornerShape(24.dp))
             .combinedClickable(
                 onClick = onSelect,
                 onLongClick = onLongPress,

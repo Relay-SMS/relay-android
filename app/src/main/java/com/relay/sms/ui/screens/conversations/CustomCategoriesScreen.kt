@@ -8,32 +8,31 @@
 package com.relay.sms.ui.screens.conversations
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoDelete
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -43,42 +42,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
-import com.relay.sms.domain.settings.VerificationCodeRetention
+import com.relay.sms.ui.components.DragReorderFlow
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
-import com.relay.sms.ui.screens.settings.VerificationCodeRetentionSection
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.RelayText
+import com.relay.sms.ui.theme.brandBlue
 
 /**
- * Round 64 — the categories management screen: the user's custom
- * categories in their order. Tapping a row renames it (dialog with
- * the name + colour palette); the up/down arrows reorder it; the
- * trash icon deletes it (confirm dialog — the conversations are
- * kept, they only lose the category). The + button creates one.
- * Reached from the tab row's "+" circle and from Settings →
- * Appearance, both gate-checked (paid-gate hook point 3) before
- * navigating here.
- *
- * Round 67 — the screen lists the built-in filter categories too,
- * in ONE order with the customs: each category is a gray rounded
- * box (the Settings group grey) holding its own options — mute /
- * unmute, mark all as read, delete all messages, delete after 24h.
- * The OTP box carries the verification-code retention instead of
- * delete after 24h. A built-in can be renamed (display name only —
- * the classifier still files by the enum) and reordered, never
- * deleted; a renamed built-in shows a sub-text saying what it does.
- * A category with a colour takes the whole box background in that
- * colour (white text); the little colour dot is gone.
+ * Categories overhaul — the categories management screen: every
+ * category (built-in + custom, one order) as a bordered pill
+ * wrapping over multiple rows, drag-reordered by its menu
+ * handle in one continuous gesture (no tiny up/down arrows).
+ * The chosen pill fills with its colour (brand blue when it has
+ * none); its three dots open the full-screen details editor
+ * (name, manual include/exclude chats, colour, only unread,
+ * include muted, mute notifications, mark all as read, delete
+ * all messages, delete after 24h / OTP retention, delete
+ * category at the bottom, Save). The + button creates a
+ * category; the custom filter rules stay below the pills.
+ * Reached from the tab row's "+" circle and from Settings,
+ * both gate-checked before navigating here.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,11 +88,53 @@ fun CustomCategoriesScreen(
     val filterRules by viewModel.filterRules.collectAsStateWithLifecycle()
     val customCategories by viewModel.customCategories.collectAsStateWithLifecycle()
     val isPro by viewModel.isPro.collectAsStateWithLifecycle()
+    val chats by viewModel.conversations.collectAsStateWithLifecycle()
+    val includedByKey by viewModel.includedIdsByKey.collectAsStateWithLifecycle()
     var createOpen by remember { mutableStateOf(false) }
-    var renameFor by remember { mutableStateOf<CategoryManageItem?>(null) }
+    var chosenKey by remember { mutableStateOf<String?>(null) }
+    var detailsKey by remember { mutableStateOf<String?>(null) }
     var confirmDeleteFor by remember { mutableStateOf<CategoryManageItem?>(null) }
     var confirmDeleteAllFor by remember { mutableStateOf<CategoryManageItem?>(null) }
     val cs = MaterialTheme.colorScheme
+    val detailsItem = items.firstOrNull { it.key.storageKey() == detailsKey }
+    if (detailsItem != null) {
+        CategoryDetailsScreen(
+            item = detailsItem,
+            chats = chats,
+            includedIds = includedByKey[detailsItem.key.storageKey()].orEmpty(),
+            retention = retention,
+            isClientMode = isClientMode,
+            onBack = { detailsKey = null },
+            onSave = { draft ->
+                viewModel.saveDetails(detailsItem, draft)
+                detailsKey = null
+            },
+            onMarkAllRead = { viewModel.markAllRead(detailsItem) },
+            onDeleteAllRequested = if (isClientMode) {
+                null
+            } else {
+                { confirmDeleteAllFor = detailsItem }
+            },
+            onDeleteRequested = { confirmDeleteFor = detailsItem },
+            onSetRetention = viewModel::setVerificationCodeRetention,
+        )
+        CategoryConfirmDialogs(
+            confirmDeleteFor = confirmDeleteFor,
+            confirmDeleteAllFor = confirmDeleteAllFor,
+            onDismissDelete = { confirmDeleteFor = null },
+            onDismissDeleteAll = { confirmDeleteAllFor = null },
+            onDelete = { item ->
+                if (item.key is CategoryManageKey.Custom) viewModel.delete(item.key.id)
+                confirmDeleteFor = null
+                detailsKey = null
+            },
+            onDeleteAll = { item ->
+                viewModel.deleteAllMessages(item)
+                confirmDeleteAllFor = null
+            },
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -117,7 +155,7 @@ fun CustomCategoriesScreen(
                 onClick = { createOpen = true },
                 modifier = Modifier.size(56.dp),
                 shape = androidx.compose.material3.FloatingActionButtonDefaults.shape,
-                containerColor = com.relay.sms.ui.theme.brandBlue(),
+                containerColor = brandBlue(),
                 contentColor = com.relay.sms.ui.theme.onBrandBlue(),
             ) {
                 Icon(
@@ -128,42 +166,49 @@ fun CustomCategoriesScreen(
             }
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
-            items(items, key = { it.key.storageKey() }) { item ->
-                CategoryManageBox(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.category_manage_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            DragReorderFlow(
+                items = items,
+                keyOf = { it.key.storageKey() },
+                onReorder = { ordered -> viewModel.reorderItems(ordered) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { item, dragging, handle ->
+                CategoryManagePill(
                     item = item,
-                    isFirst = item == items.first(),
-                    isLast = item == items.last(),
-                    retention = retention,
-                    onRename = { renameFor = item },
-                    onMoveUp = { viewModel.moveItem(item, -1) },
-                    onMoveDown = { viewModel.moveItem(item, 1) },
-                    onDelete = { confirmDeleteFor = item },
-                    onToggleMute = { viewModel.toggleMute(item) },
-                    onMarkAllRead = { viewModel.markAllRead(item) },
-                    // Client mode: Delete-all gated off (no
-                    // delete frame to the hub).
-                    onDeleteAllRequested = if (isClientMode) {
-                        null
-                    } else {
-                        { confirmDeleteAllFor = item }
+                    chosen = chosenKey == item.key.storageKey(),
+                    dragging = dragging,
+                    handle = handle,
+                    onChoose = { chosenKey = item.key.storageKey() },
+                    onDetails = {
+                        chosenKey = item.key.storageKey()
+                        detailsKey = item.key.storageKey()
                     },
-                    onToggleAutoDelete = { viewModel.toggleAutoDelete(item) },
-                    onSetRetention = viewModel::setVerificationCodeRetention,
                 )
             }
+            Spacer(Modifier.height(24.dp))
             // Relay Pro — the custom filter rules, below the
-            // category boxes they file into.
-            item(key = "custom_filters") {
-                CustomFiltersSection(
-                    rules = filterRules,
-                    customCategories = customCategories,
-                    isPro = isPro,
-                    onSave = viewModel::saveFilterRule,
-                    onSetEnabled = viewModel::setFilterRuleEnabled,
-                    onDelete = viewModel::deleteFilterRule,
-                )
-            }
+            // category pills they file into.
+            CustomFiltersSection(
+                rules = filterRules,
+                customCategories = customCategories,
+                isPro = isPro,
+                onSave = viewModel::saveFilterRule,
+                onSetEnabled = viewModel::setFilterRuleEnabled,
+                onDelete = viewModel::deleteFilterRule,
+            )
+            Spacer(Modifier.height(80.dp))
         }
     }
 
@@ -178,30 +223,122 @@ fun CustomCategoriesScreen(
             },
         )
     }
-    val renameTarget = renameFor
-    if (renameTarget != null) {
-        val builtin = renameTarget.builtin
-        CustomCategoryEditDialog(
-            currentName = renameTarget.name
-                ?: builtin?.let { categoryLabel(it) },
-            currentColorArgb = renameTarget.colorArgb,
-            onDismiss = { renameFor = null },
-            onConfirm = { name, colorArgb ->
-                if (builtin != null) {
-                    viewModel.renameBuiltin(builtin, name)
-                } else if (renameTarget.key is CategoryManageKey.Custom) {
-                    viewModel.rename(renameTarget.key.id, name, colorArgb)
-                }
-                renameFor = null
-            },
-            // A built-in rename has no colour to pick.
-            showColor = builtin == null,
-        )
+    CategoryConfirmDialogs(
+        confirmDeleteFor = confirmDeleteFor,
+        confirmDeleteAllFor = confirmDeleteAllFor,
+        onDismissDelete = { confirmDeleteFor = null },
+        onDismissDeleteAll = { confirmDeleteAllFor = null },
+        onDelete = { item ->
+            if (item.key is CategoryManageKey.Custom) viewModel.delete(item.key.id)
+            confirmDeleteFor = null
+        },
+        onDeleteAll = { item ->
+            viewModel.deleteAllMessages(item)
+            confirmDeleteAllFor = null
+        },
+    )
+}
+
+/**
+ * One bordered category pill: menu drag handle, name, muted
+ * bell, PRO pill for a custom category without Pro, and the
+ * three dots that open the details editor. The chosen pill
+ * fills with its colour (brand blue when it has none) and
+ * reads white; an unchosen pill with a colour takes that
+ * colour as its border and label.
+ */
+@Composable
+private fun CategoryManagePill(
+    item: CategoryManageItem,
+    chosen: Boolean,
+    dragging: Boolean,
+    handle: Modifier,
+    onChoose: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val isPro = rememberIsPro()
+    val custom = item.key is CategoryManageKey.Custom
+    val color = item.colorArgb?.let { Color(it) }
+    val fill = if (chosen) color ?: brandBlue() else cs.surface
+    val borderColor = when {
+        chosen -> color ?: brandBlue()
+        color != null -> color
+        else -> cs.outline
     }
+    val contentColor = when {
+        chosen -> Color.White
+        color != null -> color
+        else -> cs.onSurface
+    }
+    val title = item.name ?: item.builtin?.let { categoryLabel(it) }.orEmpty()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .alpha(if (dragging) 0.85f else 1f)
+            .clip(CircleShape)
+            .background(fill)
+            .border(1.5.dp, borderColor, CircleShape)
+            .clickable(onClick = onChoose)
+            .proDim(isPro || !custom)
+            .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+    ) {
+        Box(
+            modifier = handle.size(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_drag_bar),
+                contentDescription = stringResource(R.string.category_drag_reorder),
+                tint = contentColor.copy(alpha = 0.65f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            maxLines = 1,
+        )
+        if (item.muted) {
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Outlined.NotificationsOff,
+                contentDescription = null,
+                tint = contentColor.copy(alpha = 0.7f),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        if (custom && !isPro) {
+            Spacer(Modifier.width(6.dp))
+            ProPill()
+        }
+        IconButton(onClick = onDetails, modifier = Modifier.size(36.dp)) {
+            Icon(
+                painter = painterResource(R.drawable.ic_more_vert_tall),
+                contentDescription = stringResource(R.string.category_details),
+                tint = contentColor,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+/** The delete-category and delete-all-messages confirmations. */
+@Composable
+private fun CategoryConfirmDialogs(
+    confirmDeleteFor: CategoryManageItem?,
+    confirmDeleteAllFor: CategoryManageItem?,
+    onDismissDelete: () -> Unit,
+    onDismissDeleteAll: () -> Unit,
+    onDelete: (CategoryManageItem) -> Unit,
+    onDeleteAll: (CategoryManageItem) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
     val deleteTarget = confirmDeleteFor
     if (deleteTarget != null && deleteTarget.key is CategoryManageKey.Custom) {
         RelayDialog(
-            onDismissRequest = { confirmDeleteFor = null },
+            onDismissRequest = onDismissDelete,
             title = stringResource(R.string.custom_category_delete_title),
             content = {
                 Text(
@@ -216,16 +353,13 @@ fun CustomCategoriesScreen(
             confirmButton = {
                 RelayDestructiveButton(
                     text = stringResource(R.string.action_delete),
-                    onClick = {
-                        viewModel.delete(deleteTarget.key.id)
-                        confirmDeleteFor = null
-                    },
+                    onClick = { onDelete(deleteTarget) },
                 )
             },
             dismissButton = {
                 RelayTextButton(
                     text = stringResource(R.string.action_cancel),
-                    onClick = { confirmDeleteFor = null },
+                    onClick = onDismissDelete,
                 )
             },
         )
@@ -235,198 +369,8 @@ fun CustomCategoriesScreen(
         DeleteAllCustomCategoryConfirmDialog(
             categoryName = deleteAllTarget.name
                 ?: deleteAllTarget.builtin?.let { categoryLabel(it) },
-            onDismiss = { confirmDeleteAllFor = null },
-            onConfirm = {
-                viewModel.deleteAllMessages(deleteAllTarget)
-                confirmDeleteAllFor = null
-            },
+            onDismiss = onDismissDeleteAll,
+            onConfirm = { onDeleteAll(deleteAllTarget) },
         )
-    }
-}
-
-/**
- * Round 67 — one category box: the gray Settings-group background
- * with rounded edges, or the category's whole colour when one is set
- * (white text then — the palette is WCAG AA against white). The
- * header row (name + up/down + delete) opens the rename dialog on
- * tap; below it, the box's own options — mute / unmute, mark all as
- * read, delete all messages, and delete after 24h, or the
- * verification-code retention for OTP.
- */
-@Composable
-private fun CategoryManageBox(
-    item: CategoryManageItem,
-    isFirst: Boolean,
-    isLast: Boolean,
-    retention: VerificationCodeRetention,
-    onRename: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onDelete: () -> Unit,
-    onToggleMute: () -> Unit,
-    onMarkAllRead: () -> Unit,
-    /** Null in client mode: Delete-all is gated off on a linked device. */
-    onDeleteAllRequested: (() -> Unit)?,
-    onToggleAutoDelete: () -> Unit,
-    onSetRetention: (VerificationCodeRetention) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    // The Settings group grey: one step lighter in dark mode, same
-    // surface-luminance split as RelayGroupItem.
-    val surfaceLuma = 0.2126f * cs.surface.red + 0.7152f * cs.surface.green +
-        0.0722f * cs.surface.blue
-    val gray = if (surfaceLuma < 0.5f) cs.surfaceContainerHigh else cs.surfaceContainer
-    val color = item.colorArgb?.let { Color(it) }
-    val boxColor = color ?: gray
-    val onBox = if (color != null) Color.White else cs.onSurface
-    val onBoxVariant = if (color != null) Color.White.copy(alpha = 0.8f) else cs.onSurfaceVariant
-    val destructive = if (color != null) Color.White else cs.error
-    val title = item.name ?: item.builtin?.let { categoryLabel(it) }.orEmpty()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(boxColor)
-            .padding(vertical = 4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onRename)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = onBox,
-                )
-                val descriptionRes = item.descriptionRes
-                if (descriptionRes != null) {
-                    Text(
-                        text = stringResource(descriptionRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = onBoxVariant,
-                    )
-                }
-            }
-            IconButton(onClick = onMoveUp, enabled = !isFirst) {
-                Icon(
-                    Icons.Outlined.KeyboardArrowUp,
-                    contentDescription = stringResource(R.string.custom_category_move_up),
-                    tint = onBox,
-                )
-            }
-            IconButton(onClick = onMoveDown, enabled = !isLast) {
-                Icon(
-                    Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.custom_category_move_down),
-                    tint = onBox,
-                )
-            }
-            if (item.canDelete) {
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        painterResource(R.drawable.ic_trash),
-                        contentDescription = stringResource(R.string.custom_category_delete),
-                        tint = destructive,
-                    )
-                }
-            }
-        }
-        HorizontalDivider(
-            color = onBox.copy(alpha = 0.12f),
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        CategoryBoxOption(
-            icon = Icons.Outlined.NotificationsOff,
-            label = stringResource(
-                if (item.muted) R.string.action_unmute else R.string.action_mute,
-            ),
-            textColor = onBox,
-            onClick = onToggleMute,
-        )
-        CategoryBoxOption(
-            icon = Icons.Outlined.MarkEmailRead,
-            label = stringResource(R.string.action_mark_all_read),
-            textColor = onBox,
-            onClick = onMarkAllRead,
-        )
-        if (item.isOtp) {
-            // OTP keeps mute / mark-all-read / delete-all, but the
-            // retention picker replaces delete after 24h: a code
-            // deleted after 24h by one rule and kept by the other
-            // would be two rules fighting over one message.
-            VerificationCodeRetentionSection(
-                retention = retention,
-                onSetRetention = onSetRetention,
-            )
-        } else {
-            CategoryBoxOption(
-                icon = Icons.Outlined.AutoDelete,
-                label = stringResource(R.string.category_menu_auto_delete_24h),
-                textColor = onBox,
-                onClick = onToggleAutoDelete,
-                trailing = {
-                    Switch(
-                        checked = item.autoDeleteEnabled,
-                        onCheckedChange = { onToggleAutoDelete() },
-                    )
-                },
-            )
-        }
-        if (onDeleteAllRequested != null) {
-            CategoryBoxOption(
-                iconPainter = painterResource(R.drawable.ic_trash),
-                label = stringResource(R.string.category_menu_delete_all),
-                textColor = destructive,
-                onClick = onDeleteAllRequested,
-            )
-        }
-    }
-}
-
-/** Round 67 — one option row inside a category box. */
-@Composable
-private fun CategoryBoxOption(
-    icon: ImageVector? = null,
-    iconPainter: androidx.compose.ui.graphics.painter.Painter? = null,
-    label: String,
-    textColor: Color,
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = textColor,
-                modifier = Modifier.size(24.dp),
-            )
-        } else if (iconPainter != null) {
-            Icon(
-                painter = iconPainter,
-                contentDescription = null,
-                tint = textColor,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = textColor,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 16.dp),
-        )
-        if (trailing != null) trailing()
     }
 }

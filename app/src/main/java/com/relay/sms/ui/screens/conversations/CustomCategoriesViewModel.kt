@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.CustomFilterRule
+import com.relay.sms.domain.categories.ManagedCategorySync
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoOpClientSendGateway
@@ -112,8 +113,56 @@ class CustomCategoriesViewModel @Inject constructor(
             appSettings.conversations.mutedCustomCategoryIds,
             appSettings.conversations.autoDelete24hCategories,
             appSettings.conversations.autoDelete24hCustomCategoryIds,
+            appSettings.conversations.builtinCategoryColors,
+            appSettings.conversations.categoryOnlyUnreadKeys,
+            appSettings.conversations.categoryHideMutedKeys,
+            appSettings.conversations.categoryExcludedConversationIds,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Categories overhaul — every conversation for the details
+     * editor's include/exclude lists (title, unread, muted),
+     * most recent first.
+     */
+    val conversations: StateFlow<List<CategoryChatRow>> =
+        conversationRepo.observeAll(includeArchived = false)
+            .map { rows ->
+                rows.filter { !it.inVault && !it.blocked }
+                    .sortedByDescending { it.lastMessageAt }
+                    .map {
+                        CategoryChatRow(
+                            id = it.id,
+                            title = it.displayName?.takeIf { name -> name.isNotBlank() }
+                                ?: it.addresses.firstOrNull()?.raw.orEmpty(),
+                            unreadCount = it.unreadCount,
+                            muted = it.muted,
+                        )
+                    }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Categories overhaul — the manually included conversation
+     * ids per category storage key (explicit assignments only:
+     * the details editor's Include list; classifier-filed chats
+     * are not manual includes).
+     */
+    val includedIdsByKey: StateFlow<Map<String, Set<Long>>> = combine(
+        repo.observeAllAssignments(),
+        repo.observeAllBuiltinAssignments(),
+    ) { customAssignments, builtinAssignments ->
+        val byKey = HashMap<String, MutableSet<Long>>()
+        for ((categoryId, ids) in customAssignments) {
+            byKey.getOrPut("custom:$categoryId") { HashSet() } += ids
+        }
+        for ((conversationId, categories) in builtinAssignments) {
+            for (category in categories) {
+                byKey.getOrPut("builtin:${category.name}") { HashSet() } += conversationId
+            }
+        }
+        byKey
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /**
      * Round 72 — a built-in category's conversation ids, resolved
@@ -170,6 +219,7 @@ class CustomCategoriesViewModel @Inject constructor(
                 )
             }
         }
+        pushManagedToHub(createdLocalId = id)
     }
 
     fun rename(categoryId: Long, name: String, colorArgb: Int?) = viewModelScope.launch {
@@ -193,35 +243,200 @@ class CustomCategoriesViewModel @Inject constructor(
     }
 
     /**
-     * Round 67 — moves one box one step up (`direction = -1`) or
-     * down (`+1`) in the single merged order. The persisted key
-     * list swaps; when the swapped neighbour is also a custom
-     * category, the sort orders swap too (via [repo.move]), so the
-     * tab row — which orders customs by sort order — follows the
-     * move. A move past a built-in needs no sort-order change: the
-     * custom's order among customs is unchanged.
+     * Categories overhaul — the drag-reorder drop: the whole
+     * pill order persists (storage keys), and the customs' sort
+     * orders follow it so the tab row agrees. On a linked
+     * tablet the whole managed set then rides
+     * `set_custom_categories` to the hub.
      */
-    fun moveItem(item: CategoryManageItem, direction: Int) = viewModelScope.launch {
-        val current = items.value.map { it.key }
-        val index = current.indexOf(item.key)
-        val neighbour = if (direction < 0) index - 1 else index + 1
-        if (index < 0 || neighbour !in current.indices) return@launch
-        val first = current[index]
-        val second = current[neighbour]
-        if (first is CategoryManageKey.Custom && second is CategoryManageKey.Custom) {
-            repo.move(first.id, up = direction < 0)
-        }
-        val swapped = current.toMutableList().also {
-            it[index] = second
-            it[neighbour] = first
-        }
+    fun reorderItems(ordered: List<CategoryManageItem>) = viewModelScope.launch {
         settings.update {
             it.copy(
                 conversations = it.conversations.copy(
-                    categoryOrder = swapped.map { key -> key.storageKey() },
+                    categoryOrder = ordered.map { item -> item.key.storageKey() },
                 ),
             )
         }
+        repo.reorder(
+            ordered.mapNotNull { (it.key as? CategoryManageKey.Custom)?.id },
+        )
+        pushManagedToHub()
+    }
+
+    /**
+     * Categories overhaul — the full-screen details editor's
+     * Save: name, colour, manual include/exclude, only-unread,
+     * include-muted, mute notifications and delete-after-24h
+     * land together. Manual includes/excludes rewrite each
+     * changed conversation's explicit assignment preserving its
+     * other categories; an excluded chat also rides the
+     * exclusion store (kept out even when the classifier files
+     * it here). [defaultName] is the built-in's localized
+     * default label: saving it clears the rename override.
+     */
+    fun saveDetails(item: CategoryManageItem, draft: CategoryDetailsDraft) =
+        viewModelScope.launch {
+            val trimmed = draft.name.trim()
+            if (trimmed.isEmpty()) return@launch
+            when (val key = item.key) {
+                is CategoryManageKey.Builtin -> settings.update {
+                    val conv = it.conversations
+                    val names = if (trimmed == draft.defaultName) {
+                        conv.builtinCategoryNames - key.category
+                    } else {
+                        conv.builtinCategoryNames + (key.category to trimmed)
+                    }
+                    val colors = if (draft.colorArgb == null) {
+                        conv.builtinCategoryColors - key.category
+                    } else {
+                        conv.builtinCategoryColors + (key.category to draft.colorArgb)
+                    }
+                    it.copy(
+                        conversations = conv.copy(
+                            builtinCategoryNames = names,
+                            builtinCategoryColors = colors,
+                        ),
+                    )
+                }
+                is CategoryManageKey.Custom -> repo.rename(key.id, trimmed, draft.colorArgb)
+            }
+            applyManualMembership(item, draft)
+            val storageKey = item.key.storageKey()
+            settings.update {
+                val conv = it.conversations
+                it.copy(
+                    conversations = conv.copy(
+                        categoryOnlyUnreadKeys = if (draft.onlyUnread) {
+                            conv.categoryOnlyUnreadKeys + storageKey
+                        } else {
+                            conv.categoryOnlyUnreadKeys - storageKey
+                        },
+                        categoryHideMutedKeys = if (draft.includeMuted) {
+                            conv.categoryHideMutedKeys - storageKey
+                        } else {
+                            conv.categoryHideMutedKeys + storageKey
+                        },
+                        categoryExcludedConversationIds = if (draft.excludedIds.isEmpty()) {
+                            conv.categoryExcludedConversationIds - storageKey
+                        } else {
+                            conv.categoryExcludedConversationIds +
+                                (storageKey to draft.excludedIds)
+                        },
+                        mutedCategories = when {
+                            item.builtin == null -> conv.mutedCategories
+                            draft.muted -> conv.mutedCategories + item.builtin
+                            else -> conv.mutedCategories - item.builtin
+                        },
+                        mutedCustomCategoryIds = when (val key = item.key) {
+                            is CategoryManageKey.Builtin -> conv.mutedCustomCategoryIds
+                            is CategoryManageKey.Custom -> if (draft.muted) {
+                                conv.mutedCustomCategoryIds + key.id
+                            } else {
+                                conv.mutedCustomCategoryIds - key.id
+                            }
+                        },
+                        autoDelete24hCategories = when {
+                            item.builtin == null -> conv.autoDelete24hCategories
+                            draft.autoDeleteEnabled ->
+                                conv.autoDelete24hCategories + item.builtin
+                            else -> conv.autoDelete24hCategories - item.builtin
+                        },
+                        autoDelete24hCustomCategoryIds = when (val key = item.key) {
+                            is CategoryManageKey.Builtin ->
+                                conv.autoDelete24hCustomCategoryIds
+                            is CategoryManageKey.Custom -> if (draft.autoDeleteEnabled) {
+                                conv.autoDelete24hCustomCategoryIds + key.id
+                            } else {
+                                conv.autoDelete24hCustomCategoryIds - key.id
+                            }
+                        },
+                    ),
+                )
+            }
+            pushManagedToHub()
+        }
+
+    /** The include/exclude half of [saveDetails]. */
+    private suspend fun applyManualMembership(
+        item: CategoryManageItem,
+        draft: CategoryDetailsDraft,
+    ) {
+        val storageKey = item.key.storageKey()
+        val before = includedIdsByKey.value[storageKey].orEmpty()
+        val changed = (draft.includedIds - before) + (before - draft.includedIds) +
+            draft.excludedIds.intersect(before)
+        for (conversationId in changed) {
+            val builtins = repo.observeBuiltinAssignmentsForConversation(conversationId)
+                .first()
+                .toMutableSet()
+            val customs = repo.observeCategoryIdsForConversation(conversationId)
+                .first()
+                .toMutableList()
+            val include = conversationId in draft.includedIds
+            when (val key = item.key) {
+                is CategoryManageKey.Builtin ->
+                    if (include) builtins += key.category else builtins -= key.category
+                is CategoryManageKey.Custom ->
+                    if (include) {
+                        if (key.id !in customs) customs += key.id
+                    } else {
+                        customs -= key.id
+                    }
+            }
+            repo.setExplicitAssignment(conversationId, builtins, customs)
+        }
+    }
+
+    /**
+     * Client mode: the hub owns the category set, so the whole
+     * managed set rides `set_custom_categories` after a local
+     * edit and the hub's `custom_categories` broadcast replaces
+     * the local mirror — the convergence path, like the filter
+     * rules. Hub mode: the categories collector broadcasts the
+     * change itself, nothing to send.
+     */
+    private suspend fun pushManagedToHub(createdLocalId: Long? = null) {
+        if (!clientSend.isClientMode()) return
+        val conv = settings.flow.first().conversations
+        val currentItems = buildCategoryManageItems(
+            repo.observeAll().first(),
+            conv.builtinCategoryNames,
+            conv.categoryOrder,
+            conv.mutedCategories,
+            conv.mutedCustomCategoryIds,
+            conv.autoDelete24hCategories,
+            conv.autoDelete24hCustomCategoryIds,
+            conv.builtinCategoryColors,
+            conv.categoryOnlyUnreadKeys,
+            conv.categoryHideMutedKeys,
+            conv.categoryExcludedConversationIds,
+        )
+        val included = includedIdsByKey.value
+        clientSend.setCustomCategories(
+            currentItems.map { item ->
+                val storageKey = item.key.storageKey()
+                ManagedCategorySync(
+                    builtin = item.builtin,
+                    customId = (item.key as? CategoryManageKey.Custom)?.id
+                        ?.takeIf { it != createdLocalId },
+                    clientId = if (
+                        (item.key as? CategoryManageKey.Custom)?.id == createdLocalId
+                    ) {
+                        "local-$createdLocalId"
+                    } else {
+                        null
+                    },
+                    name = item.name ?: item.builtin?.let { builtinEnglishLabel(it) }
+                        .orEmpty(),
+                    colorArgb = item.colorArgb,
+                    onlyUnread = item.onlyUnread,
+                    includeMuted = item.includeMuted,
+                    muted = item.muted,
+                    includedIds = included[storageKey].orEmpty().toList(),
+                    excludedIds = item.excludedConversationIds.toList(),
+                )
+            },
+        )
     }
 
     /**
@@ -240,9 +455,16 @@ class CustomCategoriesViewModel @Inject constructor(
                     mutedCustomCategoryIds = it.conversations.mutedCustomCategoryIds - categoryId,
                     autoDelete24hCustomCategoryIds =
                     it.conversations.autoDelete24hCustomCategoryIds - categoryId,
+                    categoryOnlyUnreadKeys =
+                    it.conversations.categoryOnlyUnreadKeys - key,
+                    categoryHideMutedKeys =
+                    it.conversations.categoryHideMutedKeys - key,
+                    categoryExcludedConversationIds =
+                    it.conversations.categoryExcludedConversationIds - key,
                 ),
             )
         }
+        pushManagedToHub()
     }
 
     /**
@@ -439,6 +661,10 @@ internal fun buildCategoryManageItems(
     mutedCustomIds: Set<Long>,
     autoDeleteCategories: Set<MessageCategory>,
     autoDeleteCustomIds: Set<Long>,
+    builtinColors: Map<MessageCategory, Int> = emptyMap(),
+    onlyUnreadKeys: Set<String> = emptySet(),
+    hideMutedKeys: Set<String> = emptySet(),
+    excludedByKey: Map<String, Set<Long>> = emptyMap(),
 ): List<CategoryManageItem> {
     val customById = customCategories.associateBy { it.id }
     return mergeCategoryOrder(persistedKeys, customCategories).mapNotNull { key ->
@@ -450,11 +676,14 @@ internal fun buildCategoryManageItems(
                     builtin = key.category,
                     name = override,
                     descriptionRes = override?.let { builtinCategoryDescriptionRes(key.category) },
-                    colorArgb = null,
+                    colorArgb = builtinColors[key.category],
                     muted = key.category in mutedCategories,
                     autoDeleteEnabled = key.category in autoDeleteCategories,
                     isOtp = key.category == MessageCategory.OTP,
                     canDelete = false,
+                    onlyUnread = key.storageKey() in onlyUnreadKeys,
+                    includeMuted = key.storageKey() !in hideMutedKeys,
+                    excludedConversationIds = excludedByKey[key.storageKey()].orEmpty(),
                 )
             }
             is CategoryManageKey.Custom -> {
@@ -469,8 +698,46 @@ internal fun buildCategoryManageItems(
                     autoDeleteEnabled = key.id in autoDeleteCustomIds,
                     isOtp = false,
                     canDelete = true,
+                    onlyUnread = key.storageKey() in onlyUnreadKeys,
+                    includeMuted = key.storageKey() !in hideMutedKeys,
+                    excludedConversationIds = excludedByKey[key.storageKey()].orEmpty(),
                 )
             }
         }
     }
+}
+
+/** Categories overhaul — one chat row in the details editor's lists. */
+data class CategoryChatRow(
+    val id: Long,
+    val title: String,
+    val unreadCount: Int,
+    val muted: Boolean,
+)
+
+/**
+ * Categories overhaul — the details editor's draft, saved whole
+ * by [CustomCategoriesViewModel.saveDetails]. [defaultName] is
+ * the built-in's localized default label (null for customs):
+ * saving it clears the rename override instead of freezing it.
+ */
+data class CategoryDetailsDraft(
+    val name: String,
+    val defaultName: String?,
+    val colorArgb: Int?,
+    val includedIds: Set<Long>,
+    val excludedIds: Set<Long>,
+    val onlyUnread: Boolean,
+    val includeMuted: Boolean,
+    val muted: Boolean,
+    val autoDeleteEnabled: Boolean,
+)
+
+/** The desktop contract's default English label for a built-in. */
+internal fun builtinEnglishLabel(category: MessageCategory): String = when (category) {
+    MessageCategory.PERSONAL -> "Personal"
+    MessageCategory.OTP -> "OTP"
+    MessageCategory.PROMOTIONAL -> "Promotional"
+    MessageCategory.TRANSACTIONS -> "Transactions"
+    MessageCategory.OTHER -> "Other"
 }

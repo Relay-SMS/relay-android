@@ -165,6 +165,22 @@ internal fun buildCustomCategoryTabs(
 }
 
 /**
+ * Categories overhaul — the selected category's view rules over
+ * its conversations: excluded chats are kept out (handled by
+ * the tab builders), [onlyUnread] shows only chats with unread
+ * messages, and [includeMuted] off hides muted chats. Pure, so
+ * the rules are unit-testable without a ViewModel.
+ */
+internal fun applyCategoryViewRules(
+    conversations: List<Conversation>,
+    onlyUnread: Boolean,
+    includeMuted: Boolean,
+): List<Conversation> = conversations.filter { conversation ->
+    (!onlyUnread || conversation.unreadCount > 0) &&
+        (includeMuted || !conversation.muted)
+}
+
+/**
  * Note category/Vault — the built-in category a note effectively
  * belongs to: its explicit built-in, or Personal when it has no
  * category at all (notes have always lived in Personal). Null when

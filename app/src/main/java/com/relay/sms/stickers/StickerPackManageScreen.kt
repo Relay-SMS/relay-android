@@ -15,7 +15,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +51,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,10 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -77,7 +72,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
@@ -85,6 +79,7 @@ import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackConflictResolution
+import com.relay.sms.ui.components.DragReorderFlow
 import com.relay.sms.ui.components.PackMenu
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
@@ -99,7 +94,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.roundToInt
 
 /** One image picked for an assembled pack, with its emoji slot. */
 private data class PickedStickerImage(
@@ -941,9 +935,12 @@ private fun ConflictPackRow(
 }
 
 /**
- * The installed-pack rows with drag-bar reorder. The local list
- * reorders live under the finger; the final order persists on
- * drag end and the drawer/bottom bar follow it.
+ * The installed-pack rows with menu-handle reorder. Categories
+ * overhaul — the same multi-row continuous drag as the
+ * category pills ([DragReorderFlow]): each row is a row of
+ * one, the dragged row follows the finger on both axes (never
+ * stuck to the left edge), the list reorders live underneath,
+ * and the final order persists on drag end.
  */
 @Composable
 private fun InstalledPackRows(
@@ -955,37 +952,24 @@ private fun InstalledPackRows(
     onRemovePack: (StickerPack) -> Unit,
     onSetPackActive: (StickerPack, Boolean) -> Unit,
 ) {
-    var ordered by remember { mutableStateOf(packs) }
-    var draggingId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(packs) {
-        if (draggingId == null) ordered = packs
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
-        ordered.forEach { pack ->
-            InstalledPackRow(
-                pack = pack,
-                dragging = draggingId == pack.id,
-                onDragStart = { draggingId = pack.id },
-                onDragBy = { steps ->
-                    val from = ordered.indexOfFirst { it.id == pack.id }
-                    val to = (from + steps).coerceIn(0, ordered.lastIndex)
-                    if (from >= 0 && to != from) {
-                        ordered = ordered.toMutableList().apply {
-                            add(to, removeAt(from))
-                        }
-                    }
-                },
-                onDragEnd = {
-                    draggingId = null
-                    onReorder(ordered.map { it.id })
-                },
-                onViewPack = onViewPack,
-                onSendPack = onSendPack,
-                onRenamePack = onRenamePack,
-                onRemovePack = onRemovePack,
-                onSetPackActive = onSetPackActive,
-            )
-        }
+    DragReorderFlow(
+        items = packs,
+        keyOf = { it.id },
+        onReorder = { ordered -> onReorder(ordered.map { it.id }) },
+        modifier = Modifier.fillMaxWidth(),
+        horizontalSpacing = 0,
+        verticalSpacing = ROW_GAP_DP,
+    ) { pack, dragging, handle ->
+        InstalledPackRow(
+            pack = pack,
+            dragging = dragging,
+            handle = handle,
+            onViewPack = onViewPack,
+            onSendPack = onSendPack,
+            onRenamePack = onRenamePack,
+            onRemovePack = onRemovePack,
+            onSetPackActive = onSetPackActive,
+        )
     }
 }
 
@@ -993,9 +977,7 @@ private fun InstalledPackRows(
 private fun InstalledPackRow(
     pack: StickerPack,
     dragging: Boolean,
-    onDragStart: () -> Unit,
-    onDragBy: (Int) -> Unit,
-    onDragEnd: () -> Unit,
+    handle: Modifier,
     onViewPack: (StickerPack) -> Unit,
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
@@ -1004,54 +986,25 @@ private fun InstalledPackRow(
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val density = LocalDensity.current
-    val rowStepPx = with(density) { (ROW_HEIGHT_DP + ROW_GAP_DP).dp.toPx() }
-    var dragOffset by remember(pack.id) { mutableFloatStateOf(0f) }
     var menuOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_HEIGHT_DP.dp)
-            .zIndex(if (dragging) 1f else 0f)
-            .graphicsLayer { translationY = if (dragging) dragOffset else 0f }
+            .alpha(if (dragging) 0.9f else 1f)
             .clip(RoundedCornerShape(24.dp))
             .background(groupColor())
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier
-                .size(40.dp)
-                .pointerInput(pack.id) {
-                    detectDragGestures(
-                        onDragStart = {
-                            dragOffset = 0f
-                            onDragStart()
-                        },
-                        onDragEnd = {
-                            dragOffset = 0f
-                            onDragEnd()
-                        },
-                        onDragCancel = {
-                            dragOffset = 0f
-                            onDragEnd()
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        dragOffset += dragAmount.y
-                        val steps = (dragOffset / rowStepPx).roundToInt()
-                        if (steps != 0) {
-                            onDragBy(steps)
-                            dragOffset -= steps * rowStepPx
-                        }
-                    }
-                },
+            modifier = handle.size(40.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_drag_bar),
-                contentDescription = null,
+                contentDescription = stringResource(R.string.category_drag_reorder),
                 tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(24.dp),
             )

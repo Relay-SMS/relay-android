@@ -435,7 +435,7 @@ fun CustomCategoryEditDialog(
 
 /** Round 64 — one colour swatch in the category dialog's palette row. */
 @Composable
-private fun ColorSwatch(
+internal fun ColorSwatch(
     color: Color?,
     selected: Boolean,
     contentDescription: String,

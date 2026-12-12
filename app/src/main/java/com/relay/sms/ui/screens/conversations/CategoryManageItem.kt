@@ -37,4 +37,10 @@ data class CategoryManageItem(
     val autoDeleteEnabled: Boolean,
     val isOtp: Boolean,
     val canDelete: Boolean,
+    /** Categories overhaul — the view shows only unread chats. */
+    val onlyUnread: Boolean = false,
+    /** Categories overhaul — muted chats show in the view. */
+    val includeMuted: Boolean = true,
+    /** Categories overhaul — chats explicitly kept out. */
+    val excludedConversationIds: Set<Long> = emptySet(),
 )

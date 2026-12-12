@@ -87,6 +87,8 @@ data class CategoryTab(
     val unreadCount: Int,
     val muted: Boolean,
     val displayName: String? = null,
+    /** Categories overhaul — the built-in's chosen colour, if any. */
+    val colorArgb: Int? = null,
 )
 
 /**
@@ -755,7 +757,18 @@ class ConversationsViewModel @Inject constructor(
         // category filter, so every tab's ids are present whatever is
         // selected). Hidden with the built-in tabs when categories are
         // switched off.
+        // Categories overhaul — excluded chats per category, by
+        // storage key in settings; split into the built-in and
+        // custom maps the tab builders read.
+        val excluded = s.conversations.categoryExcludedConversationIds
+        val excludedBuiltins = MessageCategory.entries.associateWith { category ->
+            excluded["builtin:${category.name}"].orEmpty()
+        }
         val customIds = customCategoryConversationIds(matched, routed.customAssignments)
+            .mapValues { (categoryId, ids) ->
+                ids.filter { it !in excluded["custom:$categoryId"].orEmpty() }
+            }
+            .filterValues { it.isNotEmpty() }
         // The assign sheet reads the EXPLICIT assignments only, so
         // saving from it pins a manual assignment instead of
         // baking a rule outcome in.
@@ -782,14 +795,29 @@ class ConversationsViewModel @Inject constructor(
             orderedBuiltinCategories(s.conversations.categoryOrder),
             s.conversations.builtinCategoryNames,
             noteCategories,
+            s.conversations.builtinCategoryColors,
+            excludedBuiltins,
         )
         // Round 64 — a selected custom tab filters by assignment
         // instead of by the built-in classifier category.
-        val visible = if (effectiveSelectedCustom != null) {
-            applyCustomCategoryFilter(matched, effectiveSelectedCustom, routed.customAssignments)
-        } else {
-            visibleBuiltIn
+        // Categories overhaul — then the selected category's
+        // view rules (only unread / include muted) apply.
+        val selectedKey = when {
+            effectiveSelectedCustom != null -> "custom:$effectiveSelectedCustom"
+            effectiveSelected != null -> "builtin:${effectiveSelected.name}"
+            else -> null
         }
+        val visible = applyCategoryViewRules(
+            conversations = if (effectiveSelectedCustom != null) {
+                applyCustomCategoryFilter(matched, effectiveSelectedCustom, customIds)
+            } else {
+                visibleBuiltIn
+            },
+            onlyUnread = selectedKey != null &&
+                selectedKey in s.conversations.categoryOnlyUnreadKeys,
+            includeMuted = selectedKey == null ||
+                selectedKey !in s.conversations.categoryHideMutedKeys,
+        )
         // Round 62 — the per-category ids for the sheet's actions,
         // from the same pre-filter list as the tabs (see
         // [categoryConversationIds]). Round 67 — the EFFECTIVE ids:
@@ -1986,6 +2014,8 @@ internal fun applyCategoryFilter(
     builtinOrder: List<MessageCategory> = MessageCategory.entries,
     displayNames: Map<MessageCategory, String> = emptyMap(),
     noteCategories: Set<MessageCategory> = emptySet(),
+    colors: Map<MessageCategory, Int> = emptyMap(),
+    excludedByCategory: Map<MessageCategory, Set<Long>> = emptyMap(),
 ): Pair<List<Conversation>, List<CategoryTab>> {
     // Round 12 — categories hidden: the full list, no tabs, no filter —
     // even if a category was selected before the toggle went off.
@@ -1997,6 +2027,9 @@ internal fun applyCategoryFilter(
             explicitBuiltins,
             explicitCustomIds,
         )) {
+            // Categories overhaul — an excluded chat is kept out
+            // of the category's tab count and view alike.
+            if (conversation.id in excludedByCategory[category].orEmpty()) continue
             byCategory.getOrPut(category) { ArrayList() } += conversation
         }
     }
@@ -2008,6 +2041,7 @@ internal fun applyCategoryFilter(
         builtinOrder,
         displayNames,
         noteCategories,
+        colors,
     )
     val visible = if (selected == null) matched else byCategory[selected].orEmpty()
     return visible to tabs
@@ -2034,6 +2068,7 @@ internal fun buildCategoryTabs(
     builtinOrder: List<MessageCategory> = MessageCategory.entries,
     displayNames: Map<MessageCategory, String> = emptyMap(),
     noteCategories: Set<MessageCategory> = emptySet(),
+    colors: Map<MessageCategory, Int> = emptyMap(),
 ): List<CategoryTab> {
     val tabs = ArrayList<CategoryTab>(MessageCategory.entries.size + 1)
     tabs += CategoryTab(category = null, unreadCount = totalUnread, muted = false)
@@ -2047,6 +2082,7 @@ internal fun buildCategoryTabs(
                 unreadCount = inCategory.sumOf { it.unreadCount },
                 muted = category in muted,
                 displayName = displayNames[category],
+                colorArgb = colors[category],
             )
         }
     }

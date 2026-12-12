@@ -413,7 +413,11 @@ fun SettingsVaultPinDialogs(
     snackbarHost: SnackbarHostState,
     rootScope: CoroutineScope,
 ) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Lint — snackbar labels hoisted into composition
+    // (LocalContextGetResourceValueCall), like the event
+    // collector below.
+    val vaultPinSavedMsg = stringResource(R.string.settings_vault_pin_saved)
+    val vaultPinClearedMsg = stringResource(R.string.settings_vault_pin_cleared)
     // v1.13.0 — Dialog setup PIN/pass coffre : saisie + confirmation.
     // v1.27.10 — le MEME dialogue sert au remplacement, avec un champ « PIN actuel » en tete
     // des lors qu'un PIN est deja en place. Un seul aller-retour, donc aucune autorisation a
@@ -428,7 +432,7 @@ fun SettingsVaultPinDialogs(
             onSaved = {
                 dialogs.vaultPinSetupOpen = false
                 rootScope.launch {
-                    snackbarHost.showSnackbar(ctx.getString(R.string.settings_vault_pin_saved))
+                    snackbarHost.showSnackbar(vaultPinSavedMsg)
                 }
             },
             onDismiss = { dialogs.vaultPinSetupOpen = false },
@@ -481,7 +485,7 @@ fun SettingsVaultPinDialogs(
             onVerified = {
                 dialogs.vaultPinDisableOpen = false
                 rootScope.launch {
-                    snackbarHost.showSnackbar(ctx.getString(R.string.settings_vault_pin_cleared))
+                    snackbarHost.showSnackbar(vaultPinClearedMsg)
                 }
             },
             onCancel = { dialogs.vaultPinDisableOpen = false },
@@ -565,7 +569,6 @@ fun SettingsEventCollector(
     viewModel: SettingsViewModel,
     snackbarHost: SnackbarHostState,
 ) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     // v1.26.0 — libelles du code panique resolus dans la composition, pas via
     // `Context.getString` depuis le collecteur d'evenements : lint le refuse a juste titre
     // (LocalContextGetResourceValueCall), un changement de langue ne serait pas repercute.
@@ -588,6 +591,12 @@ fun SettingsEventCollector(
     // collecteur d'evenements declencherait LocalContextGetResourceValueCall).
     val vaultPinForgotDoneFmt = stringResource(R.string.settings_vault_pin_forgot_done)
     val vaultPinForgotIncompleteFmt = stringResource(R.string.settings_vault_pin_forgot_incomplete)
+    // Lint — the purge/residue templates hoisted the same way;
+    // formatted at emission, never ctx.getString in the collector.
+    val purgeBlockedResultFmt = stringResource(R.string.settings_purge_blocked_result)
+    val purgeBlockedNoneMsg = stringResource(R.string.settings_purge_blocked_none)
+    val autoDeletePurgeDoneFmt = stringResource(R.string.settings_auto_delete_purge_done)
+    val vaultPinForgotResidueFmt = stringResource(R.string.settings_vault_pin_forgot_residue)
     LaunchedEffect(Unit) {
         viewModel.events.collect { e ->
             when (e) {
@@ -601,15 +610,15 @@ fun SettingsEventCollector(
                     snackbarHost.showError(lockDowngradeUnverifiableMsg)
                 is SettingsViewModel.Event.BlockedPurged -> {
                     val msg = if (e.count > 0) {
-                        ctx.getString(R.string.settings_purge_blocked_result, e.count)
+                        purgeBlockedResultFmt.format(e.count)
                     } else {
-                        ctx.getString(R.string.settings_purge_blocked_none)
+                        purgeBlockedNoneMsg
                     }
                     snackbarHost.showSnackbar(msg)
                 }
                 is SettingsViewModel.Event.HistoryPurged -> {
                     snackbarHost.showSnackbar(
-                        ctx.getString(R.string.settings_auto_delete_purge_done, e.count),
+                        autoDeletePurgeDoneFmt.format(e.count),
                     )
                 }
                 SettingsViewModel.Event.PanicCodeSet -> {
@@ -668,11 +677,7 @@ fun SettingsEventCollector(
                 // la contrepartie acceptee, et elle se dit — `showError` pour qu'elle se voie.
                 is SettingsViewModel.Event.VaultPurgedWithResidue -> {
                     snackbarHost.showError(
-                        ctx.getString(
-                            R.string.settings_vault_pin_forgot_residue,
-                            e.deleted,
-                            e.left,
-                        ),
+                        vaultPinForgotResidueFmt.format(e.deleted, e.left),
                     )
                 }
                 // Feedback round 6 — `ResyncRequested` and `DataWiped` are
