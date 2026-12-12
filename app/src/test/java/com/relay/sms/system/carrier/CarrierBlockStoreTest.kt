@@ -15,11 +15,13 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * The carrier-blocking backoff (2026-12-11): HD/large sends
- * pause 30 minutes at first, a burst only refreshes, a new
- * episode soon after escalates to the cap, and a quiet day
- * resets. Automatic nonessential traffic has its own flat
- * 24-hour account-wide gate. State survives a new instance
+ * The carrier-blocking backoff: HD/media sends pause at
+ * least 24 hours at first (Kristin 2026-12-12 — no
+ * 30-minute HD retry), a burst only refreshes, a new
+ * episode soon after escalates to the 48-hour cap, and a
+ * quiet stretch resets. Automatic nonessential traffic has
+ * its own flat 24-hour account-wide gate. State survives a
+ * new instance
  * over the same file (process death / ViewModel instances).
  */
 class CarrierBlockStoreTest {
@@ -38,12 +40,17 @@ class CarrierBlockStoreTest {
         assertThat(store.isBlocked(address, until - 1)).isTrue()
         assertThat(store.isBlocked(address, until)).isFalse()
         // Account-wide HD gate, plus the separate flat
-        // 24-hour automatic-traffic gate.
+        // 24-hour automatic-traffic gate. Both first-episode
+        // pauses now run the full 24 hours, so they lift
+        // together — no shorter HD retry.
         assertThat(store.isBlocked("+15557654321", now)).isTrue()
         assertThat(store.isGloballyBlocked(now)).isTrue()
         assertThat(store.automaticBlockedUntil(now))
             .isEqualTo(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS)
-        assertThat(store.isAutomaticBlocked(until)).isTrue()
+        assertThat(until)
+            .isEqualTo(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS)
+        assertThat(store.isAutomaticBlocked(until - 1)).isTrue()
+        assertThat(store.isAutomaticBlocked(until)).isFalse()
         assertThat(
             store.isAutomaticBlocked(
                 now + CarrierBlockStore.AUTOMATIC_BLOCK_MS - 1,
