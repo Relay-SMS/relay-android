@@ -11,6 +11,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -131,6 +132,54 @@ class LinkedDeviceStoreTest {
         val store = linkedStore()
         store.setContactsWriteDenied(true)
         assertThat(store.contactsWriteDenied.first()).isTrue()
+    }
+
+    @Test fun `touchLastSeen throttles in memory without opening a DataStore edit`() = runTest {
+        val counting = CountingDataStore(
+            PreferenceDataStoreFactory.create(scope = backgroundScope) {
+                File(tempDir, "linked_devices_touch.preferences_pb")
+            },
+        )
+        val store = LinkedDeviceStore(counting)
+        val device = store.addDevice(
+            QrPairing.Invite(
+                deviceId = "device-1",
+                kind = DeviceKind.DESKTOP,
+                displayName = "Desktop",
+                publicKeyBase64Url = "key",
+            ),
+            nowMs = 1_000L,
+        )
+        val editsAfterAdd = counting.updates
+        // First ping writes; pings inside the minute must not even
+        // open an edit (the old shape edited DataStore every 30 s
+        // and only skipped the value change inside it).
+        store.touchLastSeen(device.deviceId, nowMs = 2_000L)
+        assertThat(counting.updates).isEqualTo(editsAfterAdd + 1)
+        store.touchLastSeen(device.deviceId, nowMs = 32_000L)
+        store.touchLastSeen(device.deviceId, nowMs = 61_999L)
+        assertThat(counting.updates).isEqualTo(editsAfterAdd + 1)
+        // A full minute after the write, the next ping writes again.
+        store.touchLastSeen(device.deviceId, nowMs = 62_000L)
+        assertThat(counting.updates).isEqualTo(editsAfterAdd + 2)
+        assertThat(store.devices.first().single().lastSeen).isEqualTo(62_000L)
+    }
+
+    /** A DataStore wrapper counting [updateData] calls (each edit is one). */
+    private class CountingDataStore(
+        private val delegate: DataStore<Preferences>,
+    ) : DataStore<Preferences> {
+        var updates: Int = 0
+            private set
+
+        override val data: Flow<Preferences> get() = delegate.data
+
+        override suspend fun updateData(
+            transform: suspend (t: Preferences) -> Preferences,
+        ): Preferences {
+            updates++
+            return delegate.updateData(transform)
+        }
     }
 
     private fun TestScope.linkedStore(): LinkedDeviceStore {

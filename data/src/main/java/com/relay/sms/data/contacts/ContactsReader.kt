@@ -15,6 +15,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import android.provider.ContactsContract
 import android.util.LruCache
 import com.relay.sms.core.ext.normalizePhone
@@ -369,6 +370,29 @@ class ContactsReader @Inject constructor(
             )
             null
         }
+    }
+
+    /**
+     * Battery — the one-row readability probe behind
+     * [com.relay.sms.domain.repository.ContactRepository
+     * .probeContactsReadable]: asks the Contacts table for a
+     * single `_ID` (the `QUERY_ARG_LIMIT` bundle, API 26+ — the
+     * minSdk) and closes the cursor. A refused read throws
+     * [SecurityException] out of the query, exactly as [listAll]
+     * does; an empty address book returns normally. This replaces
+     * a full Phone-table scan in the contact-sync readiness check,
+     * which ran on every connect and every contact-change delta.
+     */
+    fun probeReadable() {
+        val args = Bundle().apply {
+            putInt(ContentResolver.QUERY_ARG_LIMIT, 1)
+        }
+        resolver.query(
+            ContactsContract.Contacts.CONTENT_URI,
+            arrayOf(ContactsContract.Contacts._ID),
+            args,
+            null,
+        )?.use { it.moveToFirst() }
     }
 
     /** Read all visible contacts that have at least one phone number. Used by the new-message picker. */

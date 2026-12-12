@@ -154,6 +154,21 @@ class ModeAwareContactRepositoryTest {
         assertThat(f.repo.listAll()).isEqualTo(contacts)
     }
 
+    @Test fun `hub mode probeContactsReadable delegates to the local provider`() = runTest {
+        val f = Fixture(DeviceMode.HUB)
+        f.repo.probeContactsReadable()
+        coVerify(exactly = 1) { f.local.probeContactsReadable() }
+    }
+
+    @Test fun `client mode probeContactsReadable never touches the provider`() = runTest {
+        val f = Fixture(DeviceMode.CLIENT)
+        // The cache is the readable source in client mode; probing
+        // the (possibly permission-denied) local provider would
+        // wrongly report not-ready.
+        f.repo.probeContactsReadable()
+        verify { f.local wasNot Called }
+    }
+
     @Test fun `hub mode setContactPhoto delegates to the local provider`() = runTest {
         val f = Fixture(DeviceMode.HUB)
         coEvery { f.local.setContactPhoto(any(), any()) } returns ContactPhotoWriteResult.Ok

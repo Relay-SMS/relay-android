@@ -36,6 +36,8 @@ class ContactRepositoryImpl @Inject constructor(
         reader.hasContactsPermission()
     }
 
+    override suspend fun probeContactsReadable() = withContext(io) { reader.probeReadable() }
+
     override suspend fun listAll(): List<Contact> = withContext(io) { reader.listAll() }
 
     override suspend fun listAllDetailed(): List<Contact> = withContext(io) {

@@ -25,6 +25,7 @@ import kotlinx.serialization.encodeToString
 import timber.log.Timber
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -286,12 +287,24 @@ class LinkedDeviceStore(
     }
 
     /**
+     * In-memory last-touch per device, so a throttled ping never
+     * even opens a DataStore edit. The stored-value check inside
+     * the edit remains the cross-restart throttle; this map is
+     * the within-process one (a ping arrives every 30 s for as
+     * long as a desktop stays connected).
+     */
+    private val lastTouchMsByDevice = ConcurrentHashMap<String, Long>()
+
+    /**
      * Records an authenticated contact. Throttled to one write a minute
      * per device: the client pings every 30 s, and a DataStore write per
      * ping would churn the file for a timestamp nobody watches that
      * closely.
      */
     override suspend fun touchLastSeen(deviceId: String, nowMs: Long) {
+        val lastTouch = lastTouchMsByDevice[deviceId]
+        if (lastTouch != null && nowMs - lastTouch < TOUCH_THROTTLE_MS) return
+        lastTouchMsByDevice[deviceId] = nowMs
         runCatching {
             dataStore.edit { prefs ->
                 val devices = decodeDevices(prefs[KEY_DEVICES])
@@ -304,6 +317,9 @@ class LinkedDeviceStore(
                 )
             }
         }.onFailure { t ->
+            // Let the next ping retry instead of throttling a
+            // write that never landed.
+            lastTouchMsByDevice.remove(deviceId, nowMs)
             Timber.w(t, "LinkedDeviceStore: touchLastSeen failed")
         }
     }

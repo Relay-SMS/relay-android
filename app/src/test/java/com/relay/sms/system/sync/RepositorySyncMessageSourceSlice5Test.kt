@@ -204,9 +204,14 @@ class RepositorySyncMessageSourceSlice5Test {
 
     @Test fun `contactsReadiness is Ready when the permission is granted`() = runTest {
         grantContactsPermission()
-        coEvery { contactsRepository.listAll() } returns emptyList()
+        coEvery { contactsRepository.probeContactsReadable() } returns Unit
 
         assertThat(source.contactsReadiness()).isEqualTo(ContactReadiness.Ready)
+        // Battery pin: readiness probes one row, it never scans
+        // the whole address book.
+        coVerify(exactly = 1) { contactsRepository.probeContactsReadable() }
+        coVerify(exactly = 0) { contactsRepository.listAll() }
+        coVerify(exactly = 0) { contactsRepository.listAllDetailed() }
     }
 
     @Test fun `contactsReadiness is not-ready when the permission is denied`() = runTest {
@@ -214,13 +219,14 @@ class RepositorySyncMessageSourceSlice5Test {
 
         assertThat(source.contactsReadiness())
             .isEqualTo(ContactReadiness.NoContactsPermission)
-        // The provider is never read without the permission.
+        // The provider is never probed without the permission.
+        coVerify(exactly = 0) { contactsRepository.probeContactsReadable() }
         coVerify(exactly = 0) { contactsRepository.listAll() }
     }
 
-    @Test fun `contactsReadiness is not-ready when the provider read throws SecurityException`() = runTest {
+    @Test fun `contactsReadiness is not-ready when the probe throws SecurityException`() = runTest {
         grantContactsPermission()
-        coEvery { contactsRepository.listAll() } throws
+        coEvery { contactsRepository.probeContactsReadable() } throws
             SecurityException("Permission Denial: requires android.permission.READ_CONTACTS")
 
         assertThat(source.contactsReadiness())

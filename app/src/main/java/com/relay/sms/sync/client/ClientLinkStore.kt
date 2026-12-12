@@ -267,6 +267,10 @@ class ClientLinkStore(
         }
     }
 
+    /** In-memory last-touch for the ping throttle (see [touchLastSeen]). */
+    @Volatile
+    private var lastTouchMs: Long? = null
+
     /**
      * Records an authenticated contact. Throttled to one write a
      * minute: the client pings every 30 s, and a DataStore write per
@@ -274,6 +278,13 @@ class ClientLinkStore(
      * closely (the hub store's rule).
      */
     suspend fun touchLastSeen(nowMs: Long) {
+        // In-memory throttle first: a ping every 30 s must not
+        // even open a DataStore edit inside the minute. The
+        // stored-value check in the edit remains the
+        // cross-restart throttle.
+        val lastTouch = lastTouchMs
+        if (lastTouch != null && nowMs - lastTouch < TOUCH_THROTTLE_MS) return
+        lastTouchMs = nowMs
         runCatching {
             dataStore.edit { prefs ->
                 val lastSeen = prefs[KEY_LAST_SEEN]
@@ -281,6 +292,7 @@ class ClientLinkStore(
                 prefs[KEY_LAST_SEEN] = nowMs
             }
         }.onFailure { t ->
+            if (lastTouchMs == nowMs) lastTouchMs = null
             Timber.w(t, "ClientLinkStore: touchLastSeen failed")
         }
     }

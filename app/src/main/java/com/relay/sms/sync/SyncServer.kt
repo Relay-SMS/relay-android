@@ -78,13 +78,16 @@ import javax.inject.Singleton
  *
  * Slice 5 — the server also owns the live contact delta: it holds
  * the last-broadcast contact snapshot (keyed by CONTACT_ID, internal
- * only), re-checks it on a debounced provider-change notification
- * ([notifyContactsChanged], called from the ContentObserver in
- * `MainApplication`) and on the watchdog tick, and broadcasts
+ * only), seeds it once at start, re-checks it ONLY on a debounced
+ * provider-change notification ([notifyContactsChanged], called from
+ * the ContentObserver in `MainApplication`), and broadcasts
  * `contact_updated` / `contact_deleted` to every authenticated
- * session. A session that has not synced contacts yet harmlessly
- * upserts the delta rows; its `sync_request` snapshot + prune
- * reconciles everything anyway.
+ * session. The watchdog deliberately never re-reads contacts: a
+ * full provider scan every 30 s for as long as a desktop stayed
+ * connected was a steady battery drain, and the observer already
+ * covers every provider change. A session that has not synced
+ * contacts yet harmlessly upserts the delta rows; its
+ * `sync_request` snapshot + prune reconciles everything anyway.
  *
  * Own [CoroutineScope] (SupervisorJob + IO) instead of the app's
  * application scope: the sync package imports no app code, so it
@@ -111,8 +114,9 @@ import javax.inject.Singleton
  * [refreshTunnelAdvertisement] re-reads the address and, on
  * change, re-advertises mDNS and pushes the new value; the
  * instant trigger is the VPN network callback in [SyncService]
- * and the 30 s watchdog tick is the safety net, mirroring the
- * default-SMS re-check.
+ * and a throttled (5-minute) watchdog safety check is the net,
+ * mirroring the default-SMS re-check. The 30 s watchdog tick
+ * itself only drops silent clients.
  *
  * @param vpnAddressProvider the tunnel-address reader, or null
  * when the server has none (tests): the tunnel advertisement is
@@ -187,16 +191,23 @@ class SyncServer @Inject constructor(
     /**
      * Slice 5 — last-broadcast contact snapshot, keyed by CONTACT_ID
      * (internal only — ids never cross the wire). Null until the
-     * first re-check seeds it. Guarded by [contactsMutex]: the
-     * debounced notify and the watchdog tick can both re-check.
+     * seed at server start (or the first authenticated connect,
+     * when the start seed could not read) lands. Writes are guarded
+     * by [contactsMutex]: the seed and the debounced notify can race.
+     * Volatile so the connect path can cheaply test "still unseeded"
+     * without taking the mutex.
      */
+    @Volatile
     private var lastContacts: Map<Long, SyncedContact>? = null
 
-    /** Slice 5 — serializes the contact re-checks (debounce + watchdog). */
+    /** Slice 5 — serializes the contact seed + re-checks. */
     private val contactsMutex = Mutex()
 
     /** Slice 5 — the pending debounced re-check, replaced on every new notification. */
     private var contactsDebounceJob: Job? = null
+
+    /** Slice 5 — the in-flight one-time snapshot seed, cancelled on stop. */
+    private var contactsSeedJob: Job? = null
 
     /**
      * Starts the server: TLS identity, engine, mDNS, silence watchdog.
@@ -250,6 +261,15 @@ class SyncServer @Inject constructor(
                 mdnsAdvertiser.start(hubId, hubName, tunnelIp)
                 startWatchdog()
                 _running.value = true
+                // Seed the contact-delta snapshot once, off the
+                // start path: the first provider change after start
+                // must DIFF against this, not merely seed (which
+                // would swallow that change for a desktop that is
+                // already connected). Fail-soft — a denied
+                // permission leaves it unseeded and the first
+                // connect / provider change retries (see
+                // [recheckContacts]).
+                seedContactsSnapshot()
                 startCallObserver()
                 store.clearStartError()
                 Timber.i("SyncServer: listening on port %d (TLS only)", SyncProtocol.PORT)
@@ -267,6 +287,11 @@ class SyncServer @Inject constructor(
     /** Stops the engine, the watchdog and mDNS. Idempotent. */
     suspend fun stop() {
         startStopMutex.withLock {
+            // Not-running first: an in-flight contact re-check
+            // re-tests this after its provider read and must not
+            // seed or broadcast into a stopped (or restarted)
+            // server.
+            _running.value = false
             watchdogJob?.cancel()
             watchdogJob = null
             callEventsJob?.cancel()
@@ -274,6 +299,8 @@ class SyncServer @Inject constructor(
             runCatching { callStateObserver?.stop() }
             contactsDebounceJob?.cancel()
             contactsDebounceJob = null
+            contactsSeedJob?.cancel()
+            contactsSeedJob = null
             lastContacts = null
             hubId = null
             lastTunnelIp = null
@@ -282,7 +309,6 @@ class SyncServer @Inject constructor(
             engine = null
             sessions.clear()
             _connectedDeviceIds.value = emptySet()
-            _running.value = false
             Timber.i("SyncServer: stopped")
         }
     }
@@ -479,13 +505,29 @@ class SyncServer @Inject constructor(
      * notification. Not suspending: the observer calls it from the
      * main thread, and the re-check runs in the server scope.
      */
-    fun notifyContactsChanged() {
-        if (!_running.value) return
+    fun notifyContactsChanged(): Job? {
+        if (!_running.value) return null
         contactsDebounceJob?.cancel()
-        contactsDebounceJob = scope.launch {
+        val job = scope.launch {
             delay(CONTACTS_DEBOUNCE_MS)
-            recheckContacts()
+            recheckContacts(seedOnly = false)
         }
+        contactsDebounceJob = job
+        return job
+    }
+
+    /**
+     * Slice 5 — launches the one-time snapshot seed (server start,
+     * and the first authenticated connect when the start seed could
+     * not read — e.g. the permission was granted only later). A
+     * no-op scan-wise once seeded: [recheckContacts] re-tests under
+     * the mutex, so a seed racing the debounced notify can never
+     * double-read or clobber the notify's fresher snapshot.
+     */
+    private fun seedContactsSnapshot() {
+        if (lastContacts != null) return
+        contactsSeedJob?.cancel()
+        contactsSeedJob = scope.launch { recheckContacts(seedOnly = true) }
     }
 
     /** Sends one frame to every authenticated session; a dead socket just skips. */
@@ -500,107 +542,138 @@ class SyncServer @Inject constructor(
     /**
      * Slice 5 — re-reads the contact snapshot, diffs it against the
      * last-broadcast one, and pushes `contact_updated` /
-     * `contact_deleted` to every authenticated session. The first
-     * re-check only seeds the snapshot (each session's own
-     * `sync_request` snapshot covers it); a missing permission or a
-     * failed read leaves the snapshot alone — the next re-check
-     * retries, and the next connect re-syncs fully. Called from the
-     * debounced [notifyContactsChanged] and from the watchdog tick
-     * (the safety net for a missed observer notification). Logging
-     * is counts only — contact names and numbers never reach the log.
+     * `contact_deleted` to every authenticated session. Returns the
+     * frames pushed (empty when nothing was) so tests can pin the
+     * delta without a live socket.
+     *
+     * [seedOnly] is the start/connect seed: it only fills an empty
+     * snapshot and never broadcasts (each session's own
+     * `sync_request` snapshot covers what it holds), and it does
+     * not even read once seeded. The notify path ([seedOnly] false)
+     * always diffs — and when it finds NO seed (the start seed
+     * could not read: permission denied then, granted since), it
+     * broadcasts the whole fresh set as `contact_updated` instead
+     * of seeding silently, so the change that woke it is never
+     * swallowed for an already-connected desktop. Deletions are
+     * unknowable without a previous snapshot; the next connect's
+     * snapshot + prune reconciles those.
+     *
+     * A missing permission or a failed read leaves the snapshot
+     * alone — the next notify/connect retries, and the next connect
+     * re-syncs fully. There is deliberately NO periodic caller:
+     * the ContentObserver is the trigger (see the class KDoc).
+     * Logging is counts only — contact names and numbers never
+     * reach the log.
      */
-    private suspend fun recheckContacts() {
-        contactsMutex.withLock {
-            if (!_running.value) return
+    internal suspend fun recheckContacts(seedOnly: Boolean): List<String> {
+        return contactsMutex.withLock {
+            if (!_running.value) return@withLock emptyList()
+            if (seedOnly && lastContacts != null) return@withLock emptyList()
             val readiness = runCatching { messageSource.contactsReadiness() }.getOrNull()
-            if (readiness != ContactReadiness.Ready) return
-            val fresh = runCatching { messageSource.contacts() }.getOrNull() ?: return
+            if (readiness != ContactReadiness.Ready) return@withLock emptyList()
+            val fresh = runCatching { messageSource.contacts() }.getOrNull()
+                ?: return@withLock emptyList()
+            // Stopped (or stopped and restarted) while the provider
+            // read ran: this snapshot belongs to the old run.
+            if (!_running.value) return@withLock emptyList()
             // Contacts without an id (never from the reader — it
             // always sets one) can't be diffed by id; they still
             // ride the snapshot stream, just not the live delta.
             val snapshot = fresh.filter { it.contactId != 0L }.associateBy { it.contactId }
             val previous = lastContacts
             lastContacts = snapshot
-            if (previous == null) return
-            broadcastContactDiff(previous, snapshot)
+            when {
+                seedOnly -> emptyList()
+                previous != null -> broadcastContactDiff(previous, snapshot)
+                else -> broadcastContactDiff(emptyMap(), snapshot)
+            }
         }
     }
 
     /**
-     * Slice 5 — pushes one diff: a deleted id becomes
-     * `contact_deleted` carrying the contact's last-known phones; a
-     * new or changed id becomes `contact_updated`, with
-     * `removed_phones` listing any numbers the contact dropped, so
-     * the desktop deletes those rows instead of letting them linger
-     * until the next full snapshot.
+     * Slice 5 — pushes one diff and returns its frames: a deleted
+     * id becomes `contact_deleted` carrying the contact's
+     * last-known phones; a new or changed id becomes
+     * `contact_updated`, with `removed_phones` listing any numbers
+     * the contact dropped, so the desktop deletes those rows
+     * instead of letting them linger until the next full snapshot.
      */
     private suspend fun broadcastContactDiff(
         previous: Map<Long, SyncedContact>,
         snapshot: Map<Long, SyncedContact>,
-    ) {
+    ): List<String> {
         val deleted = previous.keys - snapshot.keys
         val updated = snapshot.filter { (id, contact) -> previous[id] != contact }
-        if (deleted.isEmpty() && updated.isEmpty()) return
+        if (deleted.isEmpty() && updated.isEmpty()) return emptyList()
         Timber.d(
             "SyncServer: contacts changed (%d updated, %d deleted)",
             updated.size,
             deleted.size,
         )
+        val frames = mutableListOf<String>()
         for (id in deleted) {
-            broadcast(
-                SyncProtocol.encodeContactDeleted(
-                    SyncProtocol.ContactDeleted(phones = previous.getValue(id).phones),
-                ),
+            frames += SyncProtocol.encodeContactDeleted(
+                SyncProtocol.ContactDeleted(phones = previous.getValue(id).phones),
             )
         }
         for ((id, contact) in updated) {
             val removed = previous[id]?.phones.orEmpty().filter { it !in contact.phones }
-            broadcast(
-                SyncProtocol.encodeContactUpdated(
-                    SyncProtocol.ContactUpdated(
-                        contact = contact,
-                        removedPhones = removed.takeIf { it.isNotEmpty() },
-                    ),
+            frames += SyncProtocol.encodeContactUpdated(
+                SyncProtocol.ContactUpdated(
+                    contact = contact,
+                    removedPhones = removed.takeIf { it.isNotEmpty() },
                 ),
             )
         }
+        for (frame in frames) broadcast(frame)
+        return frames
     }
 
     private fun startWatchdog() {
         watchdogJob = scope.launch {
+            var tick = 0L
             while (isActive) {
                 delay(SyncProtocol.SILENCE_CHECK_MS)
-                val now = System.currentTimeMillis()
-                for (handler in sessions.keys) {
-                    if (handler.isAuthenticated &&
-                        now - handler.lastReceivedAtMs > SyncProtocol.SILENCE_LIMIT_MS
-                    ) {
-                        Timber.i(
-                            "SyncServer: dropping silent client %s",
-                            handler.deviceId,
-                        )
-                        runCatching { handler.drop("silent too long") }
-                    }
-                }
-                // Each step is guarded on its own: an exception in
-                // one must never kill the watchdog loop, or every
-                // later role/tunnel/contacts change stays stale on
-                // linked devices until a reconnect.
-                runCatching { refreshHubStatus() }
-                // The tunnel safety net: a missed network callback
-                // converges within 30 s.
-                runCatching { refreshTunnelAdvertisement() }
-                // Slice 5 — the contacts safety net: a missed
-                // observer notification converges within 30 s.
-                // Only with an authenticated session to push to:
-                // re-reading the whole contacts provider every
-                // 30 s with nobody connected is pure battery cost
-                // (the next connect snapshots contacts anyway).
-                if (sessions.keys.any { it.isAuthenticated }) {
-                    runCatching { recheckContacts() }
-                }
+                tick++
+                watchdogTick(tick)
             }
         }
+    }
+
+    /**
+     * One 30 s watchdog tick ([tick] counts from 1). The silence
+     * drop runs every tick — it is what enforces the 90 s limit.
+     * The hub-role and tunnel safety re-checks run only every
+     * [SAFETY_CHECK_EVERY_TICKS] ticks (5 minutes): both have
+     * instant triggers (the default-SMS broadcast and the VPN
+     * network callback in [SyncService]), so the tick is only a
+     * net for a missed callback, and a 30 s cadence just kept the
+     * radio/CPU waking for a connected desktop. Contacts are NEVER
+     * re-read here — the ContentObserver owns that (see the class
+     * KDoc); a periodic full provider scan while a desktop stayed
+     * connected was the battery drain this shape removes.
+     * Internal so tests can drive ticks without waiting.
+     */
+    internal suspend fun watchdogTick(tick: Long) {
+        val now = System.currentTimeMillis()
+        for (handler in sessions.keys) {
+            if (handler.isAuthenticated &&
+                now - handler.lastReceivedAtMs > SyncProtocol.SILENCE_LIMIT_MS
+            ) {
+                Timber.i(
+                    "SyncServer: dropping silent client %s",
+                    handler.deviceId,
+                )
+                runCatching { handler.drop("silent too long") }
+            }
+        }
+        if (tick % SAFETY_CHECK_EVERY_TICKS != 0L) return
+        // Each step is guarded on its own: an exception in one
+        // must never kill the watchdog loop, or every later
+        // role/tunnel change stays stale on linked devices until
+        // a reconnect.
+        runCatching { refreshHubStatus() }
+        runCatching { refreshTunnelAdvertisement() }
     }
 
     /**
@@ -609,8 +682,8 @@ class SyncServer @Inject constructor(
      * as the user switches the default app in Settings. The instant
      * path is the system's `ACTION_DEFAULT_SMS_PACKAGE_CHANGED`
      * broadcast, which [SyncService] listens for while it runs and
-     * answers by calling this; the watchdog's 30 s tick below calls
-     * it too, as a safety net in case the broadcast is ever missed
+     * answers by calling this; the watchdog's throttled safety
+     * check calls it too, as a net in case the broadcast is missed
      * on some device. A re-check, not a listener on the role itself:
      * `RoleManager`'s role-change listener is a system API, absent
      * from the public SDK (verified against the API 36 stubs), so
@@ -635,8 +708,8 @@ class SyncServer @Inject constructor(
      * its disappearance) without a re-scan. No change → no work
      * (the check itself is cheap: one network lookup). The
      * instant path is the VPN network callback in [SyncService];
-     * the watchdog's 30 s tick calls this too, as a safety net in
-     * case the callback is ever missed on some device. A no-op
+     * the watchdog's throttled safety check calls this too, as a
+     * net in case the callback is ever missed on some device. A no-op
      * when the server is not running, or has no tunnel provider
      * (tests). The address itself never reaches the log — only
      * whether one is present.
@@ -716,6 +789,12 @@ class SyncServer @Inject constructor(
                         // current status out so its warning is right
                         // from connect, not only after a clean sync.
                         refreshHubStatus(force = true)
+                        // The start seed could not read (permission
+                        // denied then): seed now that a session is
+                        // live, so its first contact change diffs
+                        // instead of seeding silently. No-op once
+                        // seeded.
+                        seedContactsSnapshot()
                     }
                 }
             }
@@ -745,6 +824,13 @@ class SyncServer @Inject constructor(
 
         /** Slice 5 — the contact-change debounce: the re-check runs this long after the last tick. */
         private const val CONTACTS_DEBOUNCE_MS = 2_000L
+
+        /**
+         * Watchdog ticks between hub-role/tunnel safety re-checks:
+         * 10 × 30 s = 5 minutes. The silence drop still runs every
+         * tick; contacts never run on the watchdog at all.
+         */
+        private const val SAFETY_CHECK_EVERY_TICKS = 10L
 
         /**
          * The engine's configuration, shared by [SyncServer.start] and

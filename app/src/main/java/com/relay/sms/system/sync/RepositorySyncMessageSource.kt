@@ -723,11 +723,15 @@ class RepositorySyncMessageSource @Inject constructor(
         // Belt and braces: the permission can be revoked between the
         // check and the read, and the provider throws
         // `SecurityException` when it is denied — a throw from the
-        // probe read is not-ready, never a crash. The probe is the
-        // cheap Phone-table query; the snapshot read that follows is
-        // the detailed one.
+        // probe is not-ready, never a crash. The probe is a one-row
+        // provider query, NOT a full contacts scan: this check runs
+        // on every connect and every contact-change delta, and the
+        // old full Phone-table scan here (on top of the detailed
+        // snapshot read that follows) was pure battery cost. An
+        // empty address book probes Ready — zero contacts is a
+        // readable answer, never a refusal.
         return try {
-            contactsRepository.listAll()
+            contactsRepository.probeContactsReadable()
             ContactReadiness.Ready
         } catch (e: SecurityException) {
             // The permission was revoked between the check and the

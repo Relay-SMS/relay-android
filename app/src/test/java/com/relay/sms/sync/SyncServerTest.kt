@@ -16,7 +16,10 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import io.netty.handler.ssl.util.SelfSignedCertificate
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import java.security.KeyStore
 
@@ -39,7 +42,14 @@ import java.security.KeyStore
  * Plus the tunnel re-check ([SyncServer.refreshTunnelAdvertisement]):
  * re-advertise + push on a change, silence when nothing changed —
  * the same shape as the role re-check, driven by the VPN network
- * callback and the watchdog tick.
+ * callback and the throttled watchdog safety check.
+ *
+ * Plus the battery shape: the watchdog tick never re-reads
+ * contacts (the ContentObserver owns the delta), the hub/tunnel
+ * safety re-checks run only every 10th tick, the contact snapshot
+ * seeds once at start so the first provider change diffs, and an
+ * unseeded notify broadcasts the fresh set instead of swallowing
+ * the change that woke it.
  */
 class SyncServerTest {
 
@@ -239,6 +249,150 @@ class SyncServerTest {
         }
         assertThat(observer.stopCount).isEqualTo(1)
         assertThat(server.running.value).isFalse()
+    }
+
+    // -- Battery: watchdog + contact-delta shape ----------------------
+
+    @Test fun `watchdog ticks never read contacts and safety checks run every tenth tick`() =
+        runBlocking {
+            val source = FakeSyncMessageSource()
+            source.contactsSnapshot = listOf(sampleContact(id = 1L))
+            val provider = mockk<VpnAddressProvider>()
+            every { provider.currentTunnelIpv4() } returns null
+            val server = startedServer(source, provider)
+            try {
+                awaitSeed(source)
+                val contactsBaseline = source.contactsCalls
+                val readinessBaseline = source.contactsReadinessCalls
+                val hubBaseline = source.isDefaultSmsCalls
+                // Ticks 1-9: silence only — no contacts, no hub, no tunnel.
+                for (tick in 1L..9L) server.watchdogTick(tick)
+                assertThat(source.contactsCalls).isEqualTo(contactsBaseline)
+                assertThat(source.contactsReadinessCalls).isEqualTo(readinessBaseline)
+                assertThat(source.isDefaultSmsCalls).isEqualTo(hubBaseline)
+                verify(exactly = 1) { provider.currentTunnelIpv4() } // the start read only
+                // Tick 10: the 5-minute safety net — hub + tunnel, still no contacts.
+                server.watchdogTick(10L)
+                assertThat(source.isDefaultSmsCalls).isEqualTo(hubBaseline + 1)
+                verify(exactly = 2) { provider.currentTunnelIpv4() }
+                assertThat(source.contactsCalls).isEqualTo(contactsBaseline)
+                assertThat(source.contactsReadinessCalls).isEqualTo(readinessBaseline)
+            } finally {
+                runCatching { server.stop() }
+            }
+        }
+
+    @Test fun `start seeds the contact snapshot so the first change diffs update and delete`() =
+        runBlocking {
+            val source = FakeSyncMessageSource()
+            source.contactsSnapshot = listOf(
+                sampleContact(id = 1L, displayName = "Marie"),
+                sampleContact(id = 2L, displayName = "Curt", phones = listOf("+15557654321")),
+            )
+            val server = startedServer(source)
+            try {
+                awaitSeed(source)
+                assertThat(source.contactsCalls).isEqualTo(1)
+                // A second seed attempt does not re-scan.
+                assertThat(server.recheckContacts(seedOnly = true)).isEmpty()
+                assertThat(source.contactsCalls).isEqualTo(1)
+                // Marie renamed, Curt deleted: the notify diffs both.
+                source.contactsSnapshot = listOf(
+                    sampleContact(id = 1L, displayName = "Marie-Claire"),
+                )
+                val frames = server.recheckContacts(seedOnly = false)
+                assertThat(frames).hasSize(2)
+                assertThat(frames[0]).contains("contact_deleted")
+                assertThat(frames[0]).contains("+15557654321")
+                assertThat(frames[1]).contains("contact_updated")
+                assertThat(frames[1]).contains("Marie-Claire")
+                // No further change: silence.
+                assertThat(server.recheckContacts(seedOnly = false)).isEmpty()
+            } finally {
+                runCatching { server.stop() }
+            }
+        }
+
+    @Test fun `unseeded notify broadcasts the fresh set instead of swallowing the change`() =
+        runBlocking {
+            val source = FakeSyncMessageSource()
+            // Permission denied at start: the seed cannot read.
+            source.contactsReadiness = ContactReadiness.NoContactsPermission
+            source.contactsSnapshot = listOf(sampleContact(id = 1L, displayName = "Marie"))
+            val server = startedServer(source)
+            try {
+                // Give the failed seed its chance to run.
+                withTimeout(5_000) {
+                    while (source.contactsReadinessCalls == 0) delay(10)
+                }
+                assertThat(source.contactsCalls).isEqualTo(0)
+                // Granted since; a provider change wakes the notify.
+                source.contactsReadiness = ContactReadiness.Ready
+                val frames = server.recheckContacts(seedOnly = false)
+                assertThat(frames).hasSize(1)
+                assertThat(frames.single()).contains("contact_updated")
+                assertThat(frames.single()).contains("Marie")
+                // Now seeded: the next change diffs normally.
+                source.contactsSnapshot = emptyList()
+                val deleted = server.recheckContacts(seedOnly = false)
+                assertThat(deleted).hasSize(1)
+                assertThat(deleted.single()).contains("contact_deleted")
+            } finally {
+                runCatching { server.stop() }
+            }
+        }
+
+    @Test fun `notifyContactsChanged debounces then re-checks once`() = runBlocking {
+        val source = FakeSyncMessageSource()
+        source.contactsSnapshot = listOf(sampleContact(id = 1L))
+        val server = startedServer(source)
+        try {
+            awaitSeed(source)
+            source.contactsSnapshot = listOf(sampleContact(id = 1L, displayName = "Renamed"))
+            val job = server.notifyContactsChanged()
+            assertThat(job).isNotNull()
+            withTimeout(10_000) { job!!.join() }
+            // The debounced re-check consumed the change: a direct
+            // re-check now finds nothing left to broadcast.
+            assertThat(server.recheckContacts(seedOnly = false)).isEmpty()
+        } finally {
+            runCatching { server.stop() }
+        }
+    }
+
+    /** Waits for the async start seed to land its one contacts read. */
+    private suspend fun awaitSeed(source: FakeSyncMessageSource) {
+        withTimeout(5_000) {
+            while (source.contactsCalls == 0) delay(10)
+        }
+    }
+
+    /** A started server over [source] with mocked store/TLS/mDNS. */
+    private suspend fun startedServer(
+        source: FakeSyncMessageSource,
+        provider: VpnAddressProvider? = null,
+    ): SyncServer {
+        val store = mockk<LinkedDeviceStore>(relaxed = true)
+        coEvery { store.hubId() } returns "test-hub"
+        every { store.hubName() } returns "Pixel 8"
+        val identity = testIdentity()
+        val tlsProvider = mockk<TlsCertificateProvider>()
+        coEvery { tlsProvider.ensureIdentity(any()) } returns TlsIdentity(
+            identity.keyStore,
+            identity.alias,
+            identity.password,
+            identity.password,
+        )
+        val server = SyncServer(
+            store = store,
+            tlsProvider = tlsProvider,
+            mdnsAdvertiser = mockk(relaxed = true),
+            messageSource = source,
+            syncWakelock = NoOpSyncWakelock,
+            vpnAddressProvider = provider,
+        )
+        server.start()
+        return server
     }
 
     private fun serverWith(

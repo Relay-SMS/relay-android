@@ -88,7 +88,14 @@ internal class FakeSyncMessageSource : SyncMessageSource {
 
     override suspend fun readiness(): Readiness = readiness
 
-    override suspend fun isDefaultSmsApp(): Boolean = isDefaultSms
+    /** How many times [isDefaultSmsApp] was called — the watchdog-throttle pin. */
+    var isDefaultSmsCalls: Int = 0
+        private set
+
+    override suspend fun isDefaultSmsApp(): Boolean {
+        isDefaultSmsCalls++
+        return isDefaultSms
+    }
 
     var tunnelIp: String? = null
 
@@ -421,7 +428,14 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         return openAvatarResult
     }
 
-    override suspend fun contactsReadiness(): ContactReadiness = contactsReadiness
+    /** How many times [contactsReadiness] was called — the no-periodic-scan pin. */
+    var contactsReadinessCalls: Int = 0
+        private set
+
+    override suspend fun contactsReadiness(): ContactReadiness {
+        contactsReadinessCalls++
+        return contactsReadiness
+    }
 
     // -- Round 3: contact photo ---------------------------------------
     // Same shape as the send surface: records its call and answers

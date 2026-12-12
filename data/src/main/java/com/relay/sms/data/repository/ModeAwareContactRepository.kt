@@ -116,6 +116,14 @@ class ModeAwareContactRepository @Inject constructor(
         local.hasContactsPermission()
     }
 
+    override suspend fun probeContactsReadable() = withContext(io) {
+        // Client mode reads the synced cache, never the local
+        // provider — probing it could refuse (no READ_CONTACTS on
+        // a SIM-less tablet) while the cache is perfectly
+        // readable. Only hub mode has a provider to probe.
+        if (!isClientMode()) local.probeContactsReadable()
+    }
+
     override suspend fun listAll(): List<Contact> = withContext(io) {
         if (!isClientMode()) local.listAll() else listCached()
     }

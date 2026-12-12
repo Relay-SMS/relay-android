@@ -58,13 +58,18 @@ class VpnAddressProvider @Inject constructor(
     /**
      * The phone's tunnel IPv4 address, or null when no tunnel is
      * the active network. Cheap (one network lookup + one address
-     * list) — safe to call on every watchdog tick.
+     * list). The interface enumeration fallback runs ONLY when a
+     * VPN transport is present but carries no usable address (or
+     * the manager itself is unavailable/throws): with no active
+     * network or no capabilities there is no tunnel to find, and
+     * enumerating every interface on a periodic safety check was
+     * pure wakeup cost.
      */
     fun currentTunnelIpv4(): String? {
         val manager = connectivityManager ?: return interfaceFallback()
         return try {
-            val active = manager.activeNetwork ?: return interfaceFallback()
-            val capabilities = manager.getNetworkCapabilities(active) ?: return interfaceFallback()
+            val active = manager.activeNetwork ?: return null
+            val capabilities = manager.getNetworkCapabilities(active) ?: return null
             if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                 // The default route is not a tunnel: the LAN dial
                 // works, and no tunnel address is advertised.

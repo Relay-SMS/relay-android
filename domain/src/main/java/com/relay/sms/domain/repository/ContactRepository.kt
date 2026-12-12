@@ -42,6 +42,20 @@ interface ContactRepository {
      */
     suspend fun hasContactsPermission(): Boolean = false
 
+    /**
+     * Battery — a one-row provider probe proving the contacts
+     * provider can actually be read right now, WITHOUT scanning
+     * it. Throws [SecurityException] when the provider refuses
+     * (permission revoked between a permission check and the
+     * read); returns normally when readable — including when the
+     * address book is empty, which is a readable zero, never a
+     * refusal. The contact-sync readiness check uses this instead
+     * of a full [listAll] scan. Default no-op: fakes and paths
+     * without a live provider have nothing to refuse; the real
+     * provider implementations override it.
+     */
+    suspend fun probeContactsReadable() = Unit
+
     suspend fun listAll(): List<Contact>
 
     /**
