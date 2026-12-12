@@ -3,6 +3,9 @@ name: Android CI
 on:
   push:
     branches: [ main, develop, 'fix/**', 'feat/**', 'build/**' ]
+    paths-ignore:
+      - '**.md'
+      - 'fastlane/**'
     # 🔴 v1.27.2 (2026-08-05) — LES TAGS DECLENCHENT LA CI, eux aussi.
     #
     # Sans cette ligne, un tag ne verifiait RIEN par lui-meme. Le 2026-08-05, la sequence a ete :
@@ -34,9 +37,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
+    
       # Files pushed via the GitHub API lose their executable bit, so restore
       # it before any script runs (the i18n step below invokes a .sh directly).
       - name: Restore script permissions
@@ -62,14 +63,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Cache Gradle
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Android SDK platform
         uses: actions/cache@v6
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
-          restore-keys: gradle-${{ runner.os }}-
+           path: |
+             /usr/local/lib/android/sdk/platforms/android-37
+             /usr/local/lib/android/sdk/build-tools
+           key: android-sdk-37-${{ runner.os }}   
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
@@ -77,17 +80,17 @@ jobs:
       # Ktlint stays non-blocking on purpose: it reports pure formatting nits with no defensive
       # value, and `ignoreFailures` is already set in build.gradle.kts.
       - name: Ktlint (non-blocking)
-        run: ./gradlew ktlintCheck --no-daemon || echo "ktlint warnings — non-blocking"
+        run: ./gradlew ktlintCheck || echo "ktlint warnings — non-blocking"
 
       # v1.24.0 — detekt et lint sont désormais BLOQUANTS. La dette historique est absorbée par
       # `app/detekt-baseline.xml` (1 153 issues) et `app/lint-baseline.xml` (45 erreurs,
       # 202 warnings) : seules les violations NOUVELLES font échouer le build. Ne jamais
       # régénérer une baseline pour faire taire un problème introduit par un changement.
       - name: Detekt
-        run: ./gradlew detekt --no-daemon
+        run: ./gradlew detekt
 
       - name: Lint
-        run: ./gradlew lintDebug --no-daemon
+        run: ./gradlew lintDebug
 
       # v1.28.13 — Relay ne détient INTERNET que pour deux usages revus : la recherche de GIF
       # (Klipy) et les aperçus de liens ; le MMS passe par le service MMS d'Android. La promesse
@@ -100,21 +103,21 @@ jobs:
       - name: Permissions (reviewed permissions only)
         run: |
           python3 .github/scripts/permissions-manifeste.py --controle-negatif
-          ./gradlew :app:processReleaseMainManifest --no-daemon
+          ./gradlew :app:processReleaseMainManifest
           python3 .github/scripts/permissions-manifeste.py
 
       - name: Unit tests
-        run: ./gradlew testDebugUnitTest --no-daemon
+        run: ./gradlew testDebugUnitTest
 
       # Le filet instrumenté (tests de migration Room sur le chemin SQLCipher réel + preuve du
       # correctif SEC-CRIT de la clé nulle) doit au minimum compiler à chaque push. L'exécution
       # sur émulateur est un job séparé — `connectedAndroidTest` EFFACE les données de l'appareil
       # et ne doit jamais tourner ailleurs que sur un émulateur jetable.
       - name: Compile instrumented tests
-        run: ./gradlew assembleDebugAndroidTest --no-daemon
+        run: ./gradlew assembleDebugAndroidTest
 
       - name: Assemble debug
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
@@ -122,9 +125,10 @@ jobs:
           name: relay-debug-apks
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+          retention-days: 7
 
       - name: Assemble release
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease
         
       - name: Upload release APK
         uses: actions/upload-artifact@v7
@@ -132,6 +136,7 @@ jobs:
           name: relay-release-apks
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
+          retention-days: 7
            
 
   instrumented:
@@ -147,14 +152,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Cache Gradle
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Android SDK platform
         uses: actions/cache@v6
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
-          restore-keys: gradle-${{ runner.os }}-
+           path: |
+             /usr/local/lib/android/sdk/platforms/android-37
+             /usr/local/lib/android/sdk/build-tools
+           key: android-sdk-37-${{ runner.os }}          
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
@@ -195,10 +202,10 @@ jobs:
           # Si l'image d'emulateur refusait la commande, les tests retomberaient sur leur saut
           # propre : l'echec possible est le retour a l'etat anterieur, pas une CI cassee.
           script: |
-            ./gradlew :app:installDebug --no-daemon
+            ./gradlew :app:installDebug
             adb shell cmd role add-role-holder android.app.role.SMS com.relay.sms.debug
             adb shell dumpsys role | grep -A2 "android.app.role.SMS"
-            ./gradlew :app:connectedDebugAndroidTest --no-daemon
+            ./gradlew :app:connectedDebugAndroidTest
 
       - name: Upload instrumentation report
         if: always()
@@ -207,3 +214,4 @@ jobs:
           name: relay-instrumented-report
           path: app/build/reports/androidTests/connected/**
           if-no-files-found: warn
+          retention-days: 7
