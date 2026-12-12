@@ -25,15 +25,16 @@ import javax.inject.Singleton
  *    (24 h) after a fresh notice. A carrier flag can take
  *    about a day to clear, and none of this traffic is worth
  *    re-tripping it. Plain user text is never gated here.
- * 2. HD/large sends (chunk dispatch, sticker/pack chunks and
- *    missing-chunk re-sends) use the shorter escalating
- *    backoff: first episode [BASE_BLOCK_MS] (30 min), further
- *    notices inside the episode refresh without escalating,
- *    and a new episode within [ESCALATION_WINDOW_MS] of the
- *    previous one ending escalates (30 → 60 → 120 →
- *    [MAX_BLOCK_MS] cap). A quiet day resets to the base.
- *    Manual retry remains available once this shorter gate
- *    expires, while automatic signals stay quiet.
+ * 2. HD/media sends (chunk dispatch, sticker/pack chunks and
+ *    missing-chunk re-sends) pause for at least
+ *    [BASE_BLOCK_MS] (24 h — Kristin 2026-12-12: a carrier
+ *    block can last over 24 h, maybe 48; there is no
+ *    30-minute HD retry, it only re-trips the block). A fresh
+ *    notice inside the episode extends the pause from that
+ *    notice; a new episode within [ESCALATION_WINDOW_MS] of
+ *    the previous one ending escalates to [MAX_BLOCK_MS]
+ *    (48 h). No pointless manual retry while the pause runs:
+ *    the gate refuses HD/media until it lifts.
  *
  * Persisted in filesDir (one `canonical|blockedUntil|level|
  * lastNoticeAt|automaticBlockedUntil` line per address, pruned
@@ -259,13 +260,13 @@ class CarrierBlockStore internal constructor(
         /** Flat account-wide pause for automatic nonessential traffic. */
         const val AUTOMATIC_BLOCK_MS: Long = 24L * 60 * 60 * 1000
 
-        /** First-episode HD/large-send pause after a notice. */
-        const val BASE_BLOCK_MS: Long = 30L * 60 * 1000
+        /** First-episode HD/media pause after a notice: 24 h. */
+        const val BASE_BLOCK_MS: Long = 24L * 60 * 60 * 1000
 
         /** HD escalation cap: never pause longer than this per episode. */
-        const val MAX_BLOCK_MS: Long = 4L * 60 * 60 * 1000
+        const val MAX_BLOCK_MS: Long = 48L * 60 * 60 * 1000
 
-        private const val MAX_LEVEL = 4
+        private const val MAX_LEVEL = 2
 
         /** A new episode this soon after the last one escalates. */
         const val ESCALATION_WINDOW_MS: Long = 24L * 60 * 60 * 1000

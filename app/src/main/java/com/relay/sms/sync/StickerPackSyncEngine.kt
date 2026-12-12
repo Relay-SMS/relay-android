@@ -486,6 +486,33 @@ class StickerPackSyncEngine(
         }
     }
 
+    /**
+     * A linked device's active pack set, applied on the hub
+     * and answered with `action_result`. The snapshot's
+     * `active_pack_ids` re-broadcasts it to every device.
+     */
+    fun onSetActiveStickerPacks(request: SyncProtocol.SetActiveStickerPacks) {
+        scope.launch {
+            val ok = runCatching {
+                source.setActiveStickerPacks(request.activePackIds)
+            }.getOrDefault(false)
+            send(
+                SyncProtocol.encodeActionResult(
+                    SyncProtocol.ActionResult(
+                        action = "set_active_sticker_packs",
+                        ok = ok,
+                        code = if (ok) null else "internal",
+                        message = if (ok) {
+                            null
+                        } else {
+                            "The active sticker packs couldn't be saved."
+                        },
+                    ),
+                ),
+            )
+        }
+    }
+
     private suspend fun runStickerPackFileRequest(request: SyncProtocol.StickerPackFileRequest) {
         when (val opened = source.openStickerPackFile(request.packId, request.file)) {
             AttachmentOpenResult.Unknown -> send(

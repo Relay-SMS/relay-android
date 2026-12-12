@@ -53,9 +53,14 @@ class PresenceSender @Inject constructor(
     // provides the real store.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
-    // Clock seam for the coalescing gate's tests.
-    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
+    /**
+     * Clock seam for the coalescing gate's tests. A var, not a
+     * constructor parameter: Hilt cannot bind `() -> Long`
+     * (CI MissingBinding, 2026-12-12).
+     */
+    internal var nowMs: () -> Long = System::currentTimeMillis
+
     // VIEWING coalescing (2026-12-12): last accepted VIEWING per
     // canonical peer. Thread open/close flapping across screens
     // (each with its own ViewModel) previously emitted a VIEWING

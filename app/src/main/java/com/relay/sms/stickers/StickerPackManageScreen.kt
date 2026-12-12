@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +59,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -188,7 +190,10 @@ internal fun StickerPackManageScreen(
         PackDialogWindowBars()
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
+            // Shared surface token, matching Settings/Details
+            // (Kristin 2026-12-12): items sit on the same
+            // ground in light and dark, phone and tablet.
+            color = MaterialTheme.colorScheme.surface,
         ) {
             Box(
                 modifier = Modifier
@@ -273,19 +278,11 @@ internal fun StickerPackManageScreen(
 
                     ConflictPackSection(packConflicts, viewModel::resolveConflict)
 
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Text(
-                        text = stringResource(R.string.sticker_pack_installed_title),
-                        style = RelayText.SectionHeader,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    InstalledPackRows(
+                    InstalledPacksSection(
                         packs = packs,
-                        onReorder = { viewModel.reorderPacks(it) },
+                        viewModel = viewModel,
                         onViewPack = onViewPack,
                         onSendPack = onSendPack,
-                        onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
                         onRemovePack = onRemovePack,
                     )
                 }
@@ -563,7 +560,17 @@ private fun InstallStateSection(
                 modifier = Modifier.padding(top = 4.dp),
             )
             TextButton(onClick = ProLicenseNavigator.open) {
-                Text(stringResource(R.string.pro_explain_open))
+                Text(
+                    stringResource(
+                        if (!com.relay.sms.ui.screens.license
+                                .rememberEntitlement().trialUsed
+                        ) {
+                            R.string.pro_try_free
+                        } else {
+                            R.string.pro_upgrade_now
+                        },
+                    ),
+                )
             }
         }
         is InstallUiState.TelegramLink -> {
@@ -695,13 +702,10 @@ private fun PickedImagesSection(
     }
 }
 
-/** The Settings/Details group grey: lighter step in dark mode. */
+/** The shared Settings/Details group grey token. */
 @Composable
-private fun groupColor(): Color {
-    val cs = MaterialTheme.colorScheme
-    val luma = 0.2126f * cs.surface.red + 0.7152f * cs.surface.green + 0.0722f * cs.surface.blue
-    return if (luma < 0.5f) cs.surfaceContainerHigh else cs.surfaceContainer
-}
+private fun groupColor(): Color =
+    com.relay.sms.ui.components.relayGroupColor()
 
 /** The URL pill with the help (?) inside its right end. */
 @Composable
@@ -949,6 +953,7 @@ private fun InstalledPackRows(
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
+    onSetPackActive: (StickerPack, Boolean) -> Unit,
 ) {
     var ordered by remember { mutableStateOf(packs) }
     var draggingId by remember { mutableStateOf<String?>(null) }
@@ -978,6 +983,7 @@ private fun InstalledPackRows(
                 onSendPack = onSendPack,
                 onRenamePack = onRenamePack,
                 onRemovePack = onRemovePack,
+                onSetPackActive = onSetPackActive,
             )
         }
     }
@@ -994,6 +1000,7 @@ private fun InstalledPackRow(
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
+    onSetPackActive: (StickerPack, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -1054,10 +1061,14 @@ private fun InstalledPackRow(
         StickerImage(
             model = File(context.filesDir, "sticker_packs/${pack.id}/${pack.coverFile}"),
             contentDescription = pack.title,
-            modifier = Modifier.size(52.dp),
+            modifier = Modifier.size(52.dp).alpha(if (pack.active) 1f else 0.5f),
         )
         Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .alpha(if (pack.active) 1f else 0.5f),
+        ) {
             Text(
                 text = pack.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -1070,6 +1081,14 @@ private fun InstalledPackRow(
                 color = cs.onSurfaceVariant,
             )
         }
+        if (!pack.active) {
+            ProPill()
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        Switch(
+            checked = pack.active,
+            onCheckedChange = { onSetPackActive(pack, it) },
+        )
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
                 Icon(
@@ -1238,3 +1257,30 @@ private fun displayNameOf(context: Context, uri: Uri): String? = runCatching {
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
 }.getOrNull()
+
+/** Installed packs header + rows (active toggles included). */
+@Composable
+private fun InstalledPacksSection(
+    packs: List<StickerPack>,
+    viewModel: StickerPackViewModel,
+    onViewPack: (StickerPack) -> Unit,
+    onSendPack: (StickerPack) -> Unit,
+    onRemovePack: (StickerPack) -> Unit,
+) {
+    Spacer(modifier = Modifier.height(24.dp))
+    Text(
+        text = stringResource(R.string.sticker_pack_installed_title),
+        style = RelayText.SectionHeader,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    InstalledPackRows(
+        packs = packs,
+        onReorder = { viewModel.reorderPacks(it) },
+        onViewPack = onViewPack,
+        onSendPack = onSendPack,
+        onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
+        onRemovePack = onRemovePack,
+        onSetPackActive = { pack, active -> viewModel.setPackActive(pack.id, active) },
+    )
+}

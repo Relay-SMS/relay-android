@@ -525,6 +525,15 @@ class StickerPackViewModel @Inject constructor(
         viewModelScope.launch { repository.reorderPacks(orderedIds) }
     }
 
+    /**
+     * Activates/deactivates a pack (Free: 3 active, swap by
+     * deactivating one first). The active set syncs to linked
+     * devices and desktop; nothing is ever deleted.
+     */
+    fun setPackActive(id: String, active: Boolean) {
+        viewModelScope.launch { repository.setPackActive(id, active) }
+    }
+
     /** Renames a pack; the new title syncs like other pack metadata. */
     fun renamePack(id: String, title: String) {
         viewModelScope.launch { repository.renamePack(id, title) }

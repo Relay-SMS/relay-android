@@ -41,6 +41,7 @@ internal fun File.readPendingChanges(): PendingStickerPackChanges {
         removedPackIds = readTombstones().sorted(),
         renamedPacks = readPendingRenames(),
         packOrder = readPendingOrder(),
+        activePackIds = readPendingActiveIds(this),
         conflictedPackIds = conflicts.sorted(),
         // Records for a conflict that no longer stands are
         // inert even before a merge prunes them.

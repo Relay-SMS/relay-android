@@ -60,6 +60,7 @@ import com.relay.sms.R
 import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.model.Note
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDestructiveButton
@@ -68,6 +69,7 @@ import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.isVideoPreview
 import com.relay.sms.ui.screens.conversations.categoryLabel
+import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
@@ -481,6 +483,12 @@ private fun NoteActionsSheet(
             // moving out stays free and full-strength.
             val noteVaultIsPro = rememberIsPro()
             val noteVaultGated = !noteVaultIsPro && !note.inVault
+            var noteVaultExplainOpen by remember { mutableStateOf(false) }
+            if (noteVaultExplainOpen) {
+                ProExplainDialog(ProFeature.VAULT) {
+                    noteVaultExplainOpen = false
+                }
+            }
             ListItem(
                 leadingContent = {
                     Icon(Icons.Outlined.Lock, contentDescription = null)
@@ -503,7 +511,13 @@ private fun NoteActionsSheet(
                 },
                 modifier = Modifier
                     .proDim(!noteVaultGated)
-                    .clickable(onClick = onToggleVault),
+                    .clickable {
+                        if (noteVaultGated) {
+                            noteVaultExplainOpen = true
+                        } else {
+                            onToggleVault()
+                        }
+                    },
             )
             ListItem(
                 leadingContent = {

@@ -33,12 +33,16 @@ import kotlinx.coroutines.flow.StateFlow
  * is embedded (see [LicenseKey]) no key verifies, so nothing here can
  * grant Pro except the trial or a synced grant from the phone.
  *
- * Trial: started explicitly from the license screen (there is no
- * onboarding), once per install. The start time and the largest observed
- * wall-clock time are persisted, so winding the clock back cannot
- * stretch it. Reinstalling resets it — accepted for the barebones
- * version; the backend-issued trial (tied to a purchase account) is the
- * durable version and is pending with the rest of the backend.
+ * Trial identity (Kristin 2026-12-12): the hub phone is the
+ * main identity. Desktop/tablet inherit the hub trial over
+ * the device link (`trial_used` / `trial_ends_at_ms` in the
+ * `license_entitlement` frame) and never mint a separate
+ * trial. Local limitation, documented: with no backend yet,
+ * uninstalling/wiping the hub phone resets its local trial
+ * record. The durable fix is the backend trial claim in
+ * `docs/trial-identity.md` — a privacy-preserving claim tied
+ * to the phone/license identity, so a wipe cannot reset it
+ * once the backend exists.
  */
 object LicenseStore {
 
@@ -49,6 +53,8 @@ object LicenseStore {
     private const val KEY_SYNCED_CLOUD = "synced_cloud"
     private const val KEY_SYNCED_EXPIRES = "synced_expires_at_ms"
     private const val KEY_MAX_SEEN = "max_seen_ms"
+    private const val KEY_SYNCED_TRIAL_USED = "synced_trial_used"
+    private const val KEY_SYNCED_TRIAL_ENDS = "synced_trial_ends_at_ms"
 
     private var prefs: SharedPreferences? = null
     private var facts: LicenseFacts = LicenseFacts()
@@ -74,6 +80,9 @@ object LicenseStore {
             syncedPro = store.getBoolean(KEY_SYNCED_PRO, false),
             syncedCloud = store.getBoolean(KEY_SYNCED_CLOUD, false),
             syncedExpiresAtMs = store.getLong(KEY_SYNCED_EXPIRES, 0L)
+                .takeIf { it > 0L },
+            syncedTrialUsed = store.getBoolean(KEY_SYNCED_TRIAL_USED, false),
+            syncedTrialEndsAtMs = store.getLong(KEY_SYNCED_TRIAL_ENDS, 0L)
                 .takeIf { it > 0L },
             maxSeenMs = store.getLong(KEY_MAX_SEEN, 0L),
         )
@@ -118,7 +127,11 @@ object LicenseStore {
      * Returns true when the trial is now running (or already was).
      */
     fun startTrial(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (facts.trialStartedAtMs != null) return false
+        // The hub trial identity wins: a linked device that
+        // inherited a used hub trial never starts its own.
+        if (facts.trialStartedAtMs != null || facts.syncedTrialUsed) {
+            return false
+        }
         facts = facts.copy(trialStartedAtMs = nowMs)
         prefs?.edit()?.putLong(KEY_TRIAL_STARTED, nowMs)?.apply()
         publish()
@@ -130,16 +143,29 @@ object LicenseStore {
      * link (`license_entitlement` frame). The phone is the source of
      * truth for a linked device; a free grant clears a previous one.
      */
-    fun applySynced(pro: Boolean, cloud: Boolean, expiresAtMs: Long?) {
+    fun applySynced(
+        pro: Boolean,
+        cloud: Boolean,
+        expiresAtMs: Long?,
+        trialUsed: Boolean? = null,
+        trialEndsAtMs: Long? = null,
+    ) {
         facts = facts.copy(
             syncedPro = pro,
             syncedCloud = cloud && pro,
             syncedExpiresAtMs = expiresAtMs,
+            // Trial identity is sticky: once the hub trial is
+            // used it never un-uses, even if a later frame
+            // (older hub) omits it.
+            syncedTrialUsed = facts.syncedTrialUsed || trialUsed == true,
+            syncedTrialEndsAtMs = trialEndsAtMs ?: facts.syncedTrialEndsAtMs,
         )
         prefs?.edit()
             ?.putBoolean(KEY_SYNCED_PRO, pro)
             ?.putBoolean(KEY_SYNCED_CLOUD, cloud && pro)
             ?.putLong(KEY_SYNCED_EXPIRES, expiresAtMs ?: 0L)
+            ?.putBoolean(KEY_SYNCED_TRIAL_USED, facts.syncedTrialUsed)
+            ?.putLong(KEY_SYNCED_TRIAL_ENDS, facts.syncedTrialEndsAtMs ?: 0L)
             ?.apply()
         publish()
     }
@@ -153,6 +179,11 @@ object LicenseStore {
         val current = ProEntitlement.current
         return Triple(current.pro, current.cloud, current.expiresAtMs)
     }
+
+    /** This hub's trial identity, for the synced grant frame. */
+    fun trialIdentity(): Pair<Boolean, Long?> =
+        ProEntitlement.current.trialUsed to
+            ProEntitlement.current.trialEndsAtMs
 
     /** Re-evaluates against the clock (call on resume / screen entry). */
     fun refresh() = publish()

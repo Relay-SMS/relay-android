@@ -27,11 +27,14 @@ object LicenseSync {
     /** The frame for this device's current grant. */
     fun currentFrame(): String {
         val (pro, cloud, expiresAtMs) = LicenseStore.syncedGrant()
+        val (trialUsed, trialEndsAtMs) = LicenseStore.trialIdentity()
         return SyncProtocol.encodeLicenseEntitlement(
             SyncProtocol.LicenseEntitlement(
                 pro = pro,
                 cloud = cloud,
                 expiresAtMs = expiresAtMs,
+                trialUsed = trialUsed,
+                trialEndsAtMs = trialEndsAtMs,
             ),
         )
     }
@@ -43,7 +46,9 @@ object LicenseSync {
      */
     suspend fun collect(send: suspend (String) -> Unit) {
         ProEntitlement.state
-            .map { Triple(it.pro, it.cloud, it.expiresAtMs) }
+            .map {
+                listOf<Any?>(it.pro, it.cloud, it.expiresAtMs, it.trialUsed, it.trialEndsAtMs)
+            }
             .distinctUntilChanged()
             .drop(1)
             .collect { send(currentFrame()) }
@@ -55,6 +60,8 @@ object LicenseSync {
             pro = frame.pro,
             cloud = frame.cloud,
             expiresAtMs = frame.expiresAtMs,
+            trialUsed = frame.trialUsed,
+            trialEndsAtMs = frame.trialEndsAtMs,
         )
     }
 }

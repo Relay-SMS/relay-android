@@ -141,6 +141,12 @@ interface StickerPackSyncSource {
      */
     suspend fun reorderStickerPacks(order: List<String>): Boolean = false
 
+    /**
+     * A linked device's active pack set, applied on the hub
+     * (unknown ids dropped, Free cap enforced).
+     */
+    suspend fun setActiveStickerPacks(ids: List<String>): Boolean = false
+
     /** The hub's decision on one upload announcement. */
     sealed interface UploadPlan {
         /** A new pack: pull every sticker file, then install. */

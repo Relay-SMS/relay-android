@@ -110,6 +110,11 @@ fun ProExplainDialog(
     onDismiss: () -> Unit,
 ) {
     val openLicense = ProLicenseNavigator.open
+    // Centered upsell (Kristin 2026-12-12): every gated tap,
+    // Move to Vault included, lands here. The CTA is
+    // "Try Pro free" only when the trial was never used;
+    // otherwise "Upgrade now".
+    val entitlement = rememberEntitlement()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -123,7 +128,15 @@ fun ProExplainDialog(
                     openLicense()
                 },
             ) {
-                Text(stringResource(R.string.pro_explain_open))
+                Text(
+                    stringResource(
+                        if (!entitlement.trialUsed) {
+                            R.string.pro_try_free
+                        } else {
+                            R.string.pro_upgrade_now
+                        },
+                    ),
+                )
             }
         },
         dismissButton = {

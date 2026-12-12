@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -104,6 +105,8 @@ fun StickerGrid(
     onSharePack: (StickerPack) -> Unit = {},
     onRemovePack: (StickerPack) -> Unit = {},
     onRenamePack: (StickerPack, String) -> Unit = { _, _ -> },
+    /** An inactive (dimmed, PRO) pack was tapped: open manage to swap. */
+    onInactivePack: (StickerPack) -> Unit = {},
     /** Fixed bottom pack bar's plus: opens the pack install flow. */
     onAddPackClick: (() -> Unit)? = null,
 ) {
@@ -257,8 +260,13 @@ fun StickerGrid(
                                     text = pack.title,
                                     style = RelayText.SectionHeader,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .alpha(if (pack.active) 1f else 0.5f),
                                 )
+                                if (!pack.active) {
+                                    com.relay.sms.ui.screens.license.ProPill()
+                                }
                                 Box {
                                     IconButton(
                                         onClick = { menuPackId = pack.id },
@@ -298,11 +306,23 @@ fun StickerGrid(
                         }
                     }
                     items(pack.items, key = { "${pack.id}-${it.file}" }) { item ->
-                        CustomStickerCell(
-                            pack = pack,
-                            item = item,
-                            onClick = { onCustomStickerSelected(pack, item) },
-                        )
+                        Box(
+                            modifier = Modifier.alpha(
+                                if (pack.active) 1f else 0.5f,
+                            ),
+                        ) {
+                            CustomStickerCell(
+                                pack = pack,
+                                item = item,
+                                onClick = {
+                                    if (pack.active) {
+                                        onCustomStickerSelected(pack, item)
+                                    } else {
+                                        onInactivePack(pack)
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }

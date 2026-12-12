@@ -119,6 +119,16 @@ data class LicenseFacts(
     val syncedCloud: Boolean = false,
     val syncedExpiresAtMs: Long? = null,
     /**
+     * The hub phone's trial state, synced to linked devices
+     * (Kristin 2026-12-12): the hub phone is the main trial
+     * identity; desktop/tablet inherit it and never mint a
+     * separate trial. [syncedTrialUsed] stays true after the
+     * hub trial ends, so a linked device shows "Go Pro" /
+     * "Upgrade now", never a fresh "Try Pro free".
+     */
+    val syncedTrialUsed: Boolean = false,
+    val syncedTrialEndsAtMs: Long? = null,
+    /**
      * The largest wall-clock time ever observed. Evaluation never uses a
      * time before this, so winding the device clock back cannot stretch
      * a trial or a subscription.
@@ -139,8 +149,8 @@ data class LicenseFacts(
  */
 fun evaluateEntitlement(facts: LicenseFacts, nowMs: Long): Entitlement {
     val now = maxOf(nowMs, facts.maxSeenMs)
-    val trialEnds = facts.trialEndsAtMs
-    val trialUsed = facts.trialStartedAtMs != null
+    val trialEnds = facts.trialEndsAtMs ?: facts.syncedTrialEndsAtMs
+    val trialUsed = facts.trialStartedAtMs != null || facts.syncedTrialUsed
     val keyValid = facts.keyTier != null &&
         (facts.keyExpiresAtMs == null || now < facts.keyExpiresAtMs)
     if (keyValid) {

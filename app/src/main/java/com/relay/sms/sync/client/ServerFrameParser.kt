@@ -796,6 +796,11 @@ object ClientFrames {
     fun encodeReorderStickerPacks(value: SyncProtocol.ReorderStickerPacks): String =
         withType(value, "reorder_sticker_packs").toString()
 
+    /** Encodes a `set_active_sticker_packs` write-back. */
+    fun encodeSetActiveStickerPacks(
+        value: SyncProtocol.SetActiveStickerPacks,
+    ): String = withType(value, "set_active_sticker_packs").toString()
+
     /** Client mode C5 — encodes an `attachment_upload_start` (begin an upload). */
     fun encodeAttachmentUploadStart(value: SyncProtocol.AttachmentUploadStart): String =
         withType(value, "attachment_upload_start").toString()

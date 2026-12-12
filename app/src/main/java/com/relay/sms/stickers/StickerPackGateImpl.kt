@@ -13,16 +13,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The install gate, answering from the live entitlement: free up to
- * three packs, unlimited with Relay Pro. ONLY the plus-icon install
- * flow consults [canAddStickerPack], and only for
- * [com.relay.sms.domain.stickers.StickerPackInstallSource.SELF_IMPORT]
- * (custom uploads included). Sharing, sending from an installed pack,
- * installing a received pack and the built-in pack are never gated,
- * and trial end / Pro lapse never revokes installed packs.
+ * The active-pack gate, answering from the live entitlement
+ * (Kristin 2026-12-12): Free keeps 3 packs active (custom
+ * uploads count), the rest stay installed dimmed and
+ * inaccessible until swapped in; Pro activates all. Installing
+ * is never refused, GIFs and the built-in pack are never
+ * gated, and trial end / Pro lapse never deletes a pack.
  */
 @Singleton
 class StickerPackGateImpl @Inject constructor() : StickerPackGate {
-    override fun canAddStickerPack(currentPackCount: Int): Boolean =
-        ProEntitlement.current.canAddStickerPack(currentPackCount)
+    override fun isPro(): Boolean = ProEntitlement.current.pro
 }

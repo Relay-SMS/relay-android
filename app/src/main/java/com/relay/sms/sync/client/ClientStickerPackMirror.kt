@@ -168,6 +168,7 @@ class ClientStickerPackMirror @Inject constructor(
             stickerPackRepository.applyPhoneSyncedPacks(
                 value.packs.map { it.toDomain() },
                 value.order,
+                value.activePackIds,
             )
         } catch (e: CancellationException) {
             throw e
@@ -244,14 +245,32 @@ class ClientStickerPackMirror @Inject constructor(
                 return
             }
         }
+        if (inFlightUploads.isEmpty()) {
+            replayActiveAndOrder(pending, send)
+        }
+    }
+
+    /** Pending active-set + order replay; false stops the pass. */
+    private suspend fun replayActiveAndOrder(
+        pending: PendingStickerPackChanges,
+        send: suspend (String) -> Boolean,
+    ): Boolean {
+        val activeIds = pending.activePackIds
+        if (activeIds != null) {
+            val frame = ClientFrames.encodeSetActiveStickerPacks(
+                SyncProtocol.SetActiveStickerPacks(activeIds),
+            )
+            if (!send(frame)) return false
+        }
         val order = pending.packOrder
-        if (order != null && inFlightUploads.isEmpty()) {
+        if (order != null) {
             val frame = ClientFrames.encodeReorderStickerPacks(
                 SyncProtocol.ReorderStickerPacks(order),
             )
-            if (!send(frame)) return
+            if (!send(frame)) return false
             sentOrder = order
         }
+        return true
     }
 
     /**

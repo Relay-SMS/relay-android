@@ -58,6 +58,14 @@ data class StickerPack(
      * pack file instead.
      */
     val signalPackKey: String? = null,
+    /**
+     * Whether this pack is one of the active packs (Kristin
+     * 2026-12-12): Free keeps 3 packs active — custom uploads
+     * count — and the rest stay installed, visible dimmed with
+     * a PRO pill, inaccessible, never deleted. Pro: all active.
+     * Annotated by the repository on read; not a Room column.
+     */
+    val active: Boolean = true,
 )
 
 /** One sticker inside a [StickerPack]. */
@@ -164,6 +172,9 @@ data class PendingStickerPackChanges(
     /** The locally chosen pack order, or null when none is pending. */
     val packOrder: List<String>? = null,
 
+    /** The locally chosen active pack ids, or null when none is pending. */
+    val activePackIds: List<String>? = null,
+
     /**
      * Local packs whose id the hub holds with different
      * content. They stay local-only and are never re-announced
@@ -255,8 +266,10 @@ enum class StickerPackInstallSource {
  */
 interface StickerPackGate {
     /**
-     * True when the user may install a new pack via the plus icon,
-     * given how many packs are already installed.
+     * True when Relay Pro is active: every pack is active.
+     * Installing is never refused (Kristin 2026-12-12) — a
+     * Free install beyond the 3 active packs lands inactive,
+     * visible dimmed, until the user swaps it in.
      */
-    fun canAddStickerPack(currentPackCount: Int): Boolean
+    fun isPro(): Boolean
 }

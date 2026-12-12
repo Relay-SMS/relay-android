@@ -101,6 +101,11 @@ fun StickerPackPickerHost(
     var sendResult by remember { mutableStateOf<PackSendResult?>(null) }
 
     fun sendCustomSticker(pack: StickerPack, item: StickerPackItem) {
+        // Inactive packs are inaccessible: open manage to swap.
+        if (!pack.active) {
+            installOpen = true
+            return
+        }
         scope.launch {
             when (val result = customStickerSendUri(context, pack.id, item, isE2eEncrypted, enforceMmsCap)) {
                 is CustomStickerSendResult.Ready -> {
@@ -137,12 +142,13 @@ fun StickerPackPickerHost(
         modifier = modifier,
         packs = packs,
         onCustomStickerSelected = ::sendCustomSticker,
-        onViewPack = { detailPack = it },
+        onViewPack = { if (it.active) detailPack = it else installOpen = true },
         // Share goes to the same Relay-contact picker as Send:
         // the OS chooser never listed Relay itself.
         onSharePack = { sharePackTarget = it },
         onRemovePack = { removePack = it },
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
+        onInactivePack = { installOpen = true },
         onAddPackClick = { installOpen = true },
         reservedTopPx = reservedTopPx,
         reservedHeaderPx = reservedHeaderPx,

@@ -122,6 +122,7 @@ class RepositoryStickerPackSyncSource @Inject constructor(
             SyncProtocol.StickerPacks(
                 packs = wirePacks,
                 order = wirePacks.map { it.id },
+                activePackIds = packs.filter { it.active }.map { it.id },
             )
         }
 
@@ -180,6 +181,11 @@ class RepositoryStickerPackSyncSource @Inject constructor(
 
     override suspend fun reorderStickerPacks(order: List<String>): Boolean {
         stickerPackRepository.reorderPacksFromSync(order)
+        return true
+    }
+
+    override suspend fun setActiveStickerPacks(ids: List<String>): Boolean {
+        stickerPackRepository.setActivePacksFromSync(ids)
         return true
     }
 

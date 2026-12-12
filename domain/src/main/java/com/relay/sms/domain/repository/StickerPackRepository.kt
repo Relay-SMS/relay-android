@@ -57,6 +57,27 @@ interface StickerPackRepository : StickerPackSyncRepository {
      */
     suspend fun reorderPacks(orderedIds: List<String>)
 
+    /**
+     * Activates or deactivates one pack (Kristin 2026-12-12).
+     * Free keeps at most 3 packs active: activating a fourth
+     * answers false and changes nothing — deactivate one first
+     * (the swap). Deactivating always works and never deletes
+     * the pack. The choice is recorded as pending so a linked
+     * device replays it to the hub, whose snapshot carries the
+     * active set to every device including desktop.
+     */
+    suspend fun setPackActive(id: String, active: Boolean): Boolean
+
+    /** The stored active pack ids, or null when none chosen yet. */
+    suspend fun storedActivePackIds(): List<String>?
+
+    /**
+     * Applies the hub's active set from a snapshot (linked
+     * device): becomes the local choice unless a local change
+     * is still pending. Null (older hub) leaves it alone.
+     */
+    suspend fun applySyncedActivePackIds(ids: List<String>?)
+
     /** One-shot snapshot of every installed pack id, for dedup. */
     suspend fun installedPackIds(): List<String>
 
@@ -172,6 +193,7 @@ interface StickerPackRepository : StickerPackSyncRepository {
     suspend fun applyPhoneSyncedPacks(
         packs: List<SyncedStickerPack>,
         order: List<String> = emptyList(),
+        activePackIds: List<String>? = null,
     ): List<StickerPackFileRef>
 
     /**
@@ -349,4 +371,11 @@ interface StickerPackSyncRepository {
      * ones. Never records a pending order on the hub.
      */
     suspend fun reorderPacksFromSync(order: List<String>)
+
+    /**
+     * Hub side: applies a linked device's active pack set.
+     * Ids the hub does not hold are dropped and the Free cap
+     * is enforced here too. Never records a pending set.
+     */
+    suspend fun setActivePacksFromSync(ids: List<String>)
 }

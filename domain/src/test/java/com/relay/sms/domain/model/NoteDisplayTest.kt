@@ -24,6 +24,7 @@ class NoteDisplayTest {
         body: String = "Buy milk",
         date: Long = 5_000L,
         attachments: List<Attachment> = emptyList(),
+        edited: Boolean = false,
     ) = NoteMessage(
         id = id,
         uuid = "entry-uuid",
@@ -31,6 +32,7 @@ class NoteDisplayTest {
         body = body,
         date = date,
         attachments = attachments,
+        edited = edited,
     )
 
     private fun attachment() = Attachment(
@@ -78,6 +80,12 @@ class NoteDisplayTest {
         // blue default instead of turning green like a plain SMS.
         assertThat(entry().toDisplayMessage().encrypted).isTrue()
         assertThat(entry(attachments = listOf(attachment())).toDisplayMessage().encrypted).isTrue()
+    }
+
+    @Test
+    fun `edited entry carries editedAt so the marker renders inside the bubble`() {
+        assertThat(entry(edited = true).toDisplayMessage().editedAt).isEqualTo(5_000L)
+        assertThat(entry(edited = false).toDisplayMessage().editedAt).isNull()
     }
 
     @Test

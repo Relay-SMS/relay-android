@@ -23,9 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.relay.sms.R
 import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.domain.model.Attachment
@@ -72,10 +70,10 @@ import com.relay.sms.ui.theme.RelayText
  * apart). The day separator renders above the entry when
  * [daySeparatorLabel] is non-null.
  *
- * Round 36 phase 2 — an edited entry shows a small "Edited" marker
- * under the bubble (right-aligned, secondary text); the marker is
- * rendered here, not inside the bubbles, so it covers all three
- * branches. Editing itself is text-only entries only (the
+ * An edited entry shows the "Edited" marker inside its bubble,
+ * on the bubble's timestamp line like every other bubble (Kristin,
+ * 2026-12-12; [NoteMessage.toDisplayMessage] carries the flag).
+ * Editing itself is text-only entries only (the
  * [MessageBubble] branch): a media entry's caption is not editable
  * this round.
  */
@@ -265,24 +263,6 @@ internal fun NoteMessageItem(
                     onPhoneClick = onPhoneClick,
                     customBubbleColorArgb = customBubbleColorArgb,
                     linkPreviewsEnabled = linkPreviewsEnabled,
-                )
-            }
-        }
-        // Round 36 phase 2 — the "Edited" marker: small,
-        // right-aligned secondary text under the bubble, rendered
-        // here so it covers every branch (edits are text-only, but
-        // the marker belongs to the entry, not the bubble type).
-        if (noteMessage.edited) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp, end = 8.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Text(
-                    text = stringResource(R.string.note_message_edited),
-                    style = RelayText.Timestamp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

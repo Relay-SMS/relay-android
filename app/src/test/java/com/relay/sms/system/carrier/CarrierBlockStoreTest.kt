@@ -94,13 +94,19 @@ class CarrierBlockStoreTest {
             at = until + 60 * minute
         }
 
+        // Kristin 2026-12-12: HD/media pause at least 24 h,
+        // escalating to the 48 h cap — no 30-minute retry.
         assertThat(durations).containsExactly(
-            30 * minute,
-            60 * minute,
-            120 * minute,
-            240 * minute,
-            240 * minute,
+            CarrierBlockStore.BASE_BLOCK_MS,
+            CarrierBlockStore.MAX_BLOCK_MS,
+            CarrierBlockStore.MAX_BLOCK_MS,
+            CarrierBlockStore.MAX_BLOCK_MS,
+            CarrierBlockStore.MAX_BLOCK_MS,
         ).inOrder()
+        assertThat(CarrierBlockStore.BASE_BLOCK_MS)
+            .isEqualTo(24L * 60 * 60 * 1000)
+        assertThat(CarrierBlockStore.MAX_BLOCK_MS)
+            .isEqualTo(48L * 60 * 60 * 1000)
     }
 
     @Test
@@ -108,7 +114,8 @@ class CarrierBlockStoreTest {
         val store = CarrierBlockStore(null)
         val firstUntil = store.recordNotice(address, now)
         val secondUntil = store.recordNotice(address, firstUntil + 60 * minute)
-        assertThat(secondUntil - (firstUntil + 60 * minute)).isEqualTo(60 * minute)
+        assertThat(secondUntil - (firstUntil + 60 * minute))
+            .isEqualTo(CarrierBlockStore.MAX_BLOCK_MS)
 
         val later = secondUntil + CarrierBlockStore.ESCALATION_WINDOW_MS + minute
         val thirdUntil = store.recordNotice(address, later)

@@ -31,6 +31,13 @@ package com.relay.sms.domain.model
  * leaves the device. Side effect, and intended: a text-only entry
  * shows the lock on its timestamp line, like any encrypted message.
  *
+ * An edited entry carries [Message.editedAt] (Kristin,
+ * 2026-12-12): the bubble's own timestamp line renders the
+ * "Edited" marker INSIDE the bubble, like every other bubble —
+ * it used to render under the bubble in the note item. The entry
+ * stores only the edited flag, so the entry date stands in; only
+ * the marker renders, never an edit time.
+ *
  * Round 71 item 18 — the mapped message carries the reply
  * link ([NoteMessage.replyToMessageId] → [Message.replyToMessageId]),
  * so a note reply renders its embedded quote through the same
@@ -56,6 +63,7 @@ fun NoteMessage.toDisplayMessage(): Message = Message(
     attachments = attachments,
     encrypted = true,
     replyToMessageId = replyToMessageId,
+    editedAt = if (edited) date else null,
 )
 
 /**

@@ -54,7 +54,7 @@ class PresenceSenderTest {
     fun `repeat VIEWING inside the coalesce window sends once`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()
-        val presence = PresenceSender(sender, mockk(), nowMs = { now })
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
 
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
         // Thread open/close flapping: repeats inside 45 s are
@@ -75,7 +75,7 @@ class PresenceSenderTest {
     fun `STOP clears coalescing so a genuine return re-sends`() {
         var now = 1_000_000L
         val sender = RecordingDataSmsSender()
-        val presence = PresenceSender(sender, mockk(), nowMs = { now })
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
 
         presence.sendPresence(address, subId = null, viewing = true)
         now += 5_000L

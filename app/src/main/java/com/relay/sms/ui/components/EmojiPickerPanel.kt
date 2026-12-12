@@ -185,6 +185,7 @@ fun EmojiPickerPanel(
     onRemovePack: (StickerPack) -> Unit = {},
     /** Pack 3-dot menu: rename the pack. */
     onRenamePack: (StickerPack, String) -> Unit = { _, _ -> },
+    onInactivePack: (StickerPack) -> Unit = {},
     /**
      * When non-null, the sticker tab's fixed bottom pack bar
      * shows its circled-plus ([PickerSearchAddButton]) opening
@@ -382,6 +383,7 @@ fun EmojiPickerPanel(
             onSharePack = onSharePack,
             onRemovePack = onRemovePack,
             onRenamePack = onRenamePack,
+            onInactivePack = onInactivePack,
             onAddPackClick = onAddPackClick,
             onGifSelected = onGifSelected,
             keepOversizeGif = keepOversizeGif,
@@ -705,6 +707,7 @@ private fun PickerContent(
     onSharePack: (StickerPack) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
+    onInactivePack: (StickerPack) -> Unit,
     onAddPackClick: (() -> Unit)?,
     onGifSelected: (String) -> Unit,
     keepOversizeGif: Boolean = false,
@@ -736,6 +739,7 @@ private fun PickerContent(
                 onSharePack = onSharePack,
                 onRemovePack = onRemovePack,
                 onRenamePack = onRenamePack,
+                onInactivePack = onInactivePack,
                 onAddPackClick = if (pickerShowsStickerPackBar(selectedTab)) {
                     onAddPackClick
                 } else {
