@@ -933,6 +933,21 @@
     <string name="custom_category_delete_body">Eliminare «%1$s»? Le conversazioni resteranno, perderanno solo questa categoria.</string>
     <string name="custom_category_move_up">Sposta su</string>
     <string name="custom_category_move_down">Sposta giù</string>
+    <string name="category_drag_reorder">Trascina per riordinare</string>
+    <string name="category_details">Dettagli categoria</string>
+    <string name="category_include_chats">Includi chat</string>
+    <string name="category_exclude_chats">Escludi chat</string>
+    <string name="category_search_chats">Cerca chat</string>
+    <string name="category_only_unread">Solo non letti</string>
+    <string name="category_only_unread_sub">Questa categoria mostra solo chat con messaggi non letti</string>
+    <string name="category_include_muted">Includi silenziate</string>
+    <string name="category_include_muted_sub">Le chat silenziate restano visibili in questa categoria</string>
+    <string name="category_mute_notifications">Silenzia notifiche</string>
+    <string name="category_mute_notifications_sub">Disattiva le notifiche per questa categoria</string>
+    <string name="category_builtin_no_delete">Le categorie integrate si possono rinominare e riordinare, non eliminare.</string>
+    <string name="category_manage_hint">Trascina la maniglia per riordinare. Tocca i tre punti per modificare una categoria.</string>
+    <string name="category_chat_unread">%1$d non letti</string>
+    <string name="category_chat_muted">silenziata</string>
 
     <!-- Round 64 — bottom menu -->
     <string name="bottom_menu_messages">Messaggi</string>

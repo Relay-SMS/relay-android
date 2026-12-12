@@ -248,6 +248,26 @@ class CustomCategoryFilterTest {
             ).inOrder()
     }
 
+    @Test
+    fun `only unread hides read chats and include muted off hides muted chats`() {
+        val rows = listOf(
+            conversation(id = 1L, unreadCount = 2),
+            conversation(id = 2L, unreadCount = 0),
+            conversation(id = 3L, unreadCount = 1).copy(muted = true),
+        )
+        assertThat(
+            applyCategoryViewRules(rows, onlyUnread = true, includeMuted = true)
+                .map { it.id },
+        ).containsExactly(1L, 3L).inOrder()
+        assertThat(
+            applyCategoryViewRules(rows, onlyUnread = false, includeMuted = false)
+                .map { it.id },
+        ).containsExactly(1L, 2L).inOrder()
+        assertThat(
+            applyCategoryViewRules(rows, onlyUnread = false, includeMuted = true),
+        ).isEqualTo(rows)
+    }
+
     private fun conversation(id: Long, unreadCount: Int) = Conversation(
         id = id,
         threadId = id,

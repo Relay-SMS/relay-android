@@ -935,6 +935,21 @@
     <string name="custom_category_delete_body">Delete “%1$s”? Its conversations will stay — they will only lose this category.</string>
     <string name="custom_category_move_up">Move up</string>
     <string name="custom_category_move_down">Move down</string>
+    <string name="category_drag_reorder">Drag to reorder</string>
+    <string name="category_details">Category details</string>
+    <string name="category_include_chats">Include chats</string>
+    <string name="category_exclude_chats">Exclude chats</string>
+    <string name="category_search_chats">Search chats</string>
+    <string name="category_only_unread">Only unread</string>
+    <string name="category_only_unread_sub">This category shows only chats with unread messages</string>
+    <string name="category_include_muted">Include muted</string>
+    <string name="category_include_muted_sub">Muted chats still show in this category</string>
+    <string name="category_mute_notifications">Mute notifications</string>
+    <string name="category_mute_notifications_sub">Turn off notifications for this category</string>
+    <string name="category_builtin_no_delete">Built-in categories can be renamed and reordered, not deleted.</string>
+    <string name="category_manage_hint">Drag the handle to reorder. Tap the three dots to edit a category.</string>
+    <string name="category_chat_unread">%1$d unread</string>
+    <string name="category_chat_muted">muted</string>
 
     <!-- Round 64 — bottom menu -->
     <string name="bottom_menu_messages">Messages</string>

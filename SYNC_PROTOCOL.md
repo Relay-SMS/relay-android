@@ -1670,6 +1670,47 @@ does not know the type and answers `error` ("unknown message
 type", socket kept, no `action_result`) — the client must not
 wait for an ack that never comes.
 
+### Categories management (`set_custom_categories`, categories overhaul)
+
+A linked device (desktop Settings → Filters → Categories, or a
+linked tablet's Categories screen) writes the WHOLE managed
+category set back with `set_custom_categories` — the twin of
+`set_custom_filters`. `categories` holds every category,
+built-ins and customs together, in pill order (`sort_order` is
+the dense index): `key` (`builtin:<wire>` / `custom:<id>`),
+`kind`, `id` (hub custom id, or `null` with a `client_id` for a
+category created on the sender), `builtin` (wire key, built-ins
+only), `name` (a built-in's display name; the default English
+label means unrenamed and clears any override), `color`
+(`#RRGGBB` or `null`), `only_unread`, `include_muted`, `muted`,
+`included_conversation_ids`, `excluded_conversation_ids`. The
+hub validates the whole set before applying anything: a
+built-in missing from the set is malformed (built-ins are never
+deleted) and refuses the frame with `invalid_request`, keeping
+last-known; a known custom the set omits was deleted on the
+sender and is deleted on the hub (its conversations are
+unassigned, never deleted); a sender-created custom is created
+and its `client_id` echoed in the snapshot's category object so
+the creator adopts the hub id. Included chats pin a manual
+assignment only where the chat is not already filed there (the
+included list is effective membership — pinning classifier-filed
+chats would freeze the classifier); excluded chats lose any
+explicit row and are kept out of the category's view even when
+the classifier or a filter rule files them there. Without Pro
+on the hub, creating or renaming/recolouring a custom category
+answers `pro_required`; reorder, delete, view rules and mutes
+apply. Success and refusal alike answer `action_result` plus
+the authoritative `custom_categories` snapshot, extended with
+a `builtins` array (the same managed shape) and, per custom
+category, `only_unread` / `include_muted` /
+`excluded_conversation_ids` / `client_id`; `sort_order` is now
+the dense position in the ONE unified pill order across both
+kinds. A linked tablet mirrors that management half into its
+settings (order, built-in names/colours, view rules,
+exclusions, mutes), hub wins. Delete-all-messages,
+delete-after-24-hours and the OTP retention stay phone-managed
+(no desktop wire).
+
 ## Relay Pro — entitlement, custom filters, recurring schedules (protocol version 1)
 
 Three additive pieces ride the existing frames. No protocol bump:

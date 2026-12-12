@@ -923,6 +923,21 @@
     <string name="custom_category_delete_body">Supprimer « %1$s » ? Les conversations seront conservées — elles perdront seulement cette catégorie.</string>
     <string name="custom_category_move_up">Monter</string>
     <string name="custom_category_move_down">Descendre</string>
+    <string name="category_drag_reorder">Glisser pour réordonner</string>
+    <string name="category_details">Détails de la catégorie</string>
+    <string name="category_include_chats">Inclure des discussions</string>
+    <string name="category_exclude_chats">Exclure des discussions</string>
+    <string name="category_search_chats">Rechercher des discussions</string>
+    <string name="category_only_unread">Non lus uniquement</string>
+    <string name="category_only_unread_sub">Cette catégorie n\'affiche que les discussions avec des messages non lus</string>
+    <string name="category_include_muted">Inclure les silencieuses</string>
+    <string name="category_include_muted_sub">Les discussions en sourdine restent visibles dans cette catégorie</string>
+    <string name="category_mute_notifications">Couper les notifications</string>
+    <string name="category_mute_notifications_sub">Désactiver les notifications pour cette catégorie</string>
+    <string name="category_builtin_no_delete">Les catégories intégrées peuvent être renommées et réordonnées, pas supprimées.</string>
+    <string name="category_manage_hint">Glissez la poignée pour réordonner. Touchez les trois points pour modifier une catégorie.</string>
+    <string name="category_chat_unread">%1$d non lus</string>
+    <string name="category_chat_muted">en sourdine</string>
 
     <!-- Round 64 — bottom menu -->
     <string name="bottom_menu_messages">Messages</string>

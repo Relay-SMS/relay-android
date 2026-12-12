@@ -927,6 +927,21 @@
     <string name="custom_category_delete_body">„%1$s“ löschen? Die Unterhaltungen bleiben — sie verlieren nur diese Kategorie.</string>
     <string name="custom_category_move_up">Nach oben</string>
     <string name="custom_category_move_down">Nach unten</string>
+    <string name="category_drag_reorder">Ziehen zum Sortieren</string>
+    <string name="category_details">Kategoriedetails</string>
+    <string name="category_include_chats">Chats einschließen</string>
+    <string name="category_exclude_chats">Chats ausschließen</string>
+    <string name="category_search_chats">Chats suchen</string>
+    <string name="category_only_unread">Nur ungelesen</string>
+    <string name="category_only_unread_sub">Diese Kategorie zeigt nur Chats mit ungelesenen Nachrichten</string>
+    <string name="category_include_muted">Stummgeschaltete einschließen</string>
+    <string name="category_include_muted_sub">Stummgeschaltete Chats erscheinen weiterhin in dieser Kategorie</string>
+    <string name="category_mute_notifications">Benachrichtigungen stummschalten</string>
+    <string name="category_mute_notifications_sub">Benachrichtigungen für diese Kategorie ausschalten</string>
+    <string name="category_builtin_no_delete">Integrierte Kategorien können umbenannt und sortiert, aber nicht gelöscht werden.</string>
+    <string name="category_manage_hint">Ziehen Sie den Griff zum Sortieren. Tippen Sie auf die drei Punkte, um eine Kategorie zu bearbeiten.</string>
+    <string name="category_chat_unread">%1$d ungelesen</string>
+    <string name="category_chat_muted">stumm</string>
 
     <!-- Round 64 — bottom menu -->
     <string name="bottom_menu_messages">Nachrichten</string>
