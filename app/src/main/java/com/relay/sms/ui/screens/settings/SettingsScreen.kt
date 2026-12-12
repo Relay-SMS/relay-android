@@ -195,53 +195,33 @@ fun SettingsScreen(
     // Client mode — a linked device hides the hub-only rows (Sending,
     // Backup, Safety call / Emergency / Blocking).
     val isClientMode = state.mode == DeviceMode.CLIENT
-    var lockModePickerOpen by remember { mutableStateOf(false) }
+    val dialogs = remember { SettingsDialogState() }
     // v1.26.1 (audit F4) — sélecteur du délai de verrouillage automatique.
-    var autoLockDelayPickerOpen by remember { mutableStateOf(false) }
-    var textScalePickerOpen by remember { mutableStateOf(false) }
     // Display-settings sync — the conversation-list preview line
     // count (1 or 2): the only one of the three synced display
     // values with no row until now.
-    var previewLinesPickerOpen by remember { mutableStateOf(false) }
 
     /** v1.25.3 (audit M23) — confirmation avant de supprimer le verrou de l'app. */
-    var lockClearConfirmOpen by remember { mutableStateOf(false) }
-    var autoDeletePickerOpen by remember { mutableStateOf(false) }
-    var autoDeletePurgeConfirmOpen by remember { mutableStateOf(false) }
-    var pinSetupOpen by remember { mutableStateOf(false) }
     // v1.26.0 — code panique.
-    var panicCodeSetupOpen by remember { mutableStateOf(false) }
-    var panicCodeClearConfirmOpen by remember { mutableStateOf(false) }
     val panicCodeSet by viewModel.panicCodeSet.collectAsStateWithLifecycle()
     // L'etat du code panique ne transite pas par le flux des reglages (le secret vit hache dans
     // le magasin securise) : on le relit a l'entree de l'ecran.
     LaunchedEffect(Unit) { viewModel.refreshPanicCodeSet() }
     // v1.8.0 (bug 3 fix) — pickers PreviewMode + NotificationStyle.
-    var previewModePickerOpen by remember { mutableStateOf(false) }
-    var notifStylePickerOpen by remember { mutableStateOf(false) }
     // v1.8.0 (bug 5 fix) — picker ReactionFormat (3 options).
-    var reactionFormatPickerOpen by remember { mutableStateOf(false) }
     // v1.21.0 — picker indicatif pays par défaut (conversion E.164 à l'envoi).
-    var defaultRegionPickerOpen by remember { mutableStateOf(false) }
     // Round 53 — picker Maps provider (smart actions).
-    var mapsProviderPickerOpen by remember { mutableStateOf(false) }
     // Round 62 — picker Delayed sending (Off / 3 / 5 / 10 seconds).
-    var sendDelayPickerOpen by remember { mutableStateOf(false) }
     // v1.8.0 — dialog de confirmation pour l'action destructive restante ici :
     // purge des conversations bloquées. (Resync et reset-all vivaient ici
     // aussi ; feedback round 6, ils ont déménagé sur l'écran Advanced avec
     // leurs dialogs — voir [AdvancedScreen].)
-    var showPurgeBlockedConfirm by remember { mutableStateOf(false) }
     // v1.13.0 — PIN/pass distinct coffre.
-    var vaultPinSetupOpen by remember { mutableStateOf(false) }
     // v1.27.10 (revue externe GitLab !38458) — trois parcours distincts la ou il n'y en avait
     // qu'un : poser/remplacer le PIN, le retirer (exige le PIN en place), et la porte de sortie
     // destructive « PIN oublie ». L'ancien `vaultPinClearConfirmOpen` ne demandait rien.
-    var vaultPinDisableOpen by remember { mutableStateOf(false) }
-    var vaultPinForgetConfirmOpen by remember { mutableStateOf(false) }
     // v1.28.2 — porte de sortie de la porte de sortie. `null` = fermee ; sinon, le nombre de
     // conversations dont la copie systeme a resiste, qu'il faut annoncer avant de detruire.
-    var vaultPinForceConfirm by remember { mutableStateOf<Int?>(null) }
     // v1.14.0 — Comportement boutons 112/17 (DIALER_ONLY vs HOLD_3S_DIRECT_CALL).
     // Retiré v1.14.1 : la page Mode urgence v1.14.1 utilise direct call avec
     // fallback automatique → picker Settings devenait orphelin (dead setting).
@@ -253,128 +233,16 @@ fun SettingsScreen(
     // the Android share sheet with the invite text.
     val inviteChooserTitle = stringResource(R.string.invite_friends_settings)
     val inviteFriends = { InviteFriends.share(ctx, inviteChooserTitle) }
-    // v1.26.0 — libelles du code panique resolus dans la composition, pas via
-    // `Context.getString` depuis le collecteur d'evenements : lint le refuse a juste titre
-    // (LocalContextGetResourceValueCall), un changement de langue ne serait pas repercute.
-    val panicSavedMsg = stringResource(R.string.settings_panic_code_saved)
-    val panicRemovedMsg = stringResource(R.string.settings_panic_code_removed)
-    val panicSameAsPinMsg = stringResource(R.string.settings_panic_code_same_as_pin)
-    val panicNoPinMsg = stringResource(R.string.settings_panic_code_no_pin)
-    // v1.26.1 (audit C3) — hissé dans la composition comme ses voisins : un
-    // `ctx.getString` dans le collecteur d'événements déclencherait
-    // `LocalContextGetResourceValueCall`.
-    val pinSameAsPanicMsg = stringResource(R.string.settings_pin_same_as_panic_code)
-    // v1.28.3 (F07) — resolue au niveau COMPOSABLE, comme sa voisine ci-dessus : un `Context`
-    // capture dans une lambda non composable ne suit pas les changements de configuration.
-    val lockDowngradeRefusedMsg = stringResource(R.string.settings_lock_downgrade_vault_refused)
-    val lockDowngradeUnverifiableMsg = stringResource(R.string.settings_lock_downgrade_vault_unverifiable)
-    // v1.28.3 — idem : gabarit resolu au niveau composable, formate a l'emission.
-    val vaultPurgeLocalFailureFmt = stringResource(R.string.settings_vault_pin_forgot_local_failure)
-    // Round 55 CI lint fix — idem : gabarits resolus au niveau
-    // composable, formates a l'emission (un `ctx.getString` dans le
-    // collecteur d'evenements declencherait LocalContextGetResourceValueCall).
-    val vaultPinForgotDoneFmt = stringResource(R.string.settings_vault_pin_forgot_done)
-    val vaultPinForgotIncompleteFmt = stringResource(R.string.settings_vault_pin_forgot_incomplete)
     // v1.9.0 — scope partagé pour les actions instantanées qui doivent émettre
     // un snack depuis un onClick callback (ex. bouton "Je vais bien" Safety call).
     val rootScope = rememberCoroutineScope()
+
+    SettingsEventCollector(dialogs, viewModel, snackbarHost)
 
     // v1.14.0 callPhonePermLauncher retiré v1.14.1 : la permission est
     // désormais demandée directement depuis EmergencyScreen au 1er tap d'un
     // bouton d'appel (pas dans Settings). Le setting `emergencyCallBehavior`
     // n'est plus lu par UI → permission peut être demandée hors picker.
-    LaunchedEffect(Unit) {
-        viewModel.events.collect { e ->
-            when (e) {
-                // v1.28.3 (F07) — refus d'abaisser le verrouillage : la biometrie est le seul
-                // second facteur du Coffre, qui n'est pas vide. En rouge, parce que c'est un
-                // refus et non une confirmation, et nomme, parce qu'un geste sans effet ni
-                // explication se repete.
-                is SettingsViewModel.Event.LockDowngradeRefusedVault ->
-                    snackbarHost.showError(lockDowngradeRefusedMsg)
-                is SettingsViewModel.Event.LockDowngradeUnverifiable ->
-                    snackbarHost.showError(lockDowngradeUnverifiableMsg)
-                is SettingsViewModel.Event.BlockedPurged -> {
-                    val msg = if (e.count > 0) {
-                        ctx.getString(R.string.settings_purge_blocked_result, e.count)
-                    } else ctx.getString(R.string.settings_purge_blocked_none)
-                    snackbarHost.showSnackbar(msg)
-                }
-                is SettingsViewModel.Event.HistoryPurged -> {
-                    snackbarHost.showSnackbar(
-                        ctx.getString(R.string.settings_auto_delete_purge_done, e.count),
-                    )
-                }
-                SettingsViewModel.Event.PanicCodeSet -> {
-                    snackbarHost.showSnackbar(panicSavedMsg)
-                }
-                SettingsViewModel.Event.PanicCodeCleared -> {
-                    snackbarHost.showSnackbar(panicRemovedMsg)
-                }
-                // v1.26.0 — les deux refus enfermeraient l'utilisateur en mode leurre sans issue,
-                // d'ou une erreur explicite plutot qu'un echec muet. Voir
-                // [com.relay.sms.security.AppLockManager.setPanicCode].
-                is SettingsViewModel.Event.PanicCodeRejected -> {
-                    val msg = when (e.outcome) {
-                        com.relay.sms.security.AppLockManager.PanicCodeOutcome.SameAsPin ->
-                            panicSameAsPinMsg
-                        com.relay.sms.security.AppLockManager.PanicCodeOutcome.NoPrimaryPin ->
-                            panicNoPinMsg
-                        com.relay.sms.security.AppLockManager.PanicCodeOutcome.Ok ->
-                            panicSavedMsg
-                    }
-                    snackbarHost.showError(msg)
-                }
-                // v1.26.1 (audit C3) — refus symetrique du precedent : le PIN propose est le
-                // code panique. Voir [com.relay.sms.security.AppLockManager.setPin].
-                SettingsViewModel.Event.PinRejectedSameAsPanicCode -> {
-                    snackbarHost.showError(pinSameAsPanicMsg)
-                }
-                // v1.27.10 — porte de sortie « PIN du coffre oublie » : le compte rend le
-                // caractere destructif de l'operation constatable, pas seulement annonce.
-                is SettingsViewModel.Event.VaultPurged -> {
-                    snackbarHost.showSnackbar(
-                        vaultPinForgotDoneFmt.format(e.count),
-                    )
-                }
-                // v1.27.11 (revue externe GitLab !38458, constat 2) — la purge a échoué, le PIN
-                // reste donc en place. `showError` et non `showSnackbar` : l'utilisateur croit
-                // avoir ouvert son coffre, il faut qu'il apprenne le contraire ici et pas
-                // devant un dialogue de PIN qu'il n'attendait plus.
-                is SettingsViewModel.Event.VaultPurgeIncomplete -> {
-                    snackbarHost.showError(
-                        vaultPinForgotIncompleteFmt.format(e.deleted, e.left),
-                    )
-                }
-                // v1.28.2 — second echec : celui-la ne se levera pas tout seul. On ouvre la
-                // sortie assumee plutot que de laisser l'utilisateur enferme dehors de son
-                // propre coffre. Un dialogue, et non un message : il doit choisir, pas subir.
-                is SettingsViewModel.Event.VaultPurgeStuck -> {
-                    vaultPinForceConfirm = e.left
-                }
-                // v1.28.3 (audit du 2026-09-09) — echec LOCAL : pas de sortie forcee, et on le
-                // dit au lieu de rouvrir un dialogue qui ne mene nulle part.
-                is SettingsViewModel.Event.VaultPurgeStuckLocal -> {
-                    snackbarHost.showError(vaultPurgeLocalFailureFmt.format(e.deleted, e.left))
-                }
-                // Le coffre est ouvert, mais des copies systeme restent sur le telephone. C'est
-                // la contrepartie acceptee, et elle se dit — `showError` pour qu'elle se voie.
-                is SettingsViewModel.Event.VaultPurgedWithResidue -> {
-                    snackbarHost.showError(
-                        ctx.getString(
-                            R.string.settings_vault_pin_forgot_residue,
-                            e.deleted,
-                            e.left,
-                        ),
-                    )
-                }
-                // Feedback round 6 — `ResyncRequested` and `DataWiped` are
-                // not handled here anymore: they are emitted by the Advanced
-                // screen's actions and collected there (see [AdvancedScreen]).
-                else -> Unit
-            }
-        }
-    }
 
     // v1.14.5 — Launcher permission ACCESS_FINE_LOCATION pour le ToggleRow
     // "Inclure position GPS" du Mode urgence. Audit SEC-1 fix : si l'user
@@ -561,8 +429,8 @@ fun SettingsScreen(
                         // client mode (optimistic + revert), not
                         // the plain local write.
                         onSetDisplaySetting = viewModel::setDisplaySetting,
-                        onOpenTextScalePicker = { textScalePickerOpen = true },
-                        onOpenPreviewLinesPicker = { previewLinesPickerOpen = true },
+                        onOpenTextScalePicker = { dialogs.textScalePickerOpen = true },
+                        onOpenPreviewLinesPicker = { dialogs.previewLinesPickerOpen = true },
                         // Round 64 — the categories management screen
                         // (paid-gate hook point 3: the row only navigates
                         // while the gate is open).
@@ -572,7 +440,7 @@ fun SettingsScreen(
                         // row is an appearance choice in spirit — which
                         // map opens — not a section of its own).
                         smartActions = state.smartActions,
-                        onOpenMapsProviderPicker = { mapsProviderPickerOpen = true },
+                        onOpenMapsProviderPicker = { dialogs.mapsProviderPickerOpen = true },
                         snackbarHost = snackbarHost,
                     )
                 }
@@ -580,9 +448,9 @@ fun SettingsScreen(
                     SendingSectionContent(
                         sending = state.sending,
                         onUpdate = viewModel::update,
-                        onOpenDefaultRegionPicker = { defaultRegionPickerOpen = true },
-                        onOpenReactionFormatPicker = { reactionFormatPickerOpen = true },
-                        onOpenSendDelayPicker = { sendDelayPickerOpen = true },
+                        onOpenDefaultRegionPicker = { dialogs.defaultRegionPickerOpen = true },
+                        onOpenReactionFormatPicker = { dialogs.reactionFormatPickerOpen = true },
+                        onOpenSendDelayPicker = { dialogs.sendDelayPickerOpen = true },
                     )
                 }
                 SettingsSection.NOTIFICATIONS -> SettingsPageColumn(padding) {
@@ -593,8 +461,8 @@ fun SettingsScreen(
                         mutedCustomCategoryIds = state.conversations.mutedCustomCategoryIds,
                         onSetCategoryMuted = viewModel::setCategoryMuted,
                         onUpdate = viewModel::update,
-                        onOpenPreviewPicker = { previewModePickerOpen = true },
-                        onOpenStylePicker = { notifStylePickerOpen = true },
+                        onOpenPreviewPicker = { dialogs.previewModePickerOpen = true },
+                        onOpenStylePicker = { dialogs.notifStylePickerOpen = true },
                     )
                 }
                 SettingsSection.SECURITY_PRIVACY -> SettingsPageColumn(padding) {
@@ -610,16 +478,16 @@ fun SettingsScreen(
                         isPanicDecoy = isPanicDecoy,
                         isClientMode = isClientMode,
                         onUpdate = viewModel::update,
-                        onOpenLockModePicker = { lockModePickerOpen = true },
-                        onOpenAutoLockDelayPicker = { autoLockDelayPickerOpen = true },
+                        onOpenLockModePicker = { dialogs.lockModePickerOpen = true },
+                        onOpenAutoLockDelayPicker = { dialogs.autoLockDelayPickerOpen = true },
                         panicCodeSet = panicCodeSet,
-                        onOpenPanicCodeSetup = { panicCodeSetupOpen = true },
-                        onOpenPanicCodeClearConfirm = { panicCodeClearConfirmOpen = true },
-                        onOpenVaultPinSetup = { vaultPinSetupOpen = true },
-                        onOpenVaultPinDisable = { vaultPinDisableOpen = true },
-                        onOpenVaultPinForgetConfirm = { vaultPinForgetConfirmOpen = true },
-                        onOpenPurgeBlockedConfirm = { showPurgeBlockedConfirm = true },
-                        onOpenAutoDeletePicker = { autoDeletePickerOpen = true },
+                        onOpenPanicCodeSetup = { dialogs.panicCodeSetupOpen = true },
+                        onOpenPanicCodeClearConfirm = { dialogs.panicCodeClearConfirmOpen = true },
+                        onOpenVaultPinSetup = { dialogs.vaultPinSetupOpen = true },
+                        onOpenVaultPinDisable = { dialogs.vaultPinDisableOpen = true },
+                        onOpenVaultPinForgetConfirm = { dialogs.vaultPinForgetConfirmOpen = true },
+                        onOpenPurgeBlockedConfirm = { dialogs.showPurgeBlockedConfirm = true },
+                        onOpenAutoDeletePicker = { dialogs.autoDeletePickerOpen = true },
                         // Feedback round 8 — Safety call, Emergency mode and
                         // Blocking now live inside this card.
                         blocking = state.blocking,
@@ -668,477 +536,9 @@ fun SettingsScreen(
         }
     }
 
-    if (textScalePickerOpen) {
-        TextScalePickerDialog(
-            current = state.appearance.textScale,
-            onPick = { scale ->
-                textScalePickerOpen = false
-                viewModel.update { it.copy(appearance = it.appearance.copy(textScale = scale)) }
-            },
-            onDismiss = { textScalePickerOpen = false },
-        )
-    }
-
-    // Display-settings sync — the preview-lines picker: 1 or 2
-    // lines under each conversation in the list. The pick goes
-    // through the display write-back in client mode (see
-    // [SettingsViewModel.setDisplaySetting]), not the plain
-    // local write.
-    if (previewLinesPickerOpen) {
-        PreviewLinesPickerDialog(
-            current = state.conversations.previewLines.coerceIn(1, 2),
-            onSelect = { lines ->
-                previewLinesPickerOpen = false
-                viewModel.setDisplaySetting(
-                    SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES,
-                    JsonPrimitive(lines),
-                )
-            },
-            onDismiss = { previewLinesPickerOpen = false },
-        )
-    }
-
-    // v1.26.1 (audit F4) — sélecteur du délai de verrouillage automatique.
-    if (autoLockDelayPickerOpen) {
-        AutoLockDelayPickerDialog(
-            current = state.security.autoLockDelay,
-            onPick = { delay ->
-                autoLockDelayPickerOpen = false
-                viewModel.update { it.copy(security = it.security.copy(autoLockDelay = delay)) }
-            },
-            onDismiss = { autoLockDelayPickerOpen = false },
-        )
-    }
-    if (lockModePickerOpen) {
-        val biometricCtx = androidx.compose.ui.platform.LocalContext.current
-        // v1.26.0 — libelle resolu ICI, dans la composition, et non via `Context.getString`
-        // au fond d'une coroutine : lint le refuse (LocalContextGetResourceValueCall), et il
-        // a raison — un changement de langue ne serait pas repercute sur un texte lu hors
-        // composition.
-        val biometricUnavailableMsg = stringResource(R.string.lock_biometric_unavailable)
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
-        LockModePickerDialog(
-            currentMode = state.security.lockMode,
-            onPick = { mode ->
-                lockModePickerOpen = false
-                when (mode) {
-                    // v1.25.3 (audit M23) — un simple tap sur « Aucun » supprimait le PIN et
-                    // désarmait le verrouillage, sans retour possible. Le geste est aussi
-                    // destructif que le retrait du PIN du coffre : même confirmation. No-op
-                    // silencieux si le verrou est déjà désactivé — rien à confirmer.
-                    com.relay.sms.domain.settings.LockMode.OFF ->
-                        if (state.security.lockMode != com.relay.sms.domain.settings.LockMode.OFF) {
-                            lockClearConfirmOpen = true
-                        }
-                    com.relay.sms.domain.settings.LockMode.PIN -> {
-                        // PIN-only: opens the 2-field setup. If already on BIOMETRIC, this also
-                        // strips the biometric flag back down.
-                        if (state.security.lockMode == com.relay.sms.domain.settings.LockMode.BIOMETRIC) {
-                            viewModel.disableBiometric()
-                        } else {
-                            pinSetupOpen = true
-                        }
-                    }
-                    com.relay.sms.domain.settings.LockMode.BIOMETRIC -> {
-                        // Biometric requires a PIN as fallback. If none yet → run PIN setup first;
-                        // the post-PIN flow will flip to BIOMETRIC. Otherwise just promote in place.
-                        if (state.security.lockMode == com.relay.sms.domain.settings.LockMode.OFF) {
-                            pinSetupOpen = true
-                            // We rely on the user re-picking BIOMETRIC after setting the PIN —
-                            // safer than auto-switching behind a successful PIN setup.
-                        } else {
-                            scope.launch {
-                                // v1.25.3 (audit H2) — vérifier la Classe 3 AVANT d'armer. Sans
-                                // ce garde, on laissait activer un déverrouillage biométrique que
-                                // LockScreen refuserait ensuite de déclencher : le réglage
-                                // affichait « Biométrie » pour quelque chose qui ne se produisait
-                                // jamais.
-                                val ok = com.relay.sms.ui.security.StrongBiometrics
-                                    .isAvailable(biometricCtx) && viewModel.enableBiometricOverPin()
-                                if (!ok) {
-                                    android.widget.Toast.makeText(
-                                        biometricCtx,
-                                        biometricUnavailableMsg,
-                                        android.widget.Toast.LENGTH_LONG,
-                                    ).show()
-                                }
-                            }
-                        }
-                    }
-                    else -> Unit
-                }
-            },
-            onDismiss = { lockModePickerOpen = false },
-        )
-    }
-
-    if (autoDeletePickerOpen) {
-        AutoDeleteDialog(
-            current = state.security.autoDeleteOlderThanDays,
-            onSelect = { days ->
-                // Persist mais on NE ferme PAS le dialog : l'utilisateur peut vouloir
-                // enchaîner sur "Effacer maintenant" avec la nouvelle profondeur.
-                viewModel.update { it.copy(security = it.security.copy(autoDeleteOlderThanDays = days)) }
-            },
-            onPurgeNow = { /* delegated to confirm dialog */ },
-            onRequestConfirm = { autoDeletePurgeConfirmOpen = true },
-            onDismiss = { autoDeletePickerOpen = false },
-        )
-    }
-
-    if (autoDeletePurgeConfirmOpen) {
-        val days = state.security.autoDeleteOlderThanDays ?: 0
-        if (days > 0) {
-            PurgeNowConfirmDialog(
-                days = days,
-                countLoader = { viewModel.countHistoryToPurge(days) },
-                onConfirm = {
-                    viewModel.purgeHistoryNow(days)
-                    autoDeletePurgeConfirmOpen = false
-                    autoDeletePickerOpen = false
-                },
-                onDismiss = { autoDeletePurgeConfirmOpen = false },
-            )
-        } else {
-            // Cas sentinelle : `days = 0` ne devrait pas arriver car le bouton est
-            // disabled, mais on ferme proprement si on y est tombé via une race.
-            autoDeletePurgeConfirmOpen = false
-        }
-    }
-
-    if (pinSetupOpen) {
-        PinSetupDialog(
-            onConfirm = { pin ->
-                viewModel.setPin(pin)
-                pinSetupOpen = false
-            },
-            onDismiss = { pinSetupOpen = false },
-        )
-    }
-
-    // v1.26.0 — meme dialogue que le PIN principal, titre different. Le refus d'un code
-    // identique au PIN est traite dans [AppLockManager.setPanicCode] et remonte par un evenement.
-    if (panicCodeSetupOpen) {
-        PinSetupDialog(
-            titleRes = R.string.settings_panic_code,
-            onConfirm = { code ->
-                viewModel.setPanicCode(code)
-                panicCodeSetupOpen = false
-            },
-            onDismiss = { panicCodeSetupOpen = false },
-        )
-    }
-
-    if (panicCodeClearConfirmOpen) {
-        RelayDialog(
-            onDismissRequest = { panicCodeClearConfirmOpen = false },
-            title = stringResource(R.string.settings_panic_code_clear_title),
-            content = { Text(stringResource(R.string.settings_panic_code_clear_body)) },
-            confirmButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.settings_panic_code_clear_action),
-                    onClick = {
-                        viewModel.clearPanicCode()
-                        panicCodeClearConfirmOpen = false
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { panicCodeClearConfirmOpen = false },
-                )
-            },
-        )
-    }
-
-    if (previewModePickerOpen) {
-        PreviewModePickerDialog(
-            current = state.notifications.previewMode,
-            onSelect = { mode ->
-                viewModel.update {
-                    it.copy(notifications = it.notifications.copy(previewMode = mode))
-                }
-                previewModePickerOpen = false
-            },
-            onDismiss = { previewModePickerOpen = false },
-        )
-    }
-
-    if (notifStylePickerOpen) {
-        NotificationStylePickerDialog(
-            current = state.notifications.style,
-            onSelect = { style ->
-                viewModel.update {
-                    it.copy(notifications = it.notifications.copy(style = style))
-                }
-                notifStylePickerOpen = false
-            },
-            onDismiss = { notifStylePickerOpen = false },
-        )
-    }
-
-    // v1.8.0 — Dialog de confirmation : Purger les conversations bloquées.
-    // Action IRRÉVERSIBLE → autofocus Cancel critique + couleur error pour
-    // éviter qu'un user clique "OK" par réflexe et perde ses conv.
-    if (showPurgeBlockedConfirm) {
-        val cancelFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { cancelFocus.requestFocus() }
-        RelayDialog(
-            onDismissRequest = { showPurgeBlockedConfirm = false },
-            title = stringResource(R.string.settings_purge_blocked_confirm_title),
-            content = { Text(stringResource(R.string.settings_purge_blocked_confirm_body)) },
-            confirmButton = {
-                RelayDestructiveButton(
-                    text = stringResource(R.string.action_delete),
-                    onClick = {
-                        viewModel.purgeBlockedConversations()
-                        showPurgeBlockedConfirm = false
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { showPurgeBlockedConfirm = false },
-                    modifier = Modifier
-                        .focusRequester(cancelFocus)
-                        .focusable(),
-                )
-            },
-        )
-    }
-
-    if (reactionFormatPickerOpen) {
-        ReactionFormatPickerDialog(
-            current = state.sending.reactionFormat,
-            onSelect = { fmt ->
-                viewModel.update {
-                    // v1.8.0 (bug 5 fix) — synchronise le legacy `reactionEmojiOnly`
-                    // au passage pour qu'un downgrade éventuel vers v1.7.x retrouve
-                    // un état cohérent (EMOJI_ONLY → true, autres → false).
-                    val legacyEmojiOnly = fmt == com.relay.sms.domain.model.ReactionFormat.EMOJI_ONLY
-                    it.copy(
-                        sending = it.sending.copy(
-                            reactionFormat = fmt,
-                            reactionEmojiOnly = legacyEmojiOnly,
-                        ),
-                    )
-                }
-                reactionFormatPickerOpen = false
-            },
-            onDismiss = { reactionFormatPickerOpen = false },
-        )
-    }
-
-    if (defaultRegionPickerOpen) {
-        DefaultRegionPickerDialog(
-            current = state.sending.defaultRegionIso,
-            onSelect = { iso ->
-                viewModel.update { it.copy(sending = it.sending.copy(defaultRegionIso = iso)) }
-                defaultRegionPickerOpen = false
-            },
-            onDismiss = { defaultRegionPickerOpen = false },
-        )
-    }
-
-    if (sendDelayPickerOpen) {
-        // Round 62 — the delay picker, inlined here (it is used
-        // exactly once): a separate function would put this file
-        // over Detekt's TooManyFunctions threshold.
-        RelayPickerDialog(
-            title = stringResource(R.string.settings_send_delay_title),
-            options = listOf(0, 3, 5, 10).map { seconds ->
-                RelayPickerOption(
-                    label = if (seconds == 0) {
-                        stringResource(R.string.settings_send_delay_off)
-                    } else {
-                        stringResource(R.string.settings_send_delay_seconds, seconds)
-                    },
-                    hint = if (seconds == 0) {
-                        stringResource(R.string.settings_send_delay_hint)
-                    } else {
-                        null
-                    },
-                    selected = state.sending.sendDelaySeconds == seconds,
-                    onClick = {
-                        viewModel.update {
-                            it.copy(sending = it.sending.copy(sendDelaySeconds = seconds))
-                        }
-                        sendDelayPickerOpen = false
-                    },
-                )
-            },
-            onDismiss = { sendDelayPickerOpen = false },
-        )
-    }
-
-    if (mapsProviderPickerOpen) {
-        MapsProviderPickerDialog(
-            current = state.smartActions.mapsProvider,
-            onSelect = { provider ->
-                viewModel.update {
-                    it.copy(
-                        smartActions = it.smartActions.copy(
-                            mapsProvider = provider,
-                            mapsProviderAsked = true,
-                            // Round 57 — the sync write marker: a
-                            // local pick stamps "now", so a later
-                            // desktop pick (or an earlier one) wins
-                            // by the marker, not by arrival order.
-                            mapsProviderUpdatedAt = System.currentTimeMillis(),
-                        ),
-                    )
-                }
-                mapsProviderPickerOpen = false
-            },
-            onDismiss = { mapsProviderPickerOpen = false },
-        )
-    }
-
-    // v1.13.0 — Dialog setup PIN/pass coffre : saisie + confirmation.
-    // v1.27.10 — le MEME dialogue sert au remplacement, avec un champ « PIN actuel » en tete
-    // des lors qu'un PIN est deja en place. Un seul aller-retour, donc aucune autorisation a
-    // faire vivre entre deux dialogues — c'est ce report d'etat qui aurait recree la faille.
-    if (vaultPinSetupOpen) {
-        VaultPinSetupDialog(
-            appPinHint = state.security.lockMode == com.relay.sms.domain.settings.LockMode.PIN ||
-                state.security.lockMode == com.relay.sms.domain.settings.LockMode.BIOMETRIC,
-            requireCurrent = state.security.vaultPinEnabled,
-            onSubmit = { current, newPin -> viewModel.submitVaultPin(current, newPin) },
-            probeLockout = { viewModel.vaultLockoutRemainingMs() },
-            onSaved = {
-                vaultPinSetupOpen = false
-                rootScope.launch {
-                    snackbarHost.showSnackbar(ctx.getString(R.string.settings_vault_pin_saved))
-                }
-            },
-            onDismiss = { vaultPinSetupOpen = false },
-        )
-    }
-
-    // v1.25.3 (audit M23) — Dialog confirmation désactivation du verrou de l'app. Même patron
-    // que le retrait du PIN du coffre juste en dessous : confirm rouge destructif, Annuler autofocus.
-    if (lockClearConfirmOpen) {
-        val cancelFocus = remember { FocusRequester() }
-        // `runCatching` comme dans `DestructiveConfirmDialog` : `requestFocus()` jette si le nœud
-        // n'est pas encore attaché, et perdre l'autofocus vaut mieux que planter les Réglages.
-        LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
-        RelayDialog(
-            onDismissRequest = { lockClearConfirmOpen = false },
-            title = stringResource(R.string.settings_lock_clear_confirm_title),
-            content = { Text(stringResource(R.string.settings_lock_clear_confirm_body)) },
-            confirmButton = {
-                RelayDestructiveButton(
-                    text = stringResource(R.string.settings_lock_clear_confirm_action),
-                    onClick = {
-                        viewModel.clearLock()
-                        lockClearConfirmOpen = false
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { lockClearConfirmOpen = false },
-                    modifier = Modifier.focusRequester(cancelFocus).focusable(),
-                )
-            },
-        )
-    }
-
-    // v1.13.0 — retrait du PIN/pass coffre (l'utilisateur desactive le toggle).
-    //
-    // v1.27.10 (revue externe GitLab !38458) — c'etait une SIMPLE confirmation. Retirer le
-    // second facteur ne demandait donc que le premier, et quiconque connaissait le PIN
-    // d'application ouvrait le coffre en deux tapes. Le PIN en place est desormais exige, sous
-    // la meme temporisation que l'entree dans le coffre.
-    if (vaultPinDisableOpen) {
-        com.relay.sms.ui.components.PinEntryDialog(
-            title = stringResource(R.string.settings_vault_pin_clear_confirm_title),
-            description = stringResource(R.string.settings_vault_pin_clear_confirm_body),
-            confirmLabel = stringResource(R.string.action_disable),
-            onVerify = { candidate -> viewModel.disableVaultPin(candidate) },
-            probeLockout = { viewModel.vaultLockoutRemainingMs() },
-            onVerified = {
-                vaultPinDisableOpen = false
-                rootScope.launch {
-                    snackbarHost.showSnackbar(ctx.getString(R.string.settings_vault_pin_cleared))
-                }
-            },
-            onCancel = { vaultPinDisableOpen = false },
-        )
-    }
-
-    // v1.27.10 — porte de sortie « PIN du coffre oublie ». Elle EXISTE, parce qu'un secret
-    // irrecuperable sans issue est un piege ; elle est DESTRUCTIVE, parce qu'une issue gratuite
-    // serait le contournement qu'on vient de fermer. Le contenu du coffre part avec le PIN.
-    if (vaultPinForgetConfirmOpen) {
-        val cancelFocus = remember { FocusRequester() }
-        // Même garde que les autres confirmations destructives de l'écran.
-        LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
-        RelayDialog(
-            onDismissRequest = { vaultPinForgetConfirmOpen = false },
-            title = stringResource(R.string.settings_vault_pin_forgot_confirm_title),
-            content = { Text(stringResource(R.string.settings_vault_pin_forgot_confirm_body)) },
-            confirmButton = {
-                RelayDestructiveButton(
-                    text = stringResource(R.string.settings_vault_pin_forgot_confirm_action),
-                    onClick = {
-                        viewModel.forgetVaultPinAndPurge()
-                        vaultPinForgetConfirmOpen = false
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { vaultPinForgetConfirmOpen = false },
-                    modifier = Modifier.focusRequester(cancelFocus).focusable(),
-                )
-            },
-        )
-    }
-
-    // v1.28.2 — la sortie de secours de la sortie de secours.
-    //
-    // Elle n'existe que parce que le refus prudent de la v1.28.1 pouvait devenir une IMPASSE :
-    // une liaison durablement fausse — un `telephony_uri` restaure d'un autre telephone — fait
-    // echouer le garde d'identite a chaque essai, a l'identique, et l'utilisateur qui a oublie
-    // son PIN n'avait plus d'issue. Une porte de sortie qui ne s'ouvre jamais n'en est pas une.
-    //
-    // Elle ne s'affiche qu'au SECOND echec, et elle dit ce qu'elle coute avant d'agir : le
-    // consentement doit etre eclaire, sinon ce n'est pas un consentement.
-    val resteAuTelephone = vaultPinForceConfirm
-    if (resteAuTelephone != null) {
-        val cancelFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
-        RelayDialog(
-            onDismissRequest = { vaultPinForceConfirm = null },
-            title = stringResource(R.string.settings_vault_pin_force_title),
-            content = {
-                Text(
-                    stringResource(R.string.settings_vault_pin_force_body, resteAuTelephone),
-                )
-            },
-            confirmButton = {
-                RelayDestructiveButton(
-                    text = stringResource(R.string.settings_vault_pin_force_action),
-                    onClick = {
-                        viewModel.forgetVaultPinAndPurge(force = true)
-                        vaultPinForceConfirm = null
-                    },
-                )
-            },
-            dismissButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_cancel),
-                    onClick = { vaultPinForceConfirm = null },
-                    modifier = Modifier.focusRequester(cancelFocus).focusable(),
-                )
-            },
-        )
-    }
+    SettingsAppearanceSecurityDialogs(dialogs, state, viewModel)
+    SettingsNotificationSendingDialogs(dialogs, state, viewModel)
+    SettingsVaultPinDialogs(dialogs, state, viewModel, snackbarHost, rootScope)
 
     // v1.14.1 — `EmergencyCallBehaviorPickerDialog` retiré (setting orphelin
     // post-redesign EmergencyScreen full-page direct-call).
@@ -1653,7 +1053,7 @@ private fun BackupSectionContent(
  * no hint: 1 or 2 lines needs no explanation).
  */
 @Composable
-private fun PreviewLinesPickerDialog(
+internal fun PreviewLinesPickerDialog(
     current: Int,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
@@ -1686,7 +1086,7 @@ private fun PreviewLinesPickerDialog(
  * notification action.
  */
 @Composable
-private fun MapsProviderPickerDialog(
+internal fun MapsProviderPickerDialog(
     current: com.relay.sms.domain.settings.MapsProvider,
     onSelect: (com.relay.sms.domain.settings.MapsProvider) -> Unit,
     onDismiss: () -> Unit,
@@ -1746,7 +1146,7 @@ private fun MapsProviderPickerDialog(
  * confusion.
  */
 @Composable
-private fun PreviewModePickerDialog(
+internal fun PreviewModePickerDialog(
     current: com.relay.sms.domain.settings.PreviewMode,
     onSelect: (com.relay.sms.domain.settings.PreviewMode) -> Unit,
     onDismiss: () -> Unit,
@@ -1790,7 +1190,7 @@ private fun PreviewModePickerDialog(
  * compat iMessage vs minimalisme).
  */
 @Composable
-private fun ReactionFormatPickerDialog(
+internal fun ReactionFormatPickerDialog(
     current: com.relay.sms.domain.model.ReactionFormat,
     onSelect: (com.relay.sms.domain.model.ReactionFormat) -> Unit,
     onDismiss: () -> Unit,
@@ -1840,7 +1240,7 @@ private fun ReactionFormatPickerDialog(
  * (pas de chaîne à traduire), le drapeau est dérivé de l'ISO via [isoToFlagEmoji].
  */
 @Composable
-private fun DefaultRegionPickerDialog(
+internal fun DefaultRegionPickerDialog(
     current: String?,
     onSelect: (String?) -> Unit,
     onDismiss: () -> Unit,
@@ -1903,7 +1303,7 @@ private fun isoToFlagEmoji(iso: String): String {
 }
 
 @Composable
-private fun NotificationStylePickerDialog(
+internal fun NotificationStylePickerDialog(
     current: com.relay.sms.domain.settings.NotificationStyle,
     onSelect: (com.relay.sms.domain.settings.NotificationStyle) -> Unit,
     onDismiss: () -> Unit,
@@ -1945,7 +1345,7 @@ private fun NotificationStylePickerDialog(
  * avait bien son sélecteur.
  */
 @Composable
-private fun AutoLockDelayPickerDialog(
+internal fun AutoLockDelayPickerDialog(
     current: AutoLockDelay,
     onPick: (AutoLockDelay) -> Unit,
     onDismiss: () -> Unit,
@@ -1986,7 +1386,7 @@ private fun autoLockDelayOptions(): List<Pair<AutoLockDelay, String>> = listOf(
  * picks "PIN".
  */
 @Composable
-private fun LockModePickerDialog(
+internal fun LockModePickerDialog(
     currentMode: com.relay.sms.domain.settings.LockMode,
     onPick: (com.relay.sms.domain.settings.LockMode) -> Unit,
     onDismiss: () -> Unit,
@@ -2041,7 +1441,7 @@ private fun DialogFieldLabel(text: String) {
  * working buffers are wiped synchronously before [onConfirm] returns control to recomposition.
  */
 @Composable
-private fun PinSetupDialog(
+internal fun PinSetupDialog(
     onConfirm: (CharArray) -> Unit,
     onDismiss: () -> Unit,
     // v1.26.0 — le titre devient paramétrable : le même dialogue sert au PIN principal et au
@@ -2676,7 +2076,7 @@ private fun retentionLabel(days: Int?): String = when (days) {
  * désactivé tant que `current` vaut null/0 (rien à effacer sans profondeur choisie).
  */
 @Composable
-private fun AutoDeleteDialog(
+internal fun AutoDeleteDialog(
     current: Int?,
     onSelect: (Int?) -> Unit,
     onPurgeNow: () -> Unit,
@@ -2754,7 +2154,7 @@ private fun AutoDeleteDialog(
  * remplacé par un message neutre.
  */
 @Composable
-private fun PurgeNowConfirmDialog(
+internal fun PurgeNowConfirmDialog(
     days: Int,
     countLoader: suspend () -> Int,
     onConfirm: () -> Unit,
@@ -3213,7 +2613,7 @@ private fun EmergencyArmedRecap(
  *    (cf. ligne ~2515).
  */
 @Composable
-private fun VaultPinSetupDialog(
+internal fun VaultPinSetupDialog(
     appPinHint: Boolean,
     requireCurrent: Boolean,
     onSubmit: suspend (current: CharArray?, newPin: CharArray) -> com.relay.sms.security.PinVerdict,

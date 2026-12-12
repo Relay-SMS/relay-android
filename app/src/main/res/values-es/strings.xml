@@ -162,7 +162,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Tu operador bloqueó un mensaje a %1$s: las señales automáticas están en pausa 24 horas y los envíos grandes menos tiempo. Modo seguro para el operador activado.</string>
+    <string name="e2e_notice_carrier_blocked">Tu operador bloqueó un mensaje a %1$s: las señales automáticas y los envíos grandes/HD se pausan al menos 24 horas. El modo seguro para el operador está activado.</string>
     <string name="call_notice_missed">Llamada perdida de %1$s</string>
     <string name="call_notice_incoming">Llamada entrante de %1$s</string>
     <string name="call_notice_incoming_duration">Llamada entrante de %1$s · %2$s</string>
@@ -1303,7 +1303,7 @@
     <string name="chunked_encrypt_failed">No se pudo cifrar esto para enviarlo, así que no se envió. Inténtalo de nuevo.</string>
     <string name="carrier_blocked_send_paused">Tu operador está bloqueando los mensajes a este contacto ahora mismo: inténtalo de nuevo más tarde.</string>
     <string name="carrier_cooldown_title">Pausa del operador</string>
-    <string name="carrier_cooldown_body">Tu operador envió un aviso de bloqueo para %1$s. Suele significar que tu línea fue marcada por envíos rápidos o grandes, incluso sin haber escrito a %1$s recientemente, porque Relay envía pequeñas señales automáticas. Relay ha pausado descubrimiento, presencia, escritura, confirmaciones de lectura, perfil/avatar y señales de inicio para todos durante 24 horas. Los envíos grandes/HD se pausan menos tiempo (30 minutos al principio, más si se repite) y luego pueden reintentarse manualmente. El texto normal sigue disponible, pero tu operador también puede bloquearlo. %1$s quizá no vea este aviso y Relay no se lo comunica: más mensajes solo añadirían tráfico. El modo seguro para el operador está activado: probablemente lo provocaron envíos grandes muy seguidos; tras la pausa, los medios usarán MMS comprimido estándar y las señales automáticas seguirán reducidas hasta que vuelvas a activar HD en Ajustes → Envío.</string>
+    <string name="carrier_cooldown_body">Tu operador envió un aviso de bloqueo para %1$s. Suele significar que tu línea fue marcada por envíos rápidos o grandes, incluso sin haber escrito a %1$s recientemente, porque Relay envía pequeñas señales automáticas. Un bloqueo del operador puede durar más de 24 horas, quizá 48. Relay ha pausado descubrimiento, presencia, escritura, confirmaciones de lectura, perfil/avatar y señales de inicio para todos durante 24 horas, y los envíos HD/multimedia al menos 24 horas, más si llega un aviso nuevo. Reintentar antes no sirve; solo vuelve a activar el bloqueo. El texto normal puede pasar, pero tu operador también puede bloquearlo. %1$s quizá no vea este aviso y Relay no se lo comunica: más mensajes solo añadirían tráfico. El modo seguro para el operador está activado: tras la pausa, los medios usarán MMS comprimido estándar y las señales automáticas seguirán reducidas hasta que vuelvas a activar HD en Ajustes → Envío. Es temporal y debería terminar solo en pocos días; Relay pausa las señales automáticas y HD/multimedia para no prolongarlo. No se puede prometer una hora exacta.</string>
     <string name="carrier_cooldown_banner">Pausa del operador: envíos grandes en pausa. Toca para saber más.</string>
     <string name="carrier_cooldown_banner_automatic">Pausa del operador: señales automáticas en pausa 24 horas. Toca para saber más.</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
@@ -1808,6 +1808,12 @@
     <string name="about_help_linked_step2">Tu teléfono sigue siendo el dispositivo de mensajería y envía los SMS/MMS</string>
     <string name="about_help_linked_step3">Los dispositivos vinculados muestran las mismas conversaciones, categorías, Bóveda y Programados</string>
     <string name="pro_title">Relay Pro</string>
+    <string name="pro_free_trial">Prueba gratuita</string>
+    <string name="pro_trial_days_left">Quedan %1$d días</string>
+    <string name="pro_card_description">Une tus mensajes, llamadas y archivos en un flujo perfecto en todos tus dispositivos.</string>
+    <string name="pro_upgrade_now">Actualizar ahora</string>
+    <string name="pro_try_free">Probar Pro gratis</string>
+    <string name="pro_go_pro">Obtener Pro</string>
     <string name="pro_row_subtitle_free">Plan gratuito — qué añade Pro</string>
     <string name="pro_row_subtitle_active">Pro está activo</string>
     <string name="pro_row_subtitle_trial">Prueba gratuita activa</string>

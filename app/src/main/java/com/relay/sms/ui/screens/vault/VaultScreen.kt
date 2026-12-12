@@ -1052,13 +1052,14 @@ fun VaultScreen(
                                 // Barebones licensing — empty Vault
                                 // explains Pro; populated stays viewable.
                                 val isPro = rememberIsPro()
+                                val vaultEntitlement = com.relay.sms.ui.screens.license.rememberEntitlement()
                                 RelayEmptyState(
                                     iconRes = R.drawable.ic_vault,
                                     headline = stringResource(R.string.vault_empty),
                                     body = stringResource(
                                         if (isPro) R.string.vault_empty_body else R.string.pro_explain_body,
                                     ),
-                                    buttonText = if (isPro) null else stringResource(R.string.pro_explain_open),
+                                    buttonText = if (isPro) null else proCtaText(vaultEntitlement),
                                     onButtonClick = if (isPro) null else ProLicenseNavigator.open,
                                     // Round 18 — Kristin's icon at its designed size (80dp),
                                     // like her mockup, not the shared 48dp default.
@@ -1740,3 +1741,11 @@ private fun VaultSelectionTopBar(
         },
     )
 }
+
+/** Upsell CTA: "Try Pro free" only when never trialed. */
+@androidx.compose.runtime.Composable
+private fun proCtaText(
+    entitlement: com.relay.sms.domain.licensing.Entitlement,
+): String = androidx.compose.ui.res.stringResource(
+    if (!entitlement.trialUsed) R.string.pro_try_free else R.string.pro_upgrade_now,
+)

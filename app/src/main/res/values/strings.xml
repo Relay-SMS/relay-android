@@ -161,7 +161,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Your carrier blocked a message to %1$s — automatic signals are paused for 24 hours and large sends for a shorter time. Carrier-safe mode is on.</string>
+    <string name="e2e_notice_carrier_blocked">Your carrier blocked a message to %1$s — automatic signals and large/HD sends are paused for at least 24 hours. Carrier-safe mode is on.</string>
     <string name="call_notice_missed">Missed call from %1$s</string>
     <string name="call_notice_incoming">Incoming call from %1$s</string>
     <string name="call_notice_incoming_duration">Incoming call from %1$s · %2$s</string>
@@ -1727,7 +1727,7 @@
     <string name="chunked_encrypt_failed">Couldn\'t encrypt this for sending, so it wasn\'t sent. Try again.</string>
     <string name="carrier_blocked_send_paused">Your carrier is blocking messages to this contact right now — try again later.</string>
     <string name="carrier_cooldown_title">Carrier cooldown</string>
-    <string name="carrier_cooldown_body">Your carrier sent a message-blocking notice for %1$s. That usually means your line was flagged for rapid or large sending — it can happen even if you have not messaged %1$s recently, because Relay also sends small automatic signals. Relay has paused discovery, presence, typing, read receipts, profile/avatar updates, and boot signals to everyone for 24 hours. Large/HD sends pause for a shorter time (30 minutes at first, longer if it repeats) and can be retried manually after that. Plain text still works, but your carrier may block it too. %1$s may not see this notice, and Relay does not tell them — extra messages would only add traffic. Carrier-safe mode is now on: large sends close together likely triggered this, so after the cooldown media will use standard compressed MMS and automatic signals stay reduced until you turn HD back on in Settings → Sending.</string>
+    <string name="carrier_cooldown_body">Your carrier sent a message-blocking notice for %1$s. That usually means your line was flagged for rapid or large sending — it can happen even if you have not messaged %1$s recently, because Relay also sends small automatic signals. A carrier block can last over 24 hours, maybe 48. Relay has paused discovery, presence, typing, read receipts, profile/avatar updates, and boot signals to everyone for 24 hours, and HD/media sends for at least 24 hours — longer if a fresh notice arrives. There is no useful retry before then; retrying only re-trips the block. Plain text may still go through, but your carrier may block it too. %1$s may not see this notice, and Relay does not tell them — extra messages would only add traffic. Carrier-safe mode is now on: after the cooldown media will use standard compressed MMS and automatic signals stay reduced until you turn HD back on in Settings → Sending. This is temporary and should end on its own within a few days; Relay pauses automatic signals and HD/media to avoid extending it. No exact time can be promised.</string>
     <string name="carrier_cooldown_banner">Carrier cooldown — large sends paused. Tap to learn more.</string>
     <string name="carrier_cooldown_banner_automatic">Carrier cooldown — automatic signals paused for 24 hours. Tap to learn more.</string>
     <string name="sticker_too_large">This sticker is too large to send (over 280 KB). If they had Relay, it could send in parts.</string>
@@ -1800,6 +1800,12 @@
     <string name="about_help_linked_step2">Your phone remains the messaging device and sends the SMS/MMS</string>
     <string name="about_help_linked_step3">Linked devices show the same conversations, categories, Vault and Scheduled screens</string>
     <string name="pro_title">Relay Pro</string>
+    <string name="pro_free_trial">Free trial</string>
+    <string name="pro_trial_days_left">%1$d days left</string>
+    <string name="pro_card_description">Bring your messaging, calls, and files together in one seamless workflow across all devices.</string>
+    <string name="pro_upgrade_now">Upgrade now</string>
+    <string name="pro_try_free">Try Pro free</string>
+    <string name="pro_go_pro">Go Pro</string>
     <string name="pro_row_subtitle_free">Free plan — see what Pro adds</string>
     <string name="pro_row_subtitle_active">Pro is active</string>
     <string name="pro_row_subtitle_trial">Free trial active</string>

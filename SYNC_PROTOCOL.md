@@ -2431,6 +2431,7 @@ sticker set is not a pack and never syncs.
 | Client → server | `rename_sticker_pack` | `{"type":"rename_sticker_pack","pack_id":"3f2a…","title":"Dogs"}` |
 | Client → server | `remove_sticker_pack` | `{"type":"remove_sticker_pack","pack_id":"3f2a…"}` |
 | Client → server | `reorder_sticker_packs` | `{"type":"reorder_sticker_packs","order":["3f2a…","9b1c…"]}` |
+| Client → server | `set_active_sticker_packs` | `{"type":"set_active_sticker_packs","active_pack_ids":["3f2a…"]}` |
 
 **Snapshot.** `sticker_packs` is the hub's FULL custom-pack set,
 metadata only, sent after every snapshot (last, after the chat
@@ -2439,7 +2440,19 @@ renamed, or reordered — on the phone or through a linked
 device's write-back. `order` is the hub's pack display order
 (pack ids, first first); a receiver adopts it unless its own
 reorder is still pending, and an older hub that sends no
-`order` leaves the receiver's local order alone. `author` is omitted when the pack has none;
+`order` leaves the receiver's local order alone.
+`active_pack_ids` is the hub's active pack set (Free keeps 3
+packs active, custom uploads counting; other packs stay
+installed, visible dimmed with a PRO pill and inaccessible on
+every device, never deleted — the user swaps which 3 are
+active by deactivating one and activating another; Pro
+activates all). A receiver adopts it unless its own active-set
+change is still pending; an older hub that sends no
+`active_pack_ids` leaves the receiver's local choice alone. A
+linked device sends `set_active_sticker_packs` to change the
+set; the hub drops unknown ids, enforces the Free cap, answers
+`action_result` (`action: "set_active_sticker_packs"`), and
+re-broadcasts the snapshot. `author` is omitted when the pack has none;
 `created_at` is the install time on the phone in epoch millis;
 each sticker carries its `size_bytes` and `sha256` (lowercase
 hex) so a receiver can tell a missing or stale local copy from a
