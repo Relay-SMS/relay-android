@@ -215,6 +215,7 @@ class CategoryMenuTest {
                     flowOf(mapOf(CUSTOM_ID to listOf(OTP_ID)))
                 every { observeAllBuiltinAssignments() } returns
                     flowOf<Map<Long, Set<MessageCategory>>>(emptyMap())
+                every { observeFilterRules() } returns flowOf(emptyList())
             }
             // Item 8 — the pill's custom path resolves through the
             // DAO query now, not the assignment flows.
@@ -474,6 +475,7 @@ class CategoryMenuTest {
                 flowOf<Map<Long, List<Long>>>(emptyMap())
             every { observeAllBuiltinAssignments() } returns
                 flowOf<Map<Long, Set<MessageCategory>>>(emptyMap())
+            every { observeFilterRules() } returns flowOf(emptyList())
         }
         val settings: SettingsRepository = mockk(relaxed = true) {
             every { flow } returns settingsFlow

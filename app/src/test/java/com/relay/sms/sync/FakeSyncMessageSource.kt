@@ -330,10 +330,25 @@ internal class FakeSyncMessageSource : SyncMessageSource {
         conversationId: Long,
         body: String,
         sendAt: Long,
+    ): ScheduleResult = scheduleMessage(clientMessageId, conversationId, body, sendAt, null)
+
+    override suspend fun scheduleMessage(
+        clientMessageId: String,
+        conversationId: Long,
+        body: String,
+        sendAt: Long,
+        recurrence: SyncProtocol.RecurrenceWire?,
     ): ScheduleResult {
         scheduleError?.let { throw it }
-        schedules += ScheduleCall(clientMessageId, conversationId, body, sendAt)
-        return scheduleResult
+        schedules += ScheduleCall(clientMessageId, conversationId, body, sendAt, recurrence)
+        val result = scheduleResult
+        // Echo the asked recurrence like the real hub, unless the
+        // test configured an explicit result recurrence.
+        return if (result is ScheduleResult.Scheduled && result.recurrence == null) {
+            result.copy(recurrence = recurrence)
+        } else {
+            result
+        }
     }
 
     val cancels = mutableListOf<String>()
@@ -512,6 +527,35 @@ internal class FakeSyncMessageSource : SyncMessageSource {
     override suspend fun customCategories(): SyncProtocol.CustomCategories =
         customCategoriesSnapshot
 
+    /** The `custom_filters` snapshot the fake answers / broadcasts. */
+    var customFiltersSnapshot: SyncProtocol.CustomFilters =
+        SyncProtocol.CustomFilters(emptyList())
+    val customFiltersFlow =
+        MutableSharedFlow<SyncProtocol.CustomFilters>(replay = 1).apply {
+            tryEmit(customFiltersSnapshot)
+        }
+
+    /** Recorded `setCustomFilters` calls; the result to answer. */
+    val setCustomFiltersCalls = mutableListOf<List<SyncProtocol.CustomFilterWire>>()
+    var setCustomFiltersResult: ActionResult = ActionResult(ok = true)
+
+    override suspend fun customFilters(): SyncProtocol.CustomFilters =
+        customFiltersSnapshot
+
+    override fun observeCustomFilters(): Flow<SyncProtocol.CustomFilters> =
+        customFiltersFlow
+
+    override suspend fun setCustomFilters(
+        rules: List<SyncProtocol.CustomFilterWire>,
+    ): ActionResult {
+        setCustomFiltersCalls += rules
+        if (setCustomFiltersResult.ok) {
+            customFiltersSnapshot = SyncProtocol.CustomFilters(rules)
+            customFiltersFlow.tryEmit(customFiltersSnapshot)
+        }
+        return setCustomFiltersResult
+    }
+
     val conversationCategorySets = mutableListOf<ConversationCategorySetCall>()
     var conversationCategoryResult: ActionResult = ActionResult(ok = true)
 
@@ -594,6 +638,7 @@ internal data class ScheduleCall(
     val conversationId: Long,
     val body: String,
     val sendAt: Long,
+    val recurrence: SyncProtocol.RecurrenceWire? = null,
 )
 
 /** One recorded `createConversation` call on the fake. */

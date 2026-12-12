@@ -1438,6 +1438,31 @@ object Migrations {
         }
     }
 
+    /** Relay Pro: filter-rule table + scheduled recurrence column. */
+    val MIGRATION_47_48: Migration = object : Migration(47, 48) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `custom_filter_rules` (" +
+                    "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`match_type` TEXT NOT NULL, `match_value` TEXT NOT NULL, " +
+                    "`target_builtin` TEXT, `target_custom_id` INTEGER, " +
+                    "`enabled` INTEGER NOT NULL, `sort_order` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_custom_filter_rules_sort_order` " +
+                    "ON `custom_filter_rules` (`sort_order`)",
+            )
+            db.execSQL("ALTER TABLE `scheduled_messages` ADD COLUMN `recurrence` TEXT")
+        }
+    }
+
+    /** Relay Pro: the optional filter-rule name (desktop-authored rules). */
+    val MIGRATION_48_49: Migration = object : Migration(48, 49) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `custom_filter_rules` ADD COLUMN `name` TEXT")
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1486,5 +1511,7 @@ object Migrations {
         MIGRATION_44_45,
         MIGRATION_45_46,
         MIGRATION_46_47,
+        MIGRATION_47_48,
+        MIGRATION_48_49,
     )
 }

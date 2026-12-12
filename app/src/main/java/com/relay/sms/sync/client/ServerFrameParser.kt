@@ -76,6 +76,9 @@ sealed interface ServerFrame {
     data class Presence(val value: SyncProtocol.Presence) : ServerFrame
     data class PresenceSnapshot(val value: SyncProtocol.PresenceSnapshot) : ServerFrame
     data class CustomCategories(val value: SyncProtocol.CustomCategories) : ServerFrame
+
+    /** Relay Pro — the hub's full filter-rule set (`custom_filters`). */
+    data class CustomFilters(val value: SyncProtocol.CustomFilters) : ServerFrame
     data class CategoryMutes(val value: SyncProtocol.CategoryMutes) : ServerFrame
 
     /** Round 72 — one chat background, live or from the snapshot (the hub just set it). */
@@ -118,6 +121,15 @@ sealed interface ServerFrame {
      * the stored verifier. The raw PIN never crosses the link.
      */
     data class VaultPin(val value: SyncProtocol.VaultPin) : ServerFrame
+
+    /**
+     * Licensing — the hub's Pro/Cloud grant (after every snapshot and
+     * live on change). The tablet applies it wholesale to its license
+     * store; a free grant clears a previous one.
+     */
+    data class LicenseEntitlement(
+        val value: SyncProtocol.LicenseEntitlement,
+    ) : ServerFrame
 
     /**
      * Round 74 — profile sync: the hub's own profile (after
@@ -369,6 +381,15 @@ object ServerFrameParser {
         "presence_snapshot" -> decodePresenceSnapshot(obj) ?: ServerFrame.Malformed
         "custom_categories" -> decode<SyncProtocol.CustomCategories>(obj)
             ?.let(ServerFrame::CustomCategories) ?: ServerFrame.Malformed
+        // Relay Pro — a frame with no rules array is not a
+        // snapshot: drop it whole and keep the last-known set
+        // (the desktop's rule), never clear the mirror.
+        "custom_filters" -> if (obj["rules"] is kotlinx.serialization.json.JsonArray) {
+            decode<SyncProtocol.CustomFilters>(obj)
+                ?.let(ServerFrame::CustomFilters) ?: ServerFrame.Malformed
+        } else {
+            ServerFrame.Unknown(type)
+        }
         "category_mutes" -> decode<SyncProtocol.CategoryMutes>(obj)
             ?.let(ServerFrame::CategoryMutes) ?: ServerFrame.Malformed
         "scheduled_messages" -> decode<SyncProtocol.ScheduledMessages>(obj)
@@ -379,6 +400,11 @@ object ServerFrameParser {
             ?.let(ServerFrame::ScheduledMessageCancelled) ?: ServerFrame.Malformed
         "set_chat_background" -> decode<SyncProtocol.SetChatBackground>(obj)
             ?.let(ServerFrame::SetChatBackground) ?: ServerFrame.Malformed
+        else -> parseSettingsFrames(type, obj)
+    }
+
+    /** Settings/profile/entitlement frames, split from [parseCallFrames]. */
+    private fun parseSettingsFrames(type: String, obj: JsonObject): ServerFrame = when (type) {
         // Display-settings sync — a `preview_lines` outside
         // 1..2 is malformed (the desktop drops it the same way):
         // the hub only ever sends 1 or 2, so a value outside
@@ -397,6 +423,9 @@ object ServerFrameParser {
         "vault_pin" -> decode<SyncProtocol.VaultPin>(obj)
             ?.takeIf { it.isValid() }
             ?.let(ServerFrame::VaultPin) ?: ServerFrame.Malformed
+        "license_entitlement" -> decode<SyncProtocol.LicenseEntitlement>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(ServerFrame::LicenseEntitlement) ?: ServerFrame.Malformed
         // Round 74 — profile sync: the hub only ever sends a
         // well-formed profile frame (the name is already capped
         // at 50 chars, the avatar at 8 KB decoded) — a frame
@@ -582,6 +611,10 @@ object ClientFrames {
     /** Client mode C3 — encodes a `schedule_message`. */
     fun encodeScheduleMessage(value: SyncProtocol.ScheduleMessage): String =
         withType(value, "schedule_message").toString()
+
+    /** Relay Pro — encodes a `set_custom_filter_rules` (whole-set replace). */
+    fun encodeSetCustomFilterRules(value: SyncProtocol.SetCustomFilterRules): String =
+        withType(value, "set_custom_filter_rules").toString()
 
     /** Client mode C3 — encodes a `cancel_scheduled`. */
     fun encodeCancelScheduled(value: SyncProtocol.CancelScheduled): String =

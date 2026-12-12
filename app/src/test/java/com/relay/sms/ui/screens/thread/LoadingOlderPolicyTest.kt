@@ -94,4 +94,70 @@ class LoadingOlderPolicyTest {
             ),
         ).isFalse()
     }
+
+    @Test fun `landing on a search match does not page newer without a scroll down`() {
+        // The anchored window loads context below the match; merely
+        // landing there (bottom edge near the newest loaded row)
+        // must not start paging — only scrolling down does.
+        assertThat(
+            shouldAutoLoadNewer(
+                nearBottom = true,
+                hasMoreNewer = true,
+                isLoadingNewer = false,
+                isScrollInProgress = false,
+            ),
+        ).isFalse()
+        assertThat(
+            shouldAutoLoadNewer(
+                nearBottom = true,
+                hasMoreNewer = true,
+                isLoadingNewer = false,
+                isScrollInProgress = true,
+            ),
+        ).isTrue()
+        // Already loading, thread end reached, or not near the
+        // bottom: no.
+        assertThat(
+            shouldAutoLoadNewer(
+                nearBottom = true,
+                hasMoreNewer = true,
+                isLoadingNewer = true,
+                isScrollInProgress = true,
+            ),
+        ).isFalse()
+        assertThat(
+            shouldAutoLoadNewer(
+                nearBottom = true,
+                hasMoreNewer = false,
+                isLoadingNewer = false,
+                isScrollInProgress = true,
+            ),
+        ).isFalse()
+        assertThat(
+            shouldAutoLoadNewer(
+                nearBottom = false,
+                hasMoreNewer = true,
+                isLoadingNewer = false,
+                isScrollInProgress = true,
+            ),
+        ).isFalse()
+    }
+
+    @Test fun `load newer stays in flight until the widened side lands or exhausts`() {
+        assertThat(
+            loadingNewerAfterWindow(pendingCount = null, loadedNewerCount = 50, hasMoreNewer = true),
+        ).isFalse()
+        // Live arrival below the anchor first: still loading.
+        assertThat(
+            loadingNewerAfterWindow(pendingCount = 250, loadedNewerCount = 51, hasMoreNewer = true),
+        ).isTrue()
+        // Widened side lands.
+        assertThat(
+            loadingNewerAfterWindow(pendingCount = 250, loadedNewerCount = 250, hasMoreNewer = true),
+        ).isFalse()
+        // Thread end reached before the page fills.
+        assertThat(
+            loadingNewerAfterWindow(pendingCount = 250, loadedNewerCount = 80, hasMoreNewer = false),
+        ).isFalse()
+    }
 }

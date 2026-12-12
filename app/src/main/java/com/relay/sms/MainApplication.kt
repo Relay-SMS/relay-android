@@ -210,6 +210,9 @@ class MainApplication : Application(), Configuration.Provider {
         // only writes a local file and chains to the previous
         // handler; see [CrashLogHandler].
         CrashLogHandler.install(this)
+        // Barebones licensing — load the entitlement before any gate
+        // (custom categories, Vault, linking) can be consulted.
+        com.relay.sms.licensing.LicenseStore.init(this)
         // Session marker — a death without a Java exception
         // (freeze, ANR-kill, native crash, OOM, system kill) leaves
         // no crash report, so the marker records the previous

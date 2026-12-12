@@ -8,6 +8,7 @@
 package com.relay.sms.sync
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -315,6 +316,22 @@ interface SyncMessageSource {
     ): ScheduleResult
 
     /**
+     * Relay Pro — [scheduleMessage] with the wire [recurrence]
+     * object (null = one-time). The default drops the rule
+     * (test fakes); the real source validates it against the
+     * desktop contract, gates it on Pro, and stores it. The
+     * result echoes the stored rule so a repeat never silently
+     * downgrades to one-time.
+     */
+    suspend fun scheduleMessage(
+        clientMessageId: String,
+        conversationId: Long,
+        body: String,
+        sendAt: Long,
+        recurrence: SyncProtocol.RecurrenceWire?,
+    ): ScheduleResult = scheduleMessage(clientMessageId, conversationId, body, sendAt)
+
+    /**
      * Cancels the scheduled message keyed by [clientMessageId],
      * through the phone's EXISTING delete path (cancel the scheduled
      * work + delete the row) — the same path the phone's own
@@ -607,6 +624,52 @@ interface SyncMessageSource {
         categories: List<String>,
     ): ActionResult
 
+    /**
+     * Relay Pro — replaces the hub's custom filter rules
+     * wholesale from a linked device's `set_custom_filter_rules`
+     * frame (see [SyncProtocol.SetCustomFilterRules] for the
+     * validation and the Pro rule). The default refuses; the
+     * real source validates and applies, and the categories
+     * collector then broadcasts the new state to every session.
+     */
+    suspend fun setCustomFilterRules(
+        rules: List<SyncProtocol.SyncedFilterRule>,
+    ): ActionResult = ActionResult(
+        ok = false,
+        code = SyncProtocol.MessageFailed.INTERNAL,
+        message = "Filter rules are not available.",
+    )
+
+    /**
+     * Relay Pro — the `custom_filters` snapshot payload: the
+     * full rule set in the desktop contract's canonical shape.
+     * Sent after `sync_complete`, on every change (the
+     * categories collector), and as the acknowledgement of a
+     * `set_custom_filters` — including after a refusal, so the
+     * sender converges. Empty is a real state (no rules).
+     */
+    suspend fun customFilters(): SyncProtocol.CustomFilters =
+        SyncProtocol.CustomFilters(emptyList())
+
+    /** Live [customFilters] state; re-emitted on every rule change. */
+    fun observeCustomFilters(): Flow<SyncProtocol.CustomFilters> =
+        flowOf(SyncProtocol.CustomFilters(emptyList()))
+
+    /**
+     * Relay Pro — replaces the hub's filter rules wholesale
+     * from a linked device's `set_custom_filters` frame (see
+     * [SyncProtocol.SetCustomFilters] for the semantics and the
+     * Pro rule). The default refuses; the real source applies
+     * and the engine answers with the authoritative snapshot.
+     */
+    suspend fun setCustomFilters(
+        rules: List<SyncProtocol.CustomFilterWire>,
+    ): ActionResult = ActionResult(
+        ok = false,
+        code = SyncProtocol.MessageFailed.INTERNAL,
+        message = "Filter rules are not available.",
+    )
+
     // -- Round 57: maps provider sync --------------------------------
 
     /**
@@ -734,6 +797,8 @@ sealed interface ScheduleResult {
     data class Scheduled(
         val messageId: Long,
         val sendAt: Long,
+        /** Relay Pro — the stored repeat rule, echoed in the ack. */
+        val recurrence: SyncProtocol.RecurrenceWire? = null,
     ) : ScheduleResult
 
     /** The schedule was refused or failed. [message] is user-facing and generic. */

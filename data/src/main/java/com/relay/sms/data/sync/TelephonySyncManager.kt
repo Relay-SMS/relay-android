@@ -21,10 +21,12 @@ import com.relay.sms.data.local.db.AppDatabase
 import com.relay.sms.data.local.db.SQLITE_HOST_PARAM_LIMIT
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.repository.ConversationMirror
+import com.relay.sms.data.repository.DuplicateMessageHealer
 import com.relay.sms.data.sms.TelephonyReader
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.repository.BlockedNumberRepository
+import com.relay.sms.domain.sync.DuplicateDeletionSink
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -104,7 +106,21 @@ class TelephonySyncManager @Inject constructor(
     private val defaultSmsAppManager: com.relay.sms.data.sms.DefaultSmsAppManager,
     @ApplicationScope private val appScope: CoroutineScope,
     @IoDispatcher private val io: CoroutineDispatcher,
+    // Duplicate-heal deletions reported to linked devices
+    // (2026-12-12). Default no-op keeps hand-built tests
+    // compiling; Hilt provides the real sink.
+    private val duplicateDeletionSink: DuplicateDeletionSink =
+        DuplicateDeletionSink.NoOp,
 ) {
+
+    // Built from this manager's own DAOs, like the mirror's
+    // sticky store: a test's fake DAOs still back it.
+    private val duplicateHealer = DuplicateMessageHealer(
+        database = database,
+        messageDao = messageDao,
+        attachmentDao = database.attachmentDao(),
+        deletionSink = duplicateDeletionSink,
+    )
 
     /**
      * Round 54 — which half of the first-run import is running. The
@@ -646,6 +662,14 @@ class TelephonySyncManager @Inject constructor(
                 }
             }
             reconcileDeletions()
+            // Duplicate heal (2026-12-12): remove proven
+            // imported echoes of rows the phone already held
+            // (group texts / blank GIF copies after a resync).
+            // Runs every sync — delta syncs never re-scan past
+            // the cursor, so this is the only pass that can
+            // clean duplicates already created. Best-effort:
+            // the healer never throws into the sync.
+            duplicateHealer.heal()
             // Round 50 — post-import sticky backfill (Part 3). A failure
             // here must not fail the sync: the flag stays unset and the
             // pass retries at the next sync.

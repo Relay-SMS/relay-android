@@ -70,6 +70,7 @@ import com.relay.sms.data.backup.BackupService
 import com.relay.sms.data.backup.NotesBackupService
 import com.relay.sms.domain.backup.RestoreNotesResult
 import com.relay.sms.domain.backup.RestoreResult
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.usecase.RestoreBackupUseCase
 import com.relay.sms.domain.usecase.RestoreNotesBackupUseCase
 import com.relay.sms.ui.components.RelayDialog
@@ -80,6 +81,10 @@ import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.showError
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.security.ProtectSecretInput
 import com.relay.sms.ui.theme.RelayColors
 import com.relay.sms.ui.theme.RelayText
@@ -761,6 +766,13 @@ private fun NotesBackupSections(
     onExportNotes: () -> Unit,
     onRestoreNotes: () -> Unit,
 ) {
+    // Barebones licensing — notes backup / import / export is Pro
+    // (basic .smsbk backup above stays free): dimmed with the PRO
+    // pill, taps explain instead of starting a flow.
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
+    val exportClick = if (isPro) onExportNotes else ({ proExplainOpen = true })
+    val restoreClick = if (isPro) onRestoreNotes else ({ proExplainOpen = true })
     RelaySection(title = stringResource(R.string.backup_notes_export_title)) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
@@ -771,8 +783,13 @@ private fun NotesBackupSections(
             Spacer(Modifier.size(12.dp))
             RelayPrimaryButton(
                 text = stringResource(R.string.backup_notes_export_button),
-                onClick = onExportNotes,
+                onClick = exportClick,
+                modifier = Modifier.proDim(isPro),
             )
+            if (!isPro) {
+                Spacer(Modifier.size(8.dp))
+                ProPill()
+            }
         }
     }
     RelaySection(title = stringResource(R.string.backup_notes_restore_title)) {
@@ -792,8 +809,13 @@ private fun NotesBackupSections(
                 } else {
                     stringResource(R.string.backup_notes_restore_pick_file)
                 },
-                onClick = onRestoreNotes,
+                onClick = restoreClick,
+                modifier = Modifier.proDim(isPro),
             )
+            if (!isPro) {
+                Spacer(Modifier.size(8.dp))
+                ProPill()
+            }
             if (isRestoringNotes) {
                 Spacer(Modifier.size(12.dp))
                 LinearProgressIndicator(
@@ -805,6 +827,12 @@ private fun NotesBackupSections(
                 )
             }
         }
+    }
+    if (proExplainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.NOTES_BACKUP,
+            onDismiss = { proExplainOpen = false },
+        )
     }
 }
 

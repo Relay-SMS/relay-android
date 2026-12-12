@@ -18,6 +18,7 @@ import com.relay.sms.data.local.db.dao.ClientSyncStateDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.CustomCategoryDao
 import com.relay.sms.data.local.db.dao.CustomCategorySyncDao
+import com.relay.sms.data.local.db.dao.CustomFilterRuleDao
 import com.relay.sms.data.local.db.dao.E2eAccountDao
 import com.relay.sms.data.local.db.dao.E2eFragmentDao
 import com.relay.sms.data.local.db.dao.E2eGroupDistributionDao
@@ -45,6 +46,7 @@ import com.relay.sms.data.local.db.entity.ConversationBuiltinCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationCategoryCrossRef
 import com.relay.sms.data.local.db.entity.ConversationEntity
 import com.relay.sms.data.local.db.entity.CustomCategoryEntity
+import com.relay.sms.data.local.db.entity.CustomFilterRuleEntity
 import com.relay.sms.data.local.db.entity.E2eAccountEntity
 import com.relay.sms.data.local.db.entity.E2eFragmentEntity
 import com.relay.sms.data.local.db.entity.E2eGroupDistributionEntity
@@ -94,6 +96,7 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         E2eGroupDistributionEntity::class,
         E2eGroupLeaveEntity::class,
         CustomCategoryEntity::class,
+        CustomFilterRuleEntity::class,
         ConversationCategoryCrossRef::class,
         ConversationBuiltinCategoryCrossRef::class,
         StickerPackEntity::class,
@@ -129,6 +132,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun e2eGroupLeaveDao(): E2eGroupLeaveDao
     abstract fun customCategoryDao(): CustomCategoryDao
     abstract fun customCategorySyncDao(): CustomCategorySyncDao
+    abstract fun customFilterRuleDao(): CustomFilterRuleDao
     abstract fun stickerPackDao(): StickerPackDao
 
     companion object {
@@ -283,7 +287,7 @@ abstract class AppDatabase : RoomDatabase() {
         //   and `conversation_category_cross_ref` (the many-to-many
         //   assignment, both foreign keys CASCADE so a category delete only
         //   unassigns). Strictly additive: both tables are born empty.
-        // v31 (2026-11-29, round 67): one table neuve —
+        // v31 (2026-11-29, round 67): one new table —
         //   `conversation_builtin_category_cross_ref` (the explicit
         //   assignment of a conversation to built-in filter categories,
         //   the twin of the custom cross-ref for the enum side).
@@ -366,6 +370,16 @@ abstract class AppDatabase : RoomDatabase() {
         // v44 (avatar MMS): two columns on `e2e_peers`
         //   (`avatar_mms_capable` / `avatar_mms_announced`,
         //   flags bit 6). Strictly additive.
-        const val SCHEMA_VERSION = 47
+        // v45-v47: see MIGRATION_44_45 / _45_46 / _46_47 above.
+        // v48 (Relay Pro): one table neuve — `custom_filter_rules`
+        //   (user filter rules: match type/value, target category,
+        //   enabled, creation order) — plus one nullable column,
+        //   `scheduled_messages.recurrence` (the repeat rule wire
+        //   string, NULL = one-time). Strictly additive: the table
+        //   is born empty and existing schedules project NULL.
+        // v49 (Relay Pro): `custom_filter_rules.name` (TEXT
+        //   nullable, the optional rule label a desktop-authored
+        //   rule carries). Strictly additive.
+        const val SCHEMA_VERSION = 49
     }
 }

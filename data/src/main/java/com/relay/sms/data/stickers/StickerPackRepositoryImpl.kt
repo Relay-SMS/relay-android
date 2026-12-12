@@ -164,10 +164,16 @@ class StickerPackRepositoryImpl @Inject constructor(
         stickerBytes: Map<String, ByteArray>,
         source: StickerPackInstallSource,
     ): StickerPackRepository.InstallResult = withContext(io) {
-        if (source == StickerPackInstallSource.SELF_IMPORT && !gate.canAddStickerPack()) {
+        val existing = dao.findPackById(pack.id)
+        // Licensing gate: a NEW self-imported pack beyond the free
+        // limit needs Pro. Reinstalling an already-installed pack is
+        // the repair path and is never gated.
+        if (existing == null &&
+            source == StickerPackInstallSource.SELF_IMPORT &&
+            !gate.canAddStickerPack(dao.allPackIds().size)
+        ) {
             return@withContext StickerPackRepository.InstallResult.GateRefused
         }
-        val existing = dao.findPackById(pack.id)
         if (existing != null) {
             // Reinstalling must refresh the stored files, not just
             // report AlreadyInstalled: a pack installed by an older

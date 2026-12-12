@@ -381,9 +381,29 @@ class E2eProbeManager @Inject constructor(
 
         /** Minimum spacing between profile-refresh requests to one peer. */
         const val PROFILE_REQUEST_MIN_INTERVAL_MS: Long = 5 * 60 * 1000L
+
+        /**
+         * No-response backoff for profile-refresh requests
+         * (2026-12-12): a peer who never answers (Relay off /
+         * not the default SMS app) must not be re-asked every
+         * five minutes on every thread open. Spacing doubles
+         * per consecutive accepted-but-unanswered ask, capped
+         * at twelve hours; a changed profile record (the peer
+         * answered / pushed) resets the streak.
+         */
+        val PROFILE_REQUEST_BACKOFF_MS: List<Long> = listOf(
+            5 * 60 * 1000L,
+            30 * 60 * 1000L,
+            2 * 60 * 60 * 1000L,
+            12 * 60 * 60 * 1000L,
+        )
     }
 
-    private val profileRequestedAtMs = mutableMapOf<String, Long>()
+    // canonical -> (last accepted ask, consecutive unanswered
+    // asks, profile stamp held at that ask). See
+    // PROFILE_REQUEST_BACKOFF_MS.
+    private val profileRequestedAtMs =
+        mutableMapOf<String, Triple<Long, Int, Long>>()
 
     /**
      * Profile self-heal on thread open: an ENCRYPTED peer is
@@ -411,9 +431,21 @@ class E2eProbeManager @Inject constructor(
             val hasAvatarFile = hash != null &&
                 store.avatarFile(canonical, hash) != null
             val now = System.currentTimeMillis()
+            val knownStamp = record?.updatedAtMs ?: 0L
             val due = synchronized(profileRequestedAtMs) {
-                val last = profileRequestedAtMs[canonical] ?: 0L
-                now - last >= PROFILE_REQUEST_MIN_INTERVAL_MS
+                val previous = profileRequestedAtMs[canonical]
+                when {
+                    previous == null -> true
+                    // The record changed since the last ask: the
+                    // peer answered or pushed — reset the streak.
+                    previous.third != knownStamp -> true
+                    else -> {
+                        val spacing = PROFILE_REQUEST_BACKOFF_MS[
+                            minOf(previous.second, PROFILE_REQUEST_BACKOFF_MS.lastIndex)
+                        ]
+                        now - previous.first >= spacing
+                    }
+                }
             }
             if (due) {
                 // Stamp the throttle ONLY on an accepted send:
@@ -442,7 +474,14 @@ class E2eProbeManager @Inject constructor(
                 )
                 if (accepted) {
                     synchronized(profileRequestedAtMs) {
-                        profileRequestedAtMs[canonical] = now
+                        val previous = profileRequestedAtMs[canonical]
+                        val streak = if (previous?.third == knownStamp) {
+                            previous.second + 1
+                        } else {
+                            0
+                        }
+                        profileRequestedAtMs[canonical] =
+                            Triple(now, streak, knownStamp)
                     }
                 }
             }
@@ -554,42 +593,6 @@ class E2eProbeManager @Inject constructor(
                         Timber.w(it, "E2E: profile request on thread visible failed")
                     }
                 announceProfile(address)
-            }
-        }
-    }
-
-    /**
-     * Conversation-list re-fire of the profile self-heal:
-     * the list is where a stale avatar is SEEN, but the
-     * repair only ever fired on thread open — a peer whose
-     * profile changed (or was removed) while this phone
-     * only ever showed the list kept the old face
-     * indefinitely. On list resume the caller passes its
-     * ENCRYPTED 1:1 conversations (id to raw address); each
-     * is asked through the same throttled
-     * [requestMissingProfile], so an unchanged profile
-     * costs the one request packet at most once per
-     * throttle window. Hub-only gating is the caller's.
-     */
-    fun onConversationListVisible(
-        conversations: List<Pair<Long, String>>,
-        announceAddresses: Set<String> = emptySet(),
-    ) {
-        if (conversations.isEmpty()) return
-        scope.launch {
-            conversations.forEach { (conversationId, address) ->
-                runCatching { requestMissingProfile(conversationId, address) }
-                    .onFailure {
-                        Timber.w(it, "E2E: profile request on list visible failed")
-                    }
-                // Announce ours only to recent peers (the
-                // caller scopes [announceAddresses] to the
-                // last 30 days): announcing with chunks to
-                // every encrypted peer from the list would
-                // recreate the burst-to-all that lost avatars.
-                if (address.canonicalPhone() in announceAddresses) {
-                    announceProfile(address)
-                }
             }
         }
     }

@@ -90,6 +90,8 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.RenamePackDialog
 import com.relay.sms.ui.components.STICKER_EMOJIS
+import com.relay.sms.ui.screens.license.ProLicenseNavigator
+import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -550,11 +552,20 @@ private fun InstallStateSection(
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(top = 16.dp),
         )
-        InstallUiState.GateRefused -> Text(
-            text = stringResource(R.string.sticker_pack_gate_refused),
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 16.dp),
-        )
+        InstallUiState.GateRefused -> Column(modifier = Modifier.padding(top = 16.dp)) {
+            ProPill()
+            Text(
+                text = stringResource(R.string.sticker_pack_gate_refused),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Text(
+                text = stringResource(R.string.pro_explain_body),
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            TextButton(onClick = ProLicenseNavigator.open) {
+                Text(stringResource(R.string.pro_explain_open))
+            }
+        }
         is InstallUiState.TelegramLink -> {
             Text(
                 text = stringResource(R.string.sticker_pack_install_telegram_title),

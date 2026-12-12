@@ -54,7 +54,7 @@ class SyncedStickerPackMirrorTest {
         database = mockk<AppDatabase>(),
         dao = dao,
         gate = object : StickerPackGate {
-            override fun canAddStickerPack(): Boolean = true
+            override fun canAddStickerPack(currentPackCount: Int): Boolean = true
         },
         io = Dispatchers.Unconfined,
     )

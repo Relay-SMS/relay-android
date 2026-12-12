@@ -297,6 +297,10 @@ class SyncSessionHandler(
             is SyncProtocol.Parsed.SetCategoryMuted -> onSetCategoryMuted(parsed.value)
             is SyncProtocol.Parsed.SetConversationCategories ->
                 onSetConversationCategories(parsed.value)
+            is SyncProtocol.Parsed.SetCustomFilterRules ->
+                withEngine { it.onSetCustomFilterRules(parsed.value) }
+            is SyncProtocol.Parsed.SetCustomFilters ->
+                withEngine { it.onSetCustomFilters(parsed.value) }
             is SyncProtocol.Parsed.SetMapsProvider -> onSetMapsProvider(parsed.value)
             is SyncProtocol.Parsed.SetChatColor -> onSetChatColor(parsed.value)
             is SyncProtocol.Parsed.SetChatBackground -> onSetChatBackground(parsed.value)

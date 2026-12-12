@@ -187,14 +187,8 @@ class IncomingMessageNotifier @Inject constructor(
         // private leaks by notifying: the sender name and preview still
         // follow the user's preview settings either way.
         val mutedCustomIds = appSettings?.conversations?.mutedCustomCategoryIds.orEmpty()
-        if (mutedCustomIds.isNotEmpty()) {
-            val assigned = runCatching {
-                customCategoryRepo?.observeCategoryIdsForConversation(conversationId)?.first()
-            }.getOrNull().orEmpty()
-            if (assigned.any { it in mutedCustomIds }) return@withContext
-        }
         val mutedCategories = appSettings?.conversations?.mutedCategories.orEmpty()
-        if (mutedCategories.isNotEmpty()) {
+        if (mutedCustomIds.isNotEmpty() || mutedCategories.isNotEmpty()) {
             val freshCategory = MessageClassifier.classify(
                 body = displayBody,
                 sender = PhoneAddress.of(address),
@@ -216,7 +210,34 @@ class IncomingMessageNotifier @Inject constructor(
                 isContact = contact != null,
                 isGroup = isGroupConversation,
             )
-            if (category in mutedCategories) return@withContext
+            // Relay Pro — a filter rule that files this
+            // conversation decides the mute by its TARGET
+            // category (see FilterRuleMute): into a muted
+            // category silences, out of one rings, and the
+            // classifier mute below does not also apply. Null
+            // (no rule, or a manual assignment) keeps the
+            // existing checks exactly as they were.
+            val ruleMute = filterRuleMuteDecision(
+                repo = customCategoryRepo,
+                conversationId = conversationId,
+                senderAddress = address,
+                senderName = senderName,
+                body = displayBody,
+                classifierCategory = category,
+                mutedBuiltins = mutedCategories,
+                mutedCustomIds = mutedCustomIds,
+            )
+            if (ruleMute == true) return@withContext
+            if (ruleMute == null) {
+                if (mutedCustomIds.isNotEmpty()) {
+                    val assigned = runCatching {
+                        customCategoryRepo
+                            ?.observeCategoryIdsForConversation(conversationId)?.first()
+                    }.getOrNull().orEmpty()
+                    if (assigned.any { it in mutedCustomIds }) return@withContext
+                }
+                if (category in mutedCategories) return@withContext
+            }
         }
 
         val notifSettings = appSettings?.notifications ?: FALLBACK_NOTIFICATIONS

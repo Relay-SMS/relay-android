@@ -63,6 +63,7 @@ import com.relay.sms.ui.navigation.Lock
 import com.relay.sms.ui.navigation.MediaGallery
 import com.relay.sms.ui.navigation.Migration
 import com.relay.sms.ui.navigation.NoteThread
+import com.relay.sms.ui.navigation.ProLicense
 import com.relay.sms.ui.navigation.Route
 import com.relay.sms.ui.navigation.SafetyCallSetup
 import com.relay.sms.ui.navigation.ScheduledMessages
@@ -77,6 +78,8 @@ import com.relay.sms.ui.screens.clientcall.ClientCallPopupOverlay
 import com.relay.sms.ui.screens.compose.ComposeScreen
 import com.relay.sms.ui.screens.conversations.ConversationsScreen
 import com.relay.sms.ui.screens.conversations.CustomCategoriesScreen
+import com.relay.sms.ui.screens.license.ProLicenseNavigator
+import com.relay.sms.ui.screens.license.RelayProScreen
 import com.relay.sms.ui.screens.linkeddevices.LinkedDevicesScreen
 import com.relay.sms.ui.screens.lock.LockScreen
 import com.relay.sms.ui.screens.media.MediaGalleryScreen
@@ -113,6 +116,7 @@ fun AppRoot() {
     val incomingShare = rootViewModel.incomingShare
     val pendingNav = rootViewModel.pendingNav
     val nav = rememberNavController()
+    ProLicenseNavigator.open = { nav.navigate(ProLicense) { launchSingleTop = true } }
 
     // Session marker — record the current screen (see
     // `TrackSessionMarkerScreen` below).
@@ -478,6 +482,7 @@ fun AppRoot() {
                 onOpenSafetyCall = { nav.navigate(SafetyCallSetup) },
                 onOpenEmergency = { nav.navigate(Emergency) },
                 onOpenEmergencySetup = { nav.navigate(EmergencySetup) },
+                onOpenProLicense = { nav.navigate(ProLicense) },
                 // Slice 1 — Linked devices (LAN server + QR pairing).
                 onOpenLinkedDevices = { nav.navigate(LinkedDevices) },
                 // E2E — Encryption (Security & Privacy → Encryption).
@@ -487,15 +492,8 @@ fun AppRoot() {
                 onOpenCustomCategories = { nav.navigate(CustomCategories) },
             )
         }
-        // Slice 1 — Linked devices slides in from the right like the
-        // other Settings sub-screens (300 ms), instead of the NavHost
-        // default fade.
-        composable<LinkedDevices>(
-            enterTransition = { glissementEntrant },
-            popExitTransition = { glissementSortant },
-        ) {
-            LinkedDevicesScreen(onBack = { nav.popBackStack() })
-        }
+        linkedDevicesDestination(nav)
+        proLicenseDestination(nav)
         scheduledDestination(nav, isPanicDecoy)
         composable<SafetyCallSetup> {
             // 🔴 v1.27.3 (relecture Codex du 2026-08-06, SC-1273-03) — GARDE SYNCHRONE, EN PLUS DU
@@ -1077,6 +1075,22 @@ private fun NavController.navigateToVaultGate(conversationId: Long) {
  * Media gallery destination, extracted from [AppRoot]
  * (Detekt LongMethod, like [customCategoriesDestination]).
  */
+/** Slice 1 — Linked devices, same slide as the Settings sub-screens. */
+private fun NavGraphBuilder.linkedDevicesDestination(nav: NavController) {
+    composable<LinkedDevices>(
+        enterTransition = { glissementEntrant },
+        popExitTransition = { glissementSortant },
+    ) { LinkedDevicesScreen(onBack = { nav.popBackStack() }) }
+}
+
+/** Barebones licensing — Relay Pro screen, same slide as Settings. */
+private fun NavGraphBuilder.proLicenseDestination(nav: NavController) {
+    composable<ProLicense>(
+        enterTransition = { glissementEntrant },
+        popExitTransition = { glissementSortant },
+    ) { RelayProScreen(onBack = { nav.popBackStack() }) }
+}
+
 private fun NavGraphBuilder.mediaGalleryDestination(nav: NavController) {
     composable<MediaGallery> { backStackEntry ->
         val args = backStackEntry.toRoute<MediaGallery>()

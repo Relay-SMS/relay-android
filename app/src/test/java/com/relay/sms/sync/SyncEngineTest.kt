@@ -59,15 +59,20 @@ class SyncEngineTest {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes.
                 "maps_provider",
+                // Licensing — the hub's Pro grant rides after the
+                // maps provider, before the scheduled snapshot.
+                "license_entitlement",
                 // Round 71 — the pending-schedule snapshot rides
                 // right after the presence snapshot (absent here:
                 // no E2E source), before the custom categories
                 // (empty here: the fake has no pending schedules).
                 "scheduled_messages",
                 // Round 67 item 14 — the custom-category state rides
-                // last, after the maps provider (empty here: the fake
-                // has no custom categories).
+                // after the scheduled snapshot (empty here: the fake
+                // has no custom categories), then the Relay Pro
+                // filter-rule snapshot last (empty: no rules).
                 "custom_categories",
+                "custom_filters",
             ).inOrder()
 
             val started = sent.first { it.frameType() == "sync_started" }.asObject()
@@ -170,13 +175,17 @@ class SyncEngineTest {
                 // Round 57 — the maps-provider state rides right
                 // after the category mutes, in both modes.
                 "maps_provider",
+                // Licensing — the hub's Pro grant rides after the
+                // maps provider, before the scheduled snapshot.
+                "license_entitlement",
                 // Round 71 — the pending-schedule snapshot rides
                 // right after the presence snapshot (absent here:
                 // no E2E source), in both modes.
                 "scheduled_messages",
-                // Round 67 item 14 — the custom-category state rides
-                // last, after the maps provider, in both modes.
+                // Round 67 item 14 — the custom-category state, then
+                // the Relay Pro filter-rule snapshot last, in both modes.
                 "custom_categories",
+                "custom_filters",
             ).inOrder()
             val started = sent.first { it.frameType() == "sync_started" }.asObject()
             assertThat(started["mode"]?.jsonPrimitive?.content).isEqualTo("new_only")

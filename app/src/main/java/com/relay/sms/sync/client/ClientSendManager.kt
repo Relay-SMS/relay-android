@@ -26,6 +26,7 @@ import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.ApplicationScope
+import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoteSaveAttachment
 import com.relay.sms.domain.mms.isChunkedTransferName
@@ -41,11 +42,14 @@ import com.relay.sms.domain.model.SendReport
 import com.relay.sms.domain.notes.NoteAttachmentResolver
 import com.relay.sms.domain.repository.NoteRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
+import com.relay.sms.domain.scheduler.RecurrenceRule
 import com.relay.sms.domain.settings.AppSettings
 import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.sync.toCustomFilters
+import com.relay.sms.sync.toWire
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -378,6 +382,22 @@ class ClientSendManager @Inject constructor(
         body: String,
         sendAt: Long,
         clientMessageId: String,
+    ): Boolean = scheduleMessage(
+        localConversationId,
+        recipients,
+        body,
+        sendAt,
+        clientMessageId,
+        recurrence = null,
+    )
+
+    override suspend fun scheduleMessage(
+        localConversationId: Long?,
+        recipients: List<PhoneAddress>,
+        body: String,
+        sendAt: Long,
+        clientMessageId: String,
+        recurrence: RecurrenceRule?,
     ): Boolean {
         val conv = resolveConversation(localConversationId, recipients) ?: return false
         val hubConvId = conv.hubConversationId ?: return false
@@ -386,12 +406,35 @@ class ClientSendManager @Inject constructor(
         }
         val sent = channel.send(
             ClientFrames.encodeScheduleMessage(
-                SyncProtocol.ScheduleMessage(clientMessageId, hubConvId.toString(), body, sendAt),
+                SyncProtocol.ScheduleMessage(
+                    clientMessageId,
+                    hubConvId.toString(),
+                    body,
+                    sendAt,
+                    recurrence = recurrence?.toWire(),
+                ),
             ),
         )
         if (!sent) mutex.withLock { pendingSchedules.remove(clientMessageId) }
         return sent
     }
+
+    /**
+     * Relay Pro — the whole filter-rule set to the hub
+     * (`set_custom_filters`, the canonical contract shape; the
+     * hub still accepts the older `set_custom_filter_rules`
+     * from older tablets). The hub answers with the
+     * authoritative `custom_filters` snapshot, which replaces
+     * the local mirror, so a refused set (offline, invalid,
+     * pro_required) converges back to the hub's truth instead
+     * of diverging silently.
+     */
+    override suspend fun setCustomFilterRules(rules: List<CustomFilterRule>): Boolean =
+        channel.send(
+            SyncProtocol.encodeSetCustomFilters(
+                SyncProtocol.SetCustomFilters(rules = rules.toCustomFilters().rules),
+            ),
+        )
 
     override suspend fun cancelScheduled(clientMessageId: String): Boolean {
         val sent = channel.send(

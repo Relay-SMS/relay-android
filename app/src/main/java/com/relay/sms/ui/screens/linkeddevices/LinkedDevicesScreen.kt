@@ -99,6 +99,7 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import com.relay.sms.R
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.sync.DeviceKind
 import com.relay.sms.sync.QrPairing
@@ -124,6 +125,8 @@ import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.rememberIsPro
 import timber.log.Timber
 import java.util.Date
 import java.util.concurrent.Executors
@@ -182,6 +185,12 @@ private fun HubLinkedDevicesScreen(
     viewModel: LinkedDevicesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Barebones licensing — linking / local sync is Pro. Enabling the
+    // server, pairing, or switching this device to client mode explains
+    // Pro for free users; disabling and removing stay open so an
+    // already-linked setup is always manageable.
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
     var scannerOpen by rememberSaveable { mutableStateOf(false) }
     var deviceToRemove by remember { mutableStateOf<LinkedDeviceUi?>(null) }
     // Client mode — the mode-switch confirm (from the mode row, or
@@ -235,8 +244,12 @@ private fun HubLinkedDevicesScreen(
             state = state,
             snackbarHost = snackbarHost,
             onBack = onBack,
-            onOpenScanner = { scannerOpen = true },
+            onOpenScanner = { if (isPro) scannerOpen = true else proExplainOpen = true },
             onToggleServer = { enabled ->
+                if (enabled && !isPro) {
+                    proExplainOpen = true
+                    return@LinkedDevicesList
+                }
                 viewModel.setServerEnabled(enabled)
                 // Enabling the server is what makes contact-photo
                 // setting possible, so the WRITE_CONTACTS grant is
@@ -253,13 +266,28 @@ private fun HubLinkedDevicesScreen(
             onRequestCalls = callsPermission.request,
             showNudge = clientViewModel.showNudge,
             onNudgeLink = {
-                openQrAfterSwitch = true
-                modeSwitchConfirmOpen = true
+                if (isPro) {
+                    openQrAfterSwitch = true
+                    modeSwitchConfirmOpen = true
+                } else {
+                    proExplainOpen = true
+                }
             },
             onSwitchMode = {
+                if (!isPro) {
+                    proExplainOpen = true
+                    return@LinkedDevicesList
+                }
                 openQrAfterSwitch = false
                 modeSwitchConfirmOpen = true
             },
+        )
+    }
+
+    if (proExplainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.LINKED_DEVICES,
+            onDismiss = { proExplainOpen = false },
         )
     }
 
@@ -604,6 +632,10 @@ private fun ClientLinkedDevicesScreen(
     val autoLink by viewModel.autoLinkState.collectAsStateWithLifecycle()
     val syncUi by viewModel.syncUi.collectAsStateWithLifecycle()
     var unlinkConfirmOpen by remember { mutableStateOf(false) }
+    // Barebones licensing — pairing a new hub is Pro; an existing link
+    // keeps working and unlink / switch-back stay open.
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
     var switchConfirmOpen by remember { mutableStateOf(false) }
     var resyncConfirmOpen by remember { mutableStateOf(false) }
 
@@ -621,11 +653,24 @@ private fun ClientLinkedDevicesScreen(
             contactsErrorCode = syncUi.contactsErrorCode,
             contactsErrorMessage = syncUi.contactsErrorMessage,
             onBack = onBack,
-            onOpenQr = viewModel::openQr,
+            onOpenQr = {
+                if (isPro || link?.isLinked == true) {
+                    viewModel.openQr()
+                } else {
+                    proExplainOpen = true
+                }
+            },
             onUnlink = { unlinkConfirmOpen = true },
             onResync = { resyncConfirmOpen = true },
             onRetryContacts = viewModel::retryContacts,
             onSwitchBack = { switchConfirmOpen = true },
+        )
+    }
+
+    if (proExplainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.LINKED_DEVICES,
+            onDismiss = { proExplainOpen = false },
         )
     }
 
