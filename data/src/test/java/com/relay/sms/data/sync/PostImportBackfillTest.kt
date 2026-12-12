@@ -16,6 +16,7 @@ import com.relay.sms.data.blocking.BlockedNumbersImporter
 import com.relay.sms.data.categories.StickyCategoryStore
 import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.local.db.AppDatabase
+import com.relay.sms.data.local.db.dao.AttachmentDao
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.sms.DefaultSmsAppManager
@@ -112,7 +113,9 @@ class PostImportBackfillTest {
             mirror = mockk(),
             messageDao = messageDao,
             conversationDao = mockk<ConversationDao>(),
-            database = mockk<AppDatabase>(),
+            database = mockk<AppDatabase> {
+                every { attachmentDao() } returns mockk<AttachmentDao>()
+            },
             notifications = mockk(),
             blockedRepo = mockk<BlockedNumberRepository> {
                 coEvery { blockedRawSnapshot() } returns emptyList()
@@ -138,6 +141,7 @@ class PostImportBackfillTest {
         coEvery { messageDao.hasAnyMms() } returns true
         coEvery { telephonyReader.readSmsSince(any(), any(), any()) } returns 5L
         coEvery { messageDao.listMirroredTelephonyUris() } returns emptyList()
+        coEvery { messageDao.duplicateHealCandidates() } returns emptyList()
         coEvery { stickyCategories.backfill() } returns 3
     }
 

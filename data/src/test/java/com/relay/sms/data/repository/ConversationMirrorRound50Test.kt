@@ -158,6 +158,11 @@ class ConversationMirrorRound50Test {
         coEvery { conversationDao.update(any()) } just Runs
         coEvery { conversationDao.setStickyCategory(any(), any()) } just Runs
         coEvery { messageDao.findByMmsSystemId(any()) } returns null
+        coEvery { messageDao.findGroupEchoCandidates(any()) } returns emptyList()
+        coEvery {
+            messageDao.findOutgoingMmsAdoptionCandidates(any(), any(), any())
+        } returns emptyList()
+        coEvery { messageDao.repointReplyTargets(any(), any()) } just Runs
     }
 
     // ──────────────────── Part 1 — MMS group filing ────────────────────
@@ -465,6 +470,7 @@ class ConversationMirrorRound50Test {
         coEvery { conversationDao.findById(CONV_ID) } returns convEntity(csv = SPAMMER)
         coEvery { conversationDao.update(any()) } just Runs
         coEvery { conversationDao.setStickyCategory(any(), any()) } just Runs
+        coEvery { messageDao.findGroupEchoCandidates(any()) } returns emptyList()
         coEvery { messageDao.insertAll(any()) } answers { List(firstArg<List<*>>().size) { it + 1L } }
 
         mirror().bulkImportFromTelephony(

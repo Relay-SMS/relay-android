@@ -123,6 +123,7 @@ class ConversationMirrorE2eImportTest {
         coEvery { conversationDao.findByThreadId(THREAD_ID) } returns convEntity()
         coEvery { conversationDao.findById(CONV_ID) } returns convEntity()
         coEvery { conversationDao.update(any()) } just Runs
+        coEvery { messageDao.findGroupEchoCandidates(any()) } returns emptyList()
         coEvery { messageDao.insertAll(any()) } answers { List(firstArg<List<*>>().size) { it + 1L } }
     }
 
