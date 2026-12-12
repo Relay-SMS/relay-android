@@ -23,6 +23,8 @@ import com.relay.sms.data.sms.SmsSegmentCounter
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.data.voice.VoiceRecorder
 import com.relay.sms.domain.clientmode.MessageDeleteScope
+import com.relay.sms.domain.licensing.ProEntitlement
+import com.relay.sms.domain.licensing.VaultAccessPolicy
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageWindowSpec
@@ -267,6 +269,10 @@ class ThreadViewModel @Inject constructor(
     private var presenceActive = false
     private var presenceHeartbeatJob: Job? = null
     private var presenceLastSentAtMs: Long = 0L
+
+    // Episode start, for the no-response heartbeat backoff
+    // (PresencePolicy.heartbeatIntervalMs).
+    private var presenceEpisodeStartedAtMs: Long = 0L
     private var threadVisible = false
 
     /**
@@ -338,7 +344,12 @@ class ThreadViewModel @Inject constructor(
             if (anchor == null) {
                 MessageWindowSpec.Tail(limit)
             } else {
-                MessageWindowSpec.EndingAt(anchor.messageId, anchor.date, limit)
+                MessageWindowSpec.Around(
+                    anchor.messageId,
+                    anchor.date,
+                    olderLimit = limit,
+                    newerLimit = anchor.newerLimit,
+                )
             }
         }
 
@@ -352,6 +363,31 @@ class ThreadViewModel @Inject constructor(
      * [loadingOlderAfterWindow].
      */
     private var pendingOlderLimit: Int? = null
+
+    /** Newer-side count a user-started "load newer" waits for. */
+    private var pendingNewerCount: Int? = null
+
+    /**
+     * Loads one more page of NEWER messages below an anchored jump
+     * window (search/pin/quote landing). No-op on the tail window,
+     * which already ends at the newest message, and when the
+     * anchored window has reached the thread's end. The widened
+     * rows land below the reading position in the reversed list,
+     * so no scroll anchor is captured or restored.
+     */
+    fun loadNewer() {
+        if (!_state.value.hasMoreNewerMessages || _state.value.isLoadingNewer) return
+        val anchorId = windowAnchor.value?.messageId ?: return
+        val loadedNewer = _state.value.messages
+            .indexOfFirst { it.id == anchorId }
+            .takeIf { it >= 0 }
+            ?.let { _state.value.messages.size - 1 - it } ?: 0
+        pendingNewerCount = loadedNewer + PAGE_SIZE
+        _state.update { it.copy(isLoadingNewer = true) }
+        windowAnchor.update { anchor ->
+            anchor?.copy(newerLimit = anchor.newerLimit + PAGE_SIZE)
+        }
+    }
 
     /** Loads one more page of older messages. No-op when everything is already loaded. */
     fun loadOlder() {
@@ -411,7 +447,8 @@ class ThreadViewModel @Inject constructor(
             val target = runCatching { repo.findMessageById(messageId) }.getOrNull()
                 ?: return@launch
             pendingOlderLimit = null
-            _state.update { it.copy(isLoadingOlder = false) }
+            pendingNewerCount = null
+            _state.update { it.copy(isLoadingOlder = false, isLoadingNewer = false) }
             windowAnchor.value = WindowAnchor(target.id, target.date)
         }
     }
@@ -422,7 +459,8 @@ class ThreadViewModel @Inject constructor(
      */
     fun clearWindowAnchor() {
         pendingOlderLimit = null
-        _state.update { it.copy(isLoadingOlder = false) }
+        pendingNewerCount = null
+        _state.update { it.copy(isLoadingOlder = false, isLoadingNewer = false) }
         windowAnchor.value = null
         _isPinAnchored.value = false
     }
@@ -474,7 +512,8 @@ class ThreadViewModel @Inject constructor(
                 val target = runCatching { repo.findMessageById(messageId) }.getOrNull()
                     ?: return@launch
                 pendingOlderLimit = null
-                _state.update { it.copy(isLoadingOlder = false) }
+                pendingNewerCount = null
+                _state.update { it.copy(isLoadingOlder = false, isLoadingNewer = false) }
                 windowAnchor.value = WindowAnchor(target.id, target.date)
                 _quoteJumpTarget.value = messageId
             }
@@ -520,7 +559,8 @@ class ThreadViewModel @Inject constructor(
                 val target = runCatching { repo.findMessageById(messageId) }.getOrNull()
                     ?: return@launch
                 pendingOlderLimit = null
-                _state.update { it.copy(isLoadingOlder = false) }
+                pendingNewerCount = null
+                _state.update { it.copy(isLoadingOlder = false, isLoadingNewer = false) }
                 windowAnchor.value = WindowAnchor(target.id, target.date)
                 _isPinAnchored.value = true
                 _pinJumpTarget.value = messageId
@@ -694,6 +734,10 @@ class ThreadViewModel @Inject constructor(
         val hasMoreMessages: Boolean = false,
         /** A "load older" request is in flight. */
         val isLoadingOlder: Boolean = false,
+        /** Newer messages exist below an anchored jump window. */
+        val hasMoreNewerMessages: Boolean = false,
+        /** A "load newer" request is in flight. */
+        val isLoadingNewer: Boolean = false,
         /**
          * Reply targets that live OUTSIDE the loaded window, resolved on demand.
          *
@@ -1697,6 +1741,20 @@ class ThreadViewModel @Inject constructor(
                     optimisticSends =
                     pruneLandedOptimisticSends(it.optimisticSends, msgs),
                     hasMoreMessages = window.hasMore,
+                    hasMoreNewerMessages = window.hasMoreNewer,
+                    // Only the emission carrying the widened newer
+                    // side (or exhausting it) closes the load — a
+                    // live arrival below the anchor must not reopen
+                    // the guard mid-page. See [loadingNewerAfterWindow].
+                    isLoadingNewer = loadingNewerAfterWindow(
+                        pendingCount = pendingNewerCount,
+                        loadedNewerCount = msgs.indexOfFirst { msg ->
+                            msg.id == windowAnchor.value?.messageId
+                        }.takeIf { idx -> idx >= 0 }?.let { idx -> msgs.size - 1 - idx } ?: 0,
+                        hasMoreNewer = window.hasMoreNewer,
+                    ).also { stillLoading ->
+                        if (!stillLoading) pendingNewerCount = null
+                    },
                     // Only the emission carrying the widened window
                     // closes a user-started load: a message arriving
                     // between the scroll and that emission must not
@@ -2136,7 +2194,8 @@ class ThreadViewModel @Inject constructor(
      * broadcast applies the new body here).
      */
     fun saveEditMessage() {
-        val editing = _state.value.editingMessage ?: return
+        val editing = _state.value.editingMessage
+            ?.takeUnless { vaultMessageBlocked() } ?: return
         if (editing.isSaving) return
         if (editing.text == editing.originalBody) {
             _state.update { it.copy(editingMessage = null) }
@@ -2583,6 +2642,7 @@ class ThreadViewModel @Inject constructor(
         if (sendPresenceNow(viewing = true)) {
             presenceActive = true
             presenceLastSentAtMs = System.currentTimeMillis()
+            presenceEpisodeStartedAtMs = presenceLastSentAtMs
             armPresenceHeartbeat()
         }
     }
@@ -2617,6 +2677,14 @@ class ThreadViewModel @Inject constructor(
      */
     private fun canSendPresence(): Boolean {
         val conv = _state.value.conversation ?: return false
+        // Deleted/blocked/left/vault threads earn no presence
+        // (2026-12-12): a blocked or left group, a blocked 1:1,
+        // and a Vault thread (viewing it is private) must never
+        // ping the peer. A deleted conversation hydrates as
+        // null above. Carrier-safe mode closes the gate too.
+        val threadClosedToPresence = conv.blocked || conv.inVault ||
+            conv.groupLeftAt != null || conv.groupBlockedAt != null
+        if (threadClosedToPresence) return false
         if (!cachedSettings.value.encryption.presenceIndicators || cachedSettings.value.sending.carrierSafeMode) return false
         return if (conv.isGroup) {
             _state.value.e2eGroupState == GroupEncryptionState.Encrypted
@@ -2953,14 +3021,22 @@ class ThreadViewModel @Inject constructor(
             var keepGoing = true
             while (presenceActive && keepGoing) {
                 delay(1_000L)
-                if (!presenceActive || !canSendPresence()) {
-                    // The session/toggle went away: stop the signal
-                    // instead of heartbeating into the void.
+                if (!presenceActive || !threadVisible || !canSendPresence()) {
+                    // The session/toggle went away, or the thread
+                    // is no longer the active screen (browsing
+                    // other conversations must not keep pinging
+                    // this peer): stop the signal instead of
+                    // heartbeating into the void.
                     stopPresence()
                     keepGoing = false
                 } else {
                     val now = System.currentTimeMillis()
-                    if (PresencePolicy.heartbeatDue(presenceLastSentAtMs, now)) {
+                    val due = PresencePolicy.heartbeatDue(
+                        presenceLastSentAtMs,
+                        presenceEpisodeStartedAtMs,
+                        now,
+                    )
+                    if (due) {
                         if (sendPresenceNow(viewing = true)) presenceLastSentAtMs = now
                     }
                 }
@@ -3007,7 +3083,20 @@ class ThreadViewModel @Inject constructor(
         )
     }
 
+    /**
+     * Vault expiry policy (Kristin, 2026-12-12): free users can see a
+     * Vault conversation and move it out, but cannot message inside
+     * it. Every outbound path checks this; the composer is replaced
+     * by a notice in the UI, this is the enforcement behind it.
+     */
+    private fun vaultMessageBlocked(): Boolean =
+        !VaultAccessPolicy.canMessage(
+            inVault = _state.value.conversation?.inVault == true,
+            entitlement = ProEntitlement.current,
+        )
+
     fun send() {
+        if (vaultMessageBlocked()) return
         val body = _state.value.draft.trim()
         val hasAttachments = _state.value.pendingAttachments.isNotEmpty()
         // v1.3.4 — 3 chemins :
@@ -3101,7 +3190,15 @@ class ThreadViewModel @Inject constructor(
      * panneau latéral, dont le brouillon est vide : l'utilisateur tape son
      * message dans l'étape dédiée). Le draft n'est alors ni lu ni vidé.
      */
-    fun scheduleSend(epochMillis: Long, bodyOverride: String? = null) {
+    fun scheduleSend(
+        epochMillis: Long,
+        bodyOverride: String? = null,
+        // Relay Pro — the repeat cadence picked in the schedule
+        // dialog (null = one-time, free). The monthly anchor day
+        // is the first send's day; the use case gates Pro.
+        cadence: com.relay.sms.domain.scheduler.RecurrenceCadence? = null,
+    ) {
+        if (vaultMessageBlocked()) return
         val body = (bodyOverride ?: _state.value.draft).trim()
         // v1.28.3 (F29) — un MMS programmé sans légende est LÉGITIME, et trois couches sur
         // quatre le savaient déjà.
@@ -3141,7 +3238,7 @@ class ThreadViewModel @Inject constructor(
         viewModelScope.launch {
             val pending = _state.value.pendingAttachments
             val revisionEnvoyee = draftRevision
-            if (scheduleInternal(epochMillis, bodyOverride) == null) {
+            if (scheduleInternal(epochMillis, bodyOverride, cadence) == null) {
                 _events.tryEmit(
                     Event.ShowSnackbar(
                         context.getString(com.relay.sms.R.string.thread_schedule_failed),
@@ -3181,7 +3278,11 @@ class ThreadViewModel @Inject constructor(
      * draft and staged attachments and shows a success snackbar, while
      * the delayed path records the banner instead.
      */
-    private suspend fun scheduleInternal(epochMillis: Long, bodyOverride: String?): Long? {
+    private suspend fun scheduleInternal(
+        epochMillis: Long,
+        bodyOverride: String?,
+        cadence: com.relay.sms.domain.scheduler.RecurrenceCadence? = null,
+    ): Long? {
         val body = (bodyOverride ?: _state.value.draft).trim()
         val conv = _state.value.conversation ?: return null
         // Les destinataires sont ceux de la conversation courante (cohérent avec sendSms).
@@ -3212,6 +3313,11 @@ class ThreadViewModel @Inject constructor(
             whenEpochMillis = epochMillis,
             subId = effectiveSubId,
             attachments = payloads,
+            recurrence = com.relay.sms.domain.scheduler.RecurrenceRule.forCadence(
+                cadence,
+                epochMillis,
+                java.time.ZoneId.systemDefault(),
+            ),
         )
         return (r as? Outcome.Success)?.value
     }
@@ -3538,6 +3644,7 @@ class ThreadViewModel @Inject constructor(
      * sémantique complète.
      */
     fun setReaction(messageId: Long, emoji: String?) {
+        if (vaultMessageBlocked()) return
         viewModelScope.launch {
             // Emoji retiré éventuel, lu AVANT l'update : [SetReactionResult.Removed]
             // ne porte pas l'emoji retiré, et c'est lui qu'il faut envoyer au
@@ -3774,6 +3881,7 @@ class ThreadViewModel @Inject constructor(
      * host stages into the note.
      */
     fun sendStickerNow(uri: android.net.Uri) {
+        if (vaultMessageBlocked()) return
         if (cachedSettings.value.sending.confirmBeforeBroadcast) {
             pendingStickerConfirm = { dispatchStickerNow(uri) }
             _state.update { it.copy(pendingAttachmentSend = true) }
@@ -5638,6 +5746,7 @@ class ThreadViewModel @Inject constructor(
      * to the AttachmentEntity and the composer returns to Idle.
      */
     fun sendVoiceMms() {
+        if (vaultMessageBlocked()) return
         if (_state.value.conversation == null) return
         if (_state.value.voice !is VoiceState.Reviewing) return
         if (_state.value.isSendingVoice) return
@@ -6533,6 +6642,7 @@ class ThreadViewModel @Inject constructor(
             _state.value.e2eGroupState == GroupEncryptionState.Encrypted
 
     fun sendChunkedSticker(packId: String, itemFile: String) {
+        if (vaultMessageBlocked()) return
         // Confirm-before-send gates the chunked sticker too —
         // it used to bypass the setting ordinary stickers obeyed.
         if (cachedSettings.value.sending.confirmBeforeBroadcast) {
@@ -7161,4 +7271,9 @@ class ThreadViewModel @Inject constructor(
  * Feedback round 5 — the message a search jump anchored the window on: its id
  * plus its date, the keyset anchor of the window query.
  */
-private data class WindowAnchor(val messageId: Long, val date: Long)
+private data class WindowAnchor(
+    val messageId: Long,
+    val date: Long,
+    /** Messages loaded below the anchor; pages up via loadNewer. */
+    val newerLimit: Int = 50, // INITIAL_WINDOW_SIZE (companion is private)
+)

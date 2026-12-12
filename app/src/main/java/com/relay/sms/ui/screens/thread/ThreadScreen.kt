@@ -229,6 +229,8 @@ import com.relay.sms.ui.components.toPlaybackUri
 import com.relay.sms.ui.components.toggleReaction
 import com.relay.sms.ui.screens.clientcall.ClientCallStatusRow
 import com.relay.sms.ui.screens.clientcall.ClientCallViewModel
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.screens.vault.shouldLeaveForVaultGate
 import com.relay.sms.ui.security.copyToClipboardSensitive
 import com.relay.sms.ui.theme.BrandDanger
@@ -520,6 +522,10 @@ fun ThreadScreen(
         state.e2eGroupState == GroupEncryptionState.Encrypted
     val groupEnded = state.conversation?.groupLeftAt != null ||
         state.conversation?.groupBlockedAt != null
+    // Vault expiry policy (Kristin, 2026-12-12): a free user can see
+    // this Vault conversation and move it out, but cannot message
+    // inside it — the composer is replaced by a notice + PRO pill.
+    val vaultMessageBlocked = state.conversation?.inVault == true && !rememberIsPro()
     // v1.11.0 — Sujet 5 apparence : dialog ouvert depuis le panneau latéral de détails.
     var appearanceOpen by remember { mutableStateOf(false) }
     // v1.28.3 — nommer le groupe (panneau latéral de détails).
@@ -638,6 +644,12 @@ fun ThreadScreen(
     // time" mène aux pickers "date" puis "time".
     var scheduleStep by remember { mutableStateOf<String?>(null) }
     var scheduledBodyOverride by remember { mutableStateOf<String?>(null) }
+    // Relay Pro — the repeat cadence picked in the preset step,
+    // carried through the date/time pickers and cleared on every
+    // exit of the flow, like scheduledBodyOverride.
+    var scheduledCadence by remember {
+        mutableStateOf<com.relay.sms.domain.scheduler.RecurrenceCadence?>(null)
+    }
     var scheduledEpochMidnight by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
 
     // Feedback round 5 — search inside this conversation. The query searches
@@ -1650,6 +1662,38 @@ fun ThreadScreen(
             return@LaunchedEffect
         }
         viewModel.loadOlder()
+    }
+    // Anchored jump window (search/pin/quote landing): page NEWER
+    // messages in as the user scrolls DOWN below the match for
+    // context. Reversed list: the newest loaded row is the lowest
+    // LazyColumn index, so "near the bottom" is the first visible
+    // item within the threshold of index 0. The widened rows land
+    // below the reading position; existing items keep their keys,
+    // so the view (and the flash) stays put. Same genuine-scroll
+    // rule as older paging — merely landing on the match, whose
+    // below-context already fills the screen bottom, must not page.
+    val nearBottom by remember {
+        androidx.compose.runtime.derivedStateOf {
+            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+            first != null && first.index <= AUTO_LOAD_TOP_THRESHOLD
+        }
+    }
+    LaunchedEffect(
+        nearBottom,
+        state.hasMoreNewerMessages,
+        state.isLoadingNewer,
+        isScrollInProgress,
+    ) {
+        val canLoad = shouldAutoLoadNewer(
+            nearBottom = nearBottom,
+            hasMoreNewer = state.hasMoreNewerMessages,
+            isLoadingNewer = state.isLoadingNewer,
+            isScrollInProgress = isScrollInProgress,
+        )
+        if (!canLoad) {
+            return@LaunchedEffect
+        }
+        viewModel.loadNewer()
     }
     // The pill itself is delayed: a genuine page load that lands
     // quickly never flashes it; only a load still running after
@@ -3144,6 +3188,17 @@ fun ThreadScreen(
                             text = stringResource(R.string.group_ended),
                             modifier = Modifier.padding(16.dp),
                         )
+                    } else if (vaultMessageBlocked) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.vault_free_message_blocked),
+                                modifier = Modifier.weight(1f),
+                            )
+                            ProPill(modifier = Modifier.padding(start = 8.dp))
+                        }
                     } else {
                         ComposerBar(
                         focusRequester = composerFocusRequester,
@@ -3254,7 +3309,7 @@ fun ThreadScreen(
             // URI the send path cannot read, while the former copies the PNG
             // into the outgoing-MMS cache and returns a FileProvider
             // `content://` URI (correct `image/png` MIME, too).
-            if (emojiPickerOpen) {
+            if (emojiPickerOpen && !vaultMessageBlocked) {
                 StickerPackPickerHost(
                     selectedTab = emojiPickerTab,
                     onTabSelected = onPickerTabSelected,
@@ -3500,6 +3555,7 @@ fun ThreadScreen(
             onDismiss = {
                 scheduleStep = null
                 scheduledBodyOverride = null
+                scheduledCadence = null
             },
             onConfirm = { text ->
                 scheduledBodyOverride = text
@@ -3513,15 +3569,20 @@ fun ThreadScreen(
     // path, with the message step's body override when there is one.
     if (scheduleStep == "presets") {
         com.relay.sms.ui.components.SchedulePresetDialog(
-            onPresetSelected = { epoch ->
+            onPresetSelected = { epoch, cadence ->
                 scheduleStep = null
-                viewModel.scheduleSend(epoch, scheduledBodyOverride)
+                viewModel.scheduleSend(epoch, scheduledBodyOverride, cadence)
                 scheduledBodyOverride = null
+                scheduledCadence = null
             },
-            onPickCustom = { scheduleStep = "date" },
+            onPickCustom = { cadence ->
+                scheduledCadence = cadence
+                scheduleStep = "date"
+            },
             onDismiss = {
                 scheduleStep = null
                 scheduledBodyOverride = null
+                scheduledCadence = null
             },
         )
     }
@@ -3533,6 +3594,7 @@ fun ThreadScreen(
             onDismissRequest = {
                 scheduleStep = null
                 scheduledBodyOverride = null
+                scheduledCadence = null
             },
             confirmButton = {
                 RelayTextButton(text = stringResource(R.string.action_continue), onClick = {
@@ -3543,6 +3605,7 @@ fun ThreadScreen(
                     } else {
                         scheduleStep = null
                         scheduledBodyOverride = null
+                        scheduledCadence = null
                     }
                 })
             },
@@ -3552,6 +3615,7 @@ fun ThreadScreen(
                     onClick = {
                     scheduleStep = null
                     scheduledBodyOverride = null
+                    scheduledCadence = null
                 },
                 )
             },
@@ -3588,6 +3652,7 @@ fun ThreadScreen(
             onDismissRequest = {
                 scheduleStep = null
                 scheduledBodyOverride = null
+                scheduledCadence = null
             },
             title = { Text(stringResource(R.string.thread_schedule_time_title)) },
             text = {
@@ -3622,8 +3687,9 @@ fun ThreadScreen(
                     // Round 32 — the override is consumed here (null on
                     // the composer path, where the draft is scheduled)
                     // and cleared, so a later flow never reuses it.
-                    viewModel.scheduleSend(epochMs, scheduledBodyOverride)
+                    viewModel.scheduleSend(epochMs, scheduledBodyOverride, scheduledCadence)
                     scheduledBodyOverride = null
+                    scheduledCadence = null
                     // v1.25.3 (audit L10) — « Programmer » et non « Continuer » : c'est l'étape
                     // finale du sélecteur, elle valide l'envoi différé. `action_schedule`
                     // existait déjà en FR et EN, simplement jamais référencée.
@@ -3635,6 +3701,7 @@ fun ThreadScreen(
                     onClick = {
                     scheduleStep = null
                     scheduledBodyOverride = null
+                    scheduledCadence = null
                 },
                 )
             },

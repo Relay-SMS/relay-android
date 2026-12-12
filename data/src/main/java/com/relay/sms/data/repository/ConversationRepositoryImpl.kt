@@ -392,16 +392,38 @@ class ConversationRepositoryImpl @Inject constructor(
                     is MessageWindowSpec.Tail ->
                         messageDao.observeWindowForConversation(conversationId, spec.limit)
                             .map { rows -> WindowRows(rows, hasMoreOlder = null, limit = spec.limit) }
-                    is MessageWindowSpec.EndingAt ->
-                        messageDao.observeWindowEndingAt(
-                            conversationId,
-                            spec.anchorDate,
-                            spec.anchorId,
-                            spec.limit + 1,
-                        ).map { rows ->
-                            val hasMoreOlder = rows.size > spec.limit
-                            val trimmed = if (hasMoreOlder) rows.drop(1) else rows
-                            WindowRows(trimmed, hasMoreOlder, limit = spec.limit)
+                    is MessageWindowSpec.Around ->
+                        // Both sides of the anchor, each asking for one
+                        // row more than it keeps: the extra row proves
+                        // more messages exist past that side (see
+                        // [MessageDao.observeWindowEndingAt]). The
+                        // anchor itself rides the older side, so the
+                        // newer side is strictly-after and the two
+                        // never overlap.
+                        combine(
+                            messageDao.observeWindowEndingAt(
+                                conversationId,
+                                spec.anchorDate,
+                                spec.anchorId,
+                                spec.olderLimit + 1,
+                            ),
+                            messageDao.observeWindowStartingAfter(
+                                conversationId,
+                                spec.anchorDate,
+                                spec.anchorId,
+                                spec.newerLimit + 1,
+                            ),
+                        ) { olderRows, newerRows ->
+                            val hasMoreOlder = olderRows.size > spec.olderLimit
+                            val older = if (hasMoreOlder) olderRows.drop(1) else olderRows
+                            val hasMoreNewer = newerRows.size > spec.newerLimit
+                            val newer = if (hasMoreNewer) newerRows.dropLast(1) else newerRows
+                            WindowRows(
+                                rows = older + newer,
+                                hasMoreOlder = hasMoreOlder,
+                                limit = spec.olderLimit + spec.newerLimit,
+                                hasMoreNewer = hasMoreNewer,
+                            )
                         }
                 }
             }
@@ -423,7 +445,7 @@ class ConversationRepositoryImpl @Inject constructor(
             val messages = window.rows.map { entity ->
                 entity.toDomain(window.attachmentsByMessage[entity.id].orEmpty())
             }
-            Triple(inVault, messages, window.hasMoreOlder)
+            Triple(inVault, messages, window.hasMoreOlder to window.hasMoreNewer)
         }.flowOn(io)
 
         // Assemblage seulement : une ré-émission des stats ne coûte plus qu'une data class.
@@ -432,7 +454,8 @@ class ConversationRepositoryImpl @Inject constructor(
             messageDao.observeStatsForConversation(conversationId).distinctUntilChanged(),
             appLock.state,
             vaultSession.unlocked,
-        ) { (inVault, messages, hasMoreOlder), stats, lockState, vaultOpen ->
+        ) { (inVault, messages, hasMoreSides), stats, lockState, vaultOpen ->
+            val (hasMoreOlder, hasMoreNewer) = hasMoreSides
             // v1.26.1 (audit H1) — même condition que [observeOne] et [observeMessages].
             if (inVault && (lockState is AppLockManager.LockState.PanicDecoy || !vaultOpen)) {
                 MessageWindow()
@@ -441,6 +464,7 @@ class ConversationRepositoryImpl @Inject constructor(
                     messages = messages,
                     totalCount = stats.total,
                     hasMore = hasMoreOlder ?: (messages.size < stats.total),
+                    hasMoreNewer = hasMoreNewer,
                     firstMessageAt = stats.firstAt,
                     lastMessageAt = stats.lastAt,
                 )
@@ -1675,6 +1699,8 @@ private data class WindowRows(
     /** Visible units the window should hold (the spec's limit). */
     val limit: Int,
     val attachmentsByMessage: Map<Long, List<Attachment>> = emptyMap(),
+    /** Newer messages exist past an anchored window's lower edge. */
+    val hasMoreNewer: Boolean = false,
 )
 
 /**

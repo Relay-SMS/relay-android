@@ -46,6 +46,7 @@ import com.relay.sms.domain.reaction.ReactionTargetMedia
 import com.relay.sms.domain.reply.ReplyQuote
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.OutgoingMessageMirror
+import com.relay.sms.domain.sync.DuplicateDeletionSink
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -87,6 +88,10 @@ class ConversationMirror @Inject constructor(
     // Default no-op keeps existing tests constructing the mirror
     // without it; Hilt provides the real sink.
     private val evidenceSink: RelayEvidenceSink = RelayEvidenceSink.NoOp,
+    // Duplicate echoes removed at import are reported so
+    // linked devices drop their copy too (2026-12-12).
+    private val duplicateDeletionSink: DuplicateDeletionSink =
+        DuplicateDeletionSink.NoOp,
 ) : OutgoingMessageMirror {
 
     /**
@@ -1907,6 +1912,9 @@ class ConversationMirror @Inject constructor(
                 // function-count limit. Shared by the plain pass and
                 // the tapback fallback below, so a tapback that fails
                 // to fold inserts exactly like a plain row.
+                // Unstamped outgoing MMS adoption lives in
+                // DuplicateMessageHealer.kt (adoptableOutgoingMms).
+
                 suspend fun insertPlainRow(row: com.relay.sms.data.sms.TelephonyReader.MmsImportRow) {
                     // Duplicate-GIF heal (2026-12-11): an outgoing
                     // MMS Relay sent already has a local row keyed
@@ -1920,13 +1928,38 @@ class ConversationMirror @Inject constructor(
                     // attachments, reactions live there).
                     val uri = "content://mms/${row.telephonyId}"
                     val local = messageDao.findByMmsSystemId(row.telephonyId)
+                        ?: adoptableOutgoingMms(
+                            messageDao,
+                            convId,
+                            row.direction,
+                            row.textBody,
+                            row.dateMs,
+                            row.attachments.size,
+                        )
                     if (local != null) {
                         val echo = messageDao.findByTelephonyUri(uri)
                         if (echo != null && echo.id != local.id) {
+                            // Keep the original's status/attachments;
+                            // merge an echo-only reaction/star, then
+                            // report the removal so desktop/tablet
+                            // drop the duplicate too.
+                            val merged = local.copy(
+                                reactionEmoji = local.reactionEmoji
+                                    ?: echo.reactionEmoji,
+                                starred = local.starred || echo.starred,
+                            )
+                            if (merged != local) messageDao.update(merged)
+                            messageDao.repointReplyTargets(echo.id, local.id)
                             messageDao.delete(echo.id)
+                            duplicateDeletionSink.onDuplicatesDeleted(
+                                listOf(echo.id to echo.conversationId),
+                            )
                         }
                         if (local.telephonyUri != uri) {
                             messageDao.setTelephonyUri(local.id, uri)
+                        }
+                        if (local.mmsSystemId == null) {
+                            messageDao.setMmsSystemId(local.id, row.telephonyId)
                         }
                         return
                     }
@@ -2232,8 +2265,18 @@ class ConversationMirror @Inject constructor(
             // `if (insertedId <= 0L) continue` that already skips the delta increment
             // for conflicting rows. Keep both branches symmetric in spirit even if
             // the syntactic shape differs.
-            val insertedIds = messageDao.insertAll(plainRows)
-            var unreadDelta = plainRows.withIndex().count { (idx, m) ->
+            // Group-SMS echo dedupe (2026-12-12): a sent group
+            // SMS lands one provider row per recipient in the
+            // shared thread; Relay's own visible row is the
+            // URI-less group echo. Importing the per-recipient
+            // rows beside it duplicated the text once per
+            // member. A row proven to be the echo's provider
+            // copy (same body, exact send millisecond, member
+            // address) is skipped — the echo already shows it.
+            val groupEchoes = messageDao.findGroupEchoCandidates(convId)
+            val dedupedPlainRows = withoutGroupEchoCopies(plainRows, groupEchoes)
+            val insertedIds = messageDao.insertAll(dedupedPlainRows)
+            var unreadDelta = dedupedPlainRows.withIndex().count { (idx, m) ->
                 insertedIds.getOrElse(idx) { -1L } > 0L &&
                     m.direction == MessageDirection.INCOMING &&
                     !m.read
@@ -2241,7 +2284,7 @@ class ConversationMirror @Inject constructor(
             // Evidence counts only when its row newly inserted (see
             // evidenceUris above): the sender address is reported
             // after the batch, never for a conflicted re-import.
-            plainRows.withIndex()
+            dedupedPlainRows.withIndex()
                 .filter { (idx, m) ->
                     insertedIds.getOrElse(idx) { -1L } > 0L &&
                         m.telephonyUri in evidenceUris

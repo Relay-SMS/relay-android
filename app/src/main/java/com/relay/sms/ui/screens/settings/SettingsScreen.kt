@@ -105,6 +105,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.data.sms.readSimMsisdn
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.settings.AutoLockDelay
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.invite.InviteFriends
@@ -130,6 +131,10 @@ import com.relay.sms.ui.components.rememberPermissionAccordee
 import com.relay.sms.ui.components.rememberPermissionLocalisation
 import com.relay.sms.ui.components.showError
 import com.relay.sms.ui.screens.conversations.categoryLabel
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.security.ProtectSecretInput
 import com.relay.sms.ui.theme.RelayColors
 import com.relay.sms.ui.theme.RelayText
@@ -168,6 +173,8 @@ fun SettingsScreen(
     onOpenSafetyCall: () -> Unit,
     onOpenEmergency: () -> Unit,
     onOpenEmergencySetup: () -> Unit,
+    // Barebones licensing — Relay Pro license screen.
+    onOpenProLicense: () -> Unit = {},
     // Slice 1 — Linked devices (LAN server toggle, linked devices, QR pairing).
     onOpenLinkedDevices: () -> Unit,
     // E2E — the Encryption sub-screen (Security & Privacy → Encryption).
@@ -534,6 +541,7 @@ fun SettingsScreen(
                         isPanicDecoy = isPanicDecoy,
                         isClientMode = isClientMode,
                         onOpenSection = { openSection = it },
+                        onOpenProLicense = onOpenProLicense,
                         onOpenLinkedDevices = onOpenLinkedDevices,
                         onOpenEncryption = onOpenEncryption,
                         onOpenAdvanced = onOpenAdvanced,
@@ -558,9 +566,7 @@ fun SettingsScreen(
                         // Round 64 — the categories management screen
                         // (paid-gate hook point 3: the row only navigates
                         // while the gate is open).
-                        onOpenCustomCategories = {
-                            if (viewModel.isCustomCategoriesAllowed) onOpenCustomCategories()
-                        },
+                        onOpenCustomCategories = onOpenCustomCategories,
                         // Round 67 — Smart actions lives here now (it
                         // was a first-level section; the maps-provider
                         // row is an appearance choice in spirit — which
@@ -637,6 +643,7 @@ fun SettingsScreen(
                 // straight to their screens (see [SettingsDestination]),
                 // so they never become `openSection`. The landing is the
                 // safe fallback if that ever changes.
+                SettingsSection.PRO_LICENSE,
                 SettingsSection.LINKED_DEVICES,
                 SettingsSection.ENCRYPTION,
                 SettingsSection.APP_LANGUAGE,
@@ -647,6 +654,7 @@ fun SettingsScreen(
                         isPanicDecoy = isPanicDecoy,
                         isClientMode = isClientMode,
                         onOpenSection = { openSection = it },
+                        onOpenProLicense = onOpenProLicense,
                         onOpenLinkedDevices = onOpenLinkedDevices,
                         onOpenEncryption = onOpenEncryption,
                         onOpenAdvanced = onOpenAdvanced,
@@ -1173,6 +1181,9 @@ private fun AppearanceSectionContent(
     snackbarHost: androidx.compose.material3.SnackbarHostState,
 ) {
     val viewerState = rememberViewerChoicesState(snackbarHost)
+    // Barebones licensing — custom categories are Pro.
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
     RelaySettingsGroup {
         item {
             ThemeSwatchPicker(
@@ -1291,11 +1302,15 @@ private fun AppearanceSectionContent(
         // the tabs hidden the filtering is off too, so there is
         // nothing to manage until the toggle comes back on.
         if (conversations.showCategories) {
-            item(onClick = { onOpenCustomCategories() }) {
+            item(
+                onClick = if (isPro) onOpenCustomCategories else ({ proExplainOpen = true }),
+            ) {
                 RelaySettingRow(
                     icon = Icons.Outlined.Label,
                     title = stringResource(R.string.custom_categories_title),
                     chevron = true,
+                    modifier = Modifier.proDim(isPro),
+                    trailing = if (isPro) null else ({ ProPill() }),
                 )
             }
         }
@@ -1355,6 +1370,12 @@ private fun AppearanceSectionContent(
         // Saved app choices — beside Maps app: both choose which
         // app opens something, so neither belongs in Advanced.
         savedAppChoicesRow(viewerState)
+    }
+    if (proExplainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.CUSTOM_CATEGORIES,
+            onDismiss = { proExplainOpen = false },
+        )
     }
 }
 
@@ -3570,6 +3591,11 @@ private fun SecuritySection(
     // Round 40 — hoisted above the group: the group content lambda is
     // plain (not @Composable), so @Composable calls cannot live inside it.
     val contactsAccordes = rememberPermissionAccordee(android.Manifest.permission.READ_CONTACTS)
+    // Barebones licensing — Safety call / Emergency setup is Pro. Only
+    // the disabled-state setup rows gate; an armed recap (modify,
+    // I'm OK, disable) stays fully usable for free users.
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
     // v1.25.3 — le `when` ne traitait que `PIN` et renvoyait tout le reste sur « Aucun » via
     // un `else` : avec la biométrie armée, Réglages annonçait **« Aucun »** alors que le
     // verrou fonctionnait. Le commentaire d'origine (« None / PIN ») date d'avant l'ajout du
@@ -3817,7 +3843,9 @@ private fun SecuritySection(
                     )
                 }
             } else {
-                item(onClick = onOpenSafetyCall) {
+                item(
+                    onClick = if (isPro) onOpenSafetyCall else ({ proExplainOpen = true }),
+                ) {
                     RelaySettingRow(
                         icon = Icons.Outlined.Shield,
                         title = stringResource(R.string.settings_safety_call_title),
@@ -3830,6 +3858,8 @@ private fun SecuritySection(
                             stringResource(R.string.settings_safety_call_disabled)
                         },
                         chevron = true,
+                        modifier = Modifier.proDim(isPro),
+                        trailing = if (isPro) null else ({ ProPill() }),
                     )
                 }
             }
@@ -3857,12 +3887,16 @@ private fun SecuritySection(
             } else {
                 // Feedback round 8 — the row shows only the state (Disabled);
                 // the long description moved to the Emergency setup screen.
-                item(onClick = onOpenEmergencySetup) {
+                item(
+                    onClick = if (isPro) onOpenEmergencySetup else ({ proExplainOpen = true }),
+                ) {
                     RelaySettingRow(
                         icon = Icons.Outlined.WarningAmber,
                         title = stringResource(R.string.settings_emergency_title),
                         subtitle = stringResource(R.string.settings_emergency_disabled),
                         chevron = true,
+                        modifier = Modifier.proDim(isPro),
+                        trailing = if (isPro) null else ({ ProPill() }),
                     )
                 }
             }
@@ -3996,4 +4030,5 @@ private fun SecuritySection(
             }
         }
     }
+    if (proExplainOpen) ProExplainDialog(ProFeature.SAFETY_EMERGENCY) { proExplainOpen = false }
 }
