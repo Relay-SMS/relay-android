@@ -22,6 +22,7 @@ import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.categories.MessageClassifier
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Contact
@@ -71,6 +72,7 @@ import com.relay.sms.sync.ChunkRecoveryEntryPoint
 import com.relay.sms.sync.ContactReadiness
 import com.relay.sms.sync.CreateConversationResult
 import com.relay.sms.sync.DeletedMessageTombstones
+import com.relay.sms.sync.ManagedCategoryEntry
 import com.relay.sms.sync.MapsProviderState
 import com.relay.sms.sync.MessageMutationEntryPoint
 import com.relay.sms.sync.MessageMutationResult
@@ -87,9 +89,13 @@ import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.UploadResult
 import com.relay.sms.sync.VpnAddressProvider
+import com.relay.sms.sync.categoryStorageKey
+import com.relay.sms.sync.customCategoryStorageKey
+import com.relay.sms.sync.defaultEnglishLabel
 import com.relay.sms.sync.filterSetAuthors
 import com.relay.sms.sync.parseChatColorArgb
 import com.relay.sms.sync.parseCustomFilterWires
+import com.relay.sms.sync.parseManagedCategories
 import com.relay.sms.sync.parseSyncedFilterRules
 import com.relay.sms.sync.toChatColorHex
 import com.relay.sms.sync.toCustomFilters
@@ -2058,14 +2064,21 @@ class RepositorySyncMessageSource @Inject constructor(
             repo.observeAllAssignments(),
             repo.observeAllBuiltinAssignments(),
             allConversations(),
-            repo.observeFilterRules(),
-        ) { categories, customAssignments, builtinAssignments, conversations, filterRules ->
+            // Categories overhaul — the settings carry the
+            // unified order, built-in names/colours, view rules
+            // and exclusions; the filter rules pack with them
+            // (the typed combine stops at five).
+            combine(repo.observeFilterRules(), settings.flow) { rules, appSettings ->
+                rules to appSettings
+            },
+        ) { categories, customAssignments, builtinAssignments, conversations, rulesAndSettings ->
             buildCustomCategories(
                 categories,
                 customAssignments,
                 builtinAssignments,
                 conversations.map { it.id }.toSet(),
-                filterRules,
+                rulesAndSettings.first,
+                rulesAndSettings.second,
             )
         }
     }
@@ -2079,8 +2092,17 @@ class RepositorySyncMessageSource @Inject constructor(
             builtinAssignments = repo.observeAllBuiltinAssignments().first(),
             conversationIds = allConversations().first().map { it.id }.toSet(),
             filterRules = repo.observeFilterRules().first(),
+            appSettings = settings.hydratedOrNull(),
         )
     }
+
+    /**
+     * Categories overhaul — hub ids minted for sender-created
+     * categories, by hub id, echoed once as `client_id` in the
+     * snapshot so the creator adopts the real id. Transient:
+     * after a restart the category is simply a known custom.
+     */
+    private val createdCategoryClientIds = HashMap<Long, String>()
 
     override suspend fun setConversationCategories(
         conversationId: Long,
@@ -2140,6 +2162,7 @@ class RepositorySyncMessageSource @Inject constructor(
         builtinAssignments: Map<Long, Set<MessageCategory>>,
         conversationIds: Set<Long>,
         filterRules: List<CustomFilterRule> = emptyList(),
+        appSettings: AppSettings? = null,
     ): SyncProtocol.CustomCategories {
         val ordered = categories.sortedWith(compareBy({ it.sortOrder }, { it.id }))
         val byId = ordered.associateBy { it.id }
@@ -2166,13 +2189,45 @@ class RepositorySyncMessageSource @Inject constructor(
                 categories = keys,
             )
         }
+        // Categories overhaul — the unified pill order (the
+        // persisted storage keys, missing ones appended
+        // built-ins-then-customs, like the phone's merge) gives
+        // every category its dense sort_order across both kinds.
+        val conv = appSettings?.conversations
+        val unifiedOrder = ArrayList<String>()
+        val seenKeys = HashSet<String>()
+        for (key in conv?.categoryOrder.orEmpty()) {
+            val customId = key.removePrefix("custom:").toLongOrNull()
+            val valid = key.startsWith("builtin:") ||
+                (customId != null && customId in byId)
+            if (valid && seenKeys.add(key)) unifiedOrder += key
+        }
+        for (category in MessageCategory.entries) {
+            val key = category.categoryStorageKey()
+            if (seenKeys.add(key)) unifiedOrder += key
+        }
+        for (category in ordered) {
+            val key = customCategoryStorageKey(category.id)
+            if (seenKeys.add(key)) unifiedOrder += key
+        }
+        val unifiedIndex = unifiedOrder.withIndex().associate { it.value to it.index }
+        fun excludedFor(storageKey: String): List<String> =
+            conv?.categoryExcludedConversationIds?.get(storageKey).orEmpty()
+                .filter { it in conversationIds }
+                .sorted()
+                .map { it.toString() }
         return SyncProtocol.CustomCategories(
             categories = ordered.map {
+                val storageKey = customCategoryStorageKey(it.id)
                 SyncProtocol.SyncedCustomCategory(
                     id = it.id.toString(),
                     name = it.name,
                     color = it.colorArgb?.toChatColorHex(),
-                    sortOrder = it.sortOrder,
+                    sortOrder = unifiedIndex[storageKey] ?: it.sortOrder,
+                    onlyUnread = storageKey in conv?.categoryOnlyUnreadKeys.orEmpty(),
+                    includeMuted = storageKey !in conv?.categoryHideMutedKeys.orEmpty(),
+                    excludedConversationIds = excludedFor(storageKey),
+                    clientId = createdCategoryClientIds[it.id],
                 )
             },
             assignments = assignments,
@@ -2181,6 +2236,22 @@ class RepositorySyncMessageSource @Inject constructor(
             // deleted still crosses (the management screen shows
             // it for retargeting); apply-time matching skips it.
             filterRules = filterRules.map { it.toSyncedFilterRule() },
+            builtins = MessageCategory.entries.map { category ->
+                val storageKey = category.categoryStorageKey()
+                SyncProtocol.ManagedCategoryWire(
+                    key = "builtin:${category.toWire()}",
+                    kind = "builtin",
+                    builtin = category.toWire(),
+                    name = conv?.builtinCategoryNames?.get(category)
+                        ?: category.defaultEnglishLabel(),
+                    color = conv?.builtinCategoryColors?.get(category)?.toChatColorHex(),
+                    sortOrder = unifiedIndex[storageKey] ?: category.ordinal,
+                    onlyUnread = storageKey in conv?.categoryOnlyUnreadKeys.orEmpty(),
+                    includeMuted = storageKey !in conv?.categoryHideMutedKeys.orEmpty(),
+                    muted = category in conv?.mutedCategories.orEmpty(),
+                    excludedConversationIds = excludedFor(storageKey),
+                )
+            },
         )
     }
 
@@ -2262,6 +2333,235 @@ class RepositorySyncMessageSource @Inject constructor(
         }
         repo.replaceFilterRules(parsed)
         return ActionResult(ok = true)
+    }
+
+    /**
+     * Categories overhaul — applies a linked device's whole
+     * managed category set (`set_custom_categories`, the
+     * desktop contract). The set validates entire before
+     * anything lands (see [parseManagedCategories]): a missing
+     * built-in, an unknown custom id, or a malformed entry
+     * refuses the frame and the hub keeps last-known. A known
+     * custom the set omits was deleted on the sender — deleted
+     * here too (its conversations are unassigned, never
+     * deleted). A sender-created custom (`id: null` +
+     * `client_id`) is created and its client id echoed in the
+     * snapshot. Included chats pin a manual assignment only
+     * where the chat is not already filed there (the desktop's
+     * included list is effective membership — pinning every
+     * classifier-filed chat would freeze the classifier);
+     * excluded chats lose any explicit row for the category
+     * and ride the exclusion store. Without Pro, creating or
+     * renaming/recolouring a custom category is refused
+     * (`pro_required`); reorder, delete, view rules and mutes
+     * stay free, like switching a filter rule off.
+     */
+    override suspend fun setCustomCategories(
+        categories: List<SyncProtocol.ManagedCategoryWire>,
+    ): ActionResult {
+        val repo = customCategoryRepo ?: return ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.INTERNAL,
+            message = "Categories are unavailable.",
+        )
+        val current = repo.observeAll().first()
+        val currentById = current.associateBy { it.id }
+        val entries = parseManagedCategories(categories, currentById.keys)
+            ?: return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                message = "Unknown category set.",
+            )
+        val customs = entries.filterIsInstance<ManagedCategoryEntry.Custom>()
+        val authors = customs.any { entry ->
+            val existing = entry.id?.let { currentById[it] }
+            existing == null ||
+                existing.name != entry.name ||
+                existing.colorArgb != entry.colorArgb
+        }
+        if (!ProEntitlement.isPro && authors) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.PRO_REQUIRED,
+                message = "Custom categories are Relay Pro.",
+            )
+        }
+        // Create sender-made categories first so every later
+        // step speaks hub ids.
+        val resolvedIds = HashMap<String, Long>()
+        for (entry in customs) {
+            if (entry.id == null && entry.clientId != null) {
+                val newId = repo.create(entry.name, entry.colorArgb)
+                resolvedIds[entry.clientId] = newId
+                createdCategoryClientIds[newId] = entry.clientId
+            }
+        }
+        fun hubId(entry: ManagedCategoryEntry.Custom): Long =
+            entry.id ?: resolvedIds.getValue(entry.clientId.orEmpty())
+        // Rename / recolour the known customs; delete the omitted.
+        for (entry in customs) {
+            val existing = entry.id?.let { currentById[it] }
+            if (existing != null &&
+                (existing.name != entry.name || existing.colorArgb != entry.colorArgb)
+            ) {
+                repo.rename(existing.id, entry.name, entry.colorArgb)
+            }
+        }
+        val keptIds = customs.map { hubId(it) }.toSet()
+        for (existing in current) {
+            if (existing.id !in keptIds) {
+                repo.delete(existing.id)
+                createdCategoryClientIds.remove(existing.id)
+            }
+        }
+        repo.reorder(customs.map { hubId(it) })
+        applyManagedAssignments(repo, entries, ::hubId)
+        settings.update { appSettings ->
+            val conv = appSettings.conversations
+            val order = entries.map { entry ->
+                when (entry) {
+                    is ManagedCategoryEntry.Builtin -> entry.category.categoryStorageKey()
+                    is ManagedCategoryEntry.Custom -> customCategoryStorageKey(hubId(entry))
+                }
+            }
+            appSettings.copy(
+                conversations = conv.copy(
+                    categoryOrder = order,
+                    builtinCategoryNames = entries
+                        .filterIsInstance<ManagedCategoryEntry.Builtin>()
+                        .filter { it.name != it.category.defaultEnglishLabel() }
+                        .associate { it.category to it.name },
+                    builtinCategoryColors = entries
+                        .filterIsInstance<ManagedCategoryEntry.Builtin>()
+                        .mapNotNull { entry ->
+                            entry.colorArgb?.let { entry.category to it }
+                        }
+                        .toMap(),
+                    categoryOnlyUnreadKeys = entries
+                        .filter { it.onlyUnread }
+                        .map { managedStorageKey(it, ::hubId) }
+                        .toSet(),
+                    categoryHideMutedKeys = entries
+                        .filter { !it.includeMuted }
+                        .map { managedStorageKey(it, ::hubId) }
+                        .toSet(),
+                    categoryExcludedConversationIds = entries
+                        .filter { it.excludedIds.isNotEmpty() }
+                        .associate {
+                            managedStorageKey(it, ::hubId) to it.excludedIds.toSet()
+                        },
+                    mutedCategories = entries
+                        .filterIsInstance<ManagedCategoryEntry.Builtin>()
+                        .filter { it.muted }
+                        .map { it.category }
+                        .toSet(),
+                    mutedCustomCategoryIds = customs
+                        .filter { it.muted }
+                        .map { hubId(it) }
+                        .toSet(),
+                    autoDelete24hCustomCategoryIds =
+                    conv.autoDelete24hCustomCategoryIds.intersect(keptIds),
+                ),
+            )
+        }
+        return ActionResult(ok = true)
+    }
+
+    /** One entry's storage key, resolving sender-created customs. */
+    private fun managedStorageKey(
+        entry: ManagedCategoryEntry,
+        hubId: (ManagedCategoryEntry.Custom) -> Long,
+    ): String = when (entry) {
+        is ManagedCategoryEntry.Builtin -> entry.category.categoryStorageKey()
+        is ManagedCategoryEntry.Custom -> customCategoryStorageKey(hubId(entry))
+    }
+
+    /**
+     * The included/excluded half of [setCustomCategories]: pin
+     * a manual assignment for an included chat not already
+     * filed in the category, drop the explicit row of an
+     * excluded chat, and (customs only) drop explicit rows the
+     * set no longer includes — a custom's included list IS its
+     * explicit assignment set. Unknown conversations are
+     * skipped, never a refusal: the sender's list may be stale.
+     */
+    private suspend fun applyManagedAssignments(
+        repo: CustomCategoryRepository,
+        entries: List<ManagedCategoryEntry>,
+        hubId: (ManagedCategoryEntry.Custom) -> Long,
+    ) {
+        val conversations = allConversations().first().associateBy { it.id }
+        var builtinAssigns = repo.observeAllBuiltinAssignments().first()
+        var customAssigns = repo.observeAllAssignments().first()
+        suspend fun save(
+            conversationId: Long,
+            builtins: Set<MessageCategory>,
+            customIds: List<Long>,
+        ) {
+            repo.setExplicitAssignment(conversationId, builtins, customIds)
+            builtinAssigns = repo.observeAllBuiltinAssignments().first()
+            customAssigns = repo.observeAllAssignments().first()
+        }
+        fun explicitCustoms(conversationId: Long): List<Long> =
+            customAssigns.filterValues { conversationId in it }.keys.toList()
+        for (entry in entries) {
+            for (conversationId in entry.includedIds) {
+                val conversation = conversations[conversationId] ?: continue
+                val builtins = builtinAssigns[conversationId].orEmpty()
+                val customIds = explicitCustoms(conversationId)
+                val hasExplicit = builtins.isNotEmpty() || customIds.isNotEmpty()
+                when (entry) {
+                    is ManagedCategoryEntry.Builtin -> {
+                        val filed = if (hasExplicit) {
+                            entry.category in builtins
+                        } else {
+                            MessageClassifier.classifyConversation(conversation) ==
+                                entry.category
+                        }
+                        if (!filed) {
+                            save(conversationId, builtins + entry.category, customIds)
+                        }
+                    }
+                    is ManagedCategoryEntry.Custom -> {
+                        if (hubId(entry) !in customIds) {
+                            save(conversationId, builtins, customIds + hubId(entry))
+                        }
+                    }
+                }
+            }
+            for (conversationId in entry.excludedIds) {
+                if (conversationId !in conversations) continue
+                val builtins = builtinAssigns[conversationId].orEmpty()
+                val customIds = explicitCustoms(conversationId)
+                when (entry) {
+                    is ManagedCategoryEntry.Builtin -> {
+                        if (entry.category in builtins) {
+                            save(conversationId, builtins - entry.category, customIds)
+                        }
+                    }
+                    is ManagedCategoryEntry.Custom -> {
+                        if (hubId(entry) in customIds) {
+                            save(conversationId, builtins, customIds - hubId(entry))
+                        }
+                    }
+                }
+            }
+            if (entry is ManagedCategoryEntry.Custom && entry.id != null) {
+                val assigned = customAssigns[entry.id].orEmpty()
+                for (conversationId in assigned) {
+                    if (conversationId in entry.includedIds ||
+                        conversationId !in conversations
+                    ) {
+                        continue
+                    }
+                    save(
+                        conversationId,
+                        builtinAssigns[conversationId].orEmpty(),
+                        explicitCustoms(conversationId) - entry.id,
+                    )
+                }
+            }
+        }
     }
 
     // -- Round 57: maps provider sync ------------------------------

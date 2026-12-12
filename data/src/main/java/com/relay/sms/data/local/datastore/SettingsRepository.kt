@@ -369,6 +369,38 @@ class SettingsRepository(
                     .split(",")
                     .map { it.trim() }
                     .filter { it.isNotEmpty() },
+                // Categories overhaul — built-in colours, entries
+                // `NAME=argb`; unknown names / bad values dropped.
+                builtinCategoryColors = (p[K.builtinCategoryColors] ?: emptySet())
+                    .mapNotNull { entry ->
+                        val split = entry.indexOf('=')
+                        if (split <= 0) return@mapNotNull null
+                        val category = runCatching {
+                            MessageCategory.valueOf(entry.substring(0, split))
+                        }.getOrNull() ?: return@mapNotNull null
+                        val argb = entry.substring(split + 1).toIntOrNull()
+                            ?: return@mapNotNull null
+                        category to argb
+                    }
+                    .toMap(),
+                categoryOnlyUnreadKeys = p[K.categoryOnlyUnread] ?: emptySet(),
+                categoryHideMutedKeys = p[K.categoryHideMuted] ?: emptySet(),
+                // Excluded conversations, entries `key=id,id`.
+                categoryExcludedConversationIds = (p[K.categoryExcluded] ?: emptySet())
+                    .mapNotNull { entry ->
+                        val split = entry.indexOf('=')
+                        if (split <= 0) return@mapNotNull null
+                        val ids = entry.substring(split + 1)
+                            .split(",")
+                            .mapNotNull { it.trim().toLongOrNull() }
+                            .toSet()
+                        if (ids.isEmpty()) {
+                            null
+                        } else {
+                            entry.substring(0, split) to ids
+                        }
+                    }
+                    .toMap(),
                 // Contacts-permission fix — the dismissed banner stays dismissed.
                 contactsBannerDismissed = p[K.contactsBannerDismissed] ?: false,
             ),
@@ -628,6 +660,15 @@ class SettingsRepository(
             .map { (category, display) -> "${category.name}=$display" }
             .toSet()
         this[K.categoryOrder] = s.conversations.categoryOrder.joinToString(",")
+        this[K.builtinCategoryColors] = s.conversations.builtinCategoryColors
+            .map { (category, argb) -> "${category.name}=$argb" }
+            .toSet()
+        this[K.categoryOnlyUnread] = s.conversations.categoryOnlyUnreadKeys
+        this[K.categoryHideMuted] = s.conversations.categoryHideMutedKeys
+        this[K.categoryExcluded] = s.conversations.categoryExcludedConversationIds
+            .filterValues { it.isNotEmpty() }
+            .map { (key, ids) -> "$key=${ids.joinToString(",")}" }
+            .toSet()
         // Contacts-permission fix — the banner dismissal persists.
         this[K.contactsBannerDismissed] = s.conversations.contactsBannerDismissed
 
@@ -861,6 +902,14 @@ class SettingsRepository(
         // Round 67 — the management-screen order, comma-joined
         // storage keys (`builtin:NAME` / `custom:<id>`).
         val categoryOrder = stringPreferencesKey("conv.categoryOrder")
+
+        // Categories overhaul — built-in colours (`NAME=argb`),
+        // only-unread / hide-muted category storage keys, and
+        // excluded conversations (`key=id,id`).
+        val builtinCategoryColors = stringSetPreferencesKey("conv.builtinCategoryColors")
+        val categoryOnlyUnread = stringSetPreferencesKey("conv.categoryOnlyUnread")
+        val categoryHideMuted = stringSetPreferencesKey("conv.categoryHideMuted")
+        val categoryExcluded = stringSetPreferencesKey("conv.categoryExcluded")
 
         // Contacts-permission fix — the conversation-list contacts
         // banner, dismissed once by the user; absent reads as false.

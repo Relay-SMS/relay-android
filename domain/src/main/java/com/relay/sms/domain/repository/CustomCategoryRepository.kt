@@ -87,6 +87,15 @@ interface CustomCategoryRepository : CustomFilterRuleRepository {
     /** Moves a category one step up (`up = true`) or down in the user's order. */
     suspend fun move(id: Long, up: Boolean)
 
+    /**
+     * Categories overhaul — rewrites the custom categories' sort
+     * orders to match [ids] (the drag-reorder drop, and a linked
+     * device's `set_custom_categories`): dense positions in list
+     * order; ids the store does not know are skipped, categories
+     * missing from [ids] keep their relative order after them.
+     */
+    suspend fun reorder(ids: List<Long>)
+
     /** Deletes a category; its conversations are unassigned, never deleted. */
     suspend fun delete(id: Long)
 

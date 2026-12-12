@@ -136,6 +136,20 @@ class CustomCategoryRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun reorder(ids: List<Long>) {
+        database.withTransaction {
+            val ordered = dao.observeAllOrdered()
+            val byId = ordered.associateBy { it.id }
+            val named = ids.distinct().mapNotNull { byId[it] }
+            val rest = ordered.filter { it.id !in ids }
+            (named + rest).forEachIndexed { index, entity ->
+                if (entity.sortOrder != index) {
+                    dao.update(entity.copy(sortOrder = index))
+                }
+            }
+        }
+    }
+
     override suspend fun delete(id: Long) {
         // The cross-refs cascade (see
         // `ConversationCategoryCrossRef`): the conversations are

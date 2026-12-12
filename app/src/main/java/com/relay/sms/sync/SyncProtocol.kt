@@ -2351,6 +2351,67 @@ object SyncProtocol {
         @SerialName("name") val name: String,
         @SerialName("color") val color: String? = null,
         @SerialName("sort_order") val sortOrder: Int,
+        /**
+         * Categories overhaul — the view rules + exclusions (see
+         * [ManagedCategoryWire]); absent from an older hub reads
+         * as today's behaviour. [clientId] echoes a
+         * desktop/tablet-created category's `client_id` once, so
+         * the creator adopts the hub id without duplicating.
+         */
+        @SerialName("only_unread") val onlyUnread: Boolean = false,
+        @SerialName("include_muted") val includeMuted: Boolean = true,
+        @SerialName("excluded_conversation_ids")
+        val excludedConversationIds: List<String> = emptyList(),
+        @SerialName("client_id") val clientId: String? = null,
+    )
+
+    /**
+     * Categories overhaul — one category in the management set
+     * (the desktop contract, docs/category-manage-sync.md in
+     * relay-desktop): built-ins and customs together in pill
+     * order. [key] is `builtin:<wire>` / `custom:<id>`; [id] is
+     * the hub custom id, or null with [clientId] for a category
+     * created on the sending device; [builtin] is the wire key
+     * for built-ins. [onlyUnread] / [includeMuted] are the view
+     * rules, [excludedConversationIds] the chats kept out even
+     * when the classifier or a filter rule files them there,
+     * [includedConversationIds] the explicitly included chats,
+     * [muted] mirrors the category mute.
+     */
+    @Serializable
+    data class ManagedCategoryWire(
+        @SerialName("key") val key: String,
+        @SerialName("kind") val kind: String,
+        @SerialName("id") val id: String? = null,
+        @SerialName("client_id") val clientId: String? = null,
+        @SerialName("builtin") val builtin: String? = null,
+        @SerialName("name") val name: String,
+        @SerialName("color") val color: String? = null,
+        @SerialName("sort_order") val sortOrder: Int = 0,
+        @SerialName("only_unread") val onlyUnread: Boolean = false,
+        @SerialName("include_muted") val includeMuted: Boolean = true,
+        @SerialName("muted") val muted: Boolean = false,
+        @SerialName("included_conversation_ids")
+        val includedConversationIds: List<String> = emptyList(),
+        @SerialName("excluded_conversation_ids")
+        val excludedConversationIds: List<String> = emptyList(),
+    )
+
+    /**
+     * Categories overhaul — client → server: replace the hub's
+     * whole managed category set (`set_custom_categories`, the
+     * twin of `set_custom_filters`). Array order is the pill
+     * order across built-ins and customs. A built-in missing
+     * from the set is malformed (built-ins are never deleted):
+     * the hub refuses the frame and keeps last-known. A known
+     * custom the set omits was deleted on the sender. Success
+     * answers `action_result` plus the authoritative
+     * `custom_categories` snapshot (with `builtins`), which is
+     * the acknowledgement every device converges on.
+     */
+    @Serializable
+    data class SetCustomCategories(
+        @SerialName("categories") val categories: List<ManagedCategoryWire>,
     )
 
     /**
@@ -2401,6 +2462,13 @@ object SyncProtocol {
          * this one wholesale, like the categories above it.
          */
         @SerialName("filter_rules") val filterRules: List<SyncedFilterRule> = emptyList(),
+        /**
+         * Categories overhaul — the built-in categories in the
+         * same managed shape (display name, colour, pill order,
+         * view rules, exclusions), so a linked device renders
+         * the one unified order. Absent from an older hub.
+         */
+        @SerialName("builtins") val builtins: List<ManagedCategoryWire> = emptyList(),
     )
 
     /**
@@ -3650,6 +3718,9 @@ object SyncProtocol {
         data class SetCustomFilters(
             val value: SyncProtocol.SetCustomFilters,
         ) : SettingsCommand
+        data class SetCustomCategories(
+            val value: SyncProtocol.SetCustomCategories,
+        ) : SettingsCommand
         data class SetMapsProvider(val value: SyncProtocol.SetMapsProvider) : SettingsCommand
         data class SetChatColor(val value: SyncProtocol.SetChatColor) : SettingsCommand
         data class SetChatBackground(val value: SyncProtocol.SetChatBackground) : SettingsCommand
@@ -3853,6 +3924,8 @@ object SyncProtocol {
             ?.let(Parsed::SetCustomFilterRules) ?: Parsed.Malformed
         "set_custom_filters" -> decode<SetCustomFilters>(obj)
             ?.let(Parsed::SetCustomFilters) ?: Parsed.Malformed
+        "set_custom_categories" -> decode<SetCustomCategories>(obj)
+            ?.let(Parsed::SetCustomCategories) ?: Parsed.Malformed
         "set_maps_provider" -> decode<SetMapsProvider>(obj)?.let(Parsed::SetMapsProvider) ?: Parsed.Malformed
         "set_chat_color" -> decode<SetChatColor>(obj)?.let(Parsed::SetChatColor) ?: Parsed.Malformed
         "set_chat_background" -> decode<SetChatBackground>(obj)?.let(Parsed::SetChatBackground)
@@ -4039,6 +4112,10 @@ object SyncProtocol {
     /** Relay Pro — encodes a `set_custom_filters` write-back (client → hub). */
     fun encodeSetCustomFilters(value: SetCustomFilters): String =
         withType(value, "set_custom_filters").toString()
+
+    /** Categories overhaul — encodes a `set_custom_categories` write-back. */
+    fun encodeSetCustomCategories(value: SetCustomCategories): String =
+        withType(value, "set_custom_categories").toString()
 
     fun encodeMapsProvider(value: MapsProvider): String =
         withType(value, "maps_provider").toString()

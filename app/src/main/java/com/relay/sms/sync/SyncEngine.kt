@@ -518,6 +518,27 @@ class SyncEngine(
     }
 
     /**
+     * Categories overhaul — handles a `set_custom_categories`
+     * (the desktop/tablet management contract), answered with
+     * `action_result` and then the authoritative
+     * `custom_categories` snapshot — on success as the
+     * acknowledgement (carrying any hub ids minted for
+     * client-created categories), on refusal so the sender
+     * converges on the hub's set. Every other session learns
+     * the change from the categories collector's broadcast.
+     */
+    fun onSetCustomCategories(request: SyncProtocol.SetCustomCategories) {
+        scope.launch {
+            runAction("set_custom_categories", null, null) {
+                source.setCustomCategories(request.categories)
+            }
+            runCatching {
+                send(SyncProtocol.encodeCustomCategories(source.customCategories()))
+            }
+        }
+    }
+
+    /**
      * Round 57 — handles a `set_maps_provider`, answered with
      * `action_result` (no echo: one setting, one in-flight write
      * at most). The source applies it only when the marker is

@@ -670,6 +670,23 @@ interface SyncMessageSource {
         message = "Filter rules are not available.",
     )
 
+    /**
+     * Categories overhaul — replaces the hub's whole managed
+     * category set from a linked device's
+     * `set_custom_categories` frame (see
+     * [SyncProtocol.SetCustomCategories]). The default refuses;
+     * the real source validates and applies wholesale, and the
+     * engine answers with the authoritative `custom_categories`
+     * snapshot either way.
+     */
+    suspend fun setCustomCategories(
+        categories: List<SyncProtocol.ManagedCategoryWire>,
+    ): ActionResult = ActionResult(
+        ok = false,
+        code = SyncProtocol.MessageFailed.INTERNAL,
+        message = "Categories are not available.",
+    )
+
     // -- Round 57: maps provider sync --------------------------------
 
     /**

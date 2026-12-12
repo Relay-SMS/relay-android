@@ -212,6 +212,38 @@ data class ConversationSettings(
      */
     val categoryOrder: List<String> = emptyList(),
     /**
+     * Categories overhaul — the user-chosen colours for the
+     * built-in categories, by enum (the custom categories carry
+     * theirs on their row). ARGB, like a custom category's
+     * `colorArgb`; absent = the theme colours. Persisted by enum
+     * name (`conv.builtinCategoryColors`, entries `NAME=argb`).
+     */
+    val builtinCategoryColors: Map<MessageCategory, Int> = emptyMap(),
+    /**
+     * Categories overhaul — category storage keys
+     * (`builtin:NAME` / `custom:<id>`, the [categoryOrder]
+     * alphabet) whose view shows ONLY unread conversations.
+     * Persisted as a string set (`conv.categoryOnlyUnread`).
+     */
+    val categoryOnlyUnreadKeys: Set<String> = emptySet(),
+    /**
+     * Categories overhaul — category storage keys whose view
+     * HIDES muted conversations (the details editor's "Include
+     * muted" switched off; absent = muted chats show, the
+     * historical behaviour). Persisted as a string set
+     * (`conv.categoryHideMuted`).
+     */
+    val categoryHideMutedKeys: Set<String> = emptySet(),
+    /**
+     * Categories overhaul — conversations explicitly EXCLUDED
+     * from a category, by category storage key: kept out of that
+     * category's view even when the classifier or a filter rule
+     * files them there (an empty explicit assignment cannot say
+     * that — it falls back to the classifier). Persisted as
+     * `key=id,id` entries (`conv.categoryExcluded`).
+     */
+    val categoryExcludedConversationIds: Map<String, Set<Long>> = emptyMap(),
+    /**
      * Contacts-permission fix — the user dismissed the "names and
      * photos need the contact permission" banner on the conversation
      * list. Persisted (`conv.contactsBannerDismissed`) so the banner

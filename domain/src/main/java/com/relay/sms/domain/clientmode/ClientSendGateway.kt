@@ -10,6 +10,7 @@ package com.relay.sms.domain.clientmode
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.domain.categories.CustomFilterRule
+import com.relay.sms.domain.categories.ManagedCategorySync
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.model.SendReport
 import com.relay.sms.domain.scheduler.RecurrenceRule
@@ -109,6 +110,19 @@ interface ClientSendGateway {
      * frame could not be sent (offline). The default refuses.
      */
     suspend fun setCustomFilterRules(rules: List<CustomFilterRule>): Boolean = false
+
+    /**
+     * Categories overhaul — replaces the hub's whole managed
+     * category set (`set_custom_categories`): a category
+     * created / renamed / reordered / deleted on a linked
+     * tablet lands on the phone, which answers with the
+     * authoritative `custom_categories` snapshot. Returns
+     * false when the frame could not be sent (offline). The
+     * default refuses.
+     */
+    suspend fun setCustomCategories(
+        categories: List<ManagedCategorySync>,
+    ): Boolean = false
 
     /**
      * Sends the `cancel_scheduled` frame for a schedule identified by

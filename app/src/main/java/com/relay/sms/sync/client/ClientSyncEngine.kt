@@ -29,6 +29,9 @@ import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedE2eNotice
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.SyncedPresenceEntry
+import com.relay.sms.sync.categoryStorageKey
+import com.relay.sms.sync.customCategoryStorageKey
+import com.relay.sms.sync.defaultEnglishLabel
 import com.relay.sms.sync.parseChatColorArgb
 import com.relay.sms.sync.parseCustomFilterWires
 import com.relay.sms.sync.toFilterRuleOrNull
@@ -2764,6 +2767,83 @@ class ClientSyncEngine @Inject constructor(
             }
         }
         runCatching { dao.replaceSynced(categories, customRefs, builtinRefs, filterRules) }
+        applyManagedCategorySettings(value)
+    }
+
+    /**
+     * Categories overhaul — the snapshot's management half
+     * (unified order, built-in names/colours, view rules,
+     * exclusions, mutes) mirrored into this device's settings,
+     * hub wins, so the tablet's pills and views match the
+     * phone's. An older hub sends no `builtins`: settings stay
+     * as they are. Excluded hub conversation ids translate to
+     * local rows; unresolvable ones drop.
+     */
+    private suspend fun applyManagedCategorySettings(
+        value: SyncProtocol.CustomCategories,
+    ) {
+        if (value.builtins.isEmpty()) return
+        val settings = displaySeams.settingsSource ?: return
+        suspend fun localIds(hubIds: List<String>): Set<Long> =
+            hubIds.mapNotNull { hubId ->
+                hubId.toLongOrNull()?.let { id ->
+                    runCatching { conversationDao.findByHubConversationId(id) }
+                        .getOrNull()?.id
+                }
+            }.toSet()
+        val order = ArrayList<Pair<Int, String>>()
+        val onlyUnread = HashSet<String>()
+        val hideMuted = HashSet<String>()
+        val excluded = HashMap<String, Set<Long>>()
+        val names = HashMap<MessageCategory, String>()
+        val colors = HashMap<MessageCategory, Int>()
+        val mutedBuiltins = HashSet<MessageCategory>()
+        for (wire in value.builtins) {
+            val category = MessageCategory.fromWireKey(wire.builtin) ?: continue
+            val storageKey = category.categoryStorageKey()
+            order += wire.sortOrder to storageKey
+            if (wire.onlyUnread) onlyUnread += storageKey
+            if (!wire.includeMuted) hideMuted += storageKey
+            if (wire.muted) mutedBuiltins += category
+            if (wire.name.isNotBlank() && wire.name != category.defaultEnglishLabel()) {
+                names[category] = wire.name
+            }
+            wire.color.parseChatColorArgb()?.let { colors[category] = it }
+            val local = localIds(wire.excludedConversationIds)
+            if (local.isNotEmpty()) excluded[storageKey] = local
+        }
+        for (wire in value.categories) {
+            val id = wire.id.toLongOrNull() ?: continue
+            val storageKey = customCategoryStorageKey(id)
+            order += wire.sortOrder to storageKey
+            if (wire.onlyUnread) onlyUnread += storageKey
+            if (!wire.includeMuted) hideMuted += storageKey
+            val local = localIds(wire.excludedConversationIds)
+            if (local.isNotEmpty()) excluded[storageKey] = local
+        }
+        // Custom mutes ride `category_mutes`; the snapshot's
+        // built-in mutes above are the same state.
+        runCatching {
+            settings.update {
+                it.copy(
+                    conversations = it.conversations.copy(
+                        categoryOrder = order.sortedBy { pair -> pair.first }
+                            .map { pair -> pair.second },
+                        builtinCategoryNames = names,
+                        builtinCategoryColors = colors,
+                        categoryOnlyUnreadKeys = onlyUnread,
+                        categoryHideMutedKeys = hideMuted,
+                        categoryExcludedConversationIds = excluded,
+                        mutedCategories = mutedBuiltins,
+                        mutedCustomCategoryIds =
+                        it.conversations.mutedCustomCategoryIds.intersect(
+                            value.categories.mapNotNull { c -> c.id.toLongOrNull() }
+                                .toSet(),
+                        ),
+                    ),
+                )
+            }
+        }
     }
 
     /**

@@ -27,6 +27,7 @@ import com.relay.sms.data.stickers.parseMediaChunk
 import com.relay.sms.data.stickers.stickerPreviewLabel
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.domain.categories.CustomFilterRule
+import com.relay.sms.domain.categories.ManagedCategorySync
 import com.relay.sms.domain.clientmode.ClientSendGateway
 import com.relay.sms.domain.clientmode.NoteSaveAttachment
 import com.relay.sms.domain.mms.isChunkedTransferName
@@ -48,6 +49,7 @@ import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.usecase.SendMediaMmsUseCase
 import com.relay.sms.sync.SyncProtocol
+import com.relay.sms.sync.toChatColorHex
 import com.relay.sms.sync.toCustomFilters
 import com.relay.sms.sync.toWire
 import dagger.hilt.EntryPoint
@@ -435,6 +437,51 @@ class ClientSendManager @Inject constructor(
                 SyncProtocol.SetCustomFilters(rules = rules.toCustomFilters().rules),
             ),
         )
+
+    /**
+     * Categories overhaul — the whole managed category set to
+     * the hub (`set_custom_categories`, the desktop contract).
+     * Local conversation ids translate to hub ids (a chat the
+     * hub does not know drops out of the lists); the hub
+     * answers with the authoritative `custom_categories`
+     * snapshot, which replaces the local mirror, so a refused
+     * set converges back instead of diverging silently.
+     */
+    override suspend fun setCustomCategories(
+        categories: List<ManagedCategorySync>,
+    ): Boolean {
+        suspend fun hubIds(localIds: List<Long>): List<String> =
+            localIds.mapNotNull { localId ->
+                conversationDao.findById(localId)?.hubConversationId?.toString()
+            }
+        val wire = categories.mapIndexed { index, category ->
+            val builtin = category.builtin
+            SyncProtocol.ManagedCategoryWire(
+                key = if (builtin != null) {
+                    "builtin:${builtin.wireKey}"
+                } else {
+                    "custom:${category.customId ?: category.clientId}"
+                },
+                kind = if (builtin != null) "builtin" else "custom",
+                id = category.customId?.toString(),
+                clientId = category.clientId,
+                builtin = builtin?.wireKey,
+                name = category.name,
+                color = category.colorArgb?.toChatColorHex(),
+                sortOrder = index,
+                onlyUnread = category.onlyUnread,
+                includeMuted = category.includeMuted,
+                muted = category.muted,
+                includedConversationIds = hubIds(category.includedIds),
+                excludedConversationIds = hubIds(category.excludedIds),
+            )
+        }
+        return channel.send(
+            SyncProtocol.encodeSetCustomCategories(
+                SyncProtocol.SetCustomCategories(categories = wire),
+            ),
+        )
+    }
 
     override suspend fun cancelScheduled(clientMessageId: String): Boolean {
         val sent = channel.send(

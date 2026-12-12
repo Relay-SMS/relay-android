@@ -312,6 +312,8 @@ class SyncSessionHandler(
                 withEngine { it.onSetCustomFilterRules(parsed.value) }
             is SyncProtocol.Parsed.SetCustomFilters ->
                 withEngine { it.onSetCustomFilters(parsed.value) }
+            is SyncProtocol.Parsed.SetCustomCategories ->
+                withEngine { it.onSetCustomCategories(parsed.value) }
             is SyncProtocol.Parsed.SetMapsProvider -> onSetMapsProvider(parsed.value)
             is SyncProtocol.Parsed.SetChatColor -> onSetChatColor(parsed.value)
             is SyncProtocol.Parsed.SetChatBackground -> onSetChatBackground(parsed.value)
