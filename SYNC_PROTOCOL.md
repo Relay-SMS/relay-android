@@ -1670,6 +1670,153 @@ does not know the type and answers `error` ("unknown message
 type", socket kept, no `action_result`) — the client must not
 wait for an ack that never comes.
 
+## Relay Pro — entitlement, custom filters, recurring schedules (protocol version 1)
+
+Three additive pieces ride the existing frames. No protocol bump:
+every field below is optional, an older peer ignores what it does
+not know, and a newer peer treats absence as the old behaviour.
+
+### Entitlement (`license_entitlement`)
+
+| Direction | Message | Shape |
+|---|---|---|
+| Server → client | `license_entitlement` | `{"type":"license_entitlement","pro":true,"cloud":false,"expires_at_ms":1800000000000}` |
+
+The hub phone's Relay Pro / Cloud grant, sent after every snapshot
+and live whenever the grant changes on the phone (trial started,
+key activated or removed, expiry). The phone is the source of
+truth; a linked device replaces its synced grant wholesale, and a
+free grant (`"pro":false`) clears a previous one. Only the grant
+crosses the link — never the license key. `expires_at_ms` is absent
+for a lifetime grant (and when free). Cloud implies Pro; a frame
+claiming cloud without pro is malformed and dropped. An older hub
+never sends the frame: the client stays free.
+
+### Custom filter rules (`custom_filters` + `set_custom_filters`)
+
+A filter rule files conversations automatically: when a rule
+matches, the conversation shows in the rule's target category
+instead of the classifier's. A conversation assigned by hand is
+never re-filed by a rule; otherwise the first enabled matching
+rule (`sort_order`) wins over the classifier. Keyword rules match
+word-boundary-aware and accent-folded against the latest message;
+sender rules match the sender name / number (digit fragments
+through formatting); a `category` rule matches the classifier's
+built-in category. The built-in categories and the classifier
+(including basic spam filtering) stay free; authoring rules is
+Pro, and existing rules keep filing (and can be viewed, disabled,
+or deleted) after a lapse.
+
+The canonical shape is the desktop contract
+(`relay-desktop/docs/pro-filters-recurring-sync.md`). The hub
+sends the full set as `custom_filters` on (re)connect after
+`sync_complete`, on every change, and as the acknowledgement of
+`set_custom_filters` — including after a refusal, so the sender
+converges on the hub's set. The receiver replaces its set
+wholesale; `"rules": []` means no rules; a frame with no `rules`
+array is malformed and dropped whole (last-known kept);
+malformed entries drop individually; duplicate ids keep the last.
+
+```json
+{"type":"custom_filters","rules":[
+ {"id":"42","name":"Invoices","enabled":true,"kind":"keyword",
+  "pattern":"invoice","target_category_key":"builtin:transactions",
+  "sort_order":0},
+ {"id":"43","enabled":true,"kind":"sender","pattern":"+15551234567",
+  "target_category_key":"custom:7","sort_order":1}]}
+```
+
+One rule: `id` is the hub row id as a string (or a desktop-minted
+`filter-…` id for a rule the hub has not stored — the hub assigns
+a row id and the snapshot acknowledgement carries it back);
+`name` is the optional user label; `enabled` defaults true;
+`kind` is `sender` / `keyword` / `category` (a category rule's
+`pattern` is a built-in wire key: `personal`, `otp`,
+`promotional`, `transactions`, `other`); `target_category_key`
+is `builtin:<wire>` or `custom:<hub category id>`; `sort_order`
+is the dense position, first match wins. A rule targeting a
+custom category the hub no longer lists still crosses and is
+kept, but is skipped at apply time.
+
+A linked device replaces the hub's set wholesale with
+`set_custom_filters` (same `rules` shape, last writer wins). The
+hub drops malformed entries individually, persists the rest,
+applies it to its own filing, and answers `action_result`
+(`action: "set_custom_filters"`) plus the authoritative
+`custom_filters` snapshot. Without Pro on the hub, only a set
+that authors nothing — deletions and switch-offs of existing
+rules — is accepted; creating, editing, or re-enabling answers
+`ok: false`, code `pro_required`, with the snapshot still sent.
+
+Older tablets speak the pre-contract shape, still accepted and
+still sent alongside: `filter_rules` inside `custom_categories`
+(`{id, match_type, match_value, target, enabled, name?}`) and
+`set_custom_filter_rules` for the write-back (whole-set
+validation: any invalid entry refuses the frame with
+`invalid_request` and nothing applies). New peers use the
+canonical frames; the legacy set and the canonical set are the
+same rules, so every device converges either way.
+
+### Recurring scheduled messages (`recurrence`)
+
+`schedule_message` gains an optional `recurrence` object — the
+desktop contract shape. Absent means one-time, byte-identical to
+the pre-Pro frame.
+
+```json
+{"type":"schedule_message","conversation_id":"123",
+ "body":"Rent is due","client_message_id":"3f2a…c41d",
+ "send_at":1795123456789,
+ "recurrence":{"freq":"monthly","interval":1,
+               "until_ms":1826659456789}}
+```
+
+`freq` is `daily` / `weekly` / `monthly`; `interval` is 1–52
+(default 1); `weekdays` (weekly only) is a non-empty array of
+0 = Sunday … 6 = Saturday, absent = the first send's weekday;
+`until_ms` is the last allowed occurrence, inclusive; `count` is
+the total occurrences including the first (1–1000). The hub is
+the scheduler: it stores the rule, fires each occurrence at the
+local wall-clock time (a daily 9:00 rule stays 9:00 across DST;
+monthly keeps the anchor day-of-month, clamped — Jan 31 → Feb 28
+→ Mar 31; weekly weeks are Sunday-based from the anchor's week),
+and advances to the next occurrence. One extra field rides in
+hub → client objects: `anchor_day` (monthly only), so a linked
+tablet's mirror keeps the anchor; desktop parsers ignore it, and
+a desktop-authored rule never carries it, so the ack echo
+compares equal to what was asked. An older tablet's string form
+(`"daily"` / `"monthly:31"`) is still accepted on read.
+
+A present but out-of-contract value is refused with
+`message_failed`, code `invalid_request` — never silently
+scheduled one-time. A valid value without Pro on the hub is
+refused with code `pro_required`. The `message_scheduled` ack
+echoes the stored `recurrence` object (absent for one-time): a
+sender that asked for a repeat and sees no (or a different) echo
+is talking to an older hub that scheduled one-time only, and
+must not claim a series exists — a repeat never silently
+downgrades.
+
+Snapshot (`scheduled_messages`) and live
+(`scheduled_message_new`) entries carry the same optional
+`recurrence` object, with `send_at` the next occurrence and
+`count` the remaining occurrences. Exactly one occurrence is
+pending at a time. A phone-created series' spawned occurrence
+crosses live (`scheduled_message_cancelled` for the fired row,
+`scheduled_message_new` for the next, under its new row id);
+when the series ends (count exhausted, `until_ms` passed, or
+Pro lapsed — the pending occurrence still sends once, then no
+further occurrence spawns) only the cancellation crosses. A
+linked-device series stays with its originator's own record
+(it advances that record locally), so its spawned occurrence
+does not appear in the phone snapshot — listing it would
+duplicate it there. Cancelling (`cancel_scheduled` by client
+key, or `cancel_scheduled_by_id` for a phone-created row)
+cancels the whole series, including after the first occurrence
+fired. Missed occurrences (phone off past several) do not
+burst: the next occurrence is the first future one, and skipped
+occurrences consume `count`.
+
 ## Maps provider sync (round 57, protocol version 1)
 
 The maps-provider choice — which maps app opens for an address —

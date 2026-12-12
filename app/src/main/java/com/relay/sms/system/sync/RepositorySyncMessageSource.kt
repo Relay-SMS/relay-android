@@ -20,7 +20,9 @@ import com.relay.sms.data.mms.RelayMediaFilename
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.parseChunkTransfer
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Contact
 import com.relay.sms.domain.model.Conversation
@@ -85,8 +87,15 @@ import com.relay.sms.sync.SyncedConversation
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.UploadResult
 import com.relay.sms.sync.VpnAddressProvider
+import com.relay.sms.sync.filterSetAuthors
 import com.relay.sms.sync.parseChatColorArgb
+import com.relay.sms.sync.parseCustomFilterWires
+import com.relay.sms.sync.parseSyncedFilterRules
 import com.relay.sms.sync.toChatColorHex
+import com.relay.sms.sync.toCustomFilters
+import com.relay.sms.sync.toRuleOrNull
+import com.relay.sms.sync.toSyncedFilterRule
+import com.relay.sms.sync.toWire
 import com.relay.sms.ui.appearance.ChatBackgroundStore
 import com.relay.sms.ui.components.stickerSendUri
 import com.relay.sms.ui.theme.BubbleGradient
@@ -1010,7 +1019,29 @@ class RepositorySyncMessageSource @Inject constructor(
         conversationId: Long,
         body: String,
         sendAt: Long,
+    ): ScheduleResult = scheduleMessage(clientMessageId, conversationId, body, sendAt, null)
+
+    override suspend fun scheduleMessage(
+        clientMessageId: String,
+        conversationId: Long,
+        body: String,
+        sendAt: Long,
+        recurrence: SyncProtocol.RecurrenceWire?,
     ): ScheduleResult {
+        // Relay Pro — a present recurrence must be inside the
+        // desktop contract, and Pro must be active on the hub:
+        // an out-of-contract object is refused rather than
+        // silently scheduled one-time (the sender would believe
+        // a series exists), and a valid one without Pro is
+        // pro_required. The client key rides as the series key
+        // so cancelling by it cancels the whole series even
+        // after the first occurrence fired and spawned a keyless
+        // next row.
+        val rule = recurrence?.toRuleOrNull(
+            firstSendAtMs = sendAt,
+            zone = java.time.ZoneId.systemDefault(),
+            seriesKey = clientMessageId,
+        )
         // One validation expression (not three early returns — the
         // Detekt return cap): a blank body (the desktop refuses blank
         // bodies client-side, so this is a client bug — and unlike
@@ -1019,7 +1050,18 @@ class RepositorySyncMessageSource @Inject constructor(
         // body over the wire cap, or a time in the past (the
         // scheduler itself refuses a past time too — this is the
         // clearer message for it).
+        val badRecurrence = recurrence != null &&
+            (rule == null || rule.untilMs?.let { it < sendAt } == true)
         val validation = when {
+            badRecurrence ->
+                ScheduleResult.Failed(
+                    SyncProtocol.MessageFailed.INVALID_REQUEST,
+                    "Unknown repeat rule.",
+                )
+            rule != null && !ProEntitlement.isPro -> ScheduleResult.Failed(
+                SyncProtocol.MessageFailed.PRO_REQUIRED,
+                "Recurring scheduled messages are Relay Pro.",
+            )
             body.isBlank() -> ScheduleResult.Failed(
                 SyncProtocol.MessageFailed.INTERNAL,
                 "The message could not be scheduled.",
@@ -1052,7 +1094,31 @@ class RepositorySyncMessageSource @Inject constructor(
             // scheduled time of its own).
             val scheduled = scheduledMessageRepository.findByClientMessageId(clientMessageId)
             if (scheduled != null) {
-                return@withLock ScheduleResult.Scheduled(scheduled.id, scheduled.scheduledAt)
+                return@withLock ScheduleResult.Scheduled(
+                    scheduled.id,
+                    scheduled.scheduledAt,
+                    scheduled.recurrence?.toWire(),
+                )
+            }
+            // A retry after the first occurrence fired: the
+            // pending row is the spawned keyless occurrence,
+            // found by its series key — never a second series.
+            // The echo is the requested rule (the one the hub
+            // accepted), not the remaining count.
+            val seriesRow = if (rule != null) {
+                scheduledMessageRepository.allUnsettled().firstOrNull {
+                    it.recurrence?.seriesKey == clientMessageId &&
+                        it.state == ScheduledMessage.State.PENDING
+                }
+            } else {
+                null
+            }
+            if (seriesRow != null) {
+                return@withLock ScheduleResult.Scheduled(
+                    seriesRow.id,
+                    seriesRow.scheduledAt,
+                    recurrence,
+                )
             }
             val sent = repository.findMessageByClientMessageId(clientMessageId)
             if (sent != null) {
@@ -1071,9 +1137,14 @@ class RepositorySyncMessageSource @Inject constructor(
                     whenEpochMillis = sendAt,
                     subId = null,
                     clientMessageId = clientMessageId,
+                    recurrence = rule,
                 )
             ) {
-                is Outcome.Success -> ScheduleResult.Scheduled(outcome.value, sendAt)
+                is Outcome.Success -> ScheduleResult.Scheduled(
+                    outcome.value,
+                    sendAt,
+                    rule?.toWire(),
+                )
                 is Outcome.Failure -> ScheduleResult.Failed(
                     SyncProtocol.MessageFailed.INTERNAL,
                     "The message could not be scheduled.",
@@ -1091,7 +1162,16 @@ class RepositorySyncMessageSource @Inject constructor(
                 // key now lives on the sent row, and the desktop
                 // reconciled it via `message_new`). Either way the
                 // schedule is gone: ack, don't fail.
+                // The pending row itself, or — after the first
+                // occurrence of a recurring series fired — the
+                // spawned keyless occurrence carrying the series
+                // key: cancelling by the client key cancels the
+                // whole series, never just the first send.
                 val scheduled = scheduledMessageRepository.findByClientMessageId(clientMessageId)
+                    ?: scheduledMessageRepository.allUnsettled().firstOrNull {
+                        it.recurrence?.seriesKey == clientMessageId &&
+                            it.state == ScheduledMessage.State.PENDING
+                    }
                     ?: return@withLock CancelResult.Cancelled
                 // The phone's own delete path: cancel the scheduled
                 // work + delete the row (and its attachments — a
@@ -1131,10 +1211,15 @@ class RepositorySyncMessageSource @Inject constructor(
         // otherwise learn.
         scheduledMessageRepository.observePending().first().mapNotNull { row ->
             val conversationId = row.conversationId
-            if (row.state != ScheduledMessage.State.PENDING ||
+            // A linked-device series' spawned occurrence is also
+            // skipped: its originator tracks and advances its own
+            // record and cancels by client key, so listing it here
+            // would duplicate it on that device.
+            val skip = row.state != ScheduledMessage.State.PENDING ||
                 row.clientMessageId != null ||
+                row.recurrence?.seriesKey != null ||
                 conversationId == null
-            ) {
+            if (skip) {
                 null
             } else {
                 SyncProtocol.ScheduledMessageEntry(
@@ -1144,6 +1229,7 @@ class RepositorySyncMessageSource @Inject constructor(
                     sendAt = row.scheduledAt,
                     state = PENDING_STATE,
                     hasAttachments = row.attachments.isNotEmpty(),
+                    recurrence = row.recurrence?.toWire(),
                 )
             }
         }
@@ -1972,12 +2058,14 @@ class RepositorySyncMessageSource @Inject constructor(
             repo.observeAllAssignments(),
             repo.observeAllBuiltinAssignments(),
             allConversations(),
-        ) { categories, customAssignments, builtinAssignments, conversations ->
+            repo.observeFilterRules(),
+        ) { categories, customAssignments, builtinAssignments, conversations, filterRules ->
             buildCustomCategories(
                 categories,
                 customAssignments,
                 builtinAssignments,
                 conversations.map { it.id }.toSet(),
+                filterRules,
             )
         }
     }
@@ -1990,6 +2078,7 @@ class RepositorySyncMessageSource @Inject constructor(
             customAssignments = repo.observeAllAssignments().first(),
             builtinAssignments = repo.observeAllBuiltinAssignments().first(),
             conversationIds = allConversations().first().map { it.id }.toSet(),
+            filterRules = repo.observeFilterRules().first(),
         )
     }
 
@@ -2050,6 +2139,7 @@ class RepositorySyncMessageSource @Inject constructor(
         customAssignments: Map<Long, List<Long>>,
         builtinAssignments: Map<Long, Set<MessageCategory>>,
         conversationIds: Set<Long>,
+        filterRules: List<CustomFilterRule> = emptyList(),
     ): SyncProtocol.CustomCategories {
         val ordered = categories.sortedWith(compareBy({ it.sortOrder }, { it.id }))
         val byId = ordered.associateBy { it.id }
@@ -2086,7 +2176,92 @@ class RepositorySyncMessageSource @Inject constructor(
                 )
             },
             assignments = assignments,
+            // Relay Pro — the filter rules ride the same frame,
+            // in creation order. A rule whose custom target was
+            // deleted still crosses (the management screen shows
+            // it for retargeting); apply-time matching skips it.
+            filterRules = filterRules.map { it.toSyncedFilterRule() },
         )
+    }
+
+    /**
+     * Relay Pro — applies a linked device's whole filter-rule
+     * set. The set is validated entire before anything lands
+     * (see [SyncProtocol.SetCustomFilterRules]); without Pro,
+     * only a set that creates nothing new (empty, or every rule
+     * disabled) applies, so switching rules off stays possible
+     * after a lapse while authoring does not. The categories
+     * collector broadcasts the result to every session.
+     */
+    override suspend fun setCustomFilterRules(
+        rules: List<SyncProtocol.SyncedFilterRule>,
+    ): ActionResult {
+        val repo = customCategoryRepo ?: return ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.INTERNAL,
+            message = "Categories are unavailable.",
+        )
+        val knownCustomIds = repo.observeAll().first().map { it.id }.toSet()
+        val parsed = parseSyncedFilterRules(rules, knownCustomIds)
+            ?: return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                message = "Unknown filter rule.",
+            )
+        if (!ProEntitlement.isPro &&
+            filterSetAuthors(repo.observeFilterRules().first(), parsed)
+        ) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.PRO_REQUIRED,
+                message = "Custom filters are Relay Pro.",
+            )
+        }
+        repo.replaceFilterRules(parsed)
+        return ActionResult(ok = true)
+    }
+
+    override suspend fun customFilters(): SyncProtocol.CustomFilters =
+        customCategoryRepo?.observeFilterRules()?.first()?.toCustomFilters()
+            ?: SyncProtocol.CustomFilters(emptyList())
+
+    override fun observeCustomFilters(): Flow<SyncProtocol.CustomFilters> =
+        customCategoryRepo?.observeFilterRules()?.map { it.toCustomFilters() }
+            ?: flowOf(SyncProtocol.CustomFilters(emptyList()))
+
+    /**
+     * Relay Pro — the desktop contract's write-back. Malformed
+     * entries drop individually (see [parseCustomFilterWires]);
+     * the surviving set replaces the hub's wholesale and files
+     * conversations here exactly as a phone-authored set does.
+     * Without Pro, only a set that authors nothing (deletions /
+     * switch-offs) applies — the engine still sends the
+     * authoritative snapshot after this refusal.
+     */
+    override suspend fun setCustomFilters(
+        rules: List<SyncProtocol.CustomFilterWire>,
+    ): ActionResult {
+        val repo = customCategoryRepo ?: return ActionResult(
+            ok = false,
+            code = SyncProtocol.MessageFailed.INTERNAL,
+            message = "Categories are unavailable.",
+        )
+        val current = repo.observeFilterRules().first()
+        val parsed = parseCustomFilterWires(rules, current.map { it.id }.toSet())
+            ?: return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.INVALID_REQUEST,
+                message = "Too many filter rules.",
+            )
+        if (!ProEntitlement.isPro && filterSetAuthors(current, parsed)) {
+            return ActionResult(
+                ok = false,
+                code = SyncProtocol.MessageFailed.PRO_REQUIRED,
+                message = "Custom filters are Relay Pro.",
+            )
+        }
+        repo.replaceFilterRules(parsed)
+        return ActionResult(ok = true)
     }
 
     // -- Round 57: maps provider sync ------------------------------

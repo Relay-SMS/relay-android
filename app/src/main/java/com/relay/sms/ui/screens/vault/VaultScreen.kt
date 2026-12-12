@@ -90,6 +90,8 @@ import com.relay.sms.ui.screens.conversations.isConversationEncrypted
 import com.relay.sms.ui.screens.conversations.shouldGroupByDate
 import com.relay.sms.ui.screens.conversations.splitPinnedSections
 import com.relay.sms.ui.screens.conversations.trierListItems
+import com.relay.sms.ui.screens.license.ProLicenseNavigator
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.screens.notes.NoteRow
 import com.relay.sms.ui.security.StrongBiometrics
 import com.relay.sms.ui.theme.RelayText
@@ -1047,10 +1049,17 @@ fun VaultScreen(
                             } else {
                                 // Round 17 — Kristin's own vault icon (bubbles
                                 // + padlock) and the encryption explainer body.
+                                // Barebones licensing — empty Vault
+                                // explains Pro; populated stays viewable.
+                                val isPro = rememberIsPro()
                                 RelayEmptyState(
                                     iconRes = R.drawable.ic_vault,
                                     headline = stringResource(R.string.vault_empty),
-                                    body = stringResource(R.string.vault_empty_body),
+                                    body = stringResource(
+                                        if (isPro) R.string.vault_empty_body else R.string.pro_explain_body,
+                                    ),
+                                    buttonText = if (isPro) null else stringResource(R.string.pro_explain_open),
+                                    onButtonClick = if (isPro) null else ProLicenseNavigator.open,
                                     // Round 18 — Kristin's icon at its designed size (80dp),
                                     // like her mockup, not the shared 48dp default.
                                     iconSize = 80.dp,

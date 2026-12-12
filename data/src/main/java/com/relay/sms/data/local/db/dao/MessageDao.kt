@@ -172,6 +172,32 @@ interface MessageDao {
     ): Flow<List<MessageEntity>>
 
     /**
+     * Bounded window STARTING after a message: the [limit] oldest
+     * messages strictly after ([anchorDate], [anchorId]), oldest
+     * first — the below-the-match half of an anchored jump window
+     * (see [observeWindowEndingAt]). Same exclusion predicate and
+     * total order; the caller passes `limit + 1` and drops the
+     * newest row when more arrive, proving newer messages exist
+     * beyond the window.
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversation_id = :conversationId
+          AND hidden = 0
+          AND (date > :anchorDate OR (date = :anchorDate AND id > :anchorId))
+        ORDER BY date ASC, id ASC
+        LIMIT :limit
+        """
+    )
+    fun observeWindowStartingAfter(
+        conversationId: Long,
+        anchorDate: Long,
+        anchorId: Long,
+        limit: Int,
+    ): Flow<List<MessageEntity>>
+
+    /**
      * One-shot page of the [limit] messages strictly older than
      * ([beforeDate], [beforeId]), oldest first — the window
      * expansion fetch ([MessageWindowExpansion]): chunked
@@ -1285,6 +1311,72 @@ interface MessageDao {
         """,
     )
     suspend fun maxMirroredMmsId(): Long?
+
+    /**
+     * Duplicate-heal candidates (2026-12-12): every row that can
+     * take part in a proven duplicate pair — stamped outgoing
+     * MMS, mirrored provider rows, and URI-less outgoing rows
+     * (group echoes / unstamped MMS). Bounded by those shapes,
+     * never the whole table.
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE hidden = 0 AND (
+            mms_system_id IS NOT NULL
+            OR telephony_uri LIKE 'content://mms/%'
+            OR telephony_uri LIKE 'content://sms/%'
+            OR (telephony_uri IS NULL AND direction = 1)
+        )
+        """,
+    )
+    suspend fun duplicateHealCandidates(): List<MessageEntity>
+
+    /**
+     * Outgoing MMS rows in [conversationId] with no system
+     * identity yet, matching an imported provider copy's body
+     * and second-truncated date — the import-time adoption
+     * candidates (see DuplicateMessageHealer). LIMIT 2: the
+     * caller adopts only on a unique match.
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversation_id = :conversationId
+          AND direction = 1 AND type = 1 AND hidden = 0
+          AND telephony_uri IS NULL AND mms_system_id IS NULL
+          AND body = :body AND (date / 1000) * 1000 = :echoDateMs
+        LIMIT 2
+        """,
+    )
+    suspend fun findOutgoingMmsAdoptionCandidates(
+        conversationId: Long,
+        body: String,
+        echoDateMs: Long,
+    ): List<MessageEntity>
+
+    /**
+     * Group-SMS echoes in [conversationId] (URI-less outgoing
+     * SMS with `;`-joined member addresses): imported
+     * per-recipient sent rows matching one are its duplicates,
+     * skipped at import instead of healed after it.
+     */
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE conversation_id = :conversationId
+          AND direction = 1 AND type = 0 AND hidden = 0
+          AND telephony_uri IS NULL AND address LIKE '%;%'
+        """,
+    )
+    suspend fun findGroupEchoCandidates(conversationId: Long): List<MessageEntity>
+
+    /** Repoints reply quotes from a healed echo to the surviving original. */
+    @Query(
+        "UPDATE messages SET reply_to_message_id = :toId " +
+            "WHERE reply_to_message_id = :fromId",
+    )
+    suspend fun repointReplyTargets(fromId: Long, toId: Long)
 
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun delete(id: Long)

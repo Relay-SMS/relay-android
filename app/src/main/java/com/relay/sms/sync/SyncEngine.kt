@@ -326,11 +326,13 @@ class SyncEngine(
         scope.launch { collectCategoryMutes() }
         scope.launch { collectMapsProvider() }
         scope.launch { collectCustomCategories() }
+        scope.launch { collectCustomFilters() }
         scope.launch { collectE2eSafetyNumbers() }
         scope.launch { collectE2eNotices() }
         scope.launch { collectEncryptionSettings() }
         scope.launch { collectDisplaySettings() }
         scope.launch { collectVaultPin() }
+        scope.launch { com.relay.sms.licensing.LicenseSync.collect(send) }
         scope.launch { collectOwnProfile() }
         scope.launch { collectPeerProfiles() }
         scope.launch { collectMediaKeyArrivals() }
@@ -468,6 +470,49 @@ class SyncEngine(
         scope.launch {
             runAction("set_conversation_categories", request.conversationId, null) {
                 source.setConversationCategories(it, request.categories)
+            }
+        }
+    }
+
+    /**
+     * Relay Pro — handles a `set_custom_filter_rules`, answered
+     * with `action_result` (no echo: one rule set, one in-flight
+     * write at most). The source validates the whole set and
+     * the Pro rule before applying anything; a successful apply
+     * rides back to every session on the `custom_categories`
+     * collector's broadcast (with `filter_rules`) — that push
+     * is the confirmation every linked device converges on.
+     */
+    fun onSetCustomFilterRules(request: SyncProtocol.SetCustomFilterRules) {
+        scope.launch {
+            runAction("set_custom_filter_rules", null, null) {
+                source.setCustomFilterRules(request.filterRules)
+            }
+            // The authoritative canonical snapshot follows either
+            // way, so a desktop hearing about the legacy write
+            // converges too.
+            runCatching {
+                send(SyncProtocol.encodeCustomFilters(source.customFilters()))
+            }
+        }
+    }
+
+    /**
+     * Relay Pro — handles a `set_custom_filters` (the desktop
+     * contract), answered with `action_result` and then the
+     * authoritative `custom_filters` snapshot — on success as
+     * the acknowledgement, on refusal (e.g. not Pro on the
+     * phone) so the sender converges on the hub's set instead
+     * of keeping rules the hub never stored. Every other
+     * session learns the change from the collectors' broadcasts.
+     */
+    fun onSetCustomFilters(request: SyncProtocol.SetCustomFilters) {
+        scope.launch {
+            runAction("set_custom_filters", null, null) {
+                source.setCustomFilters(request.rules)
+            }
+            runCatching {
+                send(SyncProtocol.encodeCustomFilters(source.customFilters()))
             }
         }
     }
@@ -1312,6 +1357,10 @@ class SyncEngine(
         // verifier to check against) without waiting for a
         // change.
         sendVaultPinSnapshot()
+        // Licensing — the hub's Pro/Cloud grant rides after the vault
+        // PIN state, so a fresh connection learns it without waiting
+        // for a change; the collector pushes later changes live.
+        send(com.relay.sms.licensing.LicenseSync.currentFrame())
         // Round 74 — profile sync: the own profile and the peer
         // profiles ride right after the display settings, so a
         // fresh connection learns the phone's profile and its
@@ -1334,6 +1383,11 @@ class SyncEngine(
         // the client clears its tabs), so the frame always goes
         // out.
         send(SyncProtocol.encodeCustomCategories(source.customCategories()))
+        // Relay Pro — the canonical filter-rule snapshot rides
+        // right after the categories it targets, so a fresh
+        // connection learns the rules without waiting for a
+        // change; an empty set is a real state and still sends.
+        send(SyncProtocol.encodeCustomFilters(source.customFilters()))
         // Round 72 — chat backgrounds: one `set_chat_background`
         // per conversation with a non-default background rides
         // after the custom categories, so a fresh connection
@@ -2081,6 +2135,18 @@ class SyncEngine(
     }
 
     /**
+     * Relay Pro — filter-rule collector: the first emission is
+     * the baseline (the snapshot sends the set itself) and every
+     * later change pushes the full `custom_filters` set, so
+     * every linked device replaces its rules wholesale.
+     */
+    private suspend fun collectCustomFilters() {
+        source.observeCustomFilters().drop(1).distinctUntilChanged().collect { state ->
+            send(SyncProtocol.encodeCustomFilters(state))
+        }
+    }
+
+    /**
      * Round 42 — safety-number collector: the first emission is
      * the baseline — silent (the snapshot sends the full set
      * itself) — and every later change pushes an
@@ -2397,6 +2463,7 @@ private suspend fun runScheduleMessage(
             conversationId,
             request.body,
             request.sendAt,
+            request.recurrence,
         )
     ) {
         is ScheduleResult.Scheduled -> send(
@@ -2406,6 +2473,7 @@ private suspend fun runScheduleMessage(
                     messageId = result.messageId.toString(),
                     conversationId = request.conversationId,
                     sendAt = result.sendAt,
+                    recurrence = result.recurrence,
                 ),
             ),
         )

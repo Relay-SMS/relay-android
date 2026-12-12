@@ -103,6 +103,8 @@ import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProEntitlement
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
 import com.relay.sms.domain.settings.DeviceMode
@@ -122,6 +124,10 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.bottomMenuSelectAction
 import com.relay.sms.ui.components.bottomMenuVisible
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.screens.notes.SwipeableNoteRow
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
@@ -282,6 +288,9 @@ fun ConversationsScreen(
     viewModel: ConversationsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Barebones licensing — the Pro feature whose explain dialog is
+    // open (Vault moves, custom-category management), if any.
+    var proExplainFeature by remember { mutableStateOf<ProFeature?>(null) }
     // Client mode C2 — the sync state (its own flow: the UiState
     // combine is already at the 5-arg typed limit).
     val clientSyncUi by viewModel.clientSyncUi.collectAsStateWithLifecycle()
@@ -505,12 +514,10 @@ fun ConversationsScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { viewModel.bulkMoveSelectedToVault() }) {
-                            Icon(
-                                Icons.Outlined.Lock,
-                                contentDescription = stringResource(R.string.bulk_vault_move_in),
-                            )
-                        }
+                        BulkMoveToVaultAction(
+                            onMove = { viewModel.bulkMoveSelectedToVault() },
+                            onExplain = { proExplainFeature = ProFeature.VAULT },
+                        )
                     },
                     // Selection mode reads as a state of the list, not a new screen: the
                     // bar takes the same primary-container tint as the selected rows below.
@@ -824,8 +831,12 @@ fun ConversationsScreen(
                 // complexity threshold. While the gate is open the
                 // pill shows; when it closes, the pill hides instead
                 // of becoming a dead tap.
-                onManageCategories = onOpenCustomCategories.takeIf {
-                    viewModel.customCategorySelection.isCustomCategoriesAllowed()
+                onManageCategories = {
+                    if (viewModel.customCategorySelection.isCustomCategoriesAllowed()) {
+                        onOpenCustomCategories()
+                    } else {
+                        proExplainFeature = ProFeature.CUSTOM_CATEGORIES
+                    }
                 },
             )
             // v1.23.x — noms de contact partagés par ≥2 conversations : le numéro n'est affiché
@@ -925,7 +936,11 @@ fun ConversationsScreen(
                         }
                         val moveToVaultCallback: () -> Unit = remember(conv.id) {
                             {
-                                viewModel.moveConversationToVault(conv.id)
+                                if (ProEntitlement.isPro) {
+                                    viewModel.moveConversationToVault(conv.id)
+                                } else {
+                                    proExplainFeature = ProFeature.VAULT
+                                }
                             }
                         }
                         val rowActionsValue = remember(conv, isClientMode) {
@@ -1050,7 +1065,13 @@ fun ConversationsScreen(
                             onDeleteNote = viewModel::deleteNote,
                             onToggleNotePinned = viewModel::toggleNotePinned,
                             onToggleNoteArchived = viewModel::toggleNoteArchived,
-                            onToggleNoteVault = viewModel::toggleNoteVault,
+                            onToggleNoteVault = { note ->
+                                if (ProEntitlement.isPro || note.inVault) {
+                                    viewModel.toggleNoteVault(note)
+                                } else {
+                                    proExplainFeature = ProFeature.VAULT
+                                }
+                            },
                             customCategories = state.customCategories,
                             onSetNoteCategory = viewModel::setNoteCategory,
                         )
@@ -1220,6 +1241,15 @@ fun ConversationsScreen(
         selection = viewModel.customCategorySelection,
         onDismiss = { assignCategoriesFor = null },
     )
+
+    // Barebones licensing — the Pro explain dialog (Vault /
+    // custom categories), opened by the gated taps above.
+    proExplainFeature?.let { feature ->
+        ProExplainDialog(
+            feature = feature,
+            onDismiss = { proExplainFeature = null },
+        )
+    }
 
     // Onboarding permissions — first-start setup gate over the list
     // (placeholder visuals; Kristin's onboarding design lands later).
@@ -2509,10 +2539,16 @@ private fun ConversationActionsSheet(
             // coffre à un agresseur — défense en profondeur sur le guard VaultManager
             // qui refuse aussi côté domain).
             if (onMoveToVaultRequested != null) {
+                // Vault expiry policy: disabled/grayed + PRO pill
+                // for free users; the tap explains instead of moving.
+                val moveVaultIsPro = rememberIsPro()
                 androidx.compose.material3.ListItem(
                     leadingContent = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                     headlineContent = { Text(stringResource(R.string.vault_move_in)) },
-                    modifier = Modifier.clickable(onClick = onMoveToVaultRequested),
+                    trailingContent = if (moveVaultIsPro) null else ({ ProPill() }),
+                    modifier = Modifier
+                        .proDim(moveVaultIsPro)
+                        .clickable(onClick = onMoveToVaultRequested),
                 )
             }
             // Round 64 — "Categories": opens the assign sheet for this
@@ -3036,4 +3072,26 @@ private fun resolvedRowPhotos(
     peerPhotos + contactPhotos
 } else {
     peerPhotos
+}
+
+/**
+ * Vault expiry policy (Kristin, 2026-12-12): the selection-mode
+ * Move-to-Vault action is disabled/grayed with the PRO pill for free
+ * users — the tap explains Pro, it never moves anything.
+ */
+@Composable
+private fun BulkMoveToVaultAction(onMove: () -> Unit, onExplain: () -> Unit) {
+    val isPro = rememberIsPro()
+    IconButton(
+        onClick = { if (ProEntitlement.isPro) onMove() else onExplain() },
+        modifier = Modifier.proDim(isPro),
+    ) {
+        Icon(
+            Icons.Outlined.Lock,
+            contentDescription = stringResource(R.string.bulk_vault_move_in),
+        )
+    }
+    if (!isPro) {
+        ProPill(modifier = Modifier.padding(end = 8.dp))
+    }
 }

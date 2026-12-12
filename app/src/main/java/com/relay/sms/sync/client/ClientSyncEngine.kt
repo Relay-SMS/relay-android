@@ -30,6 +30,8 @@ import com.relay.sms.sync.SyncedE2eNotice
 import com.relay.sms.sync.SyncedMessage
 import com.relay.sms.sync.SyncedPresenceEntry
 import com.relay.sms.sync.parseChatColorArgb
+import com.relay.sms.sync.parseCustomFilterWires
+import com.relay.sms.sync.toFilterRuleOrNull
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
@@ -1266,6 +1268,17 @@ class ClientSyncEngine @Inject constructor(
 
     // -- Frames -----------------------------------------------------
 
+    /** Vault-PIN / entitlement / own-profile frames from the hub. */
+    private suspend fun onSyncGateFrame(frame: ServerFrame) {
+        when (frame) {
+            is ServerFrame.VaultPin -> onVaultPin(frame.value)
+            is ServerFrame.LicenseEntitlement ->
+                com.relay.sms.licensing.LicenseSync.apply(frame.value)
+            is ServerFrame.OwnProfile -> onOwnProfile(frame.value)
+            else -> Unit
+        }
+    }
+
     private suspend fun onFrame(frame: ServerFrame) {
         // Paused: the stream is dead (the service is disconnecting,
         // or already has) — a straggler run frame must not restart
@@ -1345,6 +1358,7 @@ class ClientSyncEngine @Inject constructor(
             // so its list renders the same tabs + assignments as
             // the phone's.
             is ServerFrame.CustomCategories,
+            is ServerFrame.CustomFilters,
             is ServerFrame.CategoryMutes,
             -> onCategoryFrame(frame)
 
@@ -1383,8 +1397,8 @@ class ClientSyncEngine @Inject constructor(
             // from the snapshot and live: the tablet stores the
             // verifier (or clears it), so its Vault gate checks
             // the same PIN as the phone's.
-            is ServerFrame.VaultPin -> onVaultPin(frame.value)
-            is ServerFrame.OwnProfile -> onOwnProfile(frame.value)
+            is ServerFrame.VaultPin, is ServerFrame.LicenseEntitlement,
+            is ServerFrame.OwnProfile -> onSyncGateFrame(frame)
             is ServerFrame.PeerProfiles -> onPeerProfiles(frame.value)
 
             // Sticker Round B — the hub's sticker packs, from
@@ -2391,6 +2405,7 @@ class ClientSyncEngine @Inject constructor(
     private suspend fun onCategoryFrame(frame: ServerFrame) {
         when (frame) {
             is ServerFrame.CustomCategories -> onCustomCategories(frame.value)
+            is ServerFrame.CustomFilters -> onCustomFilters(frame.value)
             is ServerFrame.CategoryMutes -> onCategoryMutes(frame.value)
             else -> Unit
         }
@@ -2728,7 +2743,53 @@ class ClientSyncEngine @Inject constructor(
         for (assignment in value.assignments) {
             collectCategoryRefs(assignment, knownCategoryIds, customRefs, builtinRefs)
         }
-        runCatching { dao.replaceSynced(categories, customRefs, builtinRefs) }
+        // Relay Pro — the filter rules ride the same frame: each
+        // valid rule lands verbatim (hub id as the local id, frame
+        // order as creation order); an invalid entry drops alone,
+        // never the whole frame. A rule targeting a custom
+        // category this frame does not carry still lands (the
+        // management screen shows it); matching skips it.
+        val filterRules = value.filterRules.mapIndexedNotNull { index, wire ->
+            wire.toFilterRuleOrNull()?.let { rule ->
+                com.relay.sms.data.local.db.entity.CustomFilterRuleEntity(
+                    id = rule.id,
+                    matchType = rule.matchType.wireValue,
+                    matchValue = rule.matchValue,
+                    targetBuiltin = rule.targetBuiltin?.name,
+                    targetCustomId = rule.targetCustomId,
+                    enabled = rule.enabled,
+                    name = rule.name,
+                    sortOrder = index,
+                )
+            }
+        }
+        runCatching { dao.replaceSynced(categories, customRefs, builtinRefs, filterRules) }
+    }
+
+    /**
+     * Relay Pro — one `custom_filters` snapshot from the hub:
+     * the full rule set in the canonical shape, mirrored
+     * wholesale into the tablet's rule table (hub wins), so
+     * its list files conversations exactly like the phone's.
+     * Malformed entries drop individually; an empty set clears
+     * the mirror. Best-effort, like [onCustomCategories].
+     */
+    private suspend fun onCustomFilters(value: SyncProtocol.CustomFilters) {
+        val dao = displaySeams.customCategorySyncDao ?: return
+        val rules = parseCustomFilterWires(value.rules, emptySet()) ?: return
+        val entities = rules.mapIndexed { index, rule ->
+            com.relay.sms.data.local.db.entity.CustomFilterRuleEntity(
+                id = rule.id,
+                matchType = rule.matchType.wireValue,
+                matchValue = rule.matchValue,
+                targetBuiltin = rule.targetBuiltin?.name,
+                targetCustomId = rule.targetCustomId,
+                enabled = rule.enabled,
+                name = rule.name,
+                sortOrder = index,
+            )
+        }
+        runCatching { dao.replaceFilterRules(entities) }
     }
 
     /**

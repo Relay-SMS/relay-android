@@ -27,6 +27,7 @@ import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.CustomCategory
+import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.MessageSearchHit
@@ -608,6 +609,8 @@ class ConversationsViewModel @Inject constructor(
         val assignments: Map<Long, List<Long>>,
         val selectedCustomCategoryId: Long?,
         val builtinAssignments: Map<Long, Set<MessageCategory>>,
+        // Relay Pro — the custom filter rules, in creation order.
+        val filterRules: List<CustomFilterRule> = emptyList(),
     )
 
     val state: StateFlow<UiState> = combine(
@@ -633,9 +636,24 @@ class ConversationsViewModel @Inject constructor(
                 optionalDeps.customCategoryRepo?.observeAll() ?: flowOf(emptyList()),
                 optionalDeps.customCategoryRepo?.observeAllAssignments() ?: flowOf(emptyMap()),
                 selectedCustomCategoryFlow,
-                optionalDeps.customCategoryRepo?.observeAllBuiltinAssignments() ?: flowOf(emptyMap()),
-            ) { notes, cats, assigns, customSel, builtinAssigns ->
-                NotesAndCategories(notes, cats, assigns, customSel, builtinAssigns)
+                // Relay Pro — the filter rules pack with the
+                // built-in assignments (the nested combine is at
+                // the 5-arg typed limit).
+                combine(
+                    optionalDeps.customCategoryRepo?.observeAllBuiltinAssignments()
+                        ?: flowOf(emptyMap()),
+                    optionalDeps.customCategoryRepo?.observeFilterRules()
+                        ?: flowOf(emptyList()),
+                ) { builtinAssigns, filterRules -> builtinAssigns to filterRules },
+            ) { notes, cats, assigns, customSel, builtinAndRules ->
+                NotesAndCategories(
+                    notes,
+                    cats,
+                    assigns,
+                    customSel,
+                    builtinAndRules.first,
+                    builtinAndRules.second,
+                )
             },
         ) { _, lockState, sel, cat, notesAndCategories ->
             PackedInputs(lockState, sel, cat, notesAndCategories)
@@ -653,7 +671,6 @@ class ConversationsViewModel @Inject constructor(
         // decide whether the classifier still applies to a
         // conversation (see [effectiveBuiltinCategories]).
         val builtinAssignments = notesAndCategories.builtinAssignments
-        val explicitCustomIds = assignments.values.flatten().toSet()
         val matched = filterConversations(rows, q)
         // Round 11 — category filter AFTER search, BEFORE sort: the tabs
         // are computed from `matched` (search-filtered, not yet
@@ -679,6 +696,18 @@ class ConversationsViewModel @Inject constructor(
         // category, so the note falls back to Personal instead of
         // vanishing from every tab.
         val knownCustomIds = customCategories.mapTo(HashSet()) { it.id }
+        // Relay Pro — filter-rule routing merged into the
+        // assignment maps every tab / filter / action computation
+        // below reads (manual assignment wins, first matching
+        // rule beats the classifier; see FilterRuleRouting). The
+        // explicit maps stay untouched for the assign sheet.
+        val routed = applyFilterRules(
+            conversations = rows,
+            builtinAssignments = builtinAssignments,
+            customAssignments = assignments,
+            rules = notesAndCategories.filterRules,
+            knownCustomIds = knownCustomIds,
+        )
         val listNotes = notes
             .filter { !it.inVault && it.archived == archivedFlag }
             .map { note ->
@@ -705,7 +734,7 @@ class ConversationsViewModel @Inject constructor(
         val effectiveSelectedCustom = effectiveSelectedCustomCategory(
             selectedCustom,
             customCategories,
-            assignments,
+            routed.customAssignments,
             noteCustomCategoryIds,
         )
         val effectiveSelected = if (effectiveSelectedCustom != null) {
@@ -716,8 +745,8 @@ class ConversationsViewModel @Inject constructor(
                 selected,
                 s.conversations.showCategories,
                 hasNotes,
-                builtinAssignments,
-                explicitCustomIds,
+                routed.builtinAssignments,
+                routed.explicitCustomIds,
                 noteCategories,
             )
         }
@@ -726,7 +755,11 @@ class ConversationsViewModel @Inject constructor(
         // category filter, so every tab's ids are present whatever is
         // selected). Hidden with the built-in tabs when categories are
         // switched off.
-        val customIds = customCategoryConversationIds(matched, assignments)
+        val customIds = customCategoryConversationIds(matched, routed.customAssignments)
+        // The assign sheet reads the EXPLICIT assignments only, so
+        // saving from it pins a manual assignment instead of
+        // baking a rule outcome in.
+        val explicitCustomIdsMap = customCategoryConversationIds(matched, assignments)
         val customTabs = if (s.conversations.showCategories) {
             buildCustomCategoryTabs(
                 customCategories,
@@ -744,8 +777,8 @@ class ConversationsViewModel @Inject constructor(
             s.conversations.mutedCategories,
             s.conversations.showCategories,
             hasNotes,
-            builtinAssignments,
-            explicitCustomIds,
+            routed.builtinAssignments,
+            routed.explicitCustomIds,
             orderedBuiltinCategories(s.conversations.categoryOrder),
             s.conversations.builtinCategoryNames,
             noteCategories,
@@ -753,7 +786,7 @@ class ConversationsViewModel @Inject constructor(
         // Round 64 — a selected custom tab filters by assignment
         // instead of by the built-in classifier category.
         val visible = if (effectiveSelectedCustom != null) {
-            applyCustomCategoryFilter(matched, effectiveSelectedCustom, assignments)
+            applyCustomCategoryFilter(matched, effectiveSelectedCustom, routed.customAssignments)
         } else {
             visibleBuiltIn
         }
@@ -762,7 +795,11 @@ class ConversationsViewModel @Inject constructor(
         // [categoryConversationIds]). Round 67 — the EFFECTIVE ids:
         // a conversation explicitly assigned elsewhere is not in its
         // classifier category's action set either.
-        val categoryIds = categoryConversationIds(matched, builtinAssignments, explicitCustomIds)
+        val categoryIds = categoryConversationIds(
+            matched,
+            routed.builtinAssignments,
+            routed.explicitCustomIds,
+        )
         val sorted = trierConversations(visible, s.conversations.sortMode)
         // Notes — the merged list: notes join when the effective
         // category is All or Personal (round 36 — notes are
@@ -848,7 +885,7 @@ class ConversationsViewModel @Inject constructor(
             categoryConversationIds = categoryIds,
             selectedCategory = effectiveSelected,
             customCategoryTabs = customTabs,
-            customCategoryConversationIds = customIds,
+            customCategoryConversationIds = explicitCustomIdsMap,
             selectedCustomCategoryId = effectiveSelectedCustom,
             customCategories = customCategories,
             builtinAssignments = builtinAssignments,
@@ -1167,33 +1204,15 @@ class ConversationsViewModel @Inject constructor(
      */
     fun refreshContactPhotos() {
         contactPhotoTick.update { it + 1 }
-        // Avatar self-heal — the list is where a stale peer
-        // avatar is seen, so list resume also re-asks each
-        // ENCRYPTED 1:1 peer for its current profile (the
-        // probe manager throttles per peer and re-gates on
-        // ENCRYPTED). Hub only: a linked device's profiles
-        // arrive from the hub, it never asks peers itself.
-        val probeManager = optionalDeps.probeManager ?: return
-        if (state.value.settings.mode == DeviceMode.CLIENT) return
-        val encrypted = encryptedAddresses.value
-        if (encrypted.isEmpty()) return
-        val targets = state.value.conversations
-            .filter { !it.isGroup }
-            .mapNotNull { conv ->
-                val raw = conv.firstAddress?.raw ?: return@mapNotNull null
-                if (raw.canonicalPhone() in encrypted) conv.id to raw else null
-            }
-        // Announce our own changed profile only to peers
-        // talked to in the last 30 days (Kristin's scope);
-        // the ask above still covers every encrypted peer.
-        val recentCutoff = System.currentTimeMillis() -
-            com.relay.sms.e2e.ProfileSender.RECENT_PEER_WINDOW_MS
-        val announce = state.value.conversations
-            .filter { !it.isGroup && it.lastMessageAt >= recentCutoff }
-            .mapNotNull { it.firstAddress?.raw?.canonicalPhone() }
-            .filter { it in encrypted }
-            .toSet()
-        probeManager.onConversationListVisible(targets, announce)
+        // No peer ping from the list (2026-12-12): list resume
+        // used to re-ask EVERY encrypted 1:1 peer for its
+        // profile (and announce ours to recent peers), so merely
+        // opening Relay / browsing other threads sent automatic
+        // SMS to peers whose Relay was off or not the default
+        // app, where they surfaced as raw fragments. Profile
+        // self-heal now fires only from the peer's own thread
+        // being opened/visible (E2eProbeManager.onThreadOpened /
+        // onThreadVisible), like presence.
     }
 
     /**
@@ -1432,7 +1451,12 @@ class ConversationsViewModel @Inject constructor(
         settings = settings,
         scope = viewModelScope,
         customCategoryConversationIds = { categoryId ->
-            resolveCustomCategoryConversationIds(optionalDeps.customCategoryRepo, categoryId)
+            resolveCustomCategoryConversationIds(
+                optionalDeps.customCategoryRepo,
+                categoryId,
+                repo,
+                archivedFlag,
+            )
         },
         onDeleteAllOutcome = { outcome -> _events.trySend(deleteAllEvent(outcome)) },
     )
