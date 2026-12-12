@@ -1437,6 +1437,13 @@ object SyncProtocol {
          * local order.
          */
         @SerialName("order") val order: List<String> = emptyList(),
+        /**
+         * The hub's active pack ids (Kristin 2026-12-12): Free
+         * keeps 3 packs active, the rest dimmed/inaccessible
+         * on every device including desktop. Null from an
+         * older hub: the receiver keeps its local choice.
+         */
+        @SerialName("active_pack_ids") val activePackIds: List<String>? = null,
     ) {
         /**
          * Whether this frame is well-formed: a bounded pack
@@ -1453,7 +1460,15 @@ object SyncProtocol {
                 packs.all { it.isValid() } &&
                 order.size <= MAX_SYNCED_STICKER_PACKS &&
                 order.all { isSafePackComponent(it) } &&
-                order.distinct().size == order.size
+                order.distinct().size == order.size &&
+                activeIdsValid()
+
+        private fun activeIdsValid(): Boolean {
+            val ids = activePackIds ?: return true
+            return ids.size <= MAX_SYNCED_STICKER_PACKS &&
+                ids.all { isSafePackComponent(it) } &&
+                ids.distinct().size == ids.size
+        }
     }
 
     /** Sticker Round B — one pack of the [StickerPacks] snapshot. */
@@ -1749,6 +1764,25 @@ object SyncProtocol {
             order.size <= MAX_SYNCED_STICKER_PACKS &&
                 order.all { isSafePackComponent(it) } &&
                 order.distinct().size == order.size
+    }
+
+    /**
+     * Client → server: the active pack set the user chose on
+     * a linked device (Kristin 2026-12-12). The hub drops ids
+     * it does not hold, enforces the Free cap, and
+     * re-broadcasts `active_pack_ids` in the snapshot.
+     * Answered with `action_result`
+     * (`action: "set_active_sticker_packs"`).
+     */
+    @Serializable
+    data class SetActiveStickerPacks(
+        @SerialName("active_pack_ids") val activePackIds: List<String> = emptyList(),
+    ) {
+        /** Bounded, safe, duplicate-free ids. */
+        fun isValid(): Boolean =
+            activePackIds.size <= MAX_SYNCED_STICKER_PACKS &&
+                activePackIds.all { isSafePackComponent(it) } &&
+                activePackIds.distinct().size == activePackIds.size
     }
 
     // -- Phase 2: scheduled sends (SYNC_PROTOCOL.md, Phase 2) ----------
@@ -3069,6 +3103,14 @@ object SyncProtocol {
         val pro: Boolean,
         val cloud: Boolean = false,
         @SerialName("expires_at_ms") val expiresAtMs: Long? = null,
+        /**
+         * The hub phone's trial identity (Kristin 2026-12-12):
+         * desktop/tablet inherit the hub trial and never mint
+         * their own. Absent from an older hub = unknown, the
+         * receiver keeps its local trial state.
+         */
+        @SerialName("trial_used") val trialUsed: Boolean? = null,
+        @SerialName("trial_ends_at_ms") val trialEndsAtMs: Long? = null,
     ) {
         /** Whether this frame is well-formed (cloud requires pro). */
         fun isValid(): Boolean = pro || !cloud
@@ -3711,6 +3753,9 @@ object SyncProtocol {
             StickerPackCommand
         data class ReorderStickerPacks(val value: SyncProtocol.ReorderStickerPacks) :
             StickerPackCommand
+        data class SetActiveStickerPacks(
+            val value: SyncProtocol.SetActiveStickerPacks,
+        ) : StickerPackCommand
         data class Unknown(val type: String?) : Parsed
         data object Malformed : Parsed
     }
@@ -3896,6 +3941,9 @@ object SyncProtocol {
             ?.let(Parsed::RemoveStickerPack) ?: Parsed.Malformed
         "reorder_sticker_packs" -> decode<ReorderStickerPacks>(obj)?.takeIf { it.isValid() }
             ?.let(Parsed::ReorderStickerPacks) ?: Parsed.Malformed
+        "set_active_sticker_packs" -> decode<SetActiveStickerPacks>(obj)
+            ?.takeIf { it.isValid() }
+            ?.let(Parsed::SetActiveStickerPacks) ?: Parsed.Malformed
         else -> Parsed.Unknown(type)
     }
 

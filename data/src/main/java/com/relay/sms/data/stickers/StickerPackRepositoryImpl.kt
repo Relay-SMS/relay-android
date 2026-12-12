@@ -72,15 +72,9 @@ class StickerPackRepositoryImpl @Inject constructor(
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : StickerPackRepository {
 
-    /**
-     * The manual pack order (Kristin 2026-12-03: drag-reorder
-     * overrides alphabetical), one pack id per line in
-     * `sticker_packs/pack-order.txt` beside the pack dirs — the
-     * same plain-text shape as the removed-synced tombstones.
-     * Loaded lazily on first observation; a corrupt/missing file
-     * degrades to alphabetical.
-     */
-    private val manualOrder = MutableStateFlow<List<String>?>(null)
+    private val orderStore = StickerPackOrderStore { packsDir() }
+
+    private val activeStore = StickerPackActiveStore { packsDir() }
 
     /**
      * Serializes hub-side upload installs: two linked devices
@@ -101,18 +95,79 @@ class StickerPackRepositoryImpl @Inject constructor(
     private val pendingVersion = MutableStateFlow(0)
 
     override fun observeAll(): Flow<List<StickerPack>> =
-        combine(dao.observeAllPacks(), dao.observeAllItems(), manualOrder) { packs, items, order ->
+        combine(
+            dao.observeAllPacks(),
+            dao.observeAllItems(),
+            orderStore.manualOrder,
+            activeStore.activeIds,
+        ) { packs, items, order, storedActive ->
             val byPack = items.groupBy { it.packId }
             val domain = packs.map { pack ->
-                withStoredSignalKey(pack.toDomain(byPack[pack.id].orEmpty()))
+                withStoredSignalKey(context, pack.toDomain(byPack[pack.id].orEmpty()))
             }
-            sortPacks(domain, order ?: readPackOrder().also { manualOrder.value = it })
+            val sorted = sortPacks(
+                domain,
+                order ?: orderStore.read().also { orderStore.manualOrder.value = it },
+            )
+            activeStore.annotate(sorted, storedActive, gate.isPro())
         }.flowOn(io)
+
+    override suspend fun storedActivePackIds(): List<String>? =
+        withContext(io) { activeStore.read() }
+
+    override suspend fun setPackActive(id: String, active: Boolean): Boolean =
+        withContext(io) {
+            val packs = sortPacks(
+                dao.allPacks().map { it.toDomain(emptyList()) },
+                orderStore.read(),
+            )
+            if (packs.none { it.id == id }) return@withContext false
+            val updated = activeStore.toggled(
+                packs.map { it.id },
+                id,
+                active,
+                gate.isPro(),
+            ) ?: return@withContext false
+            activeStore.write(updated)
+            // Pending record replays the choice to the hub from
+            // a linked device; on the hub the snapshot carries it.
+            writePendingActiveIds(packsDir(), updated)
+            pendingVersion.value += 1
+            true
+        }
+
+    override suspend fun applySyncedActivePackIds(ids: List<String>?) {
+        if (ids == null) return
+        withContext(io) {
+            val pending = readPendingActiveIds(packsDir())
+            if (pending != null) {
+                if (pending == ids) {
+                    clearPendingActiveIds(packsDir())
+                    pendingVersion.value += 1
+                }
+                return@withContext
+            }
+            activeStore.write(ids.distinct())
+        }
+    }
+
+    override suspend fun setActivePacksFromSync(ids: List<String>) {
+        withContext(io) {
+            val existing = dao.allPackIds().toSet()
+            val clean = com.relay.sms.domain.stickers.StickerPackAccessPolicy
+                .activeIds(
+                    ids.filter { it in existing },
+                    ids.filter { it in existing },
+                    gate.isPro(),
+                )
+            activeStore.write(clean)
+        }
+    }
 
     override suspend fun reorderPacks(orderedIds: List<String>) {
         withContext(io) {
             val clean = orderedIds.distinct()
-            writePackOrder(clean)
+            orderStore.write(clean)
             // The pending record is what replays this order to
             // the hub from a linked device; on the hub itself it
             // is never replayed (its snapshot carries the order).
@@ -120,43 +175,14 @@ class StickerPackRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun writePackOrder(order: List<String>) {
-        runCatching {
-            packOrderFile().parentFile?.mkdirs()
-            packOrderFile().writeText(order.joinToString("\n", postfix = "\n"))
-        }
-        manualOrder.value = order
-    }
-
     private fun packsDir(): File = StickerPackFiles.packsDir(context)
-
-    private fun packOrderFile(): File = File(packsDir(), PACK_ORDER_FILE_NAME)
-
-    private fun readPackOrder(): List<String> = runCatching {
-        packOrderFile().readLines().map { it.trim() }.filter { it.isNotEmpty() }
-    }.getOrDefault(emptyList())
 
     override suspend fun installedPackIds(): List<String> =
         withContext(io) { dao.allPackIds() }
 
     override suspend fun findById(id: String): StickerPack? = withContext(io) {
         val pack = dao.findPackById(id) ?: return@withContext null
-        withStoredSignalKey(pack.toDomain(dao.itemsForPack(id)))
-    }
-
-    /**
-     * The Signal pack key lives in the pack dir's `manifest.json`
-     * (no Room column): packs installed from a link carry it there
-     * so they can be sent on as that link. Read best-effort — a
-     * missing or unreadable manifest just means "send as a file".
-     */
-    private fun withStoredSignalKey(pack: StickerPack): StickerPack {
-        if (pack.signalPackKey != null) return pack
-        val manifest = runCatching {
-            parseRelayManifest(StickerPackFiles.manifestFile(context, pack.id).readBytes())
-        }.getOrNull() ?: return pack
-        val key = manifest.signalPackKey?.takeIf { it.isNotBlank() } ?: return pack
-        return pack.copy(signalPackKey = key)
+        withStoredSignalKey(context, pack.toDomain(dao.itemsForPack(id)))
     }
 
     override suspend fun installAssembledPack(
@@ -165,15 +191,11 @@ class StickerPackRepositoryImpl @Inject constructor(
         source: StickerPackInstallSource,
     ): StickerPackRepository.InstallResult = withContext(io) {
         val existing = dao.findPackById(pack.id)
-        // Licensing gate: a NEW self-imported pack beyond the free
-        // limit needs Pro. Reinstalling an already-installed pack is
-        // the repair path and is never gated.
-        if (existing == null &&
-            source == StickerPackInstallSource.SELF_IMPORT &&
-            !gate.canAddStickerPack(dao.allPackIds().size)
-        ) {
-            return@withContext StickerPackRepository.InstallResult.GateRefused
-        }
+        // No install gate (Kristin 2026-12-12): installing is
+        // never refused and nothing is deleted. A new pack
+        // becomes active only when a Free slot is free (custom
+        // uploads count toward the 3); otherwise it lands
+        // inactive, visible dimmed, until swapped in.
         if (existing != null) {
             // Reinstalling must refresh the stored files, not just
             // report AlreadyInstalled: a pack installed by an older
@@ -191,7 +213,7 @@ class StickerPackRepositoryImpl @Inject constructor(
                     File(dir, item.file).outputStream().use { it.write(bytes) }
                 }
             }
-            var full = withStoredSignalKey(existing.toDomain(existingItems))
+            var full = withStoredSignalKey(context, existing.toDomain(existingItems))
             // A pack installed before pack keys were stored gains
             // its key when the user reinstalls from the link, so it
             // can be sent on as a link instead of a file.
@@ -266,7 +288,23 @@ class StickerPackRepositoryImpl @Inject constructor(
         }
         packsDir().clearTombstone(pack.id)
         packsDir().clearConflict(pack.id)
-        StickerPackRepository.InstallResult.Installed(pack)
+        // Active only when a slot is free; otherwise the pack
+        // is installed inactive (dimmed, PRO, swappable).
+        val others = sortPacks(
+            dao.allPacks().filter { it.id != pack.id }
+                .map { it.toDomain(emptyList()) },
+            orderStore.read(),
+        ).map { it.id }
+        val currentActive = com.relay.sms.domain.stickers
+            .StickerPackAccessPolicy
+            .activeIds(others, activeStore.read(), gate.isPro())
+        val nowActive = com.relay.sms.domain.stickers
+            .StickerPackAccessPolicy
+            .canActivate(currentActive.size, gate.isPro())
+        if (nowActive) activeStore.write(currentActive + pack.id)
+        StickerPackRepository.InstallResult.Installed(
+            pack.copy(active = nowActive),
+        )
     }
 
     override suspend fun removePack(id: String) {
@@ -349,6 +387,7 @@ class StickerPackRepositoryImpl @Inject constructor(
     override suspend fun applyPhoneSyncedPacks(
         packs: List<SyncedStickerPack>,
         order: List<String>,
+        activePackIds: List<String>?,
     ): List<StickerPackFileRef> = withContext(io) {
         val valid = packs.filter { it.isValidSynced() }.distinctBy { it.id }
         val snapshotIds = valid.map { it.id }.toSet()
@@ -430,6 +469,7 @@ class StickerPackRepositoryImpl @Inject constructor(
         // for a gone conflict must never fire.
         packsDir().pruneConflictRecords(standingConflicts)
         applySnapshotOrder(order, snapshotIds, localAfter.keys)
+        applySyncedActivePackIds(activePackIds)
         pendingVersion.value += 1
         needs
     }
@@ -458,7 +498,7 @@ class StickerPackRepositoryImpl @Inject constructor(
             }
         }
         val localOnly = localIds - snapshotIds
-        writePackOrder(mergeSnapshotOrder(readPackOrder(), cleanOrder, localOnly))
+        orderStore.write(mergeSnapshotOrder(orderStore.read(), cleanOrder, localOnly))
     }
 
     override suspend fun storeSyncedStickerFile(
@@ -535,7 +575,7 @@ class StickerPackRepositoryImpl @Inject constructor(
                 true
             }
             StickerPackConflictResolution.KEEP_BOTH ->
-                context.keepBothConflictCopy(dao, existing, ::readPackOrder, ::writePackOrder)
+                context.keepBothConflictCopy(dao, existing, orderStore::read, orderStore::write)
         }
         if (resolved) pendingVersion.value += 1
         resolved
@@ -657,9 +697,9 @@ class StickerPackRepositoryImpl @Inject constructor(
             val named = order.distinct().filter { it in existingIds }
             val rest = sortPacks(
                 packs.map { it.toDomain(emptyList()) },
-                readPackOrder(),
+                orderStore.read(),
             ).map { it.id }.filter { it !in named }
-            writePackOrder(named + rest)
+            orderStore.write(named + rest)
         }
     }
 
@@ -676,9 +716,9 @@ class StickerPackRepositoryImpl @Inject constructor(
 }
 
 private const val REMOVED_SYNCED_FILE_NAME = "removed-synced.txt"
-private const val PACK_ORDER_FILE_NAME = "pack-order.txt"
 private const val PENDING_RENAMES_FILE_NAME = "pending-renames.txt"
 private const val PENDING_ORDER_FILE_NAME = "pending-order.txt"
+private const val PENDING_ACTIVE_FILE_NAME = "pending-active.txt"
 
 // -- Pending pack changes: plain-text records beside the pack dirs --
 // Removed-synced tombstones (pending removals), pending
@@ -765,6 +805,30 @@ internal fun File.readPendingOrder(): List<String>? =
 
 private fun File.clearPendingOrderFile() {
     runCatching { pendingOrderFile().delete() }
+}
+
+internal fun pendingActiveFile(dir: File): File =
+    File(dir, PENDING_ACTIVE_FILE_NAME)
+
+/** The pending active set, or null when none is recorded. */
+internal fun readPendingActiveIds(dir: File): List<String>? =
+    if (pendingActiveFile(dir).exists()) {
+        readIdList(pendingActiveFile(dir))
+    } else {
+        null
+    }
+
+internal fun writePendingActiveIds(dir: File, ids: List<String>) {
+    runCatching {
+        pendingActiveFile(dir).parentFile?.mkdirs()
+        pendingActiveFile(dir).writeText(
+            ids.joinToString("\n", postfix = if (ids.isEmpty()) "" else "\n"),
+        )
+    }
+}
+
+internal fun clearPendingActiveIds(dir: File) {
+    runCatching { pendingActiveFile(dir).delete() }
 }
 
 /** One id per line; a missing/corrupt file reads as empty. */

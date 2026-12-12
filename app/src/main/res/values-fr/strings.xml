@@ -159,7 +159,7 @@
     <string name="e2e_notice_group_member_left">%1$s left the group.</string>
     <string name="e2e_notice_group_left_self">You left this group.</string>
     <string name="e2e_notice_group_member_rejoined">%1$s rejoined the group.</string>
-    <string name="e2e_notice_carrier_blocked">Votre opérateur a bloqué un message vers %1$s — signaux automatiques en pause 24 heures, envois volumineux moins longtemps. Mode sûr pour l’opérateur activé.</string>
+    <string name="e2e_notice_carrier_blocked">Votre opérateur a bloqué un message vers %1$s — les signaux automatiques et les envois volumineux/HD sont en pause au moins 24 heures. Le mode sûr pour l’opérateur est activé.</string>
     <string name="call_notice_missed">Appel manqué de %1$s</string>
     <string name="call_notice_incoming">Appel entrant de %1$s</string>
     <string name="call_notice_incoming_duration">Appel entrant de %1$s · %2$s</string>
@@ -1288,7 +1288,7 @@
     <string name="chunked_encrypt_failed">Impossible de chiffrer ceci pour l\'envoi, il n\'a donc pas été envoyé. Réessayez.</string>
     <string name="carrier_blocked_send_paused">Votre opérateur bloque actuellement les messages vers ce contact — réessayez plus tard.</string>
     <string name="carrier_cooldown_title">Pause opérateur</string>
-    <string name="carrier_cooldown_body">Votre opérateur a signalé un blocage pour %1$s. Cela signifie généralement que votre ligne a été signalée pour des envois rapides ou volumineux — même sans avoir écrit récemment à %1$s, car Relay envoie de petits signaux automatiques. Relay a mis en pause découverte, présence, saisie, accusés de lecture, profil/avatar et signaux de démarrage pour tout le monde pendant 24 heures. Les envois volumineux/HD sont en pause moins longtemps (30 minutes d’abord, davantage si cela se répète) et peuvent ensuite être réessayés manuellement. Le texte simple reste possible, mais votre opérateur peut aussi le bloquer. %1$s ne voit peut-être pas cet avis, et Relay ne le lui signale pas : des messages en plus ajouteraient du trafic. Le mode sûr pour l’opérateur est activé : des envois volumineux rapprochés l’ont probablement déclenché ; après la pause, les médias utiliseront un MMS compressé standard et les signaux automatiques resteront réduits jusqu’à réactivation de la HD dans Paramètres → Envoi.</string>
+    <string name="carrier_cooldown_body">Votre opérateur a signalé un blocage pour %1$s. Cela signifie généralement que votre ligne a été signalée pour des envois rapides ou volumineux — même sans avoir écrit récemment à %1$s, car Relay envoie de petits signaux automatiques. Un blocage opérateur peut durer plus de 24 heures, peut-être 48. Relay a mis en pause découverte, présence, saisie, accusés de lecture, profil/avatar et signaux de démarrage pour tout le monde pendant 24 heures, et les envois HD/médias au moins 24 heures — davantage si un nouvel avis arrive. Réessayer avant ne sert à rien ; cela redéclenche seulement le blocage. Le texte simple peut passer, mais votre opérateur peut aussi le bloquer. %1$s ne voit peut-être pas cet avis, et Relay ne le lui signale pas : des messages en plus ajouteraient du trafic. Le mode sûr pour l’opérateur est activé : après la pause, les médias utiliseront un MMS compressé standard et les signaux automatiques resteront réduits jusqu’à réactivation de la HD dans Paramètres → Envoi. C’est temporaire et cela devrait se terminer seul en quelques jours ; Relay met en pause les signaux automatiques et la HD/les médias pour ne pas le prolonger. Aucun délai exact ne peut être promis.</string>
     <string name="carrier_cooldown_banner">Pause opérateur — envois volumineux en pause. Touchez pour en savoir plus.</string>
     <string name="carrier_cooldown_banner_automatic">Pause opérateur — signaux automatiques en pause 24 heures. Touchez pour en savoir plus.</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
@@ -1783,6 +1783,12 @@
     <string name="about_help_linked_step2">Votre téléphone reste l’appareil de messagerie et envoie les SMS/MMS</string>
     <string name="about_help_linked_step3">Les appareils liés affichent les mêmes conversations, catégories, Coffre et Programmés</string>
     <string name="pro_title">Relay Pro</string>
+    <string name="pro_free_trial">Essai gratuit</string>
+    <string name="pro_trial_days_left">Plus que %1$d jours</string>
+    <string name="pro_card_description">Réunissez vos messages, appels et fichiers dans un flux fluide sur tous vos appareils.</string>
+    <string name="pro_upgrade_now">Passer à Pro</string>
+    <string name="pro_try_free">Essayer Pro gratuitement</string>
+    <string name="pro_go_pro">Passer à Pro</string>
     <string name="pro_row_subtitle_free">Formule gratuite — ce que Pro ajoute</string>
     <string name="pro_row_subtitle_active">Pro est actif</string>
     <string name="pro_row_subtitle_trial">Essai gratuit actif</string>
