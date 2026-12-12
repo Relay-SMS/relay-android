@@ -64,11 +64,13 @@ const val AUTO_LINK_MAX_WAIT_MS = 60_000L
 /**
  * Delay between auto-link cycles, by consecutive failed cycle (a
  * cycle fails when no phone accepted the connection): 3 s, 5 s,
- * 10 s, 20 s, then 30 s. Each cycle already takes seconds on its own
- * (a 5 s scan plus a connect attempt per phone), so the loop never
- * spins.
+ * 10 s, 20 s, 30 s, 1 min, 2 min, then 5 min. Each cycle already
+ * takes seconds on its own (a 5 s scan plus a connect attempt per
+ * phone), so the loop never spins — and a hub that stays off must
+ * not cost an mDNS scan every 35 s all night.
  */
-private val AUTO_LINK_CYCLE_DELAYS_MS = longArrayOf(3_000L, 5_000L, 10_000L, 20_000L, 30_000L)
+private val AUTO_LINK_CYCLE_DELAYS_MS =
+    longArrayOf(3_000L, 5_000L, 10_000L, 20_000L, 30_000L, 60_000L, 120_000L, 300_000L)
 
 /** Client mode — the delay before the next cycle after [failedCycles] failed cycles. */
 fun nextCycleDelayMs(failedCycles: Int): Long {

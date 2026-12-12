@@ -49,8 +49,10 @@ class AutoLinkerTest {
         assertThat(nextCycleDelayMs(3)).isEqualTo(10_000L)
         assertThat(nextCycleDelayMs(4)).isEqualTo(20_000L)
         assertThat(nextCycleDelayMs(5)).isEqualTo(30_000L)
-        assertThat(nextCycleDelayMs(6)).isEqualTo(30_000L)
-        assertThat(nextCycleDelayMs(100)).isEqualTo(30_000L)
+        assertThat(nextCycleDelayMs(6)).isEqualTo(60_000L)
+        assertThat(nextCycleDelayMs(7)).isEqualTo(120_000L)
+        assertThat(nextCycleDelayMs(8)).isEqualTo(300_000L)
+        assertThat(nextCycleDelayMs(100)).isEqualTo(300_000L)
     }
 
     @Test fun `error lines prepend newest first`() {

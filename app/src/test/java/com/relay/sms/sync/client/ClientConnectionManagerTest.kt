@@ -79,8 +79,10 @@ class ClientConnectionManagerTest {
         assertThat(reconnectDelayMs(2)).isEqualTo(5_000L)
         assertThat(reconnectDelayMs(3)).isEqualTo(10_000L)
         assertThat(reconnectDelayMs(4)).isEqualTo(30_000L)
-        assertThat(reconnectDelayMs(5)).isEqualTo(30_000L)
-        assertThat(reconnectDelayMs(100)).isEqualTo(30_000L)
+        assertThat(reconnectDelayMs(5)).isEqualTo(60_000L)
+        assertThat(reconnectDelayMs(6)).isEqualTo(120_000L)
+        assertThat(reconnectDelayMs(7)).isEqualTo(300_000L)
+        assertThat(reconnectDelayMs(100)).isEqualTo(300_000L)
     }
 
     @Test fun `negative reconnect index clamps to the first delay`() {

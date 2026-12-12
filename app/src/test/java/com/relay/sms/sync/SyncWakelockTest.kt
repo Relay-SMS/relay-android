@@ -52,7 +52,7 @@ class SyncWakelockTest {
         every { context.getSystemService(PowerManager::class.java) } returns powerManager
         every { powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Relay:Sync") } returns wakeLock
         every { wakeLock.setReferenceCounted(false) } just Runs
-        every { wakeLock.acquire() } just Runs
+        every { wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) } just Runs
         every { wakeLock.release() } just Runs
         return Mocks(context, powerManager, wakeLock)
     }
@@ -61,7 +61,7 @@ class SyncWakelockTest {
         val mocks = mocks()
         val holder = PowerManagerSyncWakelock(mocks.context)
         holder.acquire()
-        verify(exactly = 1) { mocks.wakeLock.acquire() }
+        verify(exactly = 1) { mocks.wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) }
     }
 
     @Test fun `repeated acquires acquire once`() {
@@ -70,7 +70,7 @@ class SyncWakelockTest {
         holder.acquire()
         holder.acquire()
         holder.acquire()
-        verify(exactly = 1) { mocks.wakeLock.acquire() }
+        verify(exactly = 1) { mocks.wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) }
     }
 
     @Test fun `release releases the underlying lock`() {
@@ -114,7 +114,7 @@ class SyncWakelockTest {
         holder.acquire()
         holder.release()
         holder.acquire()
-        verify(exactly = 2) { mocks.wakeLock.acquire() }
+        verify(exactly = 2) { mocks.wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) }
         verify(exactly = 1) { mocks.wakeLock.release() }
     }
 
@@ -126,12 +126,12 @@ class SyncWakelockTest {
 
     @Test fun `a throwing acquire never propagates and does not wedge the holder`() {
         val mocks = mocks()
-        every { mocks.wakeLock.acquire() } throws SecurityException("no permission")
+        every { mocks.wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) } throws SecurityException("no permission")
         val holder = PowerManagerSyncWakelock(mocks.context)
         holder.acquire()
-        every { mocks.wakeLock.acquire() } just Runs
+        every { mocks.wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) } just Runs
         holder.acquire()
-        verify(exactly = 2) { mocks.wakeLock.acquire() }
+        verify(exactly = 2) { mocks.wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) }
     }
 
     @Test fun `a throwing release never propagates and does not wedge the holder`() {
@@ -141,7 +141,7 @@ class SyncWakelockTest {
         every { mocks.wakeLock.release() } throws RuntimeException("under-locked")
         holder.release()
         holder.acquire()
-        verify(exactly = 2) { mocks.wakeLock.acquire() }
+        verify(exactly = 2) { mocks.wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) }
         verify(exactly = 1) { mocks.wakeLock.release() }
     }
 
@@ -152,7 +152,7 @@ class SyncWakelockTest {
         val holder = PowerManagerSyncWakelock(context)
         holder.acquire()
         holder.release()
-        verify(exactly = 0) { wakeLock.acquire() }
+        verify(exactly = 0) { wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) }
     }
 
     @Test fun `a failing WakeLock creation is a no-op`() {
@@ -166,7 +166,7 @@ class SyncWakelockTest {
         val holder = PowerManagerSyncWakelock(context)
         holder.acquire()
         holder.release()
-        verify(exactly = 0) { wakeLock.acquire() }
+        verify(exactly = 0) { wakeLock.acquire(PowerManagerSyncWakelock.ACQUIRE_TIMEOUT_MS) }
     }
 
     // -- Hub wiring ---------------------------------------------------

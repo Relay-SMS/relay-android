@@ -649,8 +649,9 @@ class ClientTransport @Inject constructor(
  *
  * The heartbeat is protocol-level JSON (`ping`/`pong`), not
  * WS-level: a `ping` goes out every 30 s, and a `pong` must arrive
- * within 10 s of it. The pong check runs every second so a dead hub
- * is noticed promptly, not at the next ping.
+ * within 10 s of it. The pong check sleeps until that deadline
+ * (not a one-second poll) so a dead hub is noticed promptly
+ * without waking the CPU every second for the whole session.
  */
 private class ClientSessionImpl(
     private val webSocket: DefaultClientWebSocketSession,
@@ -672,7 +673,6 @@ private class ClientSessionImpl(
 
     init {
         scope.launch { pingLoop() }
-        scope.launch { pongCheckLoop() }
         scope.launch { readLoop() }
     }
 
@@ -713,18 +713,15 @@ private class ClientSessionImpl(
                 return
             }
             lastPingSentAtMs = t
-            delay(SyncProtocol.PING_INTERVAL_MS)
-        }
-    }
-
-    private suspend fun pongCheckLoop() {
-        while (true) {
-            delay(PONG_CHECK_INTERVAL_MS)
-            val sentAt = lastPingSentAtMs
-            if (sentAt != null && System.currentTimeMillis() - sentAt > PONG_TIMEOUT_MS) {
+            // Sleep straight to the pong deadline instead of
+            // polling every second for the whole session: two
+            // wakeups per ping interval, same detection time.
+            delay(PONG_TIMEOUT_MS)
+            if (lastPingSentAtMs == t) {
                 end(SessionEnd.Dropped("hub stopped answering pings"))
                 return
             }
+            delay(SyncProtocol.PING_INTERVAL_MS - PONG_TIMEOUT_MS)
         }
     }
 
@@ -788,8 +785,5 @@ private class ClientSessionImpl(
     companion object {
         /** A `pong` must arrive within this long of its `ping`. */
         private const val PONG_TIMEOUT_MS = 10_000L
-
-        /** How often the pong deadline is checked. */
-        private const val PONG_CHECK_INTERVAL_MS = 1_000L
     }
 }

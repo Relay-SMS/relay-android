@@ -66,12 +66,13 @@ fun isRediscoveryTarget(phone: DiscoveredHub, hubId: String, target: HubTarget):
     return fresh != target
 }
 
-/** Reconnect backoff, in ms: 1 s, 2 s, 5 s, 10 s, then 30 s (capped). */
-private val BACKOFF_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L)
+/** Reconnect backoff, in ms: 1 s, 2 s, 5 s, 10 s, 30 s, 1 min, 2 min, then 5 min (capped). */
+private val BACKOFF_MS =
+    longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L, 60_000L, 120_000L, 300_000L)
 
 /**
  * Client mode — the delay before the reconnect attempt after
- * [backoffIndex] consecutive failures (capped at 30 s). Pure, so the
+ * [backoffIndex] consecutive failures (capped at 5 min). Pure, so the
  * backoff table is unit-tested without a transport.
  */
 fun reconnectDelayMs(backoffIndex: Int): Long =

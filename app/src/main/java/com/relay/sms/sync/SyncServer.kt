@@ -592,7 +592,13 @@ class SyncServer @Inject constructor(
                 runCatching { refreshTunnelAdvertisement() }
                 // Slice 5 — the contacts safety net: a missed
                 // observer notification converges within 30 s.
-                runCatching { recheckContacts() }
+                // Only with an authenticated session to push to:
+                // re-reading the whole contacts provider every
+                // 30 s with nobody connected is pure battery cost
+                // (the next connect snapshots contacts anyway).
+                if (sessions.keys.any { it.isAuthenticated }) {
+                    runCatching { recheckContacts() }
+                }
             }
         }
     }

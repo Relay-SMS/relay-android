@@ -85,7 +85,7 @@ class PowerManagerSyncWakelock @Inject constructor(
         val lock = wakeLock ?: return
         synchronized(countLock) {
             if (holders == 0) {
-                runCatching { lock.acquire() }
+                runCatching { lock.acquire(ACQUIRE_TIMEOUT_MS) }
                     .onSuccess { holders = 1 }
                     .onFailure { t -> Timber.w(t, "SyncWakelock: acquire failed") }
             } else {
@@ -114,6 +114,15 @@ class PowerManagerSyncWakelock @Inject constructor(
 
     companion object {
         private const val TAG = "Relay:Sync"
+
+        /**
+         * Hard cap on one hold. The stream normally releases in
+         * its `finally`; the timeout is the backstop for a stream
+         * that hangs without completing, so it can never keep the
+         * CPU awake indefinitely. Thirty minutes is far above a
+         * normal LAN sync stream.
+         */
+        internal const val ACQUIRE_TIMEOUT_MS: Long = 30L * 60L * 1_000L
     }
 }
 
