@@ -180,10 +180,17 @@ class ClientConnectionManagerLoopTest {
         runCurrent()
         advanceTimeBy(30_000)
         runCurrent()
-        advanceTimeBy(30_000)
+        advanceTimeBy(60_000)
         runCurrent()
-        // 1, 2, 5, 10, 30, 30 (capped) — the wakeup changes nothing
-        // for a hub that is genuinely unreachable.
+        advanceTimeBy(120_000)
+        runCurrent()
+        advanceTimeBy(300_000)
+        runCurrent()
+        advanceTimeBy(300_000)
+        runCurrent()
+        // 1, 2, 5, 10, 30, 60, 120, 300, 300 (capped at 5 min) —
+        // the wakeup changes nothing for a hub that is genuinely
+        // unreachable.
         assertThat(h.attemptTimes).containsExactly(
             0L,
             1_000L,
@@ -191,7 +198,10 @@ class ClientConnectionManagerLoopTest {
             8_000L,
             18_000L,
             48_000L,
-            78_000L,
+            108_000L,
+            228_000L,
+            528_000L,
+            828_000L,
         ).inOrder()
     }
 
