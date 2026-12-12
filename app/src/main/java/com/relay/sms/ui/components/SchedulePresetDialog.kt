@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +30,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
+import com.relay.sms.domain.licensing.ProFeature
+import com.relay.sms.domain.scheduler.RecurrenceCadence
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.util.rememberChatFormatters
 
 /**
@@ -49,8 +56,8 @@ import com.relay.sms.ui.util.rememberChatFormatters
  */
 @Composable
 fun SchedulePresetDialog(
-    onPresetSelected: (Long) -> Unit,
-    onPickCustom: () -> Unit,
+    onPresetSelected: (Long, RecurrenceCadence?) -> Unit,
+    onPickCustom: (RecurrenceCadence?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val formatters = rememberChatFormatters()
@@ -76,6 +83,13 @@ fun SchedulePresetDialog(
     }
     var selectedPreset by remember { mutableStateOf<Long?>(null) }
     var customSelected by remember { mutableStateOf(false) }
+    // Relay Pro — recurring scheduled messages are Pro (one-time
+    // scheduling above stays free). Pro users pick a repeat
+    // cadence below; free users see the dimmed row with the PRO
+    // pill and tapping explains.
+    val isPro = rememberIsPro()
+    var cadence by remember { mutableStateOf<RecurrenceCadence?>(null) }
+    var proExplainOpen by remember { mutableStateOf(false) }
     RelayDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.schedule_preset_title),
@@ -98,6 +112,60 @@ fun SchedulePresetDialog(
                     customSelected = true
                 },
             )
+            if (isPro) {
+                Text(
+                    text = stringResource(R.string.schedule_repeat_label),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                )
+                SchedulePresetRadioRow(
+                    label = stringResource(R.string.schedule_repeat_none),
+                    selected = cadence == null,
+                    onClick = { cadence = null },
+                )
+                SchedulePresetRadioRow(
+                    label = stringResource(R.string.schedule_repeat_daily),
+                    selected = cadence == RecurrenceCadence.DAILY,
+                    onClick = { cadence = RecurrenceCadence.DAILY },
+                )
+                SchedulePresetRadioRow(
+                    label = stringResource(R.string.schedule_repeat_weekly),
+                    selected = cadence == RecurrenceCadence.WEEKLY,
+                    onClick = { cadence = RecurrenceCadence.WEEKLY },
+                )
+                SchedulePresetRadioRow(
+                    label = stringResource(R.string.schedule_repeat_monthly),
+                    selected = cadence == RecurrenceCadence.MONTHLY,
+                    onClick = { cadence = RecurrenceCadence.MONTHLY },
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { proExplainOpen = true }
+                        .padding(vertical = 12.dp)
+                        .proDim(false),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = false, onClick = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.pro_feature_recurring_scheduled),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ProPill()
+                }
+            }
+            if (proExplainOpen) {
+                ProExplainDialog(
+                    feature = ProFeature.RECURRING_SCHEDULED,
+                    onDismiss = { proExplainOpen = false },
+                )
+            }
         },
         confirmButton = {
             RelayTextButton(
@@ -105,9 +173,9 @@ fun SchedulePresetDialog(
                 enabled = selectedPreset != null || customSelected,
                 onClick = {
                     if (customSelected) {
-                        onPickCustom()
+                        onPickCustom(cadence)
                     } else {
-                        selectedPreset?.let(onPresetSelected)
+                        selectedPreset?.let { onPresetSelected(it, cadence) }
                     }
                 },
                 confirm = true,

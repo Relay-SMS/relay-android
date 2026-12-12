@@ -104,6 +104,7 @@ import com.relay.sms.R
 import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.stickers.parseChunkTransfer
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
@@ -123,6 +124,10 @@ import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RoundedSquareActionButton
 import com.relay.sms.ui.components.RoundedSquareActionRow
 import com.relay.sms.ui.components.rememberAttachmentOpener
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.screens.media.MediaGalleryViewModel
 import com.relay.sms.ui.screens.media.MediaTile
 import com.relay.sms.ui.screens.notes.NoteMediaTile
@@ -1090,6 +1095,9 @@ private fun NoteDetailsActionRows(
     onDelete: () -> Unit,
 ) {
     val canExportNow = canExport && !isExporting
+    // Barebones licensing — PDF export is Pro (dim + pill + explain).
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
     Column(modifier = Modifier.padding(top = 16.dp)) {
         RelaySettingsGroup {
             item(onClick = onRename) {
@@ -1098,11 +1106,20 @@ private fun NoteDetailsActionRows(
                     title = stringResource(R.string.note_rename_title),
                 )
             }
-            item(onClick = if (canExportNow) onExportPdf else null) {
+            item(
+                onClick = when {
+                    !canExportNow -> null
+                    isPro -> onExportPdf
+                    else -> ({ proExplainOpen = true })
+                },
+            ) {
                 RelaySettingRow(
                     iconPainter = painterResource(R.drawable.ic_export_pdf),
                     title = stringResource(R.string.action_export_pdf),
-                    modifier = Modifier.alpha(if (canExportNow) 1f else DISABLED_ALPHA),
+                    modifier = Modifier
+                        .alpha(if (canExportNow) 1f else DISABLED_ALPHA)
+                        .proDim(isPro),
+                    trailing = if (isPro) null else ({ ProPill() }),
                 )
             }
             item(onClick = onChatColors) {
@@ -1118,6 +1135,12 @@ private fun NoteDetailsActionRows(
                 )
             }
         }
+    }
+    if (proExplainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.PDF_EXPORT,
+            onDismiss = { proExplainOpen = false },
+        )
     }
 }
 
@@ -1865,6 +1888,10 @@ private fun DetailsMenuGroup(
 ) {
     var addContactMenuOpen by remember { mutableStateOf(false) }
     val canExportNow = canExport && !isExporting
+    // Barebones licensing — PDF export and moving into the Vault are
+    // Pro (dim + pill + explain); moving out stays open.
+    val isPro = rememberIsPro()
+    var proExplainFeature by remember { mutableStateOf<ProFeature?>(null) }
     RelaySettingsGroup {
         item(onClick = if (canSchedule) actions.onSchedule else null) {
             RelaySettingRow(
@@ -1873,11 +1900,20 @@ private fun DetailsMenuGroup(
                 modifier = Modifier.alpha(if (canSchedule) 1f else DISABLED_ALPHA),
             )
         }
-        item(onClick = if (canExportNow) actions.onExportPdf else null) {
+        item(
+            onClick = when {
+                !canExportNow -> null
+                isPro -> actions.onExportPdf
+                else -> ({ proExplainFeature = ProFeature.PDF_EXPORT })
+            },
+        ) {
             RelaySettingRow(
                 iconPainter = painterResource(R.drawable.ic_export_pdf),
                 title = stringResource(R.string.action_export_pdf),
-                modifier = Modifier.alpha(if (canExportNow) 1f else DISABLED_ALPHA),
+                modifier = Modifier
+                    .alpha(if (canExportNow) 1f else DISABLED_ALPHA)
+                    .proDim(isPro),
+                trailing = if (isPro) null else ({ ProPill() }),
             )
         }
         item(onClick = actions.onChatColors) {
@@ -1971,15 +2007,30 @@ private fun DetailsMenuGroup(
         }
         val moveVaultAction = actions.onMoveVault
         if (moveVaultAction != null) {
-            item(onClick = moveVaultAction) {
+            val vaultGated = !isPro && !conversation.inVault
+            item(
+                onClick = if (vaultGated) {
+                    ({ proExplainFeature = ProFeature.VAULT })
+                } else {
+                    moveVaultAction
+                },
+            ) {
                 RelaySettingRow(
                     icon = if (conversation.inVault) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
                     title = stringResource(
                         if (conversation.inVault) R.string.vault_move_out else R.string.vault_move_in,
                     ),
+                    modifier = Modifier.proDim(!vaultGated),
+                    trailing = if (vaultGated) ({ ProPill() }) else null,
                 )
             }
         }
+    }
+    proExplainFeature?.let { feature ->
+        ProExplainDialog(
+            feature = feature,
+            onDismiss = { proExplainFeature = null },
+        )
     }
 }
 
