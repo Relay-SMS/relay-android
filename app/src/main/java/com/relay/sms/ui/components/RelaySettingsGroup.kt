@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.relay.sms.R
+import com.relay.sms.ui.screens.license.ProPill
 
 /**
  * Grouped settings primitives in the M3 Expressive grouped-list format:
@@ -298,6 +299,7 @@ fun RelaySwitchRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     infoText: String? = null,
+    showProPill: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     var infoOpen by remember { mutableStateOf(false) }
@@ -320,22 +322,28 @@ fun RelaySwitchRow(
             subtitle = subtitle,
             modifier = modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
             trailing = {
-                Switch(
-                    checked = checked,
-                    onCheckedChange = null,
-                    colors = switchColors,
-                    thumbContent = if (checked) {
-                        {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(SwitchDefaults.IconSize),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (showProPill) ProPill()
+                    Switch(
+                        checked = checked,
+                        onCheckedChange = null,
+                        colors = switchColors,
+                        thumbContent = if (checked) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
             },
         )
     } else {

@@ -20,10 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Phone
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,10 +67,10 @@ fun PhoneActionsDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    AlertDialog(
+    RelayDialog(
         onDismissRequest = onDismiss,
-        title = { Text(number, style = MaterialTheme.typography.titleMedium) },
-        text = { Text(stringResource(R.string.phone_action_subtitle)) },
+        title = number,
+        content = { Text(stringResource(R.string.phone_action_subtitle)) },
         confirmButton = {
             // Material3 stacks the action list inside `confirmButton`. We pick a Column so
             // the three actions wrap vertically — readable on every width without truncation.

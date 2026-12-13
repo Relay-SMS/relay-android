@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,15 +27,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,27 +83,18 @@ import com.relay.sms.ui.theme.onBrandBlue
  * box by a vertical divider.
  *
  * Tapping the box itself explains what filters do; tapping the
- * chevron opens the configuration dialog with the rules.
+ * wide chevron area opens the full-screen filters manager.
  * Authoring (add / edit / switch on) is Pro — the explain dialog
  * for free users — while existing rules stay visible in the
- * configuration dialog, keep filing, and can be switched off or
+ * manager screen, keep filing, and can be switched off or
  * deleted without Pro.
  */
 @Composable
 internal fun CustomFiltersSection(
-    rules: List<CustomFilterRule>,
-    customCategories: List<CustomCategory>,
     isPro: Boolean,
-    onSave: (CustomFilterRule) -> Unit,
-    onSetEnabled: (CustomFilterRule, Boolean) -> Unit,
-    onDelete: (CustomFilterRule) -> Unit,
+    onOpen: () -> Unit,
 ) {
     var explainOpen by remember { mutableStateOf(false) }
-    var configOpen by remember { mutableStateOf(false) }
-    var editorFor by remember { mutableStateOf<CustomFilterRule?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var deleteFor by remember { mutableStateOf<CustomFilterRule?>(null) }
-    var proExplainOpen by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
 
     Row(
@@ -107,8 +102,7 @@ internal fun CustomFiltersSection(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .background(relayGroupColor())
-            .padding(end = 4.dp),
+            .background(relayGroupColor()),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -154,14 +148,22 @@ internal fun CustomFiltersSection(
                 )
             }
         }
-        // The divider marks the chevron as its own tap target:
-        // the box explains, the arrow configures.
+        // Divider sits well left of the chevron: the whole
+        // 88dp-wide area to its right opens the manager, so
+        // the tap target is much bigger than the arrow itself
+        // (Kristin 2026-12-13).
         Box(
             modifier = Modifier
                 .size(width = 1.dp, height = 24.dp)
                 .background(cs.outlineVariant),
         )
-        IconButton(onClick = { configOpen = true }) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .width(88.dp)
+                .height(72.dp)
+                .clickable(onClick = onOpen),
+        ) {
             Icon(
                 imageVector = Icons.Outlined.ChevronRight,
                 contentDescription = stringResource(R.string.custom_filters_configure),
@@ -174,29 +176,39 @@ internal fun CustomFiltersSection(
     if (explainOpen) {
         CustomFiltersExplainDialog(onDismiss = { explainOpen = false })
     }
-    if (configOpen) {
-        CustomFiltersConfigDialog(
-            rules = rules,
-            customCategories = customCategories,
-            isPro = isPro,
-            onDismiss = { configOpen = false },
-            onAdd = { if (isPro) creating = true else proExplainOpen = true },
-            onEdit = { rule -> if (isPro) editorFor = rule else proExplainOpen = true },
-            onSetEnabled = { rule, enabled ->
-                if (enabled && !isPro) {
-                    proExplainOpen = true
-                } else {
-                    onSetEnabled(rule, enabled)
-                }
-            },
-            onDelete = { rule -> deleteFor = rule },
-        )
-    }
+}
+
+/**
+ * Full-screen custom filters manager (Kristin 2026-12-13):
+ * the old configuration popup was too small and jammed, so
+ * rules get a proper screen — description, spacious rule
+ * rows, add at the foot — and add/edit opens its own
+ * full-screen editor. Existing rules stay visible, keep
+ * filing, and can be switched off or deleted without Pro;
+ * authoring prompts to upgrade.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CustomFiltersScreen(
+    rules: List<CustomFilterRule>,
+    customCategories: List<CustomCategory>,
+    isPro: Boolean,
+    onBack: () -> Unit,
+    onSave: (CustomFilterRule) -> Unit,
+    onSetEnabled: (CustomFilterRule, Boolean) -> Unit,
+    onDelete: (CustomFilterRule) -> Unit,
+) {
+    var editorFor by remember { mutableStateOf<CustomFilterRule?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var deleteFor by remember { mutableStateOf<CustomFilterRule?>(null) }
+    var proExplainOpen by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+
     if (creating || editorFor != null) {
-        FilterRuleEditorDialog(
+        FilterRuleEditorScreen(
             existing = editorFor,
             customCategories = customCategories,
-            onDismiss = {
+            onBack = {
                 creating = false
                 editorFor = null
             },
@@ -206,7 +218,100 @@ internal fun CustomFiltersSection(
                 editorFor = null
             },
         )
+        return
     }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.custom_filters_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.custom_filters_description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.custom_filters_explain_existing),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+            if (rules.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.custom_filters_empty),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            }
+            for (rule in rules) {
+                FilterRuleRow(
+                    rule = rule,
+                    customCategories = customCategories,
+                    onEdit = {
+                        if (isPro) editorFor = rule else proExplainOpen = true
+                    },
+                    onSetEnabled = { enabled ->
+                        if (enabled && !isPro) {
+                            proExplainOpen = true
+                        } else {
+                            onSetEnabled(rule, enabled)
+                        }
+                    },
+                    onDelete = { deleteFor = rule },
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .clip(CircleShape)
+                    .background(cs.surfaceContainerHigh)
+                    .alpha(if (isPro) 1f else 0.5f)
+                    .clickable {
+                        if (isPro) creating = true else proExplainOpen = true
+                    }
+                    .padding(horizontal = 16.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.Add,
+                    contentDescription = null,
+                    tint = cs.onSurface,
+                    modifier = Modifier.size(24.dp),
+                )
+                Text(
+                    text = stringResource(R.string.custom_filter_add),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = cs.onSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 12.dp),
+                )
+                if (!isPro) ProPill()
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
     val deleteTarget = deleteFor
     if (deleteTarget != null) {
         RelayDialog(
@@ -273,95 +378,6 @@ private fun CustomFiltersExplainDialog(onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
             )
-        },
-        confirmButton = {
-            RelayPillButton(
-                text = stringResource(R.string.action_close),
-                onClick = onDismiss,
-            )
-        },
-    )
-}
-
-/**
- * The configuration dialog behind the chevron: the user's rules
- * in creation order (first match wins), each a rounded pill row
- * with its on/off switch, tap-to-edit, and delete, plus the
- * add-filter pill at the foot.
- */
-@Composable
-private fun CustomFiltersConfigDialog(
-    rules: List<CustomFilterRule>,
-    customCategories: List<CustomCategory>,
-    isPro: Boolean,
-    onDismiss: () -> Unit,
-    onAdd: () -> Unit,
-    onEdit: (CustomFilterRule) -> Unit,
-    onSetEnabled: (CustomFilterRule, Boolean) -> Unit,
-    onDelete: (CustomFilterRule) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    RelayDialog(
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.custom_filters_title),
-        content = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.custom_filters_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                )
-                if (rules.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.custom_filters_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                }
-                for (rule in rules) {
-                    FilterRuleRow(
-                        rule = rule,
-                        customCategories = customCategories,
-                        onEdit = { onEdit(rule) },
-                        onSetEnabled = { enabled -> onSetEnabled(rule, enabled) },
-                        onDelete = { onDelete(rule) },
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(CircleShape)
-                        .background(cs.surfaceContainerHigh)
-                        .alpha(if (isPro) 1f else 0.5f)
-                        .clickable(onClick = onAdd)
-                        .padding(horizontal = 16.dp),
-                ) {
-                    Icon(
-                        Icons.Outlined.Add,
-                        contentDescription = null,
-                        tint = cs.onSurface,
-                        modifier = Modifier.size(24.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.custom_filter_add),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = cs.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 12.dp),
-                    )
-                    if (!isPro) ProPill()
-                }
-            }
         },
         confirmButton = {
             RelayPillButton(
@@ -485,18 +501,19 @@ private fun FilterChoicePill(
 }
 
 /**
- * The rule editor: match type (sender / keyword / category), the
+ * The full-screen rule editor: match type (sender / keyword / category), the
  * value (text, or a built-in category for a category rule), and
  * the target category (built-ins plus the user's customs). Save
  * stays disabled until the value and target are both chosen.
  * Choices are pills and the value field is the search pill's
- * shape, so nothing in the dialog is a rectangle.
+ * shape, so nothing on the screen is a rectangle.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FilterRuleEditorDialog(
+private fun FilterRuleEditorScreen(
     existing: CustomFilterRule?,
     customCategories: List<CustomCategory>,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onConfirm: (CustomFilterRule) -> Unit,
 ) {
     var matchType by remember {
@@ -523,91 +540,67 @@ private fun FilterRuleEditorDialog(
     val targetValid = targetBuiltin != null || targetCustomId != null
     val cs = MaterialTheme.colorScheme
 
-    RelayDialog(
-        onDismissRequest = onDismiss,
-        title = stringResource(
-            if (existing == null) {
-                R.string.custom_filter_new_title
-            } else {
-                R.string.custom_filter_edit_title
-            },
-        ),
-        content = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Text(
-                    text = stringResource(R.string.custom_filter_match_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for (type in CustomFilterRule.MatchType.entries) {
-                        FilterChoicePill(
-                            label = stringResource(
-                                when (type) {
-                                    CustomFilterRule.MatchType.SENDER ->
-                                        R.string.custom_filter_match_sender
-                                    CustomFilterRule.MatchType.KEYWORD ->
-                                        R.string.custom_filter_match_keyword
-                                    CustomFilterRule.MatchType.CATEGORY ->
-                                        R.string.custom_filter_match_category
-                                },
-                            ),
-                            chosen = matchType == type,
-                            onClick = { matchType = type },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-                if (matchType == CustomFilterRule.MatchType.CATEGORY) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for (category in MessageCategory.entries) {
-                            FilterChoicePill(
-                                label = categoryLabel(category),
-                                chosen = matchCategory == category,
-                                onClick = { matchCategory = category },
-                            )
-                        }
-                    }
-                } else {
-                    RelayTextField(
-                        value = matchValue,
-                        onValueChange = {
-                            matchValue = it.take(CustomFilterRule.MAX_MATCH_VALUE_CHARS)
-                        },
-                        placeholder = stringResource(
-                            if (matchType == CustomFilterRule.MatchType.SENDER) {
-                                R.string.custom_filter_sender_hint
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        stringResource(
+                            if (existing == null) {
+                                R.string.custom_filter_new_title
                             } else {
-                                R.string.custom_filter_keyword_hint
+                                R.string.custom_filter_edit_title
                             },
                         ),
-                        singleLine = true,
-                        cornerRadius = 24.dp,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.custom_filter_match_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (type in CustomFilterRule.MatchType.entries) {
+                    FilterChoicePill(
+                        label = stringResource(
+                            when (type) {
+                                CustomFilterRule.MatchType.SENDER ->
+                                    R.string.custom_filter_match_sender
+                                CustomFilterRule.MatchType.KEYWORD ->
+                                    R.string.custom_filter_match_keyword
+                                CustomFilterRule.MatchType.CATEGORY ->
+                                    R.string.custom_filter_match_category
+                            },
+                        ),
+                        chosen = matchType == type,
+                        onClick = { matchType = type },
                     )
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = stringResource(R.string.custom_filter_move_to),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            if (matchType == CustomFilterRule.MatchType.CATEGORY) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -615,30 +608,69 @@ private fun FilterRuleEditorDialog(
                     for (category in MessageCategory.entries) {
                         FilterChoicePill(
                             label = categoryLabel(category),
-                            chosen = targetBuiltin == category,
-                            onClick = {
-                                targetBuiltin = category
-                                targetCustomId = null
-                            },
-                        )
-                    }
-                    for (custom in customCategories) {
-                        FilterChoicePill(
-                            label = custom.name,
-                            chosen = targetCustomId == custom.id,
-                            onClick = {
-                                targetCustomId = custom.id
-                                targetBuiltin = null
-                            },
+                            chosen = matchCategory == category,
+                            onClick = { matchCategory = category },
                         )
                     }
                 }
+            } else {
+                RelayTextField(
+                    value = matchValue,
+                    onValueChange = {
+                        matchValue = it.take(CustomFilterRule.MAX_MATCH_VALUE_CHARS)
+                    },
+                    placeholder = stringResource(
+                        if (matchType == CustomFilterRule.MatchType.SENDER) {
+                            R.string.custom_filter_sender_hint
+                        } else {
+                            R.string.custom_filter_keyword_hint
+                        },
+                    ),
+                    singleLine = true,
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                )
             }
-        },
-        confirmButton = {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.custom_filter_move_to),
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (category in MessageCategory.entries) {
+                    FilterChoicePill(
+                        label = categoryLabel(category),
+                        chosen = targetBuiltin == category,
+                        onClick = {
+                            targetBuiltin = category
+                            targetCustomId = null
+                        },
+                    )
+                }
+                for (custom in customCategories) {
+                    FilterChoicePill(
+                        label = custom.name,
+                        chosen = targetCustomId == custom.id,
+                        onClick = {
+                            targetCustomId = custom.id
+                            targetBuiltin = null
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
             RelayPillButton(
                 text = stringResource(R.string.action_save),
                 enabled = valueValid && targetValid,
+                modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     onConfirm(
                         CustomFilterRule(
@@ -657,12 +689,7 @@ private fun FilterRuleEditorDialog(
                     )
                 },
             )
-        },
-        dismissButton = {
-            RelayTextButton(
-                text = stringResource(R.string.action_cancel),
-                onClick = onDismiss,
-            )
-        },
-    )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
 }

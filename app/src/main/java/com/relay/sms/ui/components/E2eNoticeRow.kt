@@ -15,10 +15,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -131,16 +129,18 @@ fun E2eNoticeRow(
  */
 @Composable
 fun CarrierCooldownDialog(contactName: String, onDismiss: () -> Unit) {
-    AlertDialog(
+    RelayDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.carrier_cooldown_title)) },
-        text = {
+        title = stringResource(R.string.carrier_cooldown_title),
+        content = {
             Text(stringResource(R.string.carrier_cooldown_body, contactName))
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(android.R.string.ok))
-            }
+            RelayTextButton(
+                text = stringResource(android.R.string.ok),
+                onClick = onDismiss,
+                confirm = true,
+            )
         },
     )
 }

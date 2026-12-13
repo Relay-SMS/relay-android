@@ -16,7 +16,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
@@ -102,6 +106,38 @@ fun GifGrid(
     var gifs by remember { mutableStateOf<List<GifItem>>(emptyList()) }
     var showUnavailable by remember { mutableStateOf(false) }
     var downloadingId by remember { mutableStateOf<String?>(null) }
+    // Recently used GIFs (Kristin 2026-12-13): only slugs are
+    // stored, fresh URLs come from the Items API on tab open.
+    val recentsStore = remember(context) { PickerRecentsStore(context.applicationContext) }
+    val recentSlugs by recentsStore.gifRecents.collectAsState(initial = emptyList())
+    var recentGifs by remember { mutableStateOf<List<GifItem>>(emptyList()) }
+    LaunchedEffect(recentSlugs) {
+        recentGifs = if (recentSlugs.isEmpty()) {
+            emptyList()
+        } else {
+            when (val result = provider.items(recentSlugs)) {
+                is Outcome.Success -> result.value
+                is Outcome.Failure -> emptyList()
+            }
+        }
+    }
+
+    fun selectGif(gif: GifItem) {
+        if (downloadingId != null) return
+        downloadingId = gif.id
+        scope.launch {
+            when (val downloaded = provider.download(gif, keepOversizeGif)) {
+                is Outcome.Success -> {
+                    recentsStore.recordGif(gif.id)
+                    onGifSelected(downloaded.value.toString())
+                }
+                is Outcome.Failure -> {
+                    Timber.w("GifGrid: GIF download failed for ${gif.id}")
+                }
+            }
+            downloadingId = null
+        }
+    }
 
     LaunchedEffect(query) {
         val requested = query
@@ -124,6 +160,36 @@ fun GifGrid(
     }
 
     Column(modifier = modifier) {
+        if (query.isBlank() && recentGifs.isNotEmpty()) {
+            PickerRecentsHeader(
+                headerStart = 16.dp,
+                onClear = { scope.launch { recentsStore.clearGifs() } },
+            )
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = GIF_GRID_GAP),
+                horizontalArrangement = Arrangement.spacedBy(GIF_GRID_GAP),
+            ) {
+                itemsIndexed(recentGifs, key = { _, gif -> "recent-${gif.id}" }) { _, gif ->
+                    val ratio = if (gif.width > 0 && gif.height > 0) {
+                        gif.width.toFloat() / gif.height.toFloat()
+                    } else {
+                        1f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(RECENT_GIF_HEIGHT)
+                            .width(RECENT_GIF_HEIGHT * ratio),
+                    ) {
+                        GifTile(
+                            gif = gif,
+                            enabled = downloadingId == null,
+                            onClick = { selectGif(gif) },
+                        )
+                    }
+                }
+            }
+        }
         if (showUnavailable) {
             Text(
                 text = stringResource(R.string.gif_search_unavailable),
@@ -156,22 +222,7 @@ fun GifGrid(
                     GifTile(
                         gif = gif,
                         enabled = downloadingId == null,
-                        onClick = {
-                            if (downloadingId == null) {
-                                downloadingId = gif.id
-                                scope.launch {
-                                    when (
-                                        val downloaded = provider.download(gif, keepOversizeGif)
-                                    ) {
-                                        is Outcome.Success -> onGifSelected(downloaded.value.toString())
-                                        is Outcome.Failure -> {
-                                            Timber.w("GifGrid: GIF download failed for ${gif.id}")
-                                        }
-                                    }
-                                    downloadingId = null
-                                }
-                            }
-                        },
+                        onClick = { selectGif(gif) },
                     )
                 }
             }
@@ -244,3 +295,6 @@ private fun GifTile(gif: GifItem, enabled: Boolean, onClick: () -> Unit) {
 private const val GIF_COLUMNS = 2
 private val GIF_GRID_GAP = 4.dp
 private val GIF_TILE_CORNER = 12.dp
+
+/** Recently used row tile height; width follows each GIF's ratio. */
+private val RECENT_GIF_HEIGHT = 84.dp

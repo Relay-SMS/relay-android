@@ -391,10 +391,10 @@ write at most.
 
 `display_settings` (display-settings sync) is the
 Display-settings snapshot, hub → client only — the mirror of
-`encryption_settings`: the phone's three conversation-list
+`encryption_settings`: the phone's conversation-list
 display choices after every `sync_request` (right after
 `encryption_settings`, before `custom_categories`) and whenever
-any of the three changes on the phone. The phone is the source
+any of them changes on the phone. The phone is the source
 of truth: the receiver replaces its copy wholesale. Fields, all
 required: `show_avatars` (the list-row avatar, default `true`),
 `show_categories` (the category tab row, default `true`),
@@ -406,7 +406,9 @@ override the Relay profile, default `true`; optional on the
 wire so older hubs still parse — absent means `true`), and
 `link_previews_enabled` (whether link preview cards may fetch
 page metadata/images, default `true`; optional on the wire —
-absent means `true`). A linked device
+absent means `true`), `show_vault_tab` and `show_scheduled_tab`
+(the opt-in Vault / Scheduled bottom tabs, default `false`
+each; optional on the wire — absent means hidden). A linked device
 writes one value back with `set_display_setting` (below); the
 re-send of this frame is the confirmation the other linked
 devices apply. A null read on the phone skips the frame (the
@@ -414,10 +416,10 @@ defaults would wrongly overwrite a linked device's newer state).
 
 `set_display_setting` (display-settings sync) is the
 Display-settings write-back, client → server only — the mirror
-of `set_encryption_setting`: `setting` is one of the four
+of `set_encryption_setting`: `setting` is one of the
 snapshot field names (`show_avatars`, `show_categories`,
 `preview_lines`, `use_address_book_photos`,
-`link_previews_enabled`), `value` is the new
+`link_previews_enabled`, `show_vault_tab`, `show_scheduled_tab`), `value` is the new
 state — a boolean for the toggles, `1` or `2` for `preview_lines` (REQUIRED — a
 missing flag is malformed, and a known key with a value of the
 wrong shape is malformed too). The phone applies it to its own

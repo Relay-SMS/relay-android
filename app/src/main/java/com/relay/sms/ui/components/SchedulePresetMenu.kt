@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -41,9 +42,10 @@ import com.relay.sms.ui.util.rememberChatFormatters
 
 /**
  * Round 13 — the long-press schedule menu on the send button. A small popup with
- * four preset times across the next 24 hours ([schedulePresets]), then a divider
- * and "Pick date and time" at the bottom, which opens the existing DatePicker →
- * TimePicker scheduling flow. Same overlay pattern as the quick-reaction bar (a
+ * four preset times across the next 24 hours ([schedulePresets]), then a divider,
+ * "Pick date and time" (the existing DatePicker → TimePicker scheduling flow),
+ * and "Schedule with repeat…" (the preset dialog, where the Pro repeat picker
+ * — none / daily / weekly / monthly / custom — sits under the same times). Same overlay pattern as the quick-reaction bar (a
  * [DropdownMenu] floating near the button, dismissing on an outside tap) and the
  * same 150ms fade + slight scale on appear and dismiss. Tapping a preset schedules
  * through the caller's [onPresetSelected] (the existing `scheduleSend` path) — it
@@ -67,6 +69,7 @@ fun SchedulePresetMenu(
     onDismissRequest: () -> Unit,
     onPresetSelected: (Long) -> Unit,
     onPickDateTime: () -> Unit,
+    onScheduleWithRepeat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val formatters = rememberChatFormatters()
@@ -154,6 +157,19 @@ fun SchedulePresetMenu(
                 text = { Text(stringResource(R.string.schedule_pick_date_time)) },
                 onClick = {
                     onPickDateTime()
+                    onDismissRequest()
+                },
+            )
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Repeat,
+                        contentDescription = null,
+                    )
+                },
+                text = { Text(stringResource(R.string.schedule_with_repeat)) },
+                onClick = {
+                    onScheduleWithRepeat()
                     onDismissRequest()
                 },
             )

@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -143,12 +144,40 @@ fun StickerGrid(
         }.let { if (it < 0) packResults.size else it }
         packResults.toMutableList<StickerPack?>().apply { add(insertAt, null) }
     }
+    // Recently used row at the top (Kristin 2026-12-13), hidden
+    // while searching. A removed pack's stickers drop out on
+    // their own; an inactive pack's stay, dimmed, like its section.
+    val recentsStore = remember(context) { PickerRecentsStore(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    val storedRecents by recentsStore.stickerRecents.collectAsState(initial = emptyList())
+    val resolvedRecents = remember(storedRecents, packs, searching) {
+        if (searching) {
+            emptyList()
+        } else {
+            storedRecents.mapNotNull { recent ->
+                if (recent.packId == null) {
+                    ResolvedStickerRecent(recent, null, null)
+                } else {
+                    val pack = packs.firstOrNull { it.id == recent.packId }
+                    val item = pack?.items?.firstOrNull { it.file == recent.file }
+                    if (pack != null && item != null) {
+                        ResolvedStickerRecent(recent, pack, item)
+                    } else {
+                        null
+                    }
+                }
+            }
+        }
+    }
+    val showRecents = resolvedRecents.isNotEmpty()
+
     // Item index where each section starts in the grid (its
     // header, or its first sticker while searching), -1 when the
     // section emits nothing. The bottom pack bar taps scroll to
     // these, and the visible-section highlight reads them back.
-    val sectionStarts = remember(sections, searching, builtinResults) {
+    val sectionStarts = remember(sections, searching, builtinResults, showRecents) {
         var next = if (builtinResults.isEmpty() && packResults.all { it.items.isEmpty() }) 1 else 0
+        if (showRecents) next += 2
         sections.map { pack ->
             when {
                 pack == null && searching && builtinResults.isEmpty() -> -1
@@ -166,7 +195,6 @@ fun StickerGrid(
         }
     }
     val gridState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
     val activeSection by remember(sectionStarts) {
         derivedStateOf {
             val firstVisible = gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
@@ -204,6 +232,26 @@ fun StickerGrid(
                     }
                 }
             }
+            if (showRecents) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header-recents") {
+                    PickerRecentsHeader(
+                        headerStart = headerStart,
+                        onClear = { scope.launch { recentsStore.clearStickers() } },
+                    )
+                }
+                item(span = { GridItemSpan(maxLineSpan) }, key = "recents-row") {
+                    RecentStickersRow(
+                        resolvedRecents = resolvedRecents,
+                        imageLoader = imageLoader,
+                        onRecord = { recent ->
+                            scope.launch { recentsStore.recordSticker(recent) }
+                        },
+                        onStickerSelected = onStickerSelected,
+                        onCustomStickerSelected = onCustomStickerSelected,
+                        onInactivePack = onInactivePack,
+                    )
+                }
+            }
             sections.forEach { pack ->
                 if (pack == null) {
                     if (!searching || builtinResults.isNotEmpty()) {
@@ -226,7 +274,14 @@ fun StickerGrid(
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
-                                    .clickable { onStickerSelected(emoji) }
+                                    .clickable {
+                                        scope.launch {
+                                            recentsStore.recordSticker(
+                                                StickerRecent(null, null, emoji),
+                                            )
+                                        }
+                                        onStickerSelected(emoji)
+                                    }
                                     .padding(8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -316,6 +371,11 @@ fun StickerGrid(
                                 item = item,
                                 onClick = {
                                     if (pack.active) {
+                                        scope.launch {
+                                            recentsStore.recordSticker(
+                                                StickerRecent(pack.id, item.file, item.emoji),
+                                            )
+                                        }
                                         onCustomStickerSelected(pack, item)
                                     } else {
                                         onInactivePack(pack)
@@ -610,3 +670,79 @@ private const val STICKER_CELL_MIN_DP = 96
 
 /** Rendered sticker size in the grid. */
 private const val STICKER_IMAGE_DP = 80
+
+/** A recent sticker resolved against the installed packs. */
+private data class ResolvedStickerRecent(
+    val recent: StickerRecent,
+    val pack: StickerPack?,
+    val item: StickerPackItem?,
+)
+
+/**
+ * The recently used sticker row: one horizontally scrolling row of
+ * the usual sticker cells, most recent first. Built-in and custom
+ * stickers mix in use order; an inactive pack's stickers stay
+ * dimmed and tap through to the swap prompt, like their section.
+ */
+@Composable
+private fun RecentStickersRow(
+    resolvedRecents: List<ResolvedStickerRecent>,
+    imageLoader: coil.ImageLoader,
+    onRecord: (StickerRecent) -> Unit,
+    onStickerSelected: (String) -> Unit,
+    onCustomStickerSelected: (StickerPack, StickerPackItem) -> Unit,
+    onInactivePack: (StickerPack) -> Unit,
+) {
+    val context = LocalContext.current
+    LazyRow(modifier = Modifier.fillMaxWidth()) {
+        itemsIndexed(
+            resolvedRecents,
+            key = { _, resolved -> "recent-${resolved.recent.key}" },
+        ) { _, resolved ->
+            val pack = resolved.pack
+            val item = resolved.item
+            Box(
+                modifier = Modifier
+                    .width(STICKER_CELL_MIN_DP.dp)
+                    .alpha(if (pack == null || pack.active) 1f else 0.5f),
+            ) {
+                if (pack == null || item == null) {
+                    val emoji = resolved.recent.emoji
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clickable {
+                                onRecord(resolved.recent)
+                                onStickerSelected(emoji)
+                            }
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(twemojiSvgAssetUri(emoji))
+                                .size(288)
+                                .build(),
+                            imageLoader = imageLoader,
+                            contentDescription = emoji,
+                            modifier = Modifier.size(STICKER_IMAGE_DP.dp),
+                        )
+                    }
+                } else {
+                    CustomStickerCell(
+                        pack = pack,
+                        item = item,
+                        onClick = {
+                            if (pack.active) {
+                                onRecord(resolved.recent)
+                                onCustomStickerSelected(pack, item)
+                            } else {
+                                onInactivePack(pack)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

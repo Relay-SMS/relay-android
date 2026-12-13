@@ -18,9 +18,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +52,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,8 +65,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -143,6 +149,15 @@ class EmojiPickerTabStore(context: Context) {
 private val Context.emojiPickerDataStore by preferencesDataStore(name = "emoji_picker")
 
 /**
+ * Too-many-packs overlay state + actions, bundled so the panel
+ * stays within the parameter limit. Null = no overlay.
+ */
+data class StickerPackLimitActions(
+    val onRemovePacks: () -> Unit,
+    val onUpgradeToPro: () -> Unit,
+)
+
+/**
  * The picker panel shell. It sits BELOW the composer (round 14 — the message box
  * stays visible above it, so picked emojis land in a draft the user can see).
  * Enters by growing from 0 to the midway height; the back arrow ([onClose] is
@@ -160,6 +175,7 @@ private val Context.emojiPickerDataStore by preferencesDataStore(name = "emoji_p
  * (the back route lives in the screens: a `BackHandler` on the picker's
  * open state — it was missing before round A and is added alongside).
  */
+@Suppress("LongParameterList")
 @Composable
 fun EmojiPickerPanel(
     selectedTab: EmojiPickerTab,
@@ -186,6 +202,12 @@ fun EmojiPickerPanel(
     /** Pack 3-dot menu: rename the pack. */
     onRenamePack: (StickerPack, String) -> Unit = { _, _ -> },
     onInactivePack: (StickerPack) -> Unit = {},
+    /**
+     * Free with more than three installed packs (Kristin
+     * 2026-12-13): non-null covers the sticker drawer with
+     * the too-many-packs overlay instead of pack swaps.
+     */
+    stickerPackLimit: StickerPackLimitActions? = null,
     /**
      * When non-null, the sticker tab's fixed bottom pack bar
      * shows its circled-plus ([PickerSearchAddButton]) opening
@@ -245,6 +267,9 @@ fun EmojiPickerPanel(
     // drag clamping to a stale, taller ceiling. Read the live values.
     val latestFullPx by rememberUpdatedState(fullPx)
     val latestMidwayPx by rememberUpdatedState(midwayPx)
+    val latestPackLimitOverlay by rememberUpdatedState(
+        stickerPackLimit != null && selectedTab == EmojiPickerTab.STICKER,
+    )
     var heightPx by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     var panelAnimation by remember { mutableStateOf<Job?>(null) }
@@ -330,6 +355,18 @@ fun EmojiPickerPanel(
         if (heightPx > fullPx) heightPx = fullPx
     }
 
+    // Too-many-packs overlay: open at least half-screen so the
+    // whole message and both buttons are visible (Kristin
+    // 2026-12-13). Dragging taller still works; dragging below
+    // midway is clamped while the overlay is up.
+    val packLimitOverlay = stickerPackLimit != null &&
+        selectedTab == EmojiPickerTab.STICKER
+    LaunchedEffect(packLimitOverlay, midwayPx) {
+        if (packLimitOverlay && !closing && heightPx in 1f..<midwayPx) {
+            animateHeightTo(midwayPx, SNAP_DURATION_MS)
+        }
+    }
+
     // Round 15 — live GIF search, debounced (see [GifLiveSearchEffect]).
     GifLiveSearchEffect(query = searchQuery, selectedTab = selectedTab)
 
@@ -339,7 +376,10 @@ fun EmojiPickerPanel(
                 panelAnimation?.cancel()
                 // Round A — the lower clamp is 0 now, not MIN_HEIGHT_DP:
                 // a drag down must be able to reach the close threshold.
-                heightPx = (heightPx - dragAmount).coerceIn(0f, latestFullPx)
+                heightPx = (heightPx - dragAmount).coerceIn(
+                    if (latestPackLimitOverlay) latestMidwayPx else 0f,
+                    latestFullPx,
+                )
             },
             onDragEnd = { endDrag() },
             onDragCancel = { endDrag() },
@@ -372,23 +412,136 @@ fun EmojiPickerPanel(
             },
             modifier = Modifier.padding(horizontal = 12.dp),
         )
-        PickerContent(
-            selectedTab = selectedTab,
-            query = searchQuery,
-            packs = packs,
-            onEmojiSelected = onEmojiSelected,
-            onStickerSelected = onStickerSelected,
-            onCustomStickerSelected = onCustomStickerSelected,
-            onViewPack = onViewPack,
-            onSharePack = onSharePack,
-            onRemovePack = onRemovePack,
-            onRenamePack = onRenamePack,
-            onInactivePack = onInactivePack,
-            onAddPackClick = onAddPackClick,
-            onGifSelected = onGifSelected,
-            keepOversizeGif = keepOversizeGif,
-            modifier = Modifier.weight(1f),
-        )
+        Box(modifier = Modifier.weight(1f)) {
+            PickerContent(
+                selectedTab = selectedTab,
+                query = searchQuery,
+                packs = packs,
+                onEmojiSelected = onEmojiSelected,
+                onStickerSelected = onStickerSelected,
+                onCustomStickerSelected = onCustomStickerSelected,
+                onViewPack = onViewPack,
+                onSharePack = onSharePack,
+                onRemovePack = onRemovePack,
+                onRenamePack = onRenamePack,
+                onInactivePack = onInactivePack,
+                onAddPackClick = onAddPackClick,
+                onGifSelected = onGifSelected,
+                keepOversizeGif = keepOversizeGif,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (packLimitOverlay) {
+                            Modifier.blur(18.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+            if (packLimitOverlay) {
+                StickerPackLimitOverlay(
+                    onRemovePacks = { stickerPackLimit?.onRemovePacks?.invoke() },
+                    onUpgradeToPro = { stickerPackLimit?.onUpgradeToPro?.invoke() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Free with more than three installed sticker packs (Kristin
+ * 2026-12-13): a 90%-opacity overlay over the whole sticker
+ * drawer, the grid blurred behind it. No pack toggles/swaps —
+ * the way out is removing packs down to three, or Relay Pro.
+ * Spacing/sizing match Kristin's mockup: 54dp mark, 20sp
+ * title, 16sp centred body, two equal 48dp pill buttons.
+ */
+@Composable
+private fun StickerPackLimitOverlay(
+    onRemovePacks: () -> Unit,
+    onUpgradeToPro: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .background(pickerPanelColor(cs).copy(alpha = 0.9f))
+            // Consume every tap so nothing behind the overlay
+            // (stickers, pack bar) can be reached.
+            .clickable(onClick = {}),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_splash_logo),
+                contentDescription = null,
+                tint = cs.onSurface,
+                modifier = Modifier.size(54.dp),
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+                text = stringResource(R.string.sticker_pack_limit_title),
+                color = cs.onSurface,
+                fontSize = 20.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = stringResource(R.string.sticker_pack_limit_body),
+                color = cs.onSurfaceVariant,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Spacer(modifier = Modifier.height(28.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(cs.surfaceVariant)
+                        .clickable(onClick = onRemovePacks),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.sticker_pack_limit_remove),
+                        color = cs.onSurface,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(cs.onSurface)
+                        .clickable(onClick = onUpgradeToPro),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.sticker_pack_limit_upgrade),
+                        color = com.relay.sms.ui.theme.brandBlue(),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -723,6 +876,7 @@ private fun PickerContent(
                 modifier = Modifier.fillMaxSize(),
                 query = query,
                 onEmojiSelected = onEmojiSelected,
+                showRecents = true,
             )
             EmojiPickerTab.GIF -> GifGrid(
                 modifier = Modifier.fillMaxSize(),

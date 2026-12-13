@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -67,6 +69,7 @@ import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.settings.VerificationCodeRetentionSection
 import com.relay.sms.ui.theme.BubbleColorPalette
 import com.relay.sms.ui.theme.RelayText
@@ -80,10 +83,17 @@ import com.relay.sms.ui.theme.RelayText
  * mute notifications, and every option the old category box
  * carried (mark all as read, delete all messages, delete after
  * 24 hours — or the verification-code retention for OTP).
- * Delete category sits at the bottom; Save applies the draft
+ * Save applies the draft; Delete category sits below it
  * whole. Nothing here applies until Save, except the one-shot
  * actions (mark all read / delete all), which keep their old
  * immediate behaviour and confirmations.
+ *
+ * [gated] is a custom category on the Free tier: the screen
+ * opens to look around (Kristin 2026-12-13), but every
+ * edit/use tap — name, colour, include/exclude, switches,
+ * mark read, delete all, Save, Delete — prompts to upgrade
+ * via [onGatedTap] instead of changing anything. Built-in
+ * categories are Free and never gated.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +109,11 @@ fun CategoryDetailsScreen(
     onDeleteAllRequested: (() -> Unit)?,
     onDeleteRequested: () -> Unit,
     onSetRetention: (VerificationCodeRetention) -> Unit,
+    gated: Boolean = false,
+    onGatedTap: () -> Unit = {},
+    isPro: Boolean = true,
+    onAutoDeleteProTap: () -> Unit = {},
+    onGrandfatheredAutoDeleteOff: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val defaultName = item.builtin?.let { categoryLabel(it) }
@@ -151,7 +166,15 @@ fun CategoryDetailsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.category_details)) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.category_details))
+                        if (gated) {
+                            Spacer(Modifier.width(8.dp))
+                            ProPill()
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -183,13 +206,28 @@ fun CategoryDetailsScreen(
                         color = cs.onSurfaceVariant,
                     )
                 }
-                RelayTextField(
-                    value = name,
-                    onValueChange = { name = it.take(CUSTOM_CATEGORY_NAME_MAX) },
-                    singleLine = true,
-                    placeholder = stringResource(R.string.custom_category_name_hint),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // Same filled pill geometry as RelaySearchField
+                // (48dp high, 24dp corners, 16dp side padding),
+                // without the search icon.
+                Box {
+                    RelayTextField(
+                        value = name,
+                        onValueChange = { name = it.take(CUSTOM_CATEGORY_NAME_MAX) },
+                        singleLine = true,
+                        readOnly = gated,
+                        placeholder = stringResource(R.string.custom_category_name_hint),
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    )
+                    if (gated) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable(onClick = onGatedTap),
+                        )
+                    }
+                }
                 Text(
                     text = stringResource(R.string.custom_category_color),
                     style = MaterialTheme.typography.labelMedium,
@@ -203,14 +241,16 @@ fun CategoryDetailsScreen(
                         color = null,
                         selected = color == null,
                         contentDescription = stringResource(R.string.custom_category_no_color),
-                        onClick = { color = null },
+                        onClick = { if (gated) onGatedTap() else color = null },
                     )
                     for (option in BubbleColorPalette.OPTIONS) {
                         ColorSwatch(
                             color = option.color,
                             selected = color == option.color,
                             contentDescription = stringResource(option.nameRes),
-                            onClick = { color = option.color },
+                            onClick = {
+                                if (gated) onGatedTap() else color = option.color
+                            },
                         )
                     }
                 }
@@ -218,15 +258,19 @@ fun CategoryDetailsScreen(
                     title = stringResource(R.string.category_include_chats) +
                         " (${included.size})",
                     current = chats.filter { it.id in included },
-                    onAdd = { pickerInclude = true },
-                    onRemove = { id -> included = included - id },
+                    onAdd = { if (gated) onGatedTap() else pickerInclude = true },
+                    onRemove = { id ->
+                        if (gated) onGatedTap() else included = included - id
+                    },
                 )
                 CategoryChatSection(
                     title = stringResource(R.string.category_exclude_chats) +
                         " (${excluded.size})",
                     current = chats.filter { it.id in excluded },
-                    onAdd = { pickerInclude = false },
-                    onRemove = { id -> excluded = excluded - id },
+                    onAdd = { if (gated) onGatedTap() else pickerInclude = false },
+                    onRemove = { id ->
+                        if (gated) onGatedTap() else excluded = excluded - id
+                    },
                 )
             }
             // Option rows match Settings/Details exactly: one
@@ -240,7 +284,7 @@ fun CategoryDetailsScreen(
                         title = stringResource(R.string.category_only_unread),
                         subtitle = stringResource(R.string.category_only_unread_sub),
                         checked = onlyUnread,
-                        onCheckedChange = { onlyUnread = it },
+                        onCheckedChange = { if (gated) onGatedTap() else onlyUnread = it },
                     )
                 }
                 item {
@@ -249,7 +293,7 @@ fun CategoryDetailsScreen(
                         title = stringResource(R.string.category_include_muted),
                         subtitle = stringResource(R.string.category_include_muted_sub),
                         checked = includeMuted,
-                        onCheckedChange = { includeMuted = it },
+                        onCheckedChange = { if (gated) onGatedTap() else includeMuted = it },
                     )
                 }
                 item {
@@ -260,10 +304,10 @@ fun CategoryDetailsScreen(
                             R.string.category_mute_notifications_sub,
                         ),
                         checked = muted,
-                        onCheckedChange = { muted = it },
+                        onCheckedChange = { if (gated) onGatedTap() else muted = it },
                     )
                 }
-                item(onClick = onMarkAllRead) {
+                item(onClick = { if (gated) onGatedTap() else onMarkAllRead() }) {
                     RelaySettingRow(
                         icon = Icons.Outlined.MarkEmailRead,
                         title = stringResource(R.string.action_mark_all_read),
@@ -271,18 +315,21 @@ fun CategoryDetailsScreen(
                 }
                 if (!item.isOtp) {
                     item {
-                        RelaySwitchRow(
-                            icon = Icons.Outlined.AutoDelete,
-                            title = stringResource(
-                                R.string.category_menu_auto_delete_24h,
-                            ),
+                        CategoryAutoDeleteRow(
+                            item = item,
                             checked = autoDelete,
+                            gated = gated,
+                            isPro = isPro,
                             onCheckedChange = { autoDelete = it },
+                            onGatedTap = onGatedTap,
+                            onAutoDeleteProTap = onAutoDeleteProTap,
+                            onGrandfatheredAutoDeleteOff =
+                            onGrandfatheredAutoDeleteOff,
                         )
                     }
                 }
                 if (!isClientMode && onDeleteAllRequested != null) {
-                    item(onClick = onDeleteAllRequested) {
+                    item(onClick = { if (gated) onGatedTap() else onDeleteAllRequested() }) {
                         RelaySettingRow(
                             iconPainter = painterResource(R.drawable.ic_trash),
                             title = stringResource(R.string.category_menu_delete_all),
@@ -302,23 +349,14 @@ fun CategoryDetailsScreen(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                if (item.canDelete) {
-                    RelayDestructiveButton(
-                        text = stringResource(R.string.custom_category_delete),
-                        onClick = onDeleteRequested,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.category_builtin_no_delete),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
                 RelayPillButton(
                     text = stringResource(R.string.action_save),
                     enabled = name.trim().isNotEmpty(),
                     onClick = {
+                        if (gated) {
+                            onGatedTap()
+                            return@RelayPillButton
+                        }
                         onSave(
                             CategoryDetailsDraft(
                                 name = name,
@@ -335,10 +373,63 @@ fun CategoryDetailsScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (item.canDelete) {
+                    RelayDestructiveButton(
+                        text = stringResource(R.string.custom_category_delete),
+                        onClick = { if (gated) onGatedTap() else onDeleteRequested() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.category_builtin_no_delete),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
             }
         }
     }
+}
+
+/**
+ * Delete-after-24h is Pro to enable (Kristin 2026-12-13).
+ * Already enabled is grandfathered: full strength, keeps
+ * purging, and turning it off is free — immediately, even on a
+ * gated custom category whose Save prompts. Mark read, mute
+ * and delete-all stay as they were.
+ */
+@Composable
+private fun CategoryAutoDeleteRow(
+    item: CategoryManageItem,
+    checked: Boolean,
+    gated: Boolean,
+    isPro: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onGatedTap: () -> Unit,
+    onAutoDeleteProTap: () -> Unit,
+    onGrandfatheredAutoDeleteOff: () -> Unit,
+) {
+    val autoDeleteGated = !isPro && !item.autoDeleteEnabled
+    RelaySwitchRow(
+        icon = Icons.Outlined.AutoDelete,
+        title = stringResource(R.string.category_menu_auto_delete_24h),
+        checked = checked,
+        showProPill = autoDeleteGated,
+        modifier = if (autoDeleteGated) Modifier.alpha(0.5f) else Modifier,
+        onCheckedChange = { enabled ->
+            when {
+                enabled && !isPro && !item.autoDeleteEnabled ->
+                    onAutoDeleteProTap()
+                gated && !enabled -> {
+                    onCheckedChange(false)
+                    onGrandfatheredAutoDeleteOff()
+                }
+                gated -> onGatedTap()
+                else -> onCheckedChange(enabled)
+            }
+        },
+    )
 }
 
 /**

@@ -2471,6 +2471,8 @@ class ClientSyncEngine @Inject constructor(
                         previewLines = value.previewLines.coerceIn(1, 2),
                         useAddressBookPhotos = value.useAddressBookPhotos,
                         linkPreviewsEnabled = value.linkPreviewsEnabled,
+                        showVaultTab = value.showVaultTab,
+                        showScheduledTab = value.showScheduledTab,
                     ),
                 )
             }

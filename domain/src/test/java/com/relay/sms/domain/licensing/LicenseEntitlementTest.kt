@@ -31,7 +31,7 @@ class LicenseEntitlementTest {
     }
 
     @Test
-    fun `the pro feature list is exactly the eight gated features`() {
+    fun `the pro feature list is exactly the nine gated features`() {
         assertThat(ProFeature.entries).containsExactly(
             ProFeature.LINKED_DEVICES,
             ProFeature.VAULT,
@@ -41,6 +41,7 @@ class LicenseEntitlementTest {
             ProFeature.NOTES_BACKUP,
             ProFeature.STICKER_COLLECTIONS,
             ProFeature.RECURRING_SCHEDULED,
+            ProFeature.AUTO_DELETE_24H,
         )
     }
 

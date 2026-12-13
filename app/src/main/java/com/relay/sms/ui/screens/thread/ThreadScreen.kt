@@ -77,7 +77,6 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -644,11 +643,12 @@ fun ThreadScreen(
     // time" mène aux pickers "date" puis "time".
     var scheduleStep by remember { mutableStateOf<String?>(null) }
     var scheduledBodyOverride by remember { mutableStateOf<String?>(null) }
-    // Relay Pro — the repeat cadence picked in the preset step,
-    // carried through the date/time pickers and cleared on every
-    // exit of the flow, like scheduledBodyOverride.
-    var scheduledCadence by remember {
-        mutableStateOf<com.relay.sms.domain.scheduler.RecurrenceCadence?>(null)
+    // Relay Pro — the repeat picked in the preset step (custom
+    // interval / weekdays / end included), carried through the
+    // date/time pickers and cleared on every exit of the flow,
+    // like scheduledBodyOverride.
+    var scheduledRecurrence by remember {
+        mutableStateOf<com.relay.sms.domain.scheduler.RecurrenceSelection?>(null)
     }
     var scheduledEpochMidnight by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
 
@@ -3241,6 +3241,14 @@ fun ThreadScreen(
                         scheduleMenuActions = ScheduleMenuActions(
                             onPresetSelected = { epoch -> viewModel.scheduleSend(epoch) },
                             onPickDateTime = { scheduleStep = "date" },
+                            // Long-press repeat entry: the preset dialog
+                            // (times + repeat picker) for the composer
+                            // draft — no body override, the draft is
+                            // scheduled and cleared like a preset tap.
+                            onScheduleWithRepeat = {
+                                scheduledBodyOverride = null
+                                scheduleStep = "presets"
+                            },
                         ),
                         onStartRecording = viewModel::startVoiceRecording,
                         onStopRecording = viewModel::stopVoiceRecording,
@@ -3521,12 +3529,12 @@ fun ThreadScreen(
 
     // Audit R3 (v1.14.8) — Dialog confirmation retry WATCHDOG_TIMEOUT (risque doublon).
     pendingRetryWatchdog?.let { msg ->
-        AlertDialog(
+        RelayDialog(
             onDismissRequest = { pendingRetryWatchdog = null },
-            title = { Text(stringResource(R.string.thread_retry_watchdog_title)) },
-            text = { Text(stringResource(R.string.thread_retry_watchdog_body)) },
+            title = stringResource(R.string.thread_retry_watchdog_title),
+            content = { Text(stringResource(R.string.thread_retry_watchdog_body)) },
             confirmButton = {
-                RelayTextButton(
+                RelayPillButton(
                     text = stringResource(R.string.thread_retry_watchdog_confirm),
                     onClick = {
                     val id = msg.id
@@ -3555,7 +3563,7 @@ fun ThreadScreen(
             onDismiss = {
                 scheduleStep = null
                 scheduledBodyOverride = null
-                scheduledCadence = null
+                scheduledRecurrence = null
             },
             onConfirm = { text ->
                 scheduledBodyOverride = text
@@ -3569,20 +3577,20 @@ fun ThreadScreen(
     // path, with the message step's body override when there is one.
     if (scheduleStep == "presets") {
         com.relay.sms.ui.components.SchedulePresetDialog(
-            onPresetSelected = { epoch, cadence ->
+            onPresetSelected = { epoch, recurrence ->
                 scheduleStep = null
-                viewModel.scheduleSend(epoch, scheduledBodyOverride, cadence)
+                viewModel.scheduleSend(epoch, scheduledBodyOverride, recurrence)
                 scheduledBodyOverride = null
-                scheduledCadence = null
+                scheduledRecurrence = null
             },
-            onPickCustom = { cadence ->
-                scheduledCadence = cadence
+            onPickCustom = { recurrence ->
+                scheduledRecurrence = recurrence
                 scheduleStep = "date"
             },
             onDismiss = {
                 scheduleStep = null
                 scheduledBodyOverride = null
-                scheduledCadence = null
+                scheduledRecurrence = null
             },
         )
     }
@@ -3594,10 +3602,10 @@ fun ThreadScreen(
             onDismissRequest = {
                 scheduleStep = null
                 scheduledBodyOverride = null
-                scheduledCadence = null
+                scheduledRecurrence = null
             },
             confirmButton = {
-                RelayTextButton(text = stringResource(R.string.action_continue), onClick = {
+                RelayPillButton(text = stringResource(R.string.action_continue), onClick = {
                     val selected = datePickerState.selectedDateMillis
                     if (selected != null) {
                         scheduledEpochMidnight = selected
@@ -3605,7 +3613,7 @@ fun ThreadScreen(
                     } else {
                         scheduleStep = null
                         scheduledBodyOverride = null
-                        scheduledCadence = null
+                        scheduledRecurrence = null
                     }
                 })
             },
@@ -3615,14 +3623,20 @@ fun ThreadScreen(
                     onClick = {
                     scheduleStep = null
                     scheduledBodyOverride = null
-                    scheduledCadence = null
+                    scheduledRecurrence = null
                 },
                 )
             },
+            shape = RoundedCornerShape(28.dp),
+            tonalElevation = 0.dp,
+            colors = androidx.compose.material3.DatePickerDefaults.colors(
+                containerColor = MaterialTheme.colorScheme.surface,
+            ),
         ) {
             androidx.compose.material3.DatePicker(
                 state = datePickerState,
                 colors = androidx.compose.material3.DatePickerDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surface,
                     selectedDayContainerColor = brandBlue(),
                     selectedDayContentColor = androidx.compose.ui.graphics.Color.White,
                     todayDateBorderColor = brandBlue(),
@@ -3648,17 +3662,18 @@ fun ThreadScreen(
             initialMinute = 0,
             is24Hour = false,
         )
-        AlertDialog(
+        RelayDialog(
             onDismissRequest = {
                 scheduleStep = null
                 scheduledBodyOverride = null
-                scheduledCadence = null
+                scheduledRecurrence = null
             },
-            title = { Text(stringResource(R.string.thread_schedule_time_title)) },
-            text = {
+            title = stringResource(R.string.thread_schedule_time_title),
+            content = {
                 androidx.compose.material3.TimePicker(
                     state = timePickerState,
                     colors = androidx.compose.material3.TimePickerDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surface,
                         selectorColor = brandBlue(),
                         clockDialSelectedContentColor = androidx.compose.ui.graphics.Color.White,
                         periodSelectorSelectedContainerColor = brandBlue(),
@@ -3687,9 +3702,9 @@ fun ThreadScreen(
                     // Round 32 — the override is consumed here (null on
                     // the composer path, where the draft is scheduled)
                     // and cleared, so a later flow never reuses it.
-                    viewModel.scheduleSend(epochMs, scheduledBodyOverride, scheduledCadence)
+                    viewModel.scheduleSend(epochMs, scheduledBodyOverride, scheduledRecurrence)
                     scheduledBodyOverride = null
-                    scheduledCadence = null
+                    scheduledRecurrence = null
                     // v1.25.3 (audit L10) — « Programmer » et non « Continuer » : c'est l'étape
                     // finale du sélecteur, elle valide l'envoi différé. `action_schedule`
                     // existait déjà en FR et EN, simplement jamais référencée.
@@ -3701,7 +3716,7 @@ fun ThreadScreen(
                     onClick = {
                     scheduleStep = null
                     scheduledBodyOverride = null
-                    scheduledCadence = null
+                    scheduledRecurrence = null
                 },
                 )
             },
@@ -4174,10 +4189,10 @@ fun ThreadScreen(
     // personne le remarque, ce commentaire continuant d'affirmer le contraire. Le chemin média
     // est de nouveau couvert, par le dialogue ajouté plus bas.
     if (askLeave) {
-        AlertDialog(
+        RelayDialog(
             onDismissRequest = { askLeave = false },
-            title = { Text(stringResource(R.string.group_leave_confirm_title)) },
-            text = {
+            title = stringResource(R.string.group_leave_confirm_title),
+            content = {
                 Text(
                     stringResource(
                         if (isThreadEncrypted) {
@@ -4219,10 +4234,10 @@ fun ThreadScreen(
         androidx.compose.runtime.LaunchedEffect(Unit) {
             runCatching { sendFocus.requestFocus() }
         }
-        AlertDialog(
+        RelayDialog(
             onDismissRequest = { viewModel.cancelPendingSend() },
-            title = { Text(stringResource(R.string.settings_confirm_send_title)) },
-            text = { Text(body) },
+            title = stringResource(R.string.settings_confirm_send_title),
+            content = { Text(body) },
             confirmButton = {
                 RelayPillButton(
                     text = stringResource(R.string.action_send),
@@ -4244,10 +4259,10 @@ fun ThreadScreen(
         androidx.compose.runtime.LaunchedEffect(Unit) {
             runCatching { sendFocus.requestFocus() }
         }
-        AlertDialog(
+        RelayDialog(
             onDismissRequest = { viewModel.cancelPendingVoice() },
-            title = { Text(stringResource(R.string.voice_confirm_title)) },
-            text = { Text(stringResource(R.string.voice_confirm_body)) },
+            title = stringResource(R.string.voice_confirm_title),
+            content = { Text(stringResource(R.string.voice_confirm_body)) },
             confirmButton = {
                 RelayPillButton(
                     text = stringResource(R.string.action_send),
@@ -4271,10 +4286,10 @@ fun ThreadScreen(
     // instead of refusing: Cancel drops it, Proceed stages it
     // and the usual compression/transcode fits it to the caps.
     if (state.pendingLargeAttachmentSize != null) {
-        AlertDialog(
+        RelayDialog(
             onDismissRequest = { viewModel.cancelLargeAttachment() },
-            title = { Text(stringResource(R.string.large_file_warning_title)) },
-            text = { Text(stringResource(R.string.large_file_warning_body)) },
+            title = stringResource(R.string.large_file_warning_title),
+            content = { Text(stringResource(R.string.large_file_warning_body)) },
             confirmButton = {
                 RelayPillButton(
                     text = stringResource(R.string.large_file_proceed),
@@ -4295,10 +4310,10 @@ fun ThreadScreen(
         androidx.compose.runtime.LaunchedEffect(Unit) {
             runCatching { sendFocus.requestFocus() }
         }
-        AlertDialog(
+        RelayDialog(
             onDismissRequest = { viewModel.cancelPendingAttachmentSend() },
-            title = { Text(stringResource(R.string.settings_confirm_send_title)) },
-            text = {
+            title = stringResource(R.string.settings_confirm_send_title),
+            content = {
                 Text(
                     pluralStringResource(
                         R.plurals.thread_confirm_attachments_body,
@@ -5393,6 +5408,10 @@ private fun ComposingRow(
                         onPickDateTime = {
                             scheduleMenuOpen = false
                             scheduleMenuActions.onPickDateTime()
+                        },
+                        onScheduleWithRepeat = {
+                            scheduleMenuOpen = false
+                            scheduleMenuActions.onScheduleWithRepeat()
                         },
                     )
                 }

@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.conversations
 
 import com.relay.sms.data.local.datastore.SettingsRepository
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.DeviceMode
 import kotlinx.coroutines.CoroutineScope
@@ -119,9 +120,14 @@ class CustomCategoryActionsHandler(
      * `conversations.autoDelete24hCustomCategoryIds` entry the
      * worker's 24-hour purge reads
      * (`TelephonySyncWorker`). Same shape as
-     * [CategoryActionsHandler.toggleCategoryAutoDelete24h].
+     * [CategoryActionsHandler.toggleCategoryAutoDelete24h]:
+     * enabling is Relay Pro, already-enabled keeps running after
+     * a lapse, turning off is always allowed.
      */
     fun toggleCustomCategoryAutoDelete24h(categoryId: Long) = scope.launch {
+        val alreadyEnabled = settings.hydratedOrNull()?.conversations
+            ?.autoDelete24hCustomCategoryIds?.contains(categoryId) == true
+        if (!alreadyEnabled && !ProEntitlement.isPro) return@launch
         settings.update {
             val enabled = if (categoryId in it.conversations.autoDelete24hCustomCategoryIds) {
                 it.conversations.autoDelete24hCustomCategoryIds - categoryId

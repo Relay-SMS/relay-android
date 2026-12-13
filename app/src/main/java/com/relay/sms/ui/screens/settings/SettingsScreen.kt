@@ -572,7 +572,8 @@ private fun AppearanceSectionContent(
     // lines under each conversation in the list).
     onOpenPreviewLinesPicker: () -> Unit = {},
     // Round 64 — the categories management screen (create / rename /
-    // reorder / delete). The gate check lives at the call site.
+    // reorder / delete). Opens for free users to look around; the
+    // create/edit gate lives inside the screen.
     onOpenCustomCategories: () -> Unit = {},
     // Round 67 — Smart actions (the maps provider) lives under
     // Appearance now, not as a first-level section.
@@ -581,9 +582,10 @@ private fun AppearanceSectionContent(
     snackbarHost: androidx.compose.material3.SnackbarHostState,
 ) {
     val viewerState = rememberViewerChoicesState(snackbarHost)
-    // Barebones licensing — custom categories are Pro.
+    // Barebones licensing — custom categories are Pro, but the
+    // management screen opens for free users to look around
+    // (Kristin 2026-12-13); create/edit inside prompts.
     val isPro = rememberIsPro()
-    var proExplainOpen by remember { mutableStateOf(false) }
     RelaySettingsGroup {
         item {
             ThemeSwatchPicker(
@@ -702,9 +704,7 @@ private fun AppearanceSectionContent(
         // the tabs hidden the filtering is off too, so there is
         // nothing to manage until the toggle comes back on.
         if (conversations.showCategories) {
-            item(
-                onClick = if (isPro) onOpenCustomCategories else ({ proExplainOpen = true }),
-            ) {
+            item(onClick = onOpenCustomCategories) {
                 RelaySettingRow(
                     icon = Icons.Outlined.Label,
                     title = stringResource(R.string.custom_categories_title),
@@ -713,6 +713,40 @@ private fun AppearanceSectionContent(
                     trailing = if (isPro) null else ({ ProPill() }),
                 )
             }
+        }
+        // Opt-in bottom tabs (Kristin 2026-12-13): Vault and
+        // Scheduled start hidden — no bottom bar at all — and
+        // each toggle brings its tab back. Synced display
+        // settings, so phone and tablet show the same tabs.
+        // The Vault row carries the PRO pill for free users:
+        // enabling the tab is free, the Vault itself is Pro
+        // (its tab keeps the pill too — see RelayBottomMenu).
+        item {
+            RelaySwitchRow(
+                icon = Icons.Outlined.Lock,
+                title = stringResource(R.string.settings_show_vault_tab),
+                checked = conversations.showVaultTab,
+                showProPill = !isPro,
+                onCheckedChange = { v ->
+                    onSetDisplaySetting(
+                        SyncProtocol.SetDisplaySetting.SETTING_SHOW_VAULT_TAB,
+                        JsonPrimitive(v),
+                    )
+                },
+            )
+        }
+        item {
+            RelaySwitchRow(
+                iconPainter = painterResource(R.drawable.ic_schedule),
+                title = stringResource(R.string.settings_show_scheduled_tab),
+                checked = conversations.showScheduledTab,
+                onCheckedChange = { v ->
+                    onSetDisplaySetting(
+                        SyncProtocol.SetDisplaySetting.SETTING_SHOW_SCHEDULED_TAB,
+                        JsonPrimitive(v),
+                    )
+                },
+            )
         }
         // Display-settings sync — the conversation-list preview
         // line count (1 or 2): the only one of the three synced
@@ -770,12 +804,6 @@ private fun AppearanceSectionContent(
         // Saved app choices — beside Maps app: both choose which
         // app opens something, so neither belongs in Advanced.
         savedAppChoicesRow(viewerState)
-    }
-    if (proExplainOpen) {
-        ProExplainDialog(
-            feature = ProFeature.CUSTOM_CATEGORIES,
-            onDismiss = { proExplainOpen = false },
-        )
     }
 }
 

@@ -41,6 +41,15 @@ object StickerPackAccessPolicy {
         return chosen.take(FREE_STICKER_PACK_LIMIT)
     }
 
+    /**
+     * True when the too-many-packs overlay covers the sticker
+     * drawer (Kristin 2026-12-13): Free with more than
+     * [FREE_STICKER_PACK_LIMIT] packs installed. No toggles or
+     * swaps — remove packs down to the limit, or upgrade.
+     */
+    fun exceedsFreePackLimit(installedCount: Int, isPro: Boolean): Boolean =
+        !isPro && installedCount > FREE_STICKER_PACK_LIMIT
+
     /** True when one more pack may become active. */
     fun canActivate(activeCount: Int, isPro: Boolean): Boolean =
         isPro || activeCount < FREE_STICKER_PACK_LIMIT

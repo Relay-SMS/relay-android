@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -139,8 +140,9 @@ fun CategoryTabRow(
 private fun ManageCategoriesPill(onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     // Barebones licensing — custom categories are Pro: dimmed to 50%
-    // with the PRO pill for free users; the tap explains (the caller
-    // intercepts) instead of opening the management screen.
+    // with the PRO pill for free users. The tap still opens the
+    // management screen to look around (Kristin 2026-12-13, like
+    // linked devices); create/edit actions inside prompt instead.
     val isPro = rememberIsPro()
     Box(contentAlignment = Alignment.Center) {
         Box(
@@ -160,7 +162,13 @@ private fun ManageCategoriesPill(onClick: () -> Unit) {
             )
         }
         if (!isPro) {
-            ProPill(modifier = Modifier.align(Alignment.TopEnd))
+            // Offset out past the circle's edge so the pill badges
+            // the corner instead of covering the + icon.
+            ProPill(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 6.dp),
+            )
         }
     }
 }

@@ -188,4 +188,88 @@ class RecurrenceRuleTest {
             counted.nextOccurrence(start, epoch(utc, 2026, 12, 14), utc),
         ).isNull()
     }
+
+    @Test
+    fun `forCustom builds the picker rule and refuses out-of-range fields`() {
+        // Wed Dec 9, 2026 9am UTC; every 2 weeks Mon+Fri, 5 total.
+        val first = epoch(utc, 2026, 12, 9)
+        val rule = RecurrenceRule.forCustom(
+            cadence = RecurrenceCadence.WEEKLY,
+            interval = 2,
+            weekdays = setOf(5, 1),
+            untilMs = null,
+            count = 5,
+            firstSendAtMs = first,
+            zone = utc,
+        )
+        assertThat(rule?.wireValue).isEqualTo("weekly;i=2;days=1,5;count=5;anchor=$first")
+        // Weekdays are weekly-only on the wire: dropped elsewhere.
+        assertThat(
+            RecurrenceRule.forCustom(RecurrenceCadence.DAILY, 3, setOf(1), null, null, first, utc,)?.wireValue,
+        ).isEqualTo("daily;i=3;anchor=$first")
+        // Monthly custom anchors on the first send's day, until kept.
+        val until = epoch(utc, 2027, 6, 30)
+        assertThat(
+            RecurrenceRule.forCustom(
+                cadence = RecurrenceCadence.MONTHLY,
+                interval = 2,
+                weekdays = null,
+                untilMs = until,
+                count = null,
+                firstSendAtMs = epoch(utc, 2027, 1, 31),
+                zone = utc,
+            )?.wireValue,
+        ).isEqualTo("monthly:31;i=2;until=$until;anchor=${epoch(utc, 2027, 1, 31)}")
+        // Out-of-range fields refuse instead of clamping.
+        assertThat(
+            RecurrenceRule.forCustom(RecurrenceCadence.DAILY, 0, null, null, null, first, utc,),
+        ).isNull()
+        assertThat(
+            RecurrenceRule.forCustom(RecurrenceCadence.DAILY, 53, null, null, null, first, utc,),
+        ).isNull()
+        assertThat(
+            RecurrenceRule.forCustom(RecurrenceCadence.WEEKLY, 1, setOf(7), null, null, first, utc,),
+        ).isNull()
+        assertThat(
+            RecurrenceRule.forCustom(RecurrenceCadence.DAILY, 1, null, null, 1001, first, utc,),
+        ).isNull()
+        assertThat(
+            RecurrenceRule.forCustom(null, 1, null, null, null, first, utc),
+        ).isNull()
+    }
+
+    @Test
+    fun `selection validity gates the picker and plain rows ignore custom fields`() {
+        val first = epoch(utc, 2026, 12, 9)
+        assertThat(RecurrenceSelection().isValid).isTrue()
+        assertThat(RecurrenceSelection().toRule(first, utc)).isNull()
+        // Plain weekly with stale custom fields left over from an
+        // earlier Custom visit still means plain weekly.
+        val plain = RecurrenceSelection(
+            cadence = RecurrenceCadence.WEEKLY,
+            custom = false,
+            interval = 2,
+            weekdays = setOf(1, 5),
+            count = 5,
+        )
+        assertThat(plain.isValid).isTrue()
+        assertThat(plain.toRule(first, utc)?.wireValue).isEqualTo("weekly;anchor=$first")
+        // Custom needs an in-range interval, a weekday when weekly,
+        // and an in-range count when it ends by count.
+        val custom = plain.copy(custom = true)
+        assertThat(custom.isValid).isTrue()
+        assertThat(custom.toRule(first, utc)?.wireValue)
+            .isEqualTo("weekly;i=2;days=1,5;count=5;anchor=$first")
+        assertThat(custom.copy(interval = 0).isValid).isFalse()
+        assertThat(custom.copy(interval = 53).isValid).isFalse()
+        assertThat(custom.copy(weekdays = emptySet()).isValid).isFalse()
+        assertThat(custom.copy(weekdays = null).isValid).isFalse()
+        assertThat(custom.copy(count = 0).isValid).isFalse()
+        assertThat(custom.copy(count = 1001).isValid).isFalse()
+        val dailyCustom = custom.copy(
+            cadence = RecurrenceCadence.DAILY,
+            weekdays = null,
+        )
+        assertThat(dailyCustom.isValid).isTrue()
+    }
 }

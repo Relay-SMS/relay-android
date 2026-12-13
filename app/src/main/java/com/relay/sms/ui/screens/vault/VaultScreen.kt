@@ -96,7 +96,6 @@ import com.relay.sms.ui.screens.notes.NoteRow
 import com.relay.sms.ui.security.StrongBiometrics
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
-import com.relay.sms.ui.util.rememberChatFormatters
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -647,7 +646,11 @@ fun VaultScreen(
     // list: the shared sort mode decides date grouping, and the
     // app locale sets the week boundary.
     val sortMode by mainMenuViewModel.sortMode.collectAsStateWithLifecycle()
-    val appLocale = rememberChatFormatters().locale
+    // Opt-in bottom tabs (off by default): the selected Vault
+    // tab always renders here as the way back — see
+    // bottomMenuDestinations.
+    val showVaultTab by mainMenuViewModel.showVaultTab.collectAsStateWithLifecycle()
+    val showScheduledTab by mainMenuViewModel.showScheduledTab.collectAsStateWithLifecycle()
 
     /*
      * v1.25.4 — le Coffre ne réagit qu'une fois sa destination réellement au premier plan.
@@ -968,9 +971,11 @@ fun VaultScreen(
         snackbarHost = { RelaySnackbarHost(snackbarHost) },
         bottomBar = {
             // Round 72 — the bottom menu (Messages / Vault /
-            // Scheduled), all three tabs at all times, like the
-            // conversation list's. The old rows.isNotEmpty() guard
-            // is gone: an empty Vault still shows the menu, so the
+            // Scheduled), like the conversation list's. Vault and
+            // Scheduled are opt-in tabs now (off by default), but
+            // the selected Vault tab always renders here as the
+            // way back. The old rows.isNotEmpty() guard is gone:
+            // an empty Vault still shows the menu, so the
             // user can switch tabs from here. Vault is selected;
             // tapping Messages or Scheduled switches tabs (the
             // vault session stays open across tab switches — it
@@ -981,6 +986,8 @@ fun VaultScreen(
             // unreachable in a panic-decoy session.
             RelayBottomMenu(
                 selected = BottomMenuDestination.VAULT,
+                showVaultTab = showVaultTab,
+                showScheduledTab = showScheduledTab,
                 onSelect = { destination ->
                     bottomMenuSelectAction(
                         destination,
@@ -1075,7 +1082,6 @@ fun VaultScreen(
                                 vaultSearch.query.isNotBlank(),
                                 sortMode,
                             ),
-                            locale = appLocale,
                             contactPhotos = contactPhotos,
                             groupMemberPhotos = groupMemberPhotos,
                             encryptedAddresses = encryptedAddresses,
@@ -1206,7 +1212,6 @@ private fun VaultList(
     pinned: List<ConversationListItem>,
     other: List<ConversationListItem>,
     groupByDate: Boolean,
-    locale: java.util.Locale,
     contactPhotos: Map<Long, String>,
     groupMemberPhotos: Map<Long, List<String?>>,
     encryptedAddresses: Set<String>,
@@ -1229,7 +1234,6 @@ private fun VaultList(
             pinned = pinned,
             other = other,
             groupByDate = groupByDate,
-            locale = locale,
             itemContent = { item ->
                 when (item) {
                     is ConversationListItem.ConversationItem -> {

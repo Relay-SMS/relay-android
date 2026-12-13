@@ -9,10 +9,11 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * Round 72 — the bottom menu is a tab bar now: Messages, Vault and
- * Scheduled render at all times on every top-level screen (the
- * round-64/71 content gates are gone), and tapping one reports its
- * destination (the caller maps it to the tab navigation).
+ * Round 72 — the bottom menu is a tab bar now, and tapping a
+ * tab reports its destination (the caller maps it to the tab
+ * navigation). Kristin 2026-12-13: Vault and Scheduled are
+ * opt-in tabs, hidden by default — the all-three tests below
+ * enable both toggles; the default renders no bar at all.
  *
  * The bar's own visibility rule (hidden in a panic-decoy session
  * and in the archived list) lives in the callers, not in this
@@ -31,12 +32,14 @@ class RelayBottomMenuTest {
             RelayBottomMenu(
                 selected = BottomMenuDestination.MESSAGES,
                 onSelect = { selected = it },
+                showVaultTab = true,
+                showScheduledTab = true,
             )
         }
     }
 
     @Test
-    fun allThreeItemsAlwaysShow() {
+    fun allThreeItemsShowWhenBothTabsEnabled() {
         setUp()
         compose.onNodeWithText("Messages").assertIsDisplayed()
         compose.onNodeWithText("Vault").assertIsDisplayed()
@@ -62,5 +65,18 @@ class RelayBottomMenuTest {
         setUp()
         compose.onNodeWithText("Messages").performClick()
         assertThat(selected).isEqualTo(BottomMenuDestination.MESSAGES)
+    }
+
+    @Test
+    fun bothTabsOffByDefaultRendersNoBar() {
+        compose.setContent {
+            RelayBottomMenu(
+                selected = BottomMenuDestination.MESSAGES,
+                onSelect = {},
+            )
+        }
+        compose.onNodeWithText("Vault").assertDoesNotExist()
+        compose.onNodeWithText("Scheduled").assertDoesNotExist()
+        compose.onNodeWithText("Messages").assertDoesNotExist()
     }
 }

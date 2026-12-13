@@ -625,7 +625,7 @@ class E2eGroupSessionManagerTest {
     // ──────────────────────────── Key requests ────────────────────────────
 
     @Test
-    fun `a key request goes out once per hour per sender`() = runTest {
+    fun `a key request goes out once per day per sender`() = runTest {
         val harness = Harness()
         harness.bob.seedPeer(ALICE)
         harness.bob.establishSessionTo(harness.aliceCrypto, ALICE)
@@ -634,8 +634,9 @@ class E2eGroupSessionManagerTest {
         harness.bob.manager.requestSenderKey(groupId, ALICE, SUB_ID, NOW)
         harness.bob.manager.requestSenderKey(groupId, ALICE, SUB_ID, NOW + 30 * 60 * 1000L)
         harness.bob.manager.requestSenderKey(groupId, ALICE, SUB_ID, NOW + 61 * 60 * 1000L)
+        harness.bob.manager.requestSenderKey(groupId, ALICE, SUB_ID, NOW + 25 * 60 * 60 * 1000L)
 
-        // Two requests (the 30-minute one was rate-limited): each
+        // Two requests (30m and 61m were rate-limited, +25h allowed): each
         // is one fragment set, so the fragment count is 2 sets.
         val ids = harness.sentTextsTo(harness.bob, ALICE, DataSmsKind.GROUP_KEY_REQUEST)
             .map { E2eWireFormat.parseFragment(it)!!.messageId }.distinct()

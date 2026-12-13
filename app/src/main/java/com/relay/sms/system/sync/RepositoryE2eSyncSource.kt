@@ -827,6 +827,22 @@ class RepositoryE2eSyncSource @Inject constructor(
                         current.copy(conversations = current.conversations.copy(previewLines = n))
                     }
                 }
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_VAULT_TAB ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(showVaultTab = v))
+                    }
+                }
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_SCHEDULED_TAB ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(
+                            conversations = current.conversations.copy(showScheduledTab = v),
+                        )
+                    }
+                }
             else -> null
         }
     }
@@ -976,6 +992,8 @@ private fun ConversationSettings.toSynced(): SyncProtocol.DisplaySettings =
         previewLines = previewLines,
         useAddressBookPhotos = useAddressBookPhotos,
         linkPreviewsEnabled = linkPreviewsEnabled,
+        showVaultTab = showVaultTab,
+        showScheduledTab = showScheduledTab,
     )
 
 /**

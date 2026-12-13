@@ -17,10 +17,8 @@ import java.util.Calendar
  * panel's Photos / Videos / Files tabs: Today / Yesterday / This
  * week / This month / Older, in that order.
  *
- * The boundaries mirror the desktop detail pane (rolling day counts
- * from the start of today), NOT the main list's calendar weeks and
- * months — the two groupings look the same but split differently
- * around week and month edges, and the panel follows the desktop.
+ * The boundaries are rolling day counts from the start of today,
+ * matching the desktop detail pane and the main conversation list.
  */
 enum class DetailsDateGroup(@StringRes val labelRes: Int) {
     TODAY(R.string.date_today),

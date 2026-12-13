@@ -15,21 +15,26 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +57,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.ui.theme.RelayText
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -77,9 +83,22 @@ fun EmojiGrid(
     modifier: Modifier = Modifier,
     query: String = "",
     onEmojiSelected: (String) -> Unit,
+    /**
+     * Recently used row at the top (Kristin 2026-12-13) — composer
+     * picker only; the reaction picker keeps its own recent bar.
+     */
+    showRecents: Boolean = false,
 ) {
     val imageLoader = rememberTwemojiImageLoader()
     var tonePickerFor by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val recentsStore = remember(context) { PickerRecentsStore(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    val recents by recentsStore.emojiRecents.collectAsState(initial = emptyList())
+    val selectEmoji: (String) -> Unit = { emoji ->
+        if (showRecents) scope.launch { recentsStore.recordEmoji(emoji) }
+        onEmojiSelected(emoji)
+    }
     val trimmedQuery = query.trim()
     val searchResults = remember(trimmedQuery) {
         if (trimmedQuery.isEmpty()) {
@@ -104,6 +123,30 @@ fun EmojiGrid(
         ) {
             when {
                 searchResults == null -> {
+                    if (showRecents && recents.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "header-recents") {
+                            PickerRecentsHeader(
+                                headerStart = headerStart,
+                                onClear = { scope.launch { recentsStore.clearEmojis() } },
+                            )
+                        }
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "recents-row") {
+                            LazyRow(modifier = Modifier.fillMaxWidth()) {
+                                itemsIndexed(recents, key = { _, emoji -> "recent-$emoji" }) { _, emoji ->
+                                    Box(modifier = Modifier.width(EMOJI_CELL_MIN_DP.dp)) {
+                                        EmojiCell(
+                                            emoji = emoji,
+                                            imageLoader = imageLoader,
+                                            showTonePicker = tonePickerFor == emoji,
+                                            onLongPress = { tonePickerFor = emoji },
+                                            onTonePickerDismiss = { tonePickerFor = null },
+                                            onEmojiSelected = selectEmoji,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     EMOJI_SECTIONS.forEachIndexed { index, section ->
                         item(span = { GridItemSpan(maxLineSpan) }, key = "header-${section.titleRes}") {
                             Text(
@@ -125,7 +168,7 @@ fun EmojiGrid(
                                 showTonePicker = tonePickerFor == emoji,
                                 onLongPress = { tonePickerFor = emoji },
                                 onTonePickerDismiss = { tonePickerFor = null },
-                                onEmojiSelected = onEmojiSelected,
+                                onEmojiSelected = selectEmoji,
                             )
                         }
                     }
@@ -152,7 +195,7 @@ fun EmojiGrid(
                             showTonePicker = tonePickerFor == emoji,
                             onLongPress = { tonePickerFor = emoji },
                             onTonePickerDismiss = { tonePickerFor = null },
-                            onEmojiSelected = onEmojiSelected,
+                            onEmojiSelected = selectEmoji,
                         )
                     }
                 }

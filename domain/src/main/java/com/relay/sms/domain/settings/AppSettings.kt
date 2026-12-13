@@ -132,6 +132,24 @@ data class ConversationSettings(
      * conversation unfiltered and no tab row is rendered.
      */
     val showCategories: Boolean = true,
+    /**
+     * Whether the Vault tab shows in the bottom menu. OFF by
+     * default (Kristin 2026-12-13): the bottom menu starts as
+     * Messages only — no bar at all — and each extra tab is
+     * opt-in from Settings → Appearance. An absent key reads
+     * false, so existing installs lose the tab until they turn
+     * it on there; the Vault itself (and anything already in
+     * it) is untouched. Synced as a display setting, like
+     * [showCategories], so phone and tablet agree.
+     */
+    val showVaultTab: Boolean = false,
+    /**
+     * Whether the Scheduled tab shows in the bottom menu. OFF
+     * by default, opt-in from Settings → Appearance — the
+     * twin of [showVaultTab]; scheduling itself (long-press /
+     * composer) works either way. Synced as a display setting.
+     */
+    val showScheduledTab: Boolean = false,
     val signature: String? = null,
     /**
      * Round 11 — categories whose messages do not trigger a notification.

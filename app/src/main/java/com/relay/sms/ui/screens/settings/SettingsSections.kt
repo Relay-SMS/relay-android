@@ -138,6 +138,15 @@ enum class SettingsItem(
     ),
     APPEARANCE_SHOW_CATEGORIES("conversations.showCategories", SettingsSection.APPEARANCE),
 
+    // Opt-in bottom tabs (Kristin 2026-12-13, both off by
+    // default), right under the category toggle: the other
+    // "what shows on the main screen" switches.
+    APPEARANCE_SHOW_VAULT_TAB("conversations.showVaultTab", SettingsSection.APPEARANCE),
+    APPEARANCE_SHOW_SCHEDULED_TAB(
+        "conversations.showScheduledTab",
+        SettingsSection.APPEARANCE,
+    ),
+
     // Display-settings sync — the conversation-list preview line
     // count (1 or 2), right under the category toggle: the third
     // synced display value, settable at last.

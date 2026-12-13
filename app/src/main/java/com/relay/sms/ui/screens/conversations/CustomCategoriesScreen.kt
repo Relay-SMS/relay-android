@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -51,10 +53,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.ui.components.DragReorderFlow
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.screens.license.rememberIsPro
@@ -73,10 +77,13 @@ import com.relay.sms.ui.theme.brandBlue
  * all messages, delete after 24h / OTP retention, delete
  * category at the bottom, Save). The + button creates a
  * category. Above every category sits the standalone Custom
- * filters box: tapping it explains the filters, its chevron
- * opens their configuration dialog.
- * Reached from the tab row's "+" circle and from Settings,
- * both gate-checked before navigating here.
+ * filters box: tapping it explains the filters, its wide
+ * chevron area opens the full-screen filters manager.
+ * Reached from the tab row's "+" circle and from Settings.
+ * Free users can open it and look around (Kristin 2026-12-13,
+ * like linked devices): built-in categories stay fully
+ * editable (they are Free), while creating a custom category
+ * or editing/reordering/deleting one prompts to upgrade.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,7 +104,22 @@ fun CustomCategoriesScreen(
     var detailsKey by remember { mutableStateOf<String?>(null) }
     var confirmDeleteFor by remember { mutableStateOf<CategoryManageItem?>(null) }
     var confirmDeleteAllFor by remember { mutableStateOf<CategoryManageItem?>(null) }
+    var proExplainOpen by remember { mutableStateOf(false) }
+    var autoDeleteProOpen by remember { mutableStateOf(false) }
+    var filtersOpen by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
+    if (filtersOpen) {
+        CustomFiltersScreen(
+            rules = filterRules,
+            customCategories = customCategories,
+            isPro = isPro,
+            onBack = { filtersOpen = false },
+            onSave = viewModel::saveFilterRule,
+            onSetEnabled = viewModel::setFilterRuleEnabled,
+            onDelete = viewModel::deleteFilterRule,
+        )
+        return
+    }
     val detailsItem = items.firstOrNull { it.key.storageKey() == detailsKey }
     if (detailsItem != null) {
         CategoryDetailsScreen(
@@ -119,7 +141,28 @@ fun CustomCategoriesScreen(
             },
             onDeleteRequested = { confirmDeleteFor = detailsItem },
             onSetRetention = viewModel::setVerificationCodeRetention,
+            // A custom category's details are look-only for free
+            // users; any edit/use tap prompts to upgrade.
+            gated = detailsItem.key is CategoryManageKey.Custom && !isPro,
+            onGatedTap = { proExplainOpen = true },
+            isPro = isPro,
+            onAutoDeleteProTap = { autoDeleteProOpen = true },
+            onGrandfatheredAutoDeleteOff = {
+                viewModel.toggleAutoDelete(detailsItem)
+            },
         )
+        if (proExplainOpen) {
+            ProExplainDialog(
+                feature = ProFeature.CUSTOM_CATEGORIES,
+                onDismiss = { proExplainOpen = false },
+            )
+        }
+        if (autoDeleteProOpen) {
+            ProExplainDialog(
+                feature = ProFeature.AUTO_DELETE_24H,
+                onDismiss = { autoDeleteProOpen = false },
+            )
+        }
         CategoryConfirmDialogs(
             confirmDeleteFor = confirmDeleteFor,
             confirmDeleteAllFor = confirmDeleteAllFor,
@@ -153,18 +196,31 @@ fun CustomCategoriesScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { createOpen = true },
-                modifier = Modifier.size(56.dp),
-                shape = androidx.compose.material3.FloatingActionButtonDefaults.shape,
-                containerColor = brandBlue(),
-                contentColor = com.relay.sms.ui.theme.onBrandBlue(),
-            ) {
-                Icon(
-                    Icons.Outlined.Add,
-                    contentDescription = stringResource(R.string.custom_category_new),
-                    modifier = Modifier.size(24.dp),
-                )
+            Box {
+                FloatingActionButton(
+                    // Creating is the Pro action: free users get
+                    // the upgrade prompt, not the create dialog.
+                    onClick = {
+                        if (isPro) createOpen = true else proExplainOpen = true
+                    },
+                    modifier = Modifier.size(56.dp).proDim(isPro),
+                    shape = androidx.compose.material3.FloatingActionButtonDefaults.shape,
+                    containerColor = brandBlue(),
+                    contentColor = com.relay.sms.ui.theme.onBrandBlue(),
+                ) {
+                    Icon(
+                        Icons.Outlined.Add,
+                        contentDescription = stringResource(R.string.custom_category_new),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                if (!isPro) {
+                    ProPill(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 6.dp, y = (-4).dp),
+                    )
+                }
             }
         },
     ) { padding ->
@@ -178,12 +234,8 @@ fun CustomCategoriesScreen(
             // Relay Pro — the standalone Custom filters box,
             // above all the categories it files into.
             CustomFiltersSection(
-                rules = filterRules,
-                customCategories = customCategories,
                 isPro = isPro,
-                onSave = viewModel::saveFilterRule,
-                onSetEnabled = viewModel::setFilterRuleEnabled,
-                onDelete = viewModel::deleteFilterRule,
+                onOpen = { filtersOpen = true },
             )
             Spacer(Modifier.height(16.dp))
             DragReorderFlow(
@@ -197,6 +249,7 @@ fun CustomCategoriesScreen(
                     chosen = chosenKey == item.key.storageKey(),
                     dragging = dragging,
                     handle = handle,
+                    onGatedDrag = { proExplainOpen = true },
                     onChoose = { chosenKey = item.key.storageKey() },
                     onDetails = {
                         chosenKey = item.key.storageKey()
@@ -208,6 +261,12 @@ fun CustomCategoriesScreen(
         }
     }
 
+    if (proExplainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.CUSTOM_CATEGORIES,
+            onDismiss = { proExplainOpen = false },
+        )
+    }
     if (createOpen) {
         CustomCategoryEditDialog(
             currentName = null,
@@ -250,6 +309,7 @@ private fun CategoryManagePill(
     chosen: Boolean,
     dragging: Boolean,
     handle: Modifier,
+    onGatedDrag: () -> Unit,
     onChoose: () -> Unit,
     onDetails: () -> Unit,
 ) {
@@ -259,6 +319,10 @@ private fun CategoryManagePill(
     val color = item.colorArgb?.let { Color(it) }
     val filled = dragging || chosen
     val title = item.name ?: item.builtin?.let { categoryLabel(it) }.orEmpty()
+    // Gated rows dim to 50%, but the PRO pill itself stays full
+    // brand blue — so the dim lands on the row's contents, not
+    // on the whole row (which washed the pill's colour out).
+    val contentDim = if (custom && !isPro) Modifier.alpha(0.5f) else Modifier
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -274,11 +338,17 @@ private fun CategoryManagePill(
                 },
             )
             .clickable(onClick = onChoose)
-            .proDim(isPro || !custom)
             .padding(start = 10.dp, end = 6.dp),
     ) {
         Box(
-            modifier = handle.size(40.dp),
+            // Reordering a custom category is an edit: for free
+            // users the handle prompts instead of dragging. The
+            // row tap and three dots still open it to look around.
+            modifier = if (custom && !isPro) {
+                Modifier.size(40.dp).clickable(onClick = onGatedDrag)
+            } else {
+                handle.size(40.dp)
+            }.then(contentDim),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -293,6 +363,7 @@ private fun CategoryManagePill(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(color ?: if (filled) cs.surface else cs.surfaceContainerHigh)
+                .then(contentDim)
                 .padding(horizontal = 16.dp, vertical = 9.dp),
         ) {
             Text(
@@ -308,7 +379,7 @@ private fun CategoryManagePill(
                 imageVector = Icons.Outlined.NotificationsOff,
                 contentDescription = null,
                 tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(16.dp).then(contentDim),
             )
         }
         if (custom && !isPro) {
@@ -316,7 +387,10 @@ private fun CategoryManagePill(
             ProPill()
         }
         Spacer(Modifier.weight(1f))
-        IconButton(onClick = onDetails, modifier = Modifier.size(40.dp)) {
+        IconButton(
+            onClick = onDetails,
+            modifier = Modifier.size(40.dp).then(contentDim),
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert_tall),
                 contentDescription = stringResource(R.string.category_details),

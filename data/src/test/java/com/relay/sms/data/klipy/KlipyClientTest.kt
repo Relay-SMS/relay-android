@@ -163,6 +163,16 @@ class KlipyClientTest {
     }
 
     @Test
+    fun `items url carries the slugs comma-separated`() {
+        val client = KlipyClient(mockk<Context>(), Dispatchers.Unconfined)
+
+        val url = client.itemsUrl(listOf("happy-cat-1", "wave-2"))
+
+        assertThat(url).startsWith("https://api.klipy.com/api/v1/")
+        assertThat(url).contains("/gifs/items?slugs=happy-cat-1,wave-2")
+    }
+
+    @Test
     fun `placeholder key means no key yet`() {
         // Round 18 fix (2026-11-12) — this must NOT read the key baked into
         // the build: CI builds now ship a real key from the repository

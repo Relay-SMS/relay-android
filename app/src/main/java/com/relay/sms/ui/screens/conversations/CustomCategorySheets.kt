@@ -82,6 +82,14 @@ fun CustomCategoryActionsSheet(
     onToggleAutoDelete: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
+    // Enabling delete-after-24h is Pro; already enabled is
+    // grandfathered and turning it off stays free.
+    val autoDeleteGated = !isPro && !autoDeleteEnabled
+    val toggleAutoDelete = {
+        if (autoDeleteGated) proExplainOpen = true else onToggleAutoDelete()
+    }
     RelaySheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -122,15 +130,22 @@ fun CustomCategoryActionsSheet(
                     Icon(Icons.Outlined.AutoDelete, contentDescription = null)
                 },
                 headlineContent = {
-                    Text(stringResource(R.string.category_menu_auto_delete_24h))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.category_menu_auto_delete_24h))
+                        if (autoDeleteGated) {
+                            ProPill(Modifier.padding(start = 8.dp))
+                        }
+                    }
                 },
                 trailingContent = {
                     Switch(
                         checked = autoDeleteEnabled,
-                        onCheckedChange = { onToggleAutoDelete() },
+                        onCheckedChange = { toggleAutoDelete() },
                     )
                 },
-                modifier = Modifier.clickable(onClick = onToggleAutoDelete),
+                modifier = Modifier
+                    .proDim(!autoDeleteGated)
+                    .clickable(onClick = toggleAutoDelete),
             )
             if (onDeleteAllRequested != null) {
                 ListItem(
@@ -151,6 +166,9 @@ fun CustomCategoryActionsSheet(
                 )
             }
         }
+    }
+    if (proExplainOpen) {
+        ProExplainDialog(ProFeature.AUTO_DELETE_24H) { proExplainOpen = false }
     }
 }
 

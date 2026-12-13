@@ -44,6 +44,15 @@ interface GifProvider {
     suspend fun trending(): Outcome<List<GifItem>>
 
     /**
+     * Specific GIFs by id, fetched fresh — the recently used row.
+     * Only ids are ever stored locally (the provider forbids stored
+     * media URLs), so this runs on every GIF tab open that has
+     * recents. Results come back in the requested order; an id the
+     * provider no longer returns simply drops out.
+     */
+    suspend fun items(ids: List<String>): Outcome<List<GifItem>>
+
+    /**
      * Downloads [item] to a local file and returns its `content://` URI, ready
      * to attach as an MMS attachment through the existing attachment path.
      *

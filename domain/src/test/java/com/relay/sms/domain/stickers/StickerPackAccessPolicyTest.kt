@@ -36,6 +36,12 @@ class StickerPackAccessPolicyTest {
             .isEmpty()
     }
 
+    @Test fun `overlay only for free over three installed packs`() {
+        assertThat(StickerPackAccessPolicy.exceedsFreePackLimit(3, false)).isFalse()
+        assertThat(StickerPackAccessPolicy.exceedsFreePackLimit(4, false)).isTrue()
+        assertThat(StickerPackAccessPolicy.exceedsFreePackLimit(30, true)).isFalse()
+    }
+
     @Test fun `activating a fourth on free is refused until a swap`() {
         assertThat(StickerPackAccessPolicy.canActivate(2, false)).isTrue()
         assertThat(StickerPackAccessPolicy.canActivate(3, false)).isFalse()

@@ -69,6 +69,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -904,7 +905,7 @@ private fun ConflictPackRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = conflict.pack.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -949,7 +950,6 @@ private fun InstalledPackRows(
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
-    onSetPackActive: (StickerPack, Boolean) -> Unit,
 ) {
     DragReorderFlow(
         items = packs,
@@ -966,7 +966,6 @@ private fun InstalledPackRows(
             onSendPack = onSendPack,
             onRenamePack = onRenamePack,
             onRemovePack = onRemovePack,
-            onSetPackActive = onSetPackActive,
         )
     }
 }
@@ -980,7 +979,6 @@ private fun InstalledPackRow(
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
-    onSetPackActive: (StickerPack, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
@@ -994,10 +992,11 @@ private fun InstalledPackRow(
             .clip(RoundedCornerShape(24.dp))
             .background(groupColor())
             .clickable {
-                // No toggle (Kristin, 2026-12-12): tapping an
-                // inactive pack swaps it into the three active
-                // Free packs; tapping an active pack opens it.
-                if (pack.active) onViewPack(pack) else onSetPackActive(pack, true)
+                // No toggles or swaps (Kristin, 2026-12-13):
+                // every pack opens here so it can be managed
+                // and removed; Free over three packs is gated
+                // by the drawer overlay, not by swapping.
+                onViewPack(pack)
             }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1018,17 +1017,15 @@ private fun InstalledPackRow(
         StickerImage(
             model = File(context.filesDir, "sticker_packs/${pack.id}/${pack.coverFile}"),
             contentDescription = pack.title,
-            modifier = Modifier.size(52.dp).alpha(if (pack.active) 1f else 0.5f),
+            modifier = Modifier.size(52.dp),
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .alpha(if (pack.active) 1f else 0.5f),
+            modifier = Modifier.weight(1f),
         ) {
             Text(
                 text = pack.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1037,10 +1034,6 @@ private fun InstalledPackRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
             )
-        }
-        if (!pack.active) {
-            ProPill()
-            Spacer(modifier = Modifier.width(8.dp))
         }
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
@@ -1234,6 +1227,5 @@ private fun InstalledPacksSection(
         onSendPack = onSendPack,
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
         onRemovePack = onRemovePack,
-        onSetPackActive = { pack, active -> viewModel.setPackActive(pack.id, active) },
     )
 }

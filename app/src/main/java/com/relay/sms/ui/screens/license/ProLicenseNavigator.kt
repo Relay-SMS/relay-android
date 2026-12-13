@@ -12,10 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,6 +31,11 @@ import com.relay.sms.R
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.licensing.ProFeature
+import com.relay.sms.ui.components.RelayDialog
+import com.relay.sms.ui.components.RelayPillButton
+import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.theme.brandBlue
+import com.relay.sms.ui.theme.onBrandBlue
 
 /**
  * Opens the Relay Pro license screen. AppRoot installs the navigation
@@ -70,22 +71,31 @@ fun proFeatureName(feature: ProFeature): String = stringResource(
         ProFeature.NOTES_BACKUP -> R.string.pro_feature_notes_backup
         ProFeature.STICKER_COLLECTIONS -> R.string.pro_feature_sticker_collections
         ProFeature.RECURRING_SCHEDULED -> R.string.pro_feature_recurring_scheduled
+        ProFeature.AUTO_DELETE_24H -> R.string.pro_feature_auto_delete_24h
     },
 )
 
-/** The blue PRO pill shown on gated rows for free users. */
+/**
+ * The PRO pill shown on gated rows for free users. Compact
+ * (Kristin 2026-12-13: roughly half the old pill, which covered
+ * the manage-categories "+" icon) and always the Relay brand
+ * blue — never the scheme `primary`, which lightens to a pale
+ * blue in dark mode and read as the wrong colour on every
+ * mobile pill.
+ */
 @Composable
 fun ProPill(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.primary)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .background(brandBlue())
+            .padding(horizontal = 5.dp, vertical = 1.dp),
     ) {
         Text(
             text = stringResource(R.string.pro_pill),
-            color = Color.White,
-            fontSize = 11.sp,
+            color = onBrandBlue(),
+            fontSize = 8.sp,
+            lineHeight = 10.sp,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -115,34 +125,30 @@ fun ProExplainDialog(
     // "Try Pro free" only when the trial was never used;
     // otherwise "Upgrade now".
     val entitlement = rememberEntitlement()
-    AlertDialog(
+    RelayDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(R.string.pro_explain_title, proFeatureName(feature)))
-        },
-        text = { Text(stringResource(R.string.pro_explain_body)) },
+        title = stringResource(R.string.pro_explain_title, proFeatureName(feature)),
+        content = { Text(stringResource(R.string.pro_explain_body)) },
         confirmButton = {
-            TextButton(
+            RelayPillButton(
+                text = stringResource(
+                    if (!entitlement.trialUsed) {
+                        R.string.pro_try_free
+                    } else {
+                        R.string.pro_upgrade_now
+                    },
+                ),
                 onClick = {
                     onDismiss()
                     openLicense()
                 },
-            ) {
-                Text(
-                    stringResource(
-                        if (!entitlement.trialUsed) {
-                            R.string.pro_try_free
-                        } else {
-                            R.string.pro_upgrade_now
-                        },
-                    ),
-                )
-            }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.pro_explain_close))
-            }
+            RelayTextButton(
+                text = stringResource(R.string.pro_explain_close),
+                onClick = onDismiss,
+            )
         },
     )
 }

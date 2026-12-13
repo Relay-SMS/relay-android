@@ -24,12 +24,16 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackAccessPolicy
 import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.ui.components.EmojiPickerPanel
 import com.relay.sms.ui.components.EmojiPickerTab
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
+import com.relay.sms.ui.components.StickerPackLimitActions
+import com.relay.sms.ui.screens.license.ProLicenseNavigator
+import com.relay.sms.ui.screens.license.rememberIsPro
 import kotlinx.coroutines.launch
 
 /**
@@ -149,6 +153,22 @@ fun StickerPackPickerHost(
         onRemovePack = { removePack = it },
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
         onInactivePack = { installOpen = true },
+        // Free over three installed packs: overlay, no swaps
+        // (Kristin 2026-12-13). Remove packs opens management;
+        // Upgrade opens Relay Pro.
+        stickerPackLimit = if (
+            StickerPackAccessPolicy.exceedsFreePackLimit(packs.size, rememberIsPro())
+        ) {
+            StickerPackLimitActions(
+                onRemovePacks = { installOpen = true },
+                onUpgradeToPro = {
+                    onClose()
+                    ProLicenseNavigator.open()
+                },
+            )
+        } else {
+            null
+        },
         onAddPackClick = { installOpen = true },
         reservedTopPx = reservedTopPx,
         reservedHeaderPx = reservedHeaderPx,

@@ -53,8 +53,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 62 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(62)
+    fun `total item count is 64 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(64)
     }
 
     @Test
@@ -78,6 +78,10 @@ class SettingsSectionsTest {
                 SettingsItem.APPEARANCE_USE_ADDRESS_BOOK_PHOTOS,
                 SettingsItem.APPEARANCE_SHOW_DUPLICATE_NUMBER,
                 SettingsItem.APPEARANCE_SHOW_CATEGORIES,
+                // Opt-in bottom tabs (off by default), under the
+                // category toggle.
+                SettingsItem.APPEARANCE_SHOW_VAULT_TAB,
+                SettingsItem.APPEARANCE_SHOW_SCHEDULED_TAB,
                 // Display-settings sync — the preview-lines row,
                 // right under the category toggle.
                 SettingsItem.APPEARANCE_PREVIEW_LINES,

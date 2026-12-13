@@ -8,13 +8,16 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -31,7 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.licensing.ProFeature
-import com.relay.sms.domain.scheduler.RecurrenceCadence
+import com.relay.sms.domain.scheduler.RecurrenceSelection
 import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProPill
 import com.relay.sms.ui.screens.license.proDim
@@ -53,11 +56,19 @@ import com.relay.sms.ui.util.rememberChatFormatters
  * 8 PM (tonight, or tomorrow once 8 PM has passed), the next 9 AM,
  * the next noon — 15-minute dedupe with relative backfill, always
  * four, always in the future (see [schedulePresets]).
+ *
+ * Below the times, Pro users get the [RecurrencePicker] (none /
+ * daily / weekly / monthly / custom interval, weekdays, end date
+ * or count); the selection rides both exits — a preset schedules
+ * with it straight away, "Pick a date and time" carries it
+ * through the date/time pickers. The long-press send menu's
+ * "Schedule with repeat…" lands here too, with the composer
+ * draft as the message.
  */
 @Composable
 fun SchedulePresetDialog(
-    onPresetSelected: (Long, RecurrenceCadence?) -> Unit,
-    onPickCustom: (RecurrenceCadence?) -> Unit,
+    onPresetSelected: (Long, RecurrenceSelection) -> Unit,
+    onPickCustom: (RecurrenceSelection) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val formatters = rememberChatFormatters()
@@ -84,98 +95,80 @@ fun SchedulePresetDialog(
     var selectedPreset by remember { mutableStateOf<Long?>(null) }
     var customSelected by remember { mutableStateOf(false) }
     // Relay Pro — recurring scheduled messages are Pro (one-time
-    // scheduling above stays free). Pro users pick a repeat
-    // cadence below; free users see the dimmed row with the PRO
-    // pill and tapping explains.
+    // scheduling above stays free). Pro users pick a repeat below;
+    // free users see the dimmed row with the PRO pill and tapping
+    // explains.
     val isPro = rememberIsPro()
-    var cadence by remember { mutableStateOf<RecurrenceCadence?>(null) }
+    var recurrence by remember { mutableStateOf(RecurrenceSelection()) }
     var proExplainOpen by remember { mutableStateOf(false) }
     RelayDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.schedule_preset_title),
         content = {
-            presets.forEach { (preset, label) ->
+            // The custom repeat fields make this dialog taller than
+            // the screen on small phones; the whole list scrolls.
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                presets.forEach { (preset, label) ->
+                    SchedulePresetRadioRow(
+                        label = label,
+                        selected = selectedPreset == preset.epochMillis,
+                        onClick = {
+                            selectedPreset = preset.epochMillis
+                            customSelected = false
+                        },
+                    )
+                }
                 SchedulePresetRadioRow(
-                    label = label,
-                    selected = selectedPreset == preset.epochMillis,
+                    label = stringResource(R.string.schedule_pick_date_time),
+                    selected = customSelected,
                     onClick = {
-                        selectedPreset = preset.epochMillis
-                        customSelected = false
+                        selectedPreset = null
+                        customSelected = true
                     },
                 )
-            }
-            SchedulePresetRadioRow(
-                label = stringResource(R.string.schedule_pick_date_time),
-                selected = customSelected,
-                onClick = {
-                    selectedPreset = null
-                    customSelected = true
-                },
-            )
-            if (isPro) {
-                Text(
-                    text = stringResource(R.string.schedule_repeat_label),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                )
-                SchedulePresetRadioRow(
-                    label = stringResource(R.string.schedule_repeat_none),
-                    selected = cadence == null,
-                    onClick = { cadence = null },
-                )
-                SchedulePresetRadioRow(
-                    label = stringResource(R.string.schedule_repeat_daily),
-                    selected = cadence == RecurrenceCadence.DAILY,
-                    onClick = { cadence = RecurrenceCadence.DAILY },
-                )
-                SchedulePresetRadioRow(
-                    label = stringResource(R.string.schedule_repeat_weekly),
-                    selected = cadence == RecurrenceCadence.WEEKLY,
-                    onClick = { cadence = RecurrenceCadence.WEEKLY },
-                )
-                SchedulePresetRadioRow(
-                    label = stringResource(R.string.schedule_repeat_monthly),
-                    selected = cadence == RecurrenceCadence.MONTHLY,
-                    onClick = { cadence = RecurrenceCadence.MONTHLY },
-                )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { proExplainOpen = true }
-                        .padding(vertical = 12.dp)
-                        .proDim(false),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = false, onClick = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.pro_feature_recurring_scheduled),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
+                if (isPro) {
+                    RecurrencePicker(
+                        selection = recurrence,
+                        onSelectionChange = { recurrence = it },
                     )
-                    ProPill()
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { proExplainOpen = true }
+                            .padding(vertical = 12.dp)
+                            .proDim(false),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = false, onClick = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.pro_feature_recurring_scheduled),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProPill()
+                    }
                 }
-            }
-            if (proExplainOpen) {
-                ProExplainDialog(
-                    feature = ProFeature.RECURRING_SCHEDULED,
-                    onDismiss = { proExplainOpen = false },
-                )
+                if (proExplainOpen) {
+                    ProExplainDialog(
+                        feature = ProFeature.RECURRING_SCHEDULED,
+                        onDismiss = { proExplainOpen = false },
+                    )
+                }
             }
         },
         confirmButton = {
             RelayTextButton(
                 text = stringResource(R.string.action_schedule),
-                enabled = selectedPreset != null || customSelected,
+                enabled = (selectedPreset != null || customSelected) && recurrence.isValid,
                 onClick = {
                     if (customSelected) {
-                        onPickCustom(cadence)
+                        onPickCustom(recurrence)
                     } else {
-                        selectedPreset?.let { onPresetSelected(it, cadence) }
+                        selectedPreset?.let { onPresetSelected(it, recurrence) }
                     }
                 },
                 confirm = true,

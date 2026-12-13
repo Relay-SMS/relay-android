@@ -3076,19 +3076,22 @@ object SyncProtocol {
     /**
      * Display-settings sync — server → client: the phone's
      * conversation-list display choices ([com.relay.sms.domain
-     * .settings.ConversationSettings]), as the three values of
-     * the mobile Appearance screen. Sent after every snapshot
+     * .settings.ConversationSettings]), as the values of the
+     * mobile Appearance screen. Sent after every snapshot
      * (right after `encryption_settings`) and whenever any of
-     * the three changes on the phone — the phone is the source
+     * them changes on the phone — the phone is the source
      * of truth, so a linked device replaces its copy wholesale.
-     * All three fields are REQUIRED (a missing flag is
+     * The first three fields are REQUIRED (a missing flag is
      * malformed, never a silent default — the defaults live in
      * the KDoc so a receiver that must fill a gap knows them):
      * [showAvatars] is the list-row avatar, default ON;
      * [showCategories] is the category tab row, default ON;
      * [previewLines] is the list-row preview line count, 1 or
      * 2, default 2 — the conversation-list preview, NOT the
-     * notification preview and NOT the link preview. A linked
+     * notification preview and NOT the link preview.
+     * [showVaultTab] / [showScheduledTab] are the opt-in bottom
+     * tabs, default OFF each (absent from an older hub = hidden).
+     * A linked
      * device writes one value back with [SetDisplaySetting];
      * the collector's re-send of this frame is the confirmation.
      */
@@ -3105,6 +3108,12 @@ object SyncProtocol {
         // absent = previews on (the historical behaviour).
         @SerialName("link_previews_enabled")
         val linkPreviewsEnabled: Boolean = true,
+        // Defaulted so a hub predating the toggles still
+        // parses: absent = tab hidden (the opt-in default).
+        @SerialName("show_vault_tab")
+        val showVaultTab: Boolean = false,
+        @SerialName("show_scheduled_tab")
+        val showScheduledTab: Boolean = false,
     )
 
     /**
@@ -3368,6 +3377,12 @@ object SyncProtocol {
             /** The link-previews privacy toggle. */
             const val SETTING_LINK_PREVIEWS_ENABLED = "link_previews_enabled"
 
+            /** The Vault bottom-tab toggle (opt-in, default off). */
+            const val SETTING_SHOW_VAULT_TAB = "show_vault_tab"
+
+            /** The Scheduled bottom-tab toggle (opt-in, default off). */
+            const val SETTING_SHOW_SCHEDULED_TAB = "show_scheduled_tab"
+
             /** One toggle write: [value] is the new state. */
             fun forToggle(setting: String, value: Boolean): SetDisplaySetting =
                 SetDisplaySetting(setting, JsonPrimitive(value))
@@ -3396,6 +3411,8 @@ object SyncProtocol {
             SETTING_SHOW_CATEGORIES,
             SETTING_USE_ADDRESS_BOOK_PHOTOS,
             SETTING_LINK_PREVIEWS_ENABLED,
+            SETTING_SHOW_VAULT_TAB,
+            SETTING_SHOW_SCHEDULED_TAB,
             -> booleanValue() != null
             SETTING_PREVIEW_LINES -> intValue() in 1..2
             else -> true

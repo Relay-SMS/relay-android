@@ -47,6 +47,9 @@ import javax.inject.Singleton
  * parameter):
  * - search:   `GET $BASE_URL/{key}/gifs/search?q=…&per_page=…&content_filter=high`
  * - trending: `GET $BASE_URL/{key}/gifs/trending?per_page=…&content_filter=high`
+ * - items:    `GET $BASE_URL/{key}/gifs/items?slugs=a,b` (recently
+ *   used GIFs: slugs are stored locally, media URLs never are —
+ *   this endpoint re-fetches fresh URLs for the stored slugs)
  *   (the empty-query state of the GIF grid)
  *
  * Direct client-side calls only, always to api.klipy.com. The API key lives in
@@ -274,6 +277,28 @@ open class KlipyClient @Inject constructor(
             onFailure = { Outcome.Failure(AppError.Storage(it)) },
         )
     }
+
+    /**
+     * Recently used GIFs by slug, fetched fresh through the Items
+     * API — only slugs are stored locally, never media URLs (see
+     * the class note). No key / no slugs → an empty list, no
+     * network attempt.
+     */
+    override suspend fun items(ids: List<String>): Outcome<List<GifItem>> = withContext(io) {
+        val key = apiKey
+        if (!hasKey(key) || ids.isEmpty()) return@withContext Outcome.Success(emptyList())
+        when (val result = fetchGifs(itemsUrl(ids, key))) {
+            is Outcome.Success -> {
+                val byId = result.value.associateBy { it.id }
+                Outcome.Success(ids.mapNotNull { byId[it]?.toGifItem() })
+            }
+            is Outcome.Failure -> result
+        }
+    }
+
+    internal fun itemsUrl(ids: List<String>, key: String = apiKey): String =
+        "${baseUrl(key)}/gifs/items?slugs=" +
+            ids.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
 
     internal fun trendingUrl(limit: Int, key: String = apiKey): String =
         "${baseUrl(key)}/gifs/trending?per_page=$limit&content_filter=$CONTENT_FILTER"

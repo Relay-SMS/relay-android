@@ -31,7 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -154,10 +153,10 @@ fun AppearanceDialog(
         pickedBrightness = null
     }
 
-    AlertDialog(
+    RelayDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.appearance_dialog_title)) },
-        text = {
+        title = stringResource(R.string.appearance_dialog_title),
+        content = {
             // Three sections now (colours, gradients, background):
             // scroll so the picker stays usable on small screens.
             Column(

@@ -320,6 +320,10 @@ class SettingsRepository(
                 useAddressBookPhotos = p[K.useAddressBookPhotos] ?: true,
                 linkPreviewsEnabled = p[K.linkPreviewsEnabled] ?: true,
                 showCategories = p[K.showCategories] ?: true,
+                // Bottom tabs are opt-in: absent (every existing
+                // install) reads hidden, per Kristin's default.
+                showVaultTab = p[K.showVaultTab] ?: false,
+                showScheduledTab = p[K.showScheduledTab] ?: false,
                 showDuplicateNameNumber = p[K.showDuplicateNameNumber] ?: false,
                 signature = p[K.signature],
                 // Round 11 — unknown names are dropped, like every stored enum.
@@ -641,6 +645,8 @@ class SettingsRepository(
         this[K.useAddressBookPhotos] = s.conversations.useAddressBookPhotos
         this[K.linkPreviewsEnabled] = s.conversations.linkPreviewsEnabled
         this[K.showCategories] = s.conversations.showCategories
+        this[K.showVaultTab] = s.conversations.showVaultTab
+        this[K.showScheduledTab] = s.conversations.showScheduledTab
         this[K.showDuplicateNameNumber] = s.conversations.showDuplicateNameNumber
         s.conversations.signature?.let { this[K.signature] = it } ?: remove(K.signature)
         this[K.mutedCategories] = s.conversations.mutedCategories.map { it.name }.toSet()
@@ -863,6 +869,8 @@ class SettingsRepository(
         val useAddressBookPhotos = booleanPreferencesKey("conv.useAddressBookPhotos")
         val linkPreviewsEnabled = booleanPreferencesKey("privacy.linkPreviewsEnabled")
         val showCategories = booleanPreferencesKey("conv.showCategories")
+        val showVaultTab = booleanPreferencesKey("conv.showVaultTab")
+        val showScheduledTab = booleanPreferencesKey("conv.showScheduledTab")
         val showDuplicateNameNumber = booleanPreferencesKey("conv.duplicateNameNumber")
         val signature = stringPreferencesKey("conv.signature")
 

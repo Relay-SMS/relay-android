@@ -132,10 +132,8 @@ import com.relay.sms.ui.screens.notes.SwipeableNoteRow
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
-import com.relay.sms.ui.util.rememberChatFormatters
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Calendar
 import java.util.Locale
 
 /** Delay before retrying the search focus request (see the `LaunchedEffect` below). */
@@ -326,13 +324,6 @@ fun ConversationsScreen(
     // just the 3 animated dots (see [ConversationRow]).
     val typingConversationIds by viewModel.typingConversationIds.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
-    // Feedback round 10 — the app's locale (for the date-group week
-    // boundary, which follows the locale's first day of week, like
-    // `relativeRowLabel` does). Read from the shared formatters so the
-    // locale check lives there, not in this screen (Detekt complexity
-    // ceiling).
-    val appLocale = rememberChatFormatters().locale
-
     val defaultAppLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { viewModel.refreshDefaultStatus() }
@@ -713,6 +704,8 @@ fun ConversationsScreen(
             ConversationsBottomBar(
                 archived = archived,
                 isPanicDecoy = isPanicDecoy,
+                showVaultTab = state.settings.conversations.showVaultTab,
+                showScheduledTab = state.settings.conversations.showScheduledTab,
                 onOpenVault = onOpenVault,
                 onOpenScheduledMessages = onOpenScheduledMessages,
             )
@@ -825,19 +818,11 @@ fun ConversationsScreen(
                 selectedCustomCategoryId = state.selectedCustomCategoryId,
                 onSelectCustom = viewModel.customCategorySelection::selectCustomCategory,
                 onCustomCategoryMenu = { customCategoryMenuFor = it },
-                // Round 64 — the Manage pill is the paid-gate hook
-                // point 3: `takeIf` (not an `if`) so the branch does
-                // not push [ConversationsScreen] over Detekt's
-                // complexity threshold. While the gate is open the
-                // pill shows; when it closes, the pill hides instead
-                // of becoming a dead tap.
-                onManageCategories = {
-                    if (viewModel.customCategorySelection.isCustomCategoriesAllowed()) {
-                        onOpenCustomCategories()
-                    } else {
-                        proExplainFeature = ProFeature.CUSTOM_CATEGORIES
-                    }
-                },
+                // Free users open the management screen too, to
+                // look around (Kristin 2026-12-13, like linked
+                // devices); creating/editing a custom category
+                // inside prompts to upgrade instead.
+                onManageCategories = onOpenCustomCategories,
             )
             // v1.23.x — noms de contact partagés par ≥2 conversations : le numéro n'est affiché
             // sous le nom que pour celles-là. v1.28.3 (audit global C-03) — calculé dans le
@@ -1089,7 +1074,6 @@ fun ConversationsScreen(
                             searchOpen,
                             state.settings.conversations.sortMode,
                         ),
-                        locale = appLocale,
                     )
 
                     if (blockedConversations.isNotEmpty()) {
@@ -1273,9 +1257,10 @@ fun ConversationsScreen(
  * Scheduled), extracted from [ConversationsScreen] so its branches
  * do not push that function over Detekt's complexity threshold.
  *
- * Round 72 — all three tabs render at all times (see
- * [bottomMenuVisible]): the content gates are gone — an empty Vault
- * or no scheduled message no longer hides its tab. Messages is
+ * Round 72 — the content gates are gone: an empty Vault or no
+ * scheduled message never hides an enabled tab. Kristin
+ * 2026-12-13 — Vault/Scheduled are opt-in (Appearance toggles,
+ * off by default); both off means no bar here at all. Messages is
  * selected here; tapping Vault or Scheduled switches tabs (AppRoot
  * navigates with the tab helper), tapping Messages is a no-op
  * (already here — `onOpenMessages` is `{}`).
@@ -1284,12 +1269,16 @@ fun ConversationsScreen(
 private fun ConversationsBottomBar(
     archived: Boolean,
     isPanicDecoy: Boolean,
+    showVaultTab: Boolean,
+    showScheduledTab: Boolean,
     onOpenVault: () -> Unit,
     onOpenScheduledMessages: () -> Unit,
 ) {
     if (bottomMenuVisible(archived, isPanicDecoy)) {
         RelayBottomMenu(
             selected = BottomMenuDestination.MESSAGES,
+            showVaultTab = showVaultTab,
+            showScheduledTab = showScheduledTab,
             onSelect = { destination ->
                 bottomMenuSelectAction(
                     destination,
@@ -1588,53 +1577,6 @@ private fun LazyItemScope.ListItemRow(
 }
 
 /**
- * Feedback round 10 — the date bucket a conversation falls in, from its last
- * message. Today / Yesterday / This week / This month / Older, in that order.
- * "This week" is the locale's calendar week (same `WEEK_OF_YEAR` and year, so
- * it follows the locale's first day of week, like `relativeRowLabel`); "This
- * month" is the same calendar month and year, outside this week.
- */
-private enum class ConversationDateBucket(@androidx.annotation.StringRes val labelRes: Int) {
-    TODAY(R.string.date_today),
-    YESTERDAY(R.string.date_yesterday),
-    THIS_WEEK(R.string.date_this_week),
-    THIS_MONTH(R.string.date_this_month),
-    OLDER(R.string.date_older),
-}
-
-/**
- * Feedback round 10 — buckets a last-message timestamp. The day and week
- * comparisons use the same locale as the row dates, so the week boundary
- * matches what the list already shows.
- */
-private fun dateBucketFor(
-    timestampMillis: Long,
-    now: Calendar,
-    locale: Locale,
-): ConversationDateBucket {
-    val then = Calendar.getInstance(locale).apply { timeInMillis = timestampMillis }
-    val yesterday = Calendar.getInstance(locale).apply {
-        timeInMillis = now.timeInMillis
-        add(Calendar.DATE, -1)
-    }
-    // One `when`, one return (Detekt ReturnCount): the buckets are checked
-    // in order, so an earlier match wins.
-    return when {
-        now.get(Calendar.DATE) == then.get(Calendar.DATE) &&
-            now.get(Calendar.MONTH) == then.get(Calendar.MONTH) &&
-            now.get(Calendar.YEAR) == then.get(Calendar.YEAR) -> ConversationDateBucket.TODAY
-        yesterday.get(Calendar.DATE) == then.get(Calendar.DATE) &&
-            yesterday.get(Calendar.MONTH) == then.get(Calendar.MONTH) &&
-            yesterday.get(Calendar.YEAR) == then.get(Calendar.YEAR) -> ConversationDateBucket.YESTERDAY
-        now.get(Calendar.WEEK_OF_YEAR) == then.get(Calendar.WEEK_OF_YEAR) &&
-            now.get(Calendar.YEAR) == then.get(Calendar.YEAR) -> ConversationDateBucket.THIS_WEEK
-        now.get(Calendar.MONTH) == then.get(Calendar.MONTH) &&
-            now.get(Calendar.YEAR) == then.get(Calendar.YEAR) -> ConversationDateBucket.THIS_MONTH
-        else -> ConversationDateBucket.OLDER
-    }
-}
-
-/**
  * Feedback round 10 — date grouping only applies when the list is
  * date-sorted and not searching. Extracted so the `&&` does not add a
  * decision point to [ConversationsScreen] (Detekt complexity ceiling).
@@ -1710,7 +1652,6 @@ internal fun LazyListScope.conversationSections(
     other: List<ConversationListItem>,
     itemContent: @Composable LazyItemScope.(ConversationListItem) -> Unit,
     groupByDate: Boolean = false,
-    locale: Locale = Locale.getDefault(),
 ) {
     if (pinned.isNotEmpty()) {
         item(key = "header-pinned", contentType = "header") {
@@ -1732,8 +1673,8 @@ internal fun LazyListScope.conversationSections(
         // the order inside each bucket. The first header takes the 12dp
         // top padding the "Chats" header used to have when pinned chats
         // sit above it, 16dp when it opens the list.
-        val now = Calendar.getInstance(locale)
-        val grouped = other.groupBy { dateBucketFor(it.sortKey, now, locale) }
+        val nowMillis = System.currentTimeMillis()
+        val grouped = other.groupBy { dateBucketFor(it.sortKey, nowMillis) }
         var firstHeader = true
         for (bucket in ConversationDateBucket.entries) {
             val rows = grouped[bucket].orEmpty()
@@ -2855,6 +2796,14 @@ private fun CategoryActionsSheet(
     onToggleAutoDelete: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isPro = rememberIsPro()
+    var proExplainOpen by remember { mutableStateOf(false) }
+    // Enabling delete-after-24h is Pro; already enabled is
+    // grandfathered and turning it off stays free.
+    val autoDeleteGated = !isPro && !autoDeleteEnabled
+    val toggleAutoDelete = {
+        if (autoDeleteGated) proExplainOpen = true else onToggleAutoDelete()
+    }
     RelaySheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -2895,15 +2844,22 @@ private fun CategoryActionsSheet(
                     Icon(Icons.Outlined.AutoDelete, contentDescription = null)
                 },
                 headlineContent = {
-                    Text(stringResource(R.string.category_menu_auto_delete_24h))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.category_menu_auto_delete_24h))
+                        if (autoDeleteGated) {
+                            ProPill(Modifier.padding(start = 8.dp))
+                        }
+                    }
                 },
                 trailingContent = {
                     Switch(
                         checked = autoDeleteEnabled,
-                        onCheckedChange = { onToggleAutoDelete() },
+                        onCheckedChange = { toggleAutoDelete() },
                     )
                 },
-                modifier = Modifier.clickable(onClick = onToggleAutoDelete),
+                modifier = Modifier
+                    .proDim(!autoDeleteGated)
+                    .clickable(onClick = toggleAutoDelete),
             )
             if (onDeleteAllRequested != null) {
                 androidx.compose.material3.ListItem(
@@ -2924,6 +2880,9 @@ private fun CategoryActionsSheet(
                 )
             }
         }
+    }
+    if (proExplainOpen) {
+        ProExplainDialog(ProFeature.AUTO_DELETE_24H) { proExplainOpen = false }
     }
 }
 

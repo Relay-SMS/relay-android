@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -120,10 +119,10 @@ private fun SmishingExplainDialog(
     reasons: List<SmishingReason>,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    RelayDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.smishing_dialog_title)) },
-        text = {
+        title = stringResource(R.string.smishing_dialog_title),
+        content = {
             // 2026-10-29 — défilable : ouvert depuis une bulle, ce dialogue suit la taille du texte
             // des messages ([com.relay.sms.ui.theme.MessageTextSize]). Au cran le plus haut,
             // sur une grande police Android, l'introduction et quatre raisons dépassent l'écran.

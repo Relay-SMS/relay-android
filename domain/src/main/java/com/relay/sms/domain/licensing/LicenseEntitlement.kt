@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * Emergency mode, notes backup / import / export, sticker collections
  * beyond [FREE_STICKER_PACK_LIMIT] packs and custom sticker uploads, and
  * recurring scheduled messages (one-time scheduled messages stay free),
+ * category delete-after-24-hours (mark read, mute and delete-all stay free;
+ * already-enabled auto-delete keeps running after a lapse),
  * and custom filter rules (built-in spam/basic category filtering
  * stays free; existing rules keep filing after a lapse).
  * Everything else — end-to-end encryption, HD media, basic (.smsbk)
@@ -42,6 +44,7 @@ enum class ProFeature {
     NOTES_BACKUP,
     STICKER_COLLECTIONS,
     RECURRING_SCHEDULED,
+    AUTO_DELETE_24H,
 }
 
 /** How the current entitlement was obtained. */
@@ -74,6 +77,7 @@ data class Entitlement(
         ProFeature.CUSTOM_CATEGORIES, ProFeature.PDF_EXPORT,
         ProFeature.SAFETY_EMERGENCY, ProFeature.NOTES_BACKUP,
         ProFeature.STICKER_COLLECTIONS, ProFeature.RECURRING_SCHEDULED,
+        ProFeature.AUTO_DELETE_24H,
         -> pro
     }
 

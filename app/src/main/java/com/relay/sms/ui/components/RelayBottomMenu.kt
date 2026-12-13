@@ -35,21 +35,40 @@ import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.brandBlue
 
 /**
- * Round 72 — which destinations the bottom menu renders, in order:
- * Messages, Vault, Scheduled — ALL THREE, at all times, on every
- * top-level screen. The round-64/71 content gates are gone: the
- * menu no longer hides Vault while the Vault is empty or Scheduled
- * while no message is scheduled — those gates were the two bugs
- * (tapping Vault dropped Scheduled from the menu; tapping
- * Scheduled hid the menu entirely). Pure (no Compose) so the rule
- * is unit-testable without a Compose host.
+ * Which destinations the bottom menu renders, in order.
+ *
+ * Round 72 made it all three at all times (the round-64/71
+ * content gates were the two bugs: tapping Vault dropped
+ * Scheduled from the menu; tapping Scheduled hid the menu
+ * entirely). Kristin 2026-12-13: Vault and Scheduled are now
+ * OPT-IN tabs, hidden by default, each enabled by its own
+ * Settings → Appearance toggle ([showVaultTab] /
+ * [showScheduledTab], synced display settings). Content still
+ * never gates a tab — an enabled tab shows even while its
+ * screen is empty.
+ *
+ * [selected] always renders, even when its toggle is off: the
+ * Vault/Scheduled screens stay reachable without their tab
+ * (move-to-Vault, a scheduled-send confirmation), and the bar
+ * there is the way back to Messages — a bar that dropped the
+ * current tab would strand the user. On Messages with both
+ * toggles off this is just [BottomMenuDestination.MESSAGES]
+ * and [RelayBottomMenu] renders no bar at all. Pure (no
+ * Compose) so the rule is unit-testable without a Compose host.
  */
-internal fun bottomMenuDestinations(): List<BottomMenuDestination> =
-    listOf(
-        BottomMenuDestination.MESSAGES,
-        BottomMenuDestination.VAULT,
-        BottomMenuDestination.SCHEDULED,
-    )
+internal fun bottomMenuDestinations(
+    showVaultTab: Boolean,
+    showScheduledTab: Boolean,
+    selected: BottomMenuDestination = BottomMenuDestination.MESSAGES,
+): List<BottomMenuDestination> = buildList {
+    add(BottomMenuDestination.MESSAGES)
+    if (showVaultTab || selected == BottomMenuDestination.VAULT) {
+        add(BottomMenuDestination.VAULT)
+    }
+    if (showScheduledTab || selected == BottomMenuDestination.SCHEDULED) {
+        add(BottomMenuDestination.SCHEDULED)
+    }
+}
 
 /**
  * Round 72 — whether a top-level screen shows the bottom menu at
@@ -57,8 +76,10 @@ internal fun bottomMenuDestinations(): List<BottomMenuDestination> =
  * shows on every top-level screen — never in the archived list,
  * and never in a panic-decoy session (the whole menu is suppressed
  * there, Vault item included, so the feature stays undiscoverable).
- * Content no longer gates it: an empty Vault or an empty Scheduled
- * list still shows all three tabs.
+ * Content never gates it: an empty Vault or an empty Scheduled
+ * list still shows its tab while that tab is enabled. (With both
+ * opt-in tabs off, [RelayBottomMenu] itself renders no bar on
+ * Messages — see [bottomMenuDestinations].)
  */
 internal fun bottomMenuVisible(
     archived: Boolean,
@@ -162,11 +183,13 @@ internal fun bottomMenuColors(
  * Relay's own implementation in Relay's theme colours (brand blue
  * indicator, never Tempo's purple), no Tempo code was read or copied.
  *
- * Round 72 — the menu is a tab bar now: all three destinations
- * render at all times on every top-level screen (Messages, Vault,
- * Scheduled are peers in the bottom-menu scaffold — see AppRoot),
- * and tapping one switches tabs instead of pushing a screen. The
- * content gates are gone (see [bottomMenuDestinations]).
+ * Round 72 — the menu is a tab bar now: tapping a destination
+ * switches tabs instead of pushing a screen. Kristin
+ * 2026-12-13 — Vault and Scheduled render only when their
+ * Appearance toggle is on (both off by default), except the
+ * selected tab, which always renders as the way back (see
+ * [bottomMenuDestinations]). With both off on Messages there
+ * is no bar at all — a lone Messages tab would be clutter.
  *
  * The destinations live in [BottomMenuDestination] (own file).
  *
@@ -184,7 +207,13 @@ fun RelayBottomMenu(
     selected: BottomMenuDestination,
     onSelect: (BottomMenuDestination) -> Unit,
     modifier: Modifier = Modifier,
+    showVaultTab: Boolean = false,
+    showScheduledTab: Boolean = false,
 ) {
+    val destinations = bottomMenuDestinations(showVaultTab, showScheduledTab, selected)
+    // Both opt-in tabs off (and not standing on one of them):
+    // no bar, rather than a bar holding only Messages.
+    if (destinations.size < 2) return
     val cs = MaterialTheme.colorScheme
     val isDark = cs.surface.luminance() < 0.5f
     val colors = bottomMenuColors(
@@ -200,7 +229,7 @@ fun RelayBottomMenu(
         containerColor = cs.surface,
         contentColor = cs.onSurface,
     ) {
-        for (destination in bottomMenuDestinations()) {
+        for (destination in destinations) {
             BottomMenuItem(
                 destination = destination,
                 selected = selected == destination,

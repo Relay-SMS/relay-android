@@ -116,6 +116,11 @@ class E2eGroupSessionManager @Inject constructor(
     private val mediaKeys: E2eMediaKeyStore,
     private val groupLeaves: E2eGroupLeaveDao,
     private val rejoinManager: Lazy<E2eGroupRejoinManager>,
+    // Carrier cooldown: a key request is automatic internal
+    // traffic (visible RLY1 fragments if the peer is not in
+    // Relay/default), never send into a carrier block.
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) : E2eGroupSendGate {
 
     // In-memory key-request clock: (group id, sender) → last
@@ -755,12 +760,16 @@ class E2eGroupSessionManager @Inject constructor(
      * the recovery path when a group message arrives under an
      * unknown key (the distribution was lost, or we were added
      * after it went out). Rate-limited to one request per
-     * (group, sender) per hour, in memory: a burst of
-     * undecryptable messages must not spam the sender. The
-     * responder's own limit (one re-send per member per day) is
-     * persisted — see [onKeyRequestReceived].
+     * (group, sender) per DAY, matching the responder's own
+     * one-re-send-per-day limit — asking hourly (the old limit)
+     * only repeated visible RLY1 fragments at a peer who was
+     * not in Relay / not default and could not answer
+     * (2026-12-13, 10:04 + 11:21). Carrier cooldown /
+     * Carrier-safe also suppress it entirely.
      */
     suspend fun requestSenderKey(groupId: String, senderAddress: String, subId: Int?, now: Long) {
+        if (carrierBlockStore?.isAutomaticBlocked() == true) return
+        if (settings.hydratedOrNull()?.sending?.carrierSafeMode == true) return
         if (groupLeaves.exists(groupId)) return
         val sender = senderAddress.canonicalPhone()
         if (isRequestRateLimited(groupId, sender, now)) return
@@ -997,8 +1006,8 @@ class E2eGroupSessionManager @Inject constructor(
     companion object {
         private val UTF_8 = StandardCharsets.UTF_8
 
-        /** Requester-side key-request limit: one request per (group, sender) per hour. */
-        const val KEY_REQUEST_INTERVAL_MS: Long = 3_600_000L
+        /** Requester-side key-request limit: one per (group, sender) per day. */
+        const val KEY_REQUEST_INTERVAL_MS: Long = 86_400_000L
 
         /** Responder-side key re-send limit: one re-send per member per day (persisted). */
         const val KEY_RESEND_INTERVAL_MS: Long = 86_400_000L

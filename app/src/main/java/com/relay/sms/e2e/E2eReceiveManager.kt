@@ -825,15 +825,20 @@ class E2eReceiveManager @Inject constructor(
                 dateMs,
                 subId,
                 now,
-                // Round 70 — a repair-fed group failure mints no
-                // placeholder either; the key request below still
-                // goes out. A GROUP_MEDIA_KEY never had one.
+                // Repair-fed group failure: no placeholder AND no
+                // key request (2026-12-13). Re-feeding old sets in
+                // the background must never emit visible RLY1
+                // fragments to a peer who may not be in Relay /
+                // not default; a genuinely new live message still
+                // triggers one request. A GROUP_MEDIA_KEY never
+                // had a placeholder.
                 // Edit/delete — a group mutation, like a media
                 // key, has no bubble of its own: no placeholder.
                 withPlaceholder = payload.payloadType != E2eWireFormat.PayloadType.GROUP_MEDIA_KEY &&
                     payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT &&
                     payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE &&
                     !fromRepair,
+                allowKeyRequest = !fromRepair,
             )
             return
         }
@@ -1096,9 +1101,9 @@ class E2eReceiveManager @Inject constructor(
      * the sender key for FUTURE messages only; this file stays
      * pending until the 24-hour prune fails it (design §13.7).
      *
-     * Round 70 — [withPlaceholder] is also false for a repair-fed
-     * failure ([E2eReceiveManager.handleFragment]'s `fromRepair`):
-     * no placeholder for a re-fed old set, key request unchanged.
+     * Repair-fed failures ([fromRepair] at the caller) pass
+     * [allowKeyRequest] false: background repair of old sets
+     * sends nothing. Only a live undecryptable message asks.
      */
     private suspend fun handleUndecryptableGroupMessage(
         address: String,
@@ -1109,6 +1114,7 @@ class E2eReceiveManager @Inject constructor(
         subId: Int?,
         now: Long,
         withPlaceholder: Boolean = true,
+        allowKeyRequest: Boolean = true,
     ) {
         val envelope = E2eGroupWireFormat.parseEnvelope(payload.message.bytes)
         if (envelope != null && groupSessions.isTombstoned(envelope.groupIdHex)) return
@@ -1135,7 +1141,7 @@ class E2eReceiveManager @Inject constructor(
             // silent on every path now (the placeholder still
             // renders, the key request below still goes out).
         }
-        groupSessions.requestSenderKey(envelope.groupIdHex, address, subId, now)
+        if (allowKeyRequest) groupSessions.requestSenderKey(envelope.groupIdHex, address, subId, now)
     }
 
     /**

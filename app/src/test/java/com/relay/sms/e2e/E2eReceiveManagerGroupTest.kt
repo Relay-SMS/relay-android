@@ -426,7 +426,7 @@ class E2eReceiveManagerGroupTest {
         // never notifies. The key request still goes out, and the
         // set does not count as recovered.
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
+        coVerify(exactly = 0) { harness.groupSessions.requestSenderKey(any(), any(), any(), any()) }
         assertThat(harness.manager.isSetProcessed(BOB, FRAG_ID)).isFalse()
         // No 1:1 re-probe: a group decrypt failure is a missing
         // sender key, not a broken Olm session.
@@ -434,7 +434,7 @@ class E2eReceiveManagerGroupTest {
     }
 
     @Test
-    fun `a repair-fed undecryptable group message creates no placeholder but still requests the key`() = runTest {
+    fun `a repair-fed undecryptable group message creates no placeholder and sends no key request`() = runTest {
         val harness = Harness()
         coEvery {
             harness.groupSessions.decryptGroupMessage(any(), any())
@@ -449,9 +449,9 @@ class E2eReceiveManagerGroupTest {
             fromRepair = true,
         )
 
-        // No placeholder row for a re-fed old set — but the key
-        // request still goes out, so the NEXT message from this
-        // sender decrypts.
+        // No placeholder and NO key request for a re-fed old
+        // set: background repair must not emit visible RLY1
+        // fragments (2026-12-13). A live message still asks.
         coVerify(exactly = 0) {
             harness.mirror.upsertIncomingGroupSms(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }

@@ -43,6 +43,21 @@ class MainMenuViewModel @Inject constructor(
         .map { it.mode == DeviceMode.CLIENT }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
+    /**
+     * The opt-in bottom tabs (Kristin 2026-12-13, both off by
+     * default) for the Vault/Scheduled screens' bottom menu —
+     * the list reads them from its own state. Initial false is
+     * the default, so a tab never flashes in before the first
+     * settings emission.
+     */
+    val showVaultTab: StateFlow<Boolean> = settings.flow
+        .map { it.conversations.showVaultTab }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
+    val showScheduledTab: StateFlow<Boolean> = settings.flow
+        .map { it.conversations.showScheduledTab }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
+
     /** Same delegation as [ConversationsViewModel.markAllAsRead]. */
     fun markAllAsRead() {
         viewModelScope.launch { repo.markAllRead() }

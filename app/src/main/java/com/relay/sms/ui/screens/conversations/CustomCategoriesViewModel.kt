@@ -37,10 +37,11 @@ import javax.inject.Inject
 /**
  * Round 64 — the categories management screen's ViewModel: the
  * categories in the user's order, plus create / rename / move /
- * delete. The paid gate is checked on create only (hook point 1) —
- * the screen itself is gate-checked at its entry points (the tab
- * row's Manage pill and the Settings row), and rename / move /
- * delete create nothing.
+ * delete. Free users open the screen to look around (Kristin
+ * 2026-12-13); the paid gate is checked on every custom-category
+ * create / rename / save / reorder / delete here as well as in
+ * the UI, so no path edits one for free. Built-in categories
+ * are Free and never gated.
  *
  * Round 67 — the screen lists the built-in filter categories too,
  * in ONE order with the customs (see [mergeCategoryOrder]), and
@@ -223,6 +224,7 @@ class CustomCategoriesViewModel @Inject constructor(
     }
 
     fun rename(categoryId: Long, name: String, colorArgb: Int?) = viewModelScope.launch {
+        if (!repo.isCustomCategoriesAllowed()) return@launch
         repo.rename(categoryId, name, colorArgb)
     }
 
@@ -250,6 +252,17 @@ class CustomCategoriesViewModel @Inject constructor(
      * `set_custom_categories` to the hub.
      */
     fun reorderItems(ordered: List<CategoryManageItem>) = viewModelScope.launch {
+        // Free users may reorder built-ins; moving a custom
+        // category relative to the other customs is an edit.
+        if (!repo.isCustomCategoriesAllowed()) {
+            val before = items.value.mapNotNull {
+                (it.key as? CategoryManageKey.Custom)?.id
+            }
+            val after = ordered.mapNotNull {
+                (it.key as? CategoryManageKey.Custom)?.id
+            }
+            if (before.isNotEmpty() && before != after) return@launch
+        }
         settings.update {
             it.copy(
                 conversations = it.conversations.copy(
@@ -276,6 +289,16 @@ class CustomCategoriesViewModel @Inject constructor(
      */
     fun saveDetails(item: CategoryManageItem, draft: CategoryDetailsDraft) =
         viewModelScope.launch {
+            if (item.key is CategoryManageKey.Custom &&
+                !repo.isCustomCategoriesAllowed()
+            ) {
+                return@launch
+            }
+            // Delete-after-24h is Pro to ENABLE. Already enabled
+            // is grandfathered (keeps purging, can turn off); a
+            // free save can never newly switch it on.
+            val autoDeleteAllowed = draft.autoDeleteEnabled &&
+                (item.autoDeleteEnabled || repo.isCustomCategoriesAllowed())
             val trimmed = draft.name.trim()
             if (trimmed.isEmpty()) return@launch
             when (val key = item.key) {
@@ -337,14 +360,14 @@ class CustomCategoriesViewModel @Inject constructor(
                         },
                         autoDelete24hCategories = when {
                             item.builtin == null -> conv.autoDelete24hCategories
-                            draft.autoDeleteEnabled ->
+                            autoDeleteAllowed ->
                                 conv.autoDelete24hCategories + item.builtin
                             else -> conv.autoDelete24hCategories - item.builtin
                         },
                         autoDelete24hCustomCategoryIds = when (val key = item.key) {
                             is CategoryManageKey.Builtin ->
                                 conv.autoDelete24hCustomCategoryIds
-                            is CategoryManageKey.Custom -> if (draft.autoDeleteEnabled) {
+                            is CategoryManageKey.Custom -> if (autoDeleteAllowed) {
                                 conv.autoDelete24hCustomCategoryIds + key.id
                             } else {
                                 conv.autoDelete24hCustomCategoryIds - key.id
@@ -446,6 +469,7 @@ class CustomCategoriesViewModel @Inject constructor(
      * key drops with it.
      */
     fun delete(categoryId: Long) = viewModelScope.launch {
+        if (!repo.isCustomCategoriesAllowed()) return@launch
         repo.delete(categoryId)
         val key = CategoryManageKey.Custom(categoryId).storageKey()
         settings.update {
@@ -501,9 +525,14 @@ class CustomCategoriesViewModel @Inject constructor(
     /**
      * Round 67 — flips one box's delete-after-24h: the built-in enum
      * set for a built-in, the custom id set for a custom category.
-     * Same stored entries the worker's purge reads.
+     * Same stored entries the worker's purge reads. Enabling
+     * is Relay Pro; already-enabled is grandfathered and
+     * turning off is always allowed.
      */
     fun toggleAutoDelete(item: CategoryManageItem) = viewModelScope.launch {
+        if (!item.autoDeleteEnabled && !repo.isCustomCategoriesAllowed()) {
+            return@launch
+        }
         settings.update {
             val conversations = it.conversations
             when (val key = item.key) {

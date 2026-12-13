@@ -254,6 +254,38 @@ data class RecurrenceRule(
             cadence: RecurrenceCadence?,
             firstSendAtMs: Long,
             zone: ZoneId,
+        ): RecurrenceRule? = forCustom(
+            cadence = cadence,
+            interval = 1,
+            weekdays = null,
+            untilMs = null,
+            count = null,
+            firstSendAtMs = firstSendAtMs,
+            zone = zone,
+        )
+
+        /**
+         * The rule a custom picker selection means for a first send
+         * at [firstSendAtMs]: every [interval] days / weeks / months,
+         * weekly on [weekdays] (0 = Sunday; ignored for the other
+         * cadences, where the sync contract forbids it), ending at
+         * [untilMs] (inclusive) or after [count] occurrences total
+         * including the first — the desktop contract's fields, so a
+         * phone-authored custom series syncs to linked devices
+         * unchanged. Null when [cadence] is null (one-time) or any
+         * field is outside the contract's ranges ([isValid]): the
+         * picker gates its confirm button on the same ranges, so a
+         * null here means a programming error, never user input to
+         * silently reinterpret.
+         */
+        fun forCustom(
+            cadence: RecurrenceCadence?,
+            interval: Int,
+            weekdays: Set<Int>?,
+            untilMs: Long?,
+            count: Int?,
+            firstSendAtMs: Long,
+            zone: ZoneId,
         ): RecurrenceRule? = cadence?.let {
             RecurrenceRule(
                 cadence = it,
@@ -262,8 +294,14 @@ data class RecurrenceRule(
                 } else {
                     null
                 },
+                interval = interval,
+                weekdays = weekdays?.takeIf { days ->
+                    it == RecurrenceCadence.WEEKLY && days.isNotEmpty()
+                },
+                untilMs = untilMs,
+                count = count,
                 anchorMs = firstSendAtMs,
-            )
+            ).takeIf { rule -> rule.isValid() }
         }
     }
 }

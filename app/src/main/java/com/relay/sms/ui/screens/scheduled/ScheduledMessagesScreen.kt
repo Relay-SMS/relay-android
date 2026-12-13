@@ -318,6 +318,11 @@ fun ScheduledMessagesScreen(
     mainMenuViewModel: MainMenuViewModel = hiltViewModel(),
 ) {
     val pending by viewModel.pending.collectAsStateWithLifecycle()
+    // Opt-in bottom tabs (off by default): the selected
+    // Scheduled tab always renders here as the way back — see
+    // bottomMenuDestinations.
+    val showVaultTab by mainMenuViewModel.showVaultTab.collectAsStateWithLifecycle()
+    val showScheduledTab by mainMenuViewModel.showScheduledTab.collectAsStateWithLifecycle()
     val failed by viewModel.failed.collectAsStateWithLifecycle()
     val recipients by viewModel.recipients.collectAsStateWithLifecycle()
     var confirmCancelFor by remember { mutableStateOf<ScheduledMessage?>(null) }
@@ -415,8 +420,10 @@ fun ScheduledMessagesScreen(
         snackbarHost = { RelaySnackbarHost(snackbarHost) },
         bottomBar = {
             // Round 72 — the bottom menu (Messages / Vault /
-            // Scheduled), all three tabs at all times, like the
-            // conversation list's. The old pushed-screen shape had
+            // Scheduled), like the conversation list's. Vault and
+            // Scheduled are opt-in tabs now (off by default), but
+            // the selected Scheduled tab always renders here as
+            // the way back. The old pushed-screen shape had
             // no menu at all here — tapping Scheduled hid it
             // entirely. Scheduled is selected; tapping Messages or
             // Vault switches tabs. Hidden in a panic-decoy session,
@@ -424,6 +431,8 @@ fun ScheduledMessagesScreen(
             if (bottomMenuVisible(archived = false, isPanicDecoy = isPanicDecoy)) {
                 RelayBottomMenu(
                     selected = BottomMenuDestination.SCHEDULED,
+                    showVaultTab = showVaultTab,
+                    showScheduledTab = showScheduledTab,
                     onSelect = { destination ->
                         bottomMenuSelectAction(
                             destination,

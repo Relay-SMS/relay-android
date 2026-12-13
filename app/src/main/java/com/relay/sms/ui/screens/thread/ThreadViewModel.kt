@@ -3193,10 +3193,11 @@ class ThreadViewModel @Inject constructor(
     fun scheduleSend(
         epochMillis: Long,
         bodyOverride: String? = null,
-        // Relay Pro — the repeat cadence picked in the schedule
-        // dialog (null = one-time, free). The monthly anchor day
-        // is the first send's day; the use case gates Pro.
-        cadence: com.relay.sms.domain.scheduler.RecurrenceCadence? = null,
+        // Relay Pro — the repeat picked in the schedule dialog
+        // (null or "does not repeat" = one-time, free), custom
+        // interval / weekdays / end included. The monthly anchor
+        // day is the first send's day; the use case gates Pro.
+        recurrence: com.relay.sms.domain.scheduler.RecurrenceSelection? = null,
     ) {
         if (vaultMessageBlocked()) return
         val body = (bodyOverride ?: _state.value.draft).trim()
@@ -3238,7 +3239,7 @@ class ThreadViewModel @Inject constructor(
         viewModelScope.launch {
             val pending = _state.value.pendingAttachments
             val revisionEnvoyee = draftRevision
-            if (scheduleInternal(epochMillis, bodyOverride, cadence) == null) {
+            if (scheduleInternal(epochMillis, bodyOverride, recurrence) == null) {
                 _events.tryEmit(
                     Event.ShowSnackbar(
                         context.getString(com.relay.sms.R.string.thread_schedule_failed),
@@ -3281,7 +3282,7 @@ class ThreadViewModel @Inject constructor(
     private suspend fun scheduleInternal(
         epochMillis: Long,
         bodyOverride: String?,
-        cadence: com.relay.sms.domain.scheduler.RecurrenceCadence? = null,
+        recurrence: com.relay.sms.domain.scheduler.RecurrenceSelection? = null,
     ): Long? {
         val body = (bodyOverride ?: _state.value.draft).trim()
         val conv = _state.value.conversation ?: return null
@@ -3313,8 +3314,7 @@ class ThreadViewModel @Inject constructor(
             whenEpochMillis = epochMillis,
             subId = effectiveSubId,
             attachments = payloads,
-            recurrence = com.relay.sms.domain.scheduler.RecurrenceRule.forCadence(
-                cadence,
+            recurrence = recurrence?.toRule(
                 epochMillis,
                 java.time.ZoneId.systemDefault(),
             ),

@@ -11,11 +11,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,12 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -44,7 +47,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.relay.sms.R
 import com.relay.sms.domain.licensing.Entitlement
 import com.relay.sms.domain.licensing.EntitlementSource
@@ -52,9 +58,13 @@ import com.relay.sms.domain.licensing.TRIAL_LENGTH_MS
 import com.relay.sms.licensing.LicenseKey
 import com.relay.sms.licensing.LicenseStore
 import com.relay.sms.ui.components.RelayHint
+import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
+import com.relay.sms.ui.components.RelayTextField
+import com.relay.sms.ui.theme.brandBlue
+import com.relay.sms.ui.theme.onBrandBlue
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -115,14 +125,9 @@ fun RelayProScreen(onBack: () -> Unit) {
                     scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
                 },
             )
-            Spacer(Modifier.height(8.dp))
-            RelayHint(statusText(entitlement))
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(24.dp))
             RelaySectionLabel(stringResource(R.string.pro_includes_title))
-            RelayHint(stringResource(R.string.pro_includes_body))
-            Spacer(Modifier.height(16.dp))
-            RelaySectionLabel(stringResource(R.string.pro_free_title))
-            RelayHint(stringResource(R.string.pro_free_body))
+            ProIncludesPills()
             Spacer(Modifier.height(24.dp))
 
             RelaySectionLabel(stringResource(R.string.pro_key_label))
@@ -142,17 +147,24 @@ fun RelayProScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            OutlinedTextField(
+            // Same filled rounded geometry as the category name /
+            // search pill (24dp corners, 16dp side padding), taller
+            // because a pasted key wraps over several lines.
+            RelayTextField(
                 value = keyText,
                 onValueChange = { keyText = it },
-                label = { Text(stringResource(R.string.pro_key_hint)) },
+                placeholder = stringResource(R.string.pro_key_hint),
                 singleLine = false,
+                cornerRadius = 24.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp)
+                    .heightIn(min = 48.dp),
             )
             Spacer(Modifier.height(12.dp))
-            Button(
+            RelayPrimaryButton(
+                text = stringResource(R.string.pro_key_activate),
                 onClick = {
                     message = when (LicenseStore.activate(keyText)) {
                         is LicenseKey.Result.Valid -> activatedText
@@ -162,12 +174,8 @@ fun RelayProScreen(onBack: () -> Unit) {
                     if (message == activatedText) keyText = ""
                 },
                 enabled = keyText.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-            ) {
-                Text(stringResource(R.string.pro_key_activate))
-            }
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
             message?.let {
                 Spacer(Modifier.height(8.dp))
                 RelayHint(it)
@@ -187,16 +195,17 @@ fun RelayProScreen(onBack: () -> Unit) {
                             subtitle = stringResource(R.string.pro_cloud_body),
                         )
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = {},
-                    enabled = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                ) {
-                    Text(stringResource(R.string.pro_cloud_button))
+                    item {
+                        OutlinedButton(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(stringResource(R.string.pro_cloud_button))
+                        }
+                    }
                 }
             }
         }
@@ -204,14 +213,58 @@ fun RelayProScreen(onBack: () -> Unit) {
 }
 
 /**
- * The trial card (Kristin's mockup, 2026-12-12): radius 22dp, 20dp
- * padding. During the trial "Free trial" sits left and the days
- * remaining right, with the progress bar (8dp, full width) 16dp
- * below the description and 16dp above the button. Before any
- * trial the button is "Try Pro free" (only when never trialed);
- * after a used/expired trial it is "Go Pro"; during the trial it
- * is "Upgrade now". The title row carries nothing else, so it
- * never crowds.
+ * What Pro includes, as little pills (Kristin 2026-12-13) instead of
+ * one paragraph: each feature is its own filled pill, wrapping to the
+ * next line as needed.
+ */
+@Composable
+private fun ProIncludesPills() {
+    val includes = listOf(
+        R.string.pro_include_linked,
+        R.string.pro_include_vault,
+        R.string.pro_include_categories,
+        R.string.pro_include_filters,
+        R.string.pro_include_pdf,
+        R.string.pro_include_safety,
+        R.string.pro_include_emergency,
+        R.string.pro_include_notes,
+        R.string.pro_include_stickers,
+        R.string.pro_include_uploads,
+        R.string.pro_include_recurring,
+        R.string.pro_include_auto_delete_24h,
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        includes.forEach { res ->
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = stringResource(res),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The trial card, matching Kristin's screenshot exactly
+ * (2026-12-13): brand-blue 24dp card, 20dp padding, "Free trial"
+ * left / days remaining right, the thin progress bar directly
+ * under that row, the description, a white Upgrade pill with
+ * brand-blue text, and the trial-end line centered at the bottom
+ * inside the card. Other states keep the same shell and button
+ * treatment so the page never changes shape.
  */
 @Composable
 private fun TrialCard(
@@ -220,12 +273,13 @@ private fun TrialCard(
     onUpgrade: () -> Unit,
 ) {
     val nowMs = System.currentTimeMillis()
+    val onCard = onBrandBlue()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clip(RoundedCornerShape(24.dp))
+            .background(brandBlue())
             .padding(20.dp),
     ) {
         Row(
@@ -237,7 +291,9 @@ private fun TrialCard(
                 text = stringResource(
                     if (entitlement.onTrial) R.string.pro_free_trial else R.string.pro_title,
                 ),
-                style = MaterialTheme.typography.titleLarge,
+                color = onCard,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
             )
             when {
                 entitlement.onTrial -> Text(
@@ -245,36 +301,38 @@ private fun TrialCard(
                         R.string.pro_trial_days_left,
                         trialDaysLeft(entitlement.trialEndsAtMs, nowMs),
                     ),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = onCard,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
                 )
                 entitlement.pro -> ProPill()
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.pro_card_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (entitlement.onTrial) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.surface),
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(onCard.copy(alpha = 0.35f)),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(trialProgress(entitlement.trialEndsAtMs, nowMs))
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(MaterialTheme.colorScheme.primary),
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(onCard),
                 )
             }
         }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = stringResource(R.string.pro_card_description),
+            color = onCard.copy(alpha = 0.72f),
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
         val buttonText = when {
             entitlement.onTrial -> R.string.pro_upgrade_now
             !entitlement.pro && !entitlement.trialUsed -> R.string.pro_try_free
@@ -282,16 +340,35 @@ private fun TrialCard(
             else -> null
         }
         if (buttonText != null) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
                     if (!entitlement.pro && !entitlement.trialUsed) onStartTrial() else onUpgrade()
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = onCard,
+                    contentColor = brandBlue(),
+                ),
             ) {
-                Text(stringResource(buttonText))
+                Text(
+                    text = stringResource(buttonText),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = statusText(entitlement),
+            modifier = Modifier.fillMaxWidth(),
+            color = onCard.copy(alpha = 0.65f),
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

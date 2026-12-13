@@ -550,6 +550,22 @@ class SettingsViewModel @Inject constructor(
                         )
                     }
                 }
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_VAULT_TAB ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(conversations = current.conversations.copy(showVaultTab = v))
+                    }
+                }
+            SyncProtocol.SetDisplaySetting.SETTING_SHOW_SCHEDULED_TAB ->
+                primitive.booleanOrNull?.let { v ->
+                    {
+                            current ->
+                        current.copy(
+                            conversations = current.conversations.copy(showScheduledTab = v),
+                        )
+                    }
+                }
             SyncProtocol.SetDisplaySetting.SETTING_PREVIEW_LINES ->
                 primitive.intOrNull?.takeIf { it in 1..2 }?.let { n ->
                     {
