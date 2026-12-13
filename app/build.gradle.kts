@@ -262,6 +262,9 @@ android {
     lint {
         warningsAsErrors = false
         abortOnError = true
+        // CI already runs blocking lintDebug; assembleRelease must not rerun vital lint
+        // in parallel with R8 (both crashed under memory pressure in CI).
+        checkReleaseBuilds = false
         // Étage 2.3 multi-module — lint PAR module : chaque module (`:app`, `:core`, …) analyse
         // et baseline son propre code. `checkDependencies=false` évite que la lint d'`:app`
         // re-scanne les sources des modules-lib (sinon leurs findings baselinés côté module
