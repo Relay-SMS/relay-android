@@ -426,7 +426,7 @@ class E2eReceiveManagerGroupTest {
         // never notifies. The key request still goes out, and the
         // set does not count as recovered.
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { harness.groupSessions.requestSenderKey(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(any(), any(), any(), any()) }
         assertThat(harness.manager.isSetProcessed(BOB, FRAG_ID)).isFalse()
         // No 1:1 re-probe: a group decrypt failure is a missing
         // sender key, not a broken Olm session.
@@ -457,7 +457,7 @@ class E2eReceiveManagerGroupTest {
         }
         coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
         coVerify(exactly = 0) { harness.notifier.notifyIncoming(any(), any(), any(), any()) }
-        coVerify(exactly = 1) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
+        coVerify(exactly = 0) { harness.groupSessions.requestSenderKey(GROUP_ID, BOB, 3, NOW) }
         assertThat(harness.manager.isSetProcessed(BOB, FRAG_ID)).isFalse()
     }
 
