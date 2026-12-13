@@ -10,7 +10,6 @@ package com.relay.sms.ui.screens.conversations
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,9 +54,10 @@ import com.relay.sms.ui.theme.brandBlue
  * One fully rounded pill per visible category (plus All), horizontally
  * scrollable. A pill is ALWAYS a full pill: the corner radius stays 24dp
  * when selected — it never morphs squarer. Only the colours animate
- * Categories overhaul — bordered pills like the sticker pills:
- * unselected = surface + outline, selected = filled with the
- * category colour (brand blue when it has none).
+ * Unselected = grey (surfaceContainerHigh), selected = brand
+ * blue; a category with its own colour fills with that colour.
+ * No outline — the bordered style was reverted at Kristin's
+ * request (2026-12-12).
  *
  * Tap selects the category (tapping the selected pill again, or All,
  * clears the filter). Long-press opens the category menu (bottom
@@ -147,8 +147,7 @@ private fun ManageCategoriesPill(onClick: () -> Unit) {
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(cs.surface)
-                .border(1.5.dp, cs.outline, CircleShape)
+                .background(cs.surfaceContainerHigh)
                 .combinedClickable(onClick = onClick)
                 .proDim(isPro),
             contentAlignment = Alignment.Center,
@@ -178,42 +177,32 @@ private fun CategoryPill(
     onLongPress: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    // Categories overhaul — bordered pills, like the sticker
-    // pills: an unselected pill is surface with a 1.5dp outline
-    // (the category's colour when it has one, label in that
-    // colour); the selected pill fills with its colour — the
-    // custom colour, or the brand blue when it has none — with
-    // white text (the palette is WCAG AA against white).
+    // Restored pre-overhaul style (Kristin, 2026-12-12): no
+    // outline. Unselected = grey surfaceContainerHigh with
+    // onSurface text; selected = brand blue with white text. A
+    // category with its own colour fills with that colour
+    // (white text — the palette is WCAG AA against white).
     val customColor = colorArgb?.let { Color(it) }
     val containerColor by animateColorAsState(
         targetValue = when {
-            selected -> customColor ?: brandBlue()
-            else -> cs.surface
+            customColor != null -> customColor
+            selected -> brandBlue()
+            else -> cs.surfaceContainerHigh
         },
         label = "categoryPillContainer",
     )
     val contentColor by animateColorAsState(
         targetValue = when {
-            selected -> Color.White
-            customColor != null -> customColor
+            customColor != null || selected -> Color.White
             else -> cs.onSurface
         },
         label = "categoryPillContent",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            selected -> customColor ?: brandBlue()
-            customColor != null -> customColor
-            else -> cs.outline
-        },
-        label = "categoryPillBorder",
     )
     Box(
         modifier = Modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(24.dp))
             .background(containerColor)
-            .border(1.5.dp, borderColor, RoundedCornerShape(24.dp))
             .combinedClickable(
                 onClick = onSelect,
                 onLongClick = onLongPress,

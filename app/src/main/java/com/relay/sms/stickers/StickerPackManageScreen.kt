@@ -45,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -957,7 +956,6 @@ private fun InstalledPackRows(
         keyOf = { it.id },
         onReorder = { ordered -> onReorder(ordered.map { it.id }) },
         modifier = Modifier.fillMaxWidth(),
-        horizontalSpacing = 0,
         verticalSpacing = ROW_GAP_DP,
     ) { pack, dragging, handle ->
         InstalledPackRow(
@@ -995,6 +993,12 @@ private fun InstalledPackRow(
             .alpha(if (dragging) 0.9f else 1f)
             .clip(RoundedCornerShape(24.dp))
             .background(groupColor())
+            .clickable {
+                // No toggle (Kristin, 2026-12-12): tapping an
+                // inactive pack swaps it into the three active
+                // Free packs; tapping an active pack opens it.
+                if (pack.active) onViewPack(pack) else onSetPackActive(pack, true)
+            }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1038,10 +1042,6 @@ private fun InstalledPackRow(
             ProPill()
             Spacer(modifier = Modifier.width(8.dp))
         }
-        Switch(
-            checked = pack.active,
-            onCheckedChange = { onSetPackActive(pack, it) },
-        )
         Box {
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
                 Icon(

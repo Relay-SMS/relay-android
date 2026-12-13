@@ -7,11 +7,12 @@
 
 package com.relay.sms.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,78 +22,97 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 
 /**
- * Categories overhaul — multi-row continuous drag reorder, shared
- * by the category pills and the sticker-pack rows: items wrap
- * over as many rows as they need (a full-width row is a row of
- * one), and one drag gesture moves an item left/right inside a
- * row and up/down across rows with no row-boundary dead zone.
- * The dragged item follows the finger on BOTH axes — it never
- * sticks to the left edge or to its row while the list reorders
- * live underneath it; the final order persists on drag end via
- * [onReorder].
+ * Multi-row continuous drag reorder, shared by the category
+ * rows and the sticker-pack rows (both full-width rows, one per
+ * line). Reworked 2026-12-12 after Kristin's video showed the
+ * old flow layout glitching: items overlapped and oscillated
+ * because the list reordered live under the pointer and every
+ * reorder moved the bounds the next insertion was computed
+ * from.
+ *
+ * Now the order is HELD for the whole gesture. The dragged row
+ * follows the finger vertically (with a shadow, above the
+ * rest); the rows between its home slot and the insertion
+ * point slide by exactly one row height to open a stable
+ * placeholder gap; nothing else moves. The new order commits
+ * once, on release, via [onReorder]. One gesture crosses as
+ * many rows as the finger travels — it never drops early.
  *
  * The caller renders each item and applies the supplied handle
  * modifier to its drag handle (the menu icon); the rest of the
  * item keeps its own taps.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> DragReorderFlow(
     items: List<T>,
     keyOf: (T) -> String,
     onReorder: (List<T>) -> Unit,
     modifier: Modifier = Modifier,
-    horizontalSpacing: Int = 8,
     verticalSpacing: Int = 8,
     content: @Composable (item: T, dragging: Boolean, handle: Modifier) -> Unit,
 ) {
     var ordered by remember { mutableStateOf(items) }
     var draggingKey by remember { mutableStateOf<String?>(null) }
-    var pointer by remember { mutableStateOf(Offset.Zero) }
+    var dragOffsetY by remember { mutableStateOf(0f) }
+    var startCenterY by remember { mutableStateOf(0f) }
+    var insertion by remember { mutableStateOf(-1) }
     val bounds = remember { mutableStateMapOf<String, PillRect>() }
+    val spacingPx = with(LocalDensity.current) { verticalSpacing.dp.toPx() }
     LaunchedEffect(items) {
         if (draggingKey == null) ordered = items
     }
-    FlowRow(
+    val fromIndex = ordered.indexOfFirst { keyOf(it) == draggingKey }
+    val draggedHeight = draggingKey?.let { bounds[it] }?.let { it.bottom - it.top } ?: 0f
+    Column(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(horizontalSpacing.dp),
         verticalArrangement = Arrangement.spacedBy(verticalSpacing.dp),
     ) {
-        for (item in ordered) {
+        for ((index, item) in ordered.withIndex()) {
             val key = keyOf(item)
             key(key) {
                 val dragging = draggingKey == key
-                val slot = bounds[key]
-                val translation = if (dragging && slot != null) {
-                    Offset(pointer.x - slot.centerX, pointer.y - slot.centerY)
-                } else {
-                    Offset.Zero
+                val targetOffset = when {
+                    dragging -> dragOffsetY
+                    fromIndex < 0 || insertion < 0 -> 0f
+                    fromIndex < insertion && index in (fromIndex + 1)..insertion ->
+                        -(draggedHeight + spacingPx)
+                    insertion < fromIndex && index in insertion until fromIndex ->
+                        draggedHeight + spacingPx
+                    else -> 0f
                 }
+                val animatedOffset by animateFloatAsState(
+                    targetValue = if (dragging) 0f else targetOffset,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "dragReorderSlide",
+                )
+                val offsetY = if (dragging) dragOffsetY else animatedOffset
                 Box(
                     modifier = Modifier
                         .zIndex(if (dragging) 1f else 0f)
                         .graphicsLayer {
-                            translationX = translation.x
-                            translationY = translation.y
+                            translationY = offsetY
+                            shadowElevation = if (dragging) 12f else 0f
                         }
                         .onGloballyPositioned { coordinates ->
-                            val position = coordinates.positionInParent()
-                            bounds[key] = PillRect(
-                                key = key,
-                                left = position.x,
-                                top = position.y,
-                                right = position.x + coordinates.size.width,
-                                bottom = position.y + coordinates.size.height,
-                            )
+                            if (draggingKey == null) {
+                                val position = coordinates.positionInParent()
+                                bounds[key] = PillRect(
+                                    key = key,
+                                    left = position.x,
+                                    top = position.y,
+                                    right = position.x + coordinates.size.width,
+                                    bottom = position.y + coordinates.size.height,
+                                )
+                            }
                         },
                 ) {
                     content(
@@ -102,34 +122,37 @@ fun <T> DragReorderFlow(
                             detectDragGestures(
                                 onDragStart = {
                                     draggingKey = key
-                                    bounds[key]?.let {
-                                        pointer = Offset(it.centerX, it.centerY)
-                                    }
+                                    dragOffsetY = 0f
+                                    val rect = bounds[key]
+                                    startCenterY = rect?.centerY ?: 0f
+                                    insertion = ordered.indexOfFirst { keyOf(it) == key }
                                 },
                                 onDragEnd = {
+                                    val from = ordered.indexOfFirst { keyOf(it) == key }
+                                    if (from >= 0 && insertion >= 0 && insertion != from) {
+                                        ordered = ordered.toMutableList().apply {
+                                            add(insertion.coerceIn(0, lastIndex), removeAt(from))
+                                        }
+                                        onReorder(ordered)
+                                    }
                                     draggingKey = null
-                                    onReorder(ordered)
+                                    dragOffsetY = 0f
+                                    insertion = -1
                                 },
                                 onDragCancel = {
                                     draggingKey = null
-                                    onReorder(ordered)
+                                    dragOffsetY = 0f
+                                    insertion = -1
                                 },
                             ) { change, dragAmount ->
                                 change.consume()
-                                pointer += dragAmount
+                                dragOffsetY += dragAmount.y
+                                val pointerY = startCenterY + dragOffsetY
                                 val rects = ordered.mapNotNull { bounds[keyOf(it)] }
-                                val index = dragInsertionIndex(
-                                    rects,
-                                    key,
-                                    pointer.x,
-                                    pointer.y,
-                                )
-                                val from = ordered.indexOfFirst { keyOf(it) == key }
-                                if (from >= 0 && index != from) {
-                                    ordered = ordered.toMutableList().apply {
-                                        add(index.coerceIn(0, lastIndex), removeAt(from))
-                                    }
-                                }
+                                val others = rects.filter { it.key != key }
+                                // Insertion = how many other rows'
+                                // centres the pointer has passed.
+                                insertion = others.count { pointerY > it.centerY }
                             }
                         },
                     )

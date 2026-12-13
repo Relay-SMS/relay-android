@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -42,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -72,7 +72,9 @@ import com.relay.sms.ui.theme.brandBlue
  * include muted, mute notifications, mark all as read, delete
  * all messages, delete after 24h / OTP retention, delete
  * category at the bottom, Save). The + button creates a
- * category; the custom filter rules stay below the pills.
+ * category. Above every category sits the standalone Custom
+ * filters box: tapping it explains the filters, its chevron
+ * opens their configuration dialog.
  * Reached from the tab row's "+" circle and from Settings,
  * both gate-checked before navigating here.
  */
@@ -173,12 +175,17 @@ fun CustomCategoriesScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.category_manage_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurfaceVariant,
+            // Relay Pro — the standalone Custom filters box,
+            // above all the categories it files into.
+            CustomFiltersSection(
+                rules = filterRules,
+                customCategories = customCategories,
+                isPro = isPro,
+                onSave = viewModel::saveFilterRule,
+                onSetEnabled = viewModel::setFilterRuleEnabled,
+                onDelete = viewModel::deleteFilterRule,
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
             DragReorderFlow(
                 items = items,
                 keyOf = { it.key.storageKey() },
@@ -197,17 +204,6 @@ fun CustomCategoriesScreen(
                     },
                 )
             }
-            Spacer(Modifier.height(24.dp))
-            // Relay Pro — the custom filter rules, below the
-            // category pills they file into.
-            CustomFiltersSection(
-                rules = filterRules,
-                customCategories = customCategories,
-                isPro = isPro,
-                onSave = viewModel::saveFilterRule,
-                onSetEnabled = viewModel::setFilterRuleEnabled,
-                onDelete = viewModel::deleteFilterRule,
-            )
             Spacer(Modifier.height(80.dp))
         }
     }
@@ -240,12 +236,13 @@ fun CustomCategoriesScreen(
 }
 
 /**
- * One bordered category pill: menu drag handle, name, muted
- * bell, PRO pill for a custom category without Pro, and the
- * three dots that open the details editor. The chosen pill
- * fills with its colour (brand blue when it has none) and
- * reads white; an unchosen pill with a colour takes that
- * colour as its border and label.
+ * One category row, exactly Kristin's mockup (categories.jpg,
+ * 2026-12-12): a full-width bordered rounded row — menu drag
+ * handle left, the category name in its own inner pill (grey,
+ * or the category colour), muted bell / PRO pill, three dots
+ * right opening the details editor. While dragging (and for
+ * the chosen row) the row fills with the group surface and the
+ * border drops, like the mockup's Promotional row.
  */
 @Composable
 private fun CategoryManagePill(
@@ -260,65 +257,71 @@ private fun CategoryManagePill(
     val isPro = rememberIsPro()
     val custom = item.key is CategoryManageKey.Custom
     val color = item.colorArgb?.let { Color(it) }
-    val fill = if (chosen) color ?: brandBlue() else cs.surface
-    val borderColor = when {
-        chosen -> color ?: brandBlue()
-        color != null -> color
-        else -> cs.outline
-    }
-    val contentColor = when {
-        chosen -> Color.White
-        color != null -> color
-        else -> cs.onSurface
-    }
+    val filled = dragging || chosen
     val title = item.name ?: item.builtin?.let { categoryLabel(it) }.orEmpty()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .alpha(if (dragging) 0.85f else 1f)
-            .clip(CircleShape)
-            .background(fill)
-            .border(1.5.dp, borderColor, CircleShape)
+            .fillMaxWidth()
+            .height(72.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (filled) cs.surfaceContainerHigh else Color.Transparent)
+            .then(
+                if (filled) {
+                    Modifier
+                } else {
+                    Modifier.border(1.5.dp, cs.outlineVariant, RoundedCornerShape(24.dp))
+                },
+            )
             .clickable(onClick = onChoose)
             .proDim(isPro || !custom)
-            .padding(start = 6.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 10.dp, end = 6.dp),
     ) {
         Box(
-            modifier = handle.size(32.dp),
+            modifier = handle.size(40.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_drag_bar),
                 contentDescription = stringResource(R.string.category_drag_reorder),
-                tint = contentColor.copy(alpha = 0.65f),
-                modifier = Modifier.size(18.dp),
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = contentColor,
-            maxLines = 1,
-        )
+        Spacer(Modifier.width(6.dp))
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(color ?: if (filled) cs.surface else cs.surfaceContainerHigh)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (color != null) Color.White else cs.onSurface,
+                maxLines = 1,
+            )
+        }
         if (item.muted) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             Icon(
                 imageVector = Icons.Outlined.NotificationsOff,
                 contentDescription = null,
-                tint = contentColor.copy(alpha = 0.7f),
+                tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(16.dp),
             )
         }
         if (custom && !isPro) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             ProPill()
         }
-        IconButton(onClick = onDetails, modifier = Modifier.size(36.dp)) {
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onDetails, modifier = Modifier.size(40.dp)) {
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert_tall),
                 contentDescription = stringResource(R.string.category_details),
-                tint = contentColor,
-                modifier = Modifier.size(20.dp),
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
             )
         }
     }

@@ -938,6 +938,9 @@
     <string name="category_include_chats">Includi chat</string>
     <string name="category_exclude_chats">Escludi chat</string>
     <string name="category_search_chats">Cerca chat</string>
+    <string name="category_add_chats">Aggiungi chat</string>
+    <string name="category_remove_chat">Rimuovi chat</string>
+    <string name="category_no_chats_found">Nessun chat trovato</string>
     <string name="category_only_unread">Solo non letti</string>
     <string name="category_only_unread_sub">Questa categoria mostra solo chat con messaggi non letti</string>
     <string name="category_include_muted">Includi silenziate</string>
@@ -1872,7 +1875,13 @@
     <string name="pro_cloud_body">La sincronizzazione cloud tra i tuoi dispositivi via internet arriva presto. Sarà un componente aggiuntivo di Relay Pro — nulla da configurare per ora.</string>
     <string name="pro_cloud_button">Prossimamente</string>
     <string name="custom_filters_title">Filtri personalizzati</string>
+    <string name="custom_filters_subtitle">Classifica le conversazioni automaticamente</string>
     <string name="custom_filters_description">Classifica le conversazioni automaticamente: quando una regola corrisponde, la conversazione va nella categoria scelta da te invece di quella di Relay. Le conversazioni classificate a mano non si spostano mai.</string>
+    <string name="custom_filters_configure">Configura filtri personalizzati</string>
+    <string name="custom_filters_explain_builtin_free">Il filtraggio delle categorie integrato di Relay resta gratuito per tutti.</string>
+    <string name="custom_filters_explain_existing">I filtri che hai già creato continuano a funzionare e puoi disattivarli o eliminarli in qualsiasi momento. Aggiungere o modificare un filtro fa parte di Relay Pro.</string>
+    <string name="custom_filters_empty">Nessun filtro per ora.</string>
+    <string name="custom_filter_match_label">Criterio</string>
     <string name="custom_filter_add">Aggiungi filtro</string>
     <string name="custom_filter_new_title">Nuovo filtro</string>
     <string name="custom_filter_edit_title">Modifica filtro</string>

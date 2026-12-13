@@ -928,6 +928,9 @@
     <string name="category_include_chats">Inclure des discussions</string>
     <string name="category_exclude_chats">Exclure des discussions</string>
     <string name="category_search_chats">Rechercher des discussions</string>
+    <string name="category_add_chats">Ajouter des discussions</string>
+    <string name="category_remove_chat">Retirer la discussion</string>
+    <string name="category_no_chats_found">Aucune discussion trouvée</string>
     <string name="category_only_unread">Non lus uniquement</string>
     <string name="category_only_unread_sub">Cette catégorie n\'affiche que les discussions avec des messages non lus</string>
     <string name="category_include_muted">Inclure les silencieuses</string>
@@ -1847,7 +1850,13 @@
     <string name="pro_cloud_body">La synchronisation cloud entre vos appareils via internet arrive bientôt. Ce sera une option de Relay Pro — rien à configurer pour l\'instant.</string>
     <string name="pro_cloud_button">Bientôt</string>
     <string name="custom_filters_title">Filtres personnalisés</string>
+    <string name="custom_filters_subtitle">Classez les conversations automatiquement</string>
     <string name="custom_filters_description">Classez les conversations automatiquement : quand une règle correspond, la conversation va dans la catégorie choisie au lieu de celle de Relay. Les conversations classées à la main ne bougent jamais.</string>
+    <string name="custom_filters_configure">Configurer les filtres personnalisés</string>
+    <string name="custom_filters_explain_builtin_free">Le filtrage de catégories intégré de Relay reste gratuit pour tout le monde.</string>
+    <string name="custom_filters_explain_existing">Les filtres que vous avez déjà créés continuent de fonctionner, et vous pouvez les désactiver ou les supprimer à tout moment. Ajouter ou modifier un filtre fait partie de Relay Pro.</string>
+    <string name="custom_filters_empty">Aucun filtre pour le moment.</string>
+    <string name="custom_filter_match_label">Critère</string>
     <string name="custom_filter_add">Ajouter un filtre</string>
     <string name="custom_filter_new_title">Nouveau filtre</string>
     <string name="custom_filter_edit_title">Modifier le filtre</string>

@@ -7,8 +7,11 @@
 
 package com.relay.sms.ui.screens.conversations
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -16,21 +19,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.MarkEmailRead
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -40,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
@@ -48,16 +59,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.settings.VerificationCodeRetention
+import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayPillButton
+import com.relay.sms.ui.components.RelaySearchField
+import com.relay.sms.ui.components.RelaySettingRow
+import com.relay.sms.ui.components.RelaySettingsGroup
+import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.screens.settings.VerificationCodeRetentionSection
 import com.relay.sms.ui.theme.BubbleColorPalette
+import com.relay.sms.ui.theme.RelayText
 
 /**
  * Categories overhaul — the full-screen category details editor
  * behind a pill's three dots: name, manual include chats,
- * manual exclude chats, colour, only unread, include muted,
+ * manual exclude chats (each an Add chats button over the
+ * current chats, picked on their own screen — never an inline
+ * scrolling list), colour, only unread, include muted,
  * mute notifications, and every option the old category box
  * carried (mark all as read, delete all messages, delete after
  * 24 hours — or the verification-code retention for OTP).
@@ -101,9 +120,33 @@ fun CategoryDetailsScreen(
     var autoDelete by remember(item.key.storageKey()) {
         mutableStateOf(item.autoDeleteEnabled)
     }
-    var query by remember { mutableStateOf("") }
-    val visibleChats = chats.filter {
-        query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)
+    // Which chat picker is open: true = include, false =
+    // exclude, null = the editor itself.
+    var pickerInclude by remember { mutableStateOf<Boolean?>(null) }
+    val picking = pickerInclude
+    if (picking != null) {
+        CategoryChatPickerScreen(
+            title = stringResource(
+                if (picking) {
+                    R.string.category_include_chats
+                } else {
+                    R.string.category_exclude_chats
+                },
+            ),
+            chats = chats,
+            selected = if (picking) included else excluded,
+            onToggle = { id ->
+                if (picking) {
+                    included = if (id in included) included - id else included + id
+                    if (id in included) excluded = excluded - id
+                } else {
+                    excluded = if (id in excluded) excluded - id else excluded + id
+                    if (id in excluded) included = included - id
+                }
+            },
+            onBack = { pickerInclude = null },
+        )
+        return
     }
     Scaffold(
         topBar = {
@@ -125,300 +168,416 @@ fun CategoryDetailsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            val descriptionRes = item.descriptionRes
-            if (descriptionRes != null) {
-                Text(
-                    text = stringResource(descriptionRes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                )
-            }
-            RelayTextField(
-                value = name,
-                onValueChange = { name = it.take(CUSTOM_CATEGORY_NAME_MAX) },
-                singleLine = true,
-                placeholder = stringResource(R.string.custom_category_name_hint),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                text = stringResource(R.string.custom_category_color),
-                style = MaterialTheme.typography.labelMedium,
-                color = cs.onSurfaceVariant,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                ColorSwatch(
-                    color = null,
-                    selected = color == null,
-                    contentDescription = stringResource(R.string.custom_category_no_color),
-                    onClick = { color = null },
-                )
-                for (option in BubbleColorPalette.OPTIONS) {
-                    ColorSwatch(
-                        color = option.color,
-                        selected = color == option.color,
-                        contentDescription = stringResource(option.nameRes),
-                        onClick = { color = option.color },
-                    )
-                }
-            }
-            RelayTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                placeholder = stringResource(R.string.category_search_chats),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            ChatCheckSection(
-                title = stringResource(R.string.category_include_chats) +
-                    " (${included.size})",
-                chats = visibleChats,
-                checked = included,
-                onToggle = { id ->
-                    included = if (id in included) included - id else included + id
-                    if (id in included) excluded = excluded - id
-                },
-            )
-            ChatCheckSection(
-                title = stringResource(R.string.category_exclude_chats) +
-                    " (${excluded.size})",
-                chats = visibleChats,
-                checked = excluded,
-                onToggle = { id ->
-                    excluded = if (id in excluded) excluded - id else excluded + id
-                    if (id in excluded) included = included - id
-                },
-            )
-            DetailSwitchRow(
-                title = stringResource(R.string.category_only_unread),
-                subtitle = stringResource(R.string.category_only_unread_sub),
-                checked = onlyUnread,
-                onToggle = { onlyUnread = !onlyUnread },
-            )
-            DetailSwitchRow(
-                title = stringResource(R.string.category_include_muted),
-                subtitle = stringResource(R.string.category_include_muted_sub),
-                checked = includeMuted,
-                onToggle = { includeMuted = !includeMuted },
-            )
-            DetailSwitchRow(
-                title = stringResource(R.string.category_mute_notifications),
-                subtitle = stringResource(R.string.category_mute_notifications_sub),
-                checked = muted,
-                onToggle = { muted = !muted },
-            )
-            DetailActionRow(
-                icon = Icons.Outlined.MarkEmailRead,
-                label = stringResource(R.string.action_mark_all_read),
-                onClick = onMarkAllRead,
-            )
-            if (item.isOtp) {
-                VerificationCodeRetentionSection(
-                    retention = retention,
-                    onSetRetention = onSetRetention,
-                )
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { autoDelete = !autoDelete }
-                        .padding(vertical = 8.dp),
-                ) {
-                    Icon(
-                        Icons.Outlined.AutoDelete,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                    )
+                val descriptionRes = item.descriptionRes
+                if (descriptionRes != null) {
                     Text(
-                        text = stringResource(R.string.category_menu_auto_delete_24h),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 16.dp),
-                    )
-                    Switch(
-                        checked = autoDelete,
-                        onCheckedChange = { autoDelete = it },
+                        text = stringResource(descriptionRes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
                     )
                 }
-            }
-            if (!isClientMode && onDeleteAllRequested != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onDeleteAllRequested)
-                        .padding(vertical = 8.dp),
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_trash),
-                        contentDescription = null,
-                        tint = cs.error,
-                        modifier = Modifier.size(24.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.category_menu_delete_all),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = cs.error,
-                        modifier = Modifier.padding(start = 16.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            if (item.canDelete) {
-                RelayDestructiveButton(
-                    text = stringResource(R.string.custom_category_delete),
-                    onClick = onDeleteRequested,
+                RelayTextField(
+                    value = name,
+                    onValueChange = { name = it.take(CUSTOM_CATEGORY_NAME_MAX) },
+                    singleLine = true,
+                    placeholder = stringResource(R.string.custom_category_name_hint),
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else {
                 Text(
-                    text = stringResource(R.string.category_builtin_no_delete),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = stringResource(R.string.custom_category_color),
+                    style = MaterialTheme.typography.labelMedium,
                     color = cs.onSurfaceVariant,
                 )
-            }
-            RelayPillButton(
-                text = stringResource(R.string.action_save),
-                enabled = name.trim().isNotEmpty(),
-                onClick = {
-                    onSave(
-                        CategoryDetailsDraft(
-                            name = name,
-                            defaultName = defaultName,
-                            colorArgb = color?.toArgb(),
-                            includedIds = included,
-                            excludedIds = excluded,
-                            onlyUnread = onlyUnread,
-                            includeMuted = includeMuted,
-                            muted = muted,
-                            autoDeleteEnabled = autoDelete,
-                        ),
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ColorSwatch(
+                        color = null,
+                        selected = color == null,
+                        contentDescription = stringResource(R.string.custom_category_no_color),
+                        onClick = { color = null },
                     )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(16.dp))
+                    for (option in BubbleColorPalette.OPTIONS) {
+                        ColorSwatch(
+                            color = option.color,
+                            selected = color == option.color,
+                            contentDescription = stringResource(option.nameRes),
+                            onClick = { color = option.color },
+                        )
+                    }
+                }
+                CategoryChatSection(
+                    title = stringResource(R.string.category_include_chats) +
+                        " (${included.size})",
+                    current = chats.filter { it.id in included },
+                    onAdd = { pickerInclude = true },
+                    onRemove = { id -> included = included - id },
+                )
+                CategoryChatSection(
+                    title = stringResource(R.string.category_exclude_chats) +
+                        " (${excluded.size})",
+                    current = chats.filter { it.id in excluded },
+                    onAdd = { pickerInclude = false },
+                    onRemove = { id -> excluded = excluded - id },
+                )
+            }
+            // Option rows match Settings/Details exactly: one
+            // RelaySettingsGroup (it carries its own 16dp side
+            // inset), icon on a round badge, same spacing and
+            // typography.
+            RelaySettingsGroup {
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.MarkEmailUnread,
+                        title = stringResource(R.string.category_only_unread),
+                        subtitle = stringResource(R.string.category_only_unread_sub),
+                        checked = onlyUnread,
+                        onCheckedChange = { onlyUnread = it },
+                    )
+                }
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.VolumeOff,
+                        title = stringResource(R.string.category_include_muted),
+                        subtitle = stringResource(R.string.category_include_muted_sub),
+                        checked = includeMuted,
+                        onCheckedChange = { includeMuted = it },
+                    )
+                }
+                item {
+                    RelaySwitchRow(
+                        icon = Icons.Outlined.NotificationsOff,
+                        title = stringResource(R.string.category_mute_notifications),
+                        subtitle = stringResource(
+                            R.string.category_mute_notifications_sub,
+                        ),
+                        checked = muted,
+                        onCheckedChange = { muted = it },
+                    )
+                }
+                item(onClick = onMarkAllRead) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.MarkEmailRead,
+                        title = stringResource(R.string.action_mark_all_read),
+                    )
+                }
+                if (!item.isOtp) {
+                    item {
+                        RelaySwitchRow(
+                            icon = Icons.Outlined.AutoDelete,
+                            title = stringResource(
+                                R.string.category_menu_auto_delete_24h,
+                            ),
+                            checked = autoDelete,
+                            onCheckedChange = { autoDelete = it },
+                        )
+                    }
+                }
+                if (!isClientMode && onDeleteAllRequested != null) {
+                    item(onClick = onDeleteAllRequested) {
+                        RelaySettingRow(
+                            iconPainter = painterResource(R.drawable.ic_trash),
+                            title = stringResource(R.string.category_menu_delete_all),
+                            titleColor = cs.error,
+                        )
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (item.isOtp) {
+                    VerificationCodeRetentionSection(
+                        retention = retention,
+                        onSetRetention = onSetRetention,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                if (item.canDelete) {
+                    RelayDestructiveButton(
+                        text = stringResource(R.string.custom_category_delete),
+                        onClick = onDeleteRequested,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.category_builtin_no_delete),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+                RelayPillButton(
+                    text = stringResource(R.string.action_save),
+                    enabled = name.trim().isNotEmpty(),
+                    onClick = {
+                        onSave(
+                            CategoryDetailsDraft(
+                                name = name,
+                                defaultName = defaultName,
+                                colorArgb = color?.toArgb(),
+                                includedIds = included,
+                                excludedIds = excluded,
+                                onlyUnread = onlyUnread,
+                                includeMuted = includeMuted,
+                                muted = muted,
+                                autoDeleteEnabled = autoDelete,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
 }
 
+/**
+ * One include/exclude section of the editor: its label, the
+ * Add chats pill (opens the picker screen), and the current
+ * chats below it, each with its trash at the far right. No
+ * inline scrolling contact list lives here (Kristin
+ * 2026-12-12) — picking happens on [CategoryChatPickerScreen].
+ */
 @Composable
-private fun ChatCheckSection(
+private fun CategoryChatSection(
     title: String,
-    chats: List<CategoryChatRow>,
-    checked: Set<Long>,
-    onToggle: (Long) -> Unit,
+    current: List<CategoryChatRow>,
+    onAdd: () -> Unit,
+    onRemove: (Long) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
             color = cs.onSurfaceVariant,
         )
-        // A bounded window: the whole conversation list twice
-        // would bury the switches below it.
-        Column(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
-                .verticalScroll(rememberScrollState()),
+                .height(52.dp)
+                .clip(CircleShape)
+                .background(cs.surfaceContainerHigh)
+                .clickable(onClick = onAdd)
+                .padding(horizontal = 16.dp),
         ) {
-            for (chat in chats) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onToggle(chat.id) }
-                        .padding(vertical = 4.dp),
-                ) {
-                    Checkbox(
-                        checked = chat.id in checked,
-                        onCheckedChange = { onToggle(chat.id) },
-                    )
+            Icon(
+                Icons.Outlined.Add,
+                contentDescription = null,
+                tint = cs.onSurface,
+                modifier = Modifier.size(24.dp),
+            )
+            Text(
+                text = stringResource(R.string.category_add_chats),
+                style = MaterialTheme.typography.bodyLarge,
+                color = cs.onSurface,
+                modifier = Modifier.padding(start = 12.dp),
+            )
+        }
+        for (chat in current) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                RelayAvatar(label = chat.title, size = 48.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = chat.title,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = RelayText.ConvoName,
+                        color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
                     )
-                    if (chat.unreadCount > 0) {
+                    val subtitle = categoryChatSubtitle(chat)
+                    if (subtitle != null) {
+                        Spacer(Modifier.size(3.dp))
                         Text(
-                            text = stringResource(
-                                R.string.category_chat_unread,
-                                chat.unreadCount,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = subtitle,
+                            style = RelayText.Preview,
                             color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 8.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (chat.muted) {
-                        Text(
-                            text = stringResource(R.string.category_chat_muted),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
+                }
+                IconButton(onClick = { onRemove(chat.id) }) {
+                    Icon(
+                        painterResource(R.drawable.ic_trash),
+                        contentDescription = stringResource(
+                            R.string.category_remove_chat,
+                        ),
+                        tint = cs.error,
+                    )
                 }
             }
         }
     }
 }
 
+/** The unread/muted line under a chat's name, when either applies. */
 @Composable
-private fun DetailSwitchRow(
+private fun categoryChatSubtitle(chat: CategoryChatRow): String? {
+    val parts = mutableListOf<String>()
+    if (chat.unreadCount > 0) {
+        parts += stringResource(R.string.category_chat_unread, chat.unreadCount)
+    }
+    if (chat.muted) {
+        parts += stringResource(R.string.category_chat_muted)
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/**
+ * The include/exclude chat picker: its own screen in the
+ * create-group shape — a search pill over the contact-style
+ * rows (48dp avatar, name over its unread/muted line), each
+ * with a bordered selection circle at the right that fills
+ * with the check disc when chosen. Tapping a row toggles it in
+ * the editor's draft; Continue (or back) returns to the editor,
+ * where Save still applies the whole draft.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryChatPickerScreen(
     title: String,
-    subtitle: String,
-    checked: Boolean,
-    onToggle: () -> Unit,
+    chats: List<CategoryChatRow>,
+    selected: Set<Long>,
+    onToggle: (Long) -> Unit,
+    onBack: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(vertical = 8.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val cs = MaterialTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    val visibleChats = chats.filter {
+        query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding(),
+        ) {
+            RelaySearchField(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = stringResource(R.string.category_search_chats),
+                onClear = { query = "" },
+                clearContentDescription = stringResource(R.string.action_close),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+            if (visibleChats.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.category_no_chats_found),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                items(visibleChats, key = { it.id }) { chat ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggle(chat.id) }
+                            .height(72.dp)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        RelayAvatar(label = chat.title, size = 48.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = chat.title,
+                                style = RelayText.ConvoName,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subtitle = categoryChatSubtitle(chat)
+                            if (subtitle != null) {
+                                Spacer(Modifier.size(3.dp))
+                                Text(
+                                    text = subtitle,
+                                    style = RelayText.Preview,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        CategorySelectionCircle(selected = chat.id in selected)
+                    }
+                }
+            }
+            RelayPillButton(
+                text = stringResource(R.string.action_continue),
+                onClick = onBack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
-        Switch(checked = checked, onCheckedChange = { onToggle() })
     }
 }
 
+/**
+ * The picker's selection circle, matching create-group picking:
+ * a 24dp bordered ring when unchosen, the check-mark disc when
+ * chosen (white disc in dark mode, brand primary in light, so
+ * the check cutout reads either way). Display-only — the row
+ * tap toggles it.
+ */
 @Composable
-private fun DetailActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+private fun CategorySelectionCircle(selected: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier.size(24.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(start = 16.dp),
-        )
+        if (selected) {
+            val surfaceLuma = 0.2126f * cs.surface.red +
+                0.7152f * cs.surface.green + 0.0722f * cs.surface.blue
+            Icon(
+                painterResource(R.drawable.ic_check_circle),
+                contentDescription = null,
+                tint = if (surfaceLuma < 0.5f) Color.White else cs.primary,
+                modifier = Modifier.size(24.dp),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .border(2.dp, cs.onSurfaceVariant, CircleShape),
+            )
+        }
     }
 }

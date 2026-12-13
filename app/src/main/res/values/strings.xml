@@ -940,6 +940,9 @@
     <string name="category_include_chats">Include chats</string>
     <string name="category_exclude_chats">Exclude chats</string>
     <string name="category_search_chats">Search chats</string>
+    <string name="category_add_chats">Add chats</string>
+    <string name="category_remove_chat">Remove chat</string>
+    <string name="category_no_chats_found">No chats found</string>
     <string name="category_only_unread">Only unread</string>
     <string name="category_only_unread_sub">This category shows only chats with unread messages</string>
     <string name="category_include_muted">Include muted</string>
@@ -1864,7 +1867,13 @@
     <string name="pro_cloud_body">Cloud sync between your devices over the internet is coming soon. It will be an add-on to Relay Pro — nothing to set up yet.</string>
     <string name="pro_cloud_button">Coming soon</string>
     <string name="custom_filters_title">Custom filters</string>
+    <string name="custom_filters_subtitle">File conversations automatically</string>
     <string name="custom_filters_description">File conversations automatically: when a rule matches, the conversation moves to the category you chose instead of the one Relay picks. Conversations you filed by hand never move.</string>
+    <string name="custom_filters_configure">Set up custom filters</string>
+    <string name="custom_filters_explain_builtin_free">Relay’s built-in category filtering stays free for everyone.</string>
+    <string name="custom_filters_explain_existing">Filters you already made keep working, and you can turn them off or delete them anytime. Adding or editing a filter is part of Relay Pro.</string>
+    <string name="custom_filters_empty">No filters yet.</string>
+    <string name="custom_filter_match_label">Match</string>
     <string name="custom_filter_add">Add filter</string>
     <string name="custom_filter_new_title">New filter</string>
     <string name="custom_filter_edit_title">Edit filter</string>
