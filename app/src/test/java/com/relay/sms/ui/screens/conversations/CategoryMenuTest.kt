@@ -442,18 +442,18 @@ class CategoryMenuTest {
         // restore Free after so no other test inherits the entitlement.
         ProEntitlement.publish(Entitlement(pro = true))
         try {
-        val harness = harness(
-            MutableStateFlow(listOf(personalConversation(), otpConversation())),
-            backgroundScope,
-        )
-        harness.vm.state.first { !it.isLoading }
-        harness.vm.categoryActions.toggleCategoryAutoDelete24h(MessageCategory.OTP)
-        advanceUntilIdle()
-        assertThat(harness.settingsFlow.value.conversations.autoDelete24hCategories)
-            .containsExactly(MessageCategory.OTP)
-        harness.vm.categoryActions.toggleCategoryAutoDelete24h(MessageCategory.OTP)
-        advanceUntilIdle()
-        assertThat(harness.settingsFlow.value.conversations.autoDelete24hCategories).isEmpty()
+            val harness = harness(
+                MutableStateFlow(listOf(personalConversation(), otpConversation())),
+                backgroundScope,
+            )
+            harness.vm.state.first { !it.isLoading }
+            harness.vm.categoryActions.toggleCategoryAutoDelete24h(MessageCategory.OTP)
+            advanceUntilIdle()
+            assertThat(harness.settingsFlow.value.conversations.autoDelete24hCategories)
+                .containsExactly(MessageCategory.OTP)
+            harness.vm.categoryActions.toggleCategoryAutoDelete24h(MessageCategory.OTP)
+            advanceUntilIdle()
+            assertThat(harness.settingsFlow.value.conversations.autoDelete24hCategories).isEmpty()
         } finally {
             ProEntitlement.publish(Entitlement.FREE)
         }
