@@ -1591,8 +1591,8 @@ private fun ManageTabPill(label: String, selected: Boolean, onClick: () -> Unit)
 /**
  * Discover: Relay's hosted catalog packs, one row per pack
  * in the installed-row shape (76dp, 24dp radius, group
- * grey, 52dp cover, 15sp title, author under it — no
- * sticker count, no description; Kristin 2026-12-14).
+ * grey, 52dp cover, 15sp title, sticker count and author
+ * under it — no description; Kristin 2026-12-14).
  * Free to browse and install, no Pro gate: Install
  * downloads from Relay's server and counts toward the Free
  * 3-pack limit like any installed pack. Relay Mix instead
@@ -1681,7 +1681,14 @@ private fun DiscoverPackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = pack.author,
+                text = if (pack.stickerCount > 0) {
+                    stringResource(
+                        R.string.sticker_pack_count,
+                        pack.stickerCount,
+                    ) + " · " + pack.author
+                } else {
+                    pack.author
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
                 maxLines = 1,
