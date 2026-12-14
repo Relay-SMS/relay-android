@@ -704,8 +704,6 @@ fun ConversationsScreen(
             ConversationsBottomBar(
                 archived = archived,
                 isPanicDecoy = isPanicDecoy,
-                showVaultTab = state.settings.conversations.showVaultTab,
-                showScheduledTab = state.settings.conversations.showScheduledTab,
                 onOpenVault = onOpenVault,
                 onOpenScheduledMessages = onOpenScheduledMessages,
             )
@@ -1269,11 +1267,14 @@ fun ConversationsScreen(
 private fun ConversationsBottomBar(
     archived: Boolean,
     isPanicDecoy: Boolean,
-    showVaultTab: Boolean,
-    showScheduledTab: Boolean,
     onOpenVault: () -> Unit,
     onOpenScheduledMessages: () -> Unit,
+    mainMenuViewModel: MainMenuViewModel = hiltViewModel(),
 ) {
+    // Vault/Scheduled tab visibility: one show-when-empty
+    // toggle + content/entitlement rule (MainMenuViewModel).
+    val showVaultTab by mainMenuViewModel.showVaultTab.collectAsStateWithLifecycle()
+    val showScheduledTab by mainMenuViewModel.showScheduledTab.collectAsStateWithLifecycle()
     if (bottomMenuVisible(archived, isPanicDecoy)) {
         RelayBottomMenu(
             selected = BottomMenuDestination.MESSAGES,

@@ -63,6 +63,7 @@ class FilterRuleRoutingTest {
             customAssignments = emptyMap(),
             rules = listOf(keywordRule()),
             knownCustomIds = emptySet(),
+            isPro = true,
         )
         assertThat(routed.builtinAssignments[1])
             .containsExactly(MessageCategory.PROMOTIONAL)
@@ -80,6 +81,7 @@ class FilterRuleRoutingTest {
             customAssignments = emptyMap(),
             rules = listOf(keywordRule(targetBuiltin = null, targetCustomId = 7)),
             knownCustomIds = setOf(7),
+            isPro = true,
         )
         assertThat(routed.customAssignments[7]).containsExactly(1L)
         assertThat(routed.explicitCustomIds).contains(1L)
@@ -97,6 +99,7 @@ class FilterRuleRoutingTest {
             customAssignments = emptyMap(),
             rules = listOf(keywordRule()),
             knownCustomIds = emptySet(),
+            isPro = true,
         )
         assertThat(routed.builtinAssignments[1])
             .containsExactly(MessageCategory.PERSONAL)
@@ -111,9 +114,26 @@ class FilterRuleRoutingTest {
             customAssignments = emptyMap(),
             rules = listOf(keywordRule(targetBuiltin = null, targetCustomId = 99)),
             knownCustomIds = setOf(7),
+            isPro = true,
         )
         assertThat(routed.builtinAssignments).isEmpty()
         assertThat(routed.customAssignments).isEmpty()
+    }
+
+    @Test
+    fun `without Pro rules are kept but file nothing`() {
+        val conv = conversation(1, preview = "Your invoice is ready")
+        val routed = applyFilterRules(
+            conversations = listOf(conv),
+            builtinAssignments = emptyMap(),
+            customAssignments = emptyMap(),
+            rules = listOf(keywordRule()),
+            knownCustomIds = emptySet(),
+            isPro = false,
+        )
+        assertThat(routed.builtinAssignments).isEmpty()
+        assertThat(routed.customAssignments).isEmpty()
+        assertThat(routed.explicitCustomIds).isEmpty()
     }
 
     @Test
@@ -127,6 +147,7 @@ class FilterRuleRoutingTest {
             customAssignments = customs,
             rules = emptyList(),
             knownCustomIds = setOf(7),
+            isPro = true,
         )
         assertThat(routed.builtinAssignments).isEqualTo(builtins)
         assertThat(routed.customAssignments).isEqualTo(customs)

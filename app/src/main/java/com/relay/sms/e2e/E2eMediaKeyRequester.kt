@@ -78,7 +78,7 @@ class E2eMediaKeyRequester @Inject constructor(
     // last request time, and (canonical requester, file id) →
     // last re-send time. Requester-side and responder-side
     // limits, each one per hour — the group pair's shape (see
-    // E2eGroupSessionManager.KEY_REQUEST_INTERVAL_MS), kept
+    // GroupKeyRequestClock), kept
     // in memory here: a restart re-arms the clock, and a single
     // extra request after a restart is harmless (the responder
     // re-sends an idempotent key). Guarded by their own monitors;

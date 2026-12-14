@@ -138,12 +138,10 @@ enum class SettingsItem(
     ),
     APPEARANCE_SHOW_CATEGORIES("conversations.showCategories", SettingsSection.APPEARANCE),
 
-    // Opt-in bottom tabs (Kristin 2026-12-13, both off by
-    // default), right under the category toggle: the other
-    // "what shows on the main screen" switches.
-    APPEARANCE_SHOW_VAULT_TAB("conversations.showVaultTab", SettingsSection.APPEARANCE),
-    APPEARANCE_SHOW_SCHEDULED_TAB(
-        "conversations.showScheduledTab",
+    // One Vault/Scheduled show-when-empty toggle (Kristin
+    // 2026-12-13), right under the category toggle.
+    APPEARANCE_SHOW_VAULT_SCHEDULED_WHEN_EMPTY(
+        "conversations.showVaultScheduledWhenEmpty",
         SettingsSection.APPEARANCE,
     ),
 

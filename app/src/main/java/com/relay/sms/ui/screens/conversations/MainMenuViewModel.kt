@@ -10,12 +10,18 @@ package com.relay.sms.ui.screens.conversations
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.relay.sms.data.local.datastore.SettingsRepository
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.repository.ConversationRepository
+import com.relay.sms.domain.repository.NoteRepository
+import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.domain.settings.SortMode
+import com.relay.sms.ui.components.vaultScheduledTabVisibility
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -33,6 +39,8 @@ import javax.inject.Inject
 @HiltViewModel
 class MainMenuViewModel @Inject constructor(
     private val repo: ConversationRepository,
+    private val notes: NoteRepository,
+    private val scheduled: ScheduledMessageRepository,
     private val settings: SettingsRepository,
 ) : ViewModel() {
     val sortMode: StateFlow<SortMode> = settings.flow
@@ -44,18 +52,36 @@ class MainMenuViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
     /**
-     * The opt-in bottom tabs (Kristin 2026-12-13, both off by
-     * default) for the Vault/Scheduled screens' bottom menu —
-     * the list reads them from its own state. Initial false is
-     * the default, so a tab never flashes in before the first
-     * settings emission.
+     * Vault / Scheduled bottom-tab visibility (Kristin
+     * 2026-12-13): one show-when-empty toggle, non-empty
+     * auto-shows — Pro individually, Free both together (see
+     * [vaultScheduledTabVisibility]). Vault content is
+     * conversations OR notes; Scheduled content is the
+     * visible pending+failed count. Initial false/false, so
+     * a tab never flashes in before the first emission.
      */
-    val showVaultTab: StateFlow<Boolean> = settings.flow
-        .map { it.conversations.showVaultTab }
+    private val tabVisibility: StateFlow<Pair<Boolean, Boolean>> = combine(
+        settings.flow.map { it.conversations.showVaultScheduledWhenEmpty },
+        repo.observeVaultCount(),
+        notes.observeVaultNotes().map { it.isNotEmpty() },
+        scheduled.observeVisibleCount(),
+        ProEntitlement.state.map { it.pro },
+    ) { showWhenEmpty, vaultConversations, vaultNotes, scheduledCount, isPro ->
+        vaultScheduledTabVisibility(
+            showWhenEmpty = showWhenEmpty,
+            vaultHasContent = vaultConversations > 0 || vaultNotes,
+            scheduledHasContent = scheduledCount > 0,
+            isPro = isPro,
+        )
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false to false)
+
+    val showVaultTab: StateFlow<Boolean> = tabVisibility
+        .map { it.first }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
-    val showScheduledTab: StateFlow<Boolean> = settings.flow
-        .map { it.conversations.showScheduledTab }
+    val showScheduledTab: StateFlow<Boolean> = tabVisibility
+        .map { it.second }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
     /** Same delegation as [ConversationsViewModel.markAllAsRead]. */

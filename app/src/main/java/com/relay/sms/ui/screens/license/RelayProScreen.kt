@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,11 +19,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -127,7 +128,7 @@ fun RelayProScreen(onBack: () -> Unit) {
             )
             Spacer(Modifier.height(24.dp))
             RelaySectionLabel(stringResource(R.string.pro_includes_title))
-            ProIncludesPills()
+            ProIncludesRows()
             Spacer(Modifier.height(24.dp))
 
             RelaySectionLabel(stringResource(R.string.pro_key_label))
@@ -213,12 +214,13 @@ fun RelayProScreen(onBack: () -> Unit) {
 }
 
 /**
- * What Pro includes, as little pills (Kristin 2026-12-13) instead of
- * one paragraph: each feature is its own filled pill, wrapping to the
- * next line as needed.
+ * What Pro includes, as grouped settings/details-style rectangle rows
+ * (Kristin 2026-12-13): each feature is its own segment, with a plain
+ * check mark where a settings row would carry its round icon badge
+ * and the feature name to the right of it.
  */
 @Composable
-private fun ProIncludesPills() {
+private fun ProIncludesRows() {
     val includes = listOf(
         R.string.pro_include_linked,
         R.string.pro_include_vault,
@@ -233,25 +235,38 @@ private fun ProIncludesPills() {
         R.string.pro_include_recurring,
         R.string.pro_include_auto_delete_24h,
     )
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-    ) {
+    RelaySettingsGroup {
         includes.forEach { res ->
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-            ) {
-                Text(
-                    text = stringResource(res),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    // The check takes the settings badge's 40dp slot
+                    // (22dp glyph, centred) without the round badge,
+                    // so feature names line up with settings titles.
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(res),
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp),
+                    )
+                }
             }
         }
     }
@@ -259,8 +274,8 @@ private fun ProIncludesPills() {
 
 /**
  * The trial card, matching Kristin's screenshot exactly
- * (2026-12-13): brand-blue 24dp card, 20dp padding, "Free trial"
- * left / days remaining right, the thin progress bar directly
+ * (2026-12-13): brand-blue 24dp card, 22dp padding, "Free trial"
+ * left / days remaining right, the 9dp progress bar directly
  * under that row, the description, a white Upgrade pill with
  * brand-blue text, and the trial-end line centered at the bottom
  * inside the card. Other states keep the same shell and button
@@ -277,10 +292,10 @@ private fun TrialCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 20.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(brandBlue())
-            .padding(20.dp),
+            .padding(22.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -313,15 +328,15 @@ private fun TrialCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .height(9.dp)
+                    .clip(RoundedCornerShape(5.dp))
                     .background(onCard.copy(alpha = 0.35f)),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(trialProgress(entitlement.trialEndsAtMs, nowMs))
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .height(9.dp)
+                        .clip(RoundedCornerShape(5.dp))
                         .background(onCard),
                 )
             }

@@ -42,10 +42,9 @@ import com.relay.sms.ui.theme.brandBlue
  * Scheduled from the menu; tapping Scheduled hid the menu
  * entirely). Kristin 2026-12-13: Vault and Scheduled are now
  * OPT-IN tabs, hidden by default, each enabled by its own
- * Settings → Appearance toggle ([showVaultTab] /
- * [showScheduledTab], synced display settings). Content still
- * never gates a tab — an enabled tab shows even while its
- * screen is empty.
+ * Settings → Appearance toggle (one switch for both, synced
+ * display setting) — see [vaultScheduledTabVisibility] for
+ * how content and entitlement decide the rest.
  *
  * [selected] always renders, even when its toggle is off: the
  * Vault/Scheduled screens stay reachable without their tab
@@ -56,6 +55,27 @@ import com.relay.sms.ui.theme.brandBlue
  * and [RelayBottomMenu] renders no bar at all. Pure (no
  * Compose) so the rule is unit-testable without a Compose host.
  */
+/**
+ * Kristin 2026-12-13 — which of Vault / Scheduled show.
+ * [showWhenEmpty] (the one Appearance toggle) shows both
+ * always. Otherwise content decides: Pro shows each tab
+ * only while it has content; Free shows BOTH as soon as
+ * either has content — scheduling a message on Free leaves
+ * the Vault tab (with its PRO pill) in view as the upgrade
+ * push. Pure so the rule is unit-testable.
+ */
+internal fun vaultScheduledTabVisibility(
+    showWhenEmpty: Boolean,
+    vaultHasContent: Boolean,
+    scheduledHasContent: Boolean,
+    isPro: Boolean,
+): Pair<Boolean, Boolean> = when {
+    showWhenEmpty -> true to true
+    isPro -> vaultHasContent to scheduledHasContent
+    vaultHasContent || scheduledHasContent -> true to true
+    else -> false to false
+}
+
 internal fun bottomMenuDestinations(
     showVaultTab: Boolean,
     showScheduledTab: Boolean,
@@ -185,11 +205,13 @@ internal fun bottomMenuColors(
  *
  * Round 72 — the menu is a tab bar now: tapping a destination
  * switches tabs instead of pushing a screen. Kristin
- * 2026-12-13 — Vault and Scheduled render only when their
- * Appearance toggle is on (both off by default), except the
- * selected tab, which always renders as the way back (see
- * [bottomMenuDestinations]). With both off on Messages there
- * is no bar at all — a lone Messages tab would be clutter.
+ * 2026-12-13 — Vault/Scheduled visibility is computed by
+ * [vaultScheduledTabVisibility] (one show-when-empty toggle;
+ * non-empty auto-shows) and arrives here as [showVaultTab] /
+ * [showScheduledTab]; the selected tab always renders as the
+ * way back (see [bottomMenuDestinations]). With neither
+ * showing on Messages there is no bar at all — a lone
+ * Messages tab would be clutter.
  *
  * The destinations live in [BottomMenuDestination] (own file).
  *
@@ -211,7 +233,7 @@ fun RelayBottomMenu(
     showScheduledTab: Boolean = false,
 ) {
     val destinations = bottomMenuDestinations(showVaultTab, showScheduledTab, selected)
-    // Both opt-in tabs off (and not standing on one of them):
+    // Neither extra tab showing (and not standing on one):
     // no bar, rather than a bar holding only Messages.
     if (destinations.size < 2) return
     val cs = MaterialTheme.colorScheme

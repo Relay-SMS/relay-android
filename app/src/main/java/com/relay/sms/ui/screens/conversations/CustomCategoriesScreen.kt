@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.conversations
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.ui.components.DragReorderFlow
+import com.relay.sms.ui.components.NestedScreenPop
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
@@ -108,156 +111,151 @@ fun CustomCategoriesScreen(
     var autoDeleteProOpen by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
-    if (filtersOpen) {
-        CustomFiltersScreen(
-            rules = filterRules,
-            customCategories = customCategories,
-            isPro = isPro,
-            onBack = { filtersOpen = false },
-            onSave = viewModel::saveFilterRule,
-            onSetEnabled = viewModel::setFilterRuleEnabled,
-            onDelete = viewModel::deleteFilterRule,
-        )
-        return
+    // Details and the filters manager are nested state inside
+    // this one nav destination, not destinations of their own:
+    // without this, system back / the swipe gesture pops the
+    // whole Categories route to the conversation list instead
+    // of stepping back to Categories (Kristin 2026-12-13).
+    // Deeper levels (chat picker, filter editor) register
+    // their own handlers after this one, so they win first.
+    BackHandler(enabled = filtersOpen || detailsKey != null) {
+        if (filtersOpen) filtersOpen = false else detailsKey = null
     }
     val detailsItem = items.firstOrNull { it.key.storageKey() == detailsKey }
-    if (detailsItem != null) {
-        CategoryDetailsScreen(
-            item = detailsItem,
-            chats = chats,
-            includedIds = includedByKey[detailsItem.key.storageKey()].orEmpty(),
-            retention = retention,
-            isClientMode = isClientMode,
-            onBack = { detailsKey = null },
-            onSave = { draft ->
-                viewModel.saveDetails(detailsItem, draft)
-                detailsKey = null
-            },
-            onMarkAllRead = { viewModel.markAllRead(detailsItem) },
-            onDeleteAllRequested = if (isClientMode) {
-                null
-            } else {
-                { confirmDeleteAllFor = detailsItem }
-            },
-            onDeleteRequested = { confirmDeleteFor = detailsItem },
-            onSetRetention = viewModel::setVerificationCodeRetention,
-            // A custom category's details are look-only for free
-            // users; any edit/use tap prompts to upgrade.
-            gated = detailsItem.key is CategoryManageKey.Custom && !isPro,
-            onGatedTap = { proExplainOpen = true },
-            isPro = isPro,
-            onAutoDeleteProTap = { autoDeleteProOpen = true },
-            onGrandfatheredAutoDeleteOff = {
-                viewModel.toggleAutoDelete(detailsItem)
-            },
-        )
-        if (proExplainOpen) {
-            ProExplainDialog(
-                feature = ProFeature.CUSTOM_CATEGORIES,
-                onDismiss = { proExplainOpen = false },
-            )
-        }
-        if (autoDeleteProOpen) {
-            ProExplainDialog(
-                feature = ProFeature.AUTO_DELETE_24H,
-                onDismiss = { autoDeleteProOpen = false },
-            )
-        }
-        CategoryConfirmDialogs(
-            confirmDeleteFor = confirmDeleteFor,
-            confirmDeleteAllFor = confirmDeleteAllFor,
-            onDismissDelete = { confirmDeleteFor = null },
-            onDismissDeleteAll = { confirmDeleteAllFor = null },
-            onDelete = { item ->
-                if (item.key is CategoryManageKey.Custom) viewModel.delete(item.key.id)
-                confirmDeleteFor = null
-                detailsKey = null
-            },
-            onDeleteAll = { item ->
-                viewModel.deleteAllMessages(item)
-                confirmDeleteAllFor = null
-            },
-        )
-        return
+    // Retained so the details screen still has content to
+    // shrink away when it closes — or when its category is
+    // deleted from inside it and leaves the list first.
+    var lastDetailsItem by remember { mutableStateOf<CategoryManageItem?>(null) }
+    LaunchedEffect(detailsItem) {
+        if (detailsItem != null) lastDetailsItem = detailsItem
     }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.custom_categories_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
+    // The list stays composed underneath; the nested screens
+    // pop in over it from the centre (NestedScreenPop).
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.custom_categories_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                            )
+                        }
+                    },
+                )
+            },
+            floatingActionButton = {
+                Box {
+                    FloatingActionButton(
+                        // Creating is the Pro action: free users get
+                        // the upgrade prompt, not the create dialog.
+                        onClick = {
+                            if (isPro) createOpen = true else proExplainOpen = true
+                        },
+                        modifier = Modifier.size(56.dp).proDim(isPro),
+                        shape = androidx.compose.material3.FloatingActionButtonDefaults.shape,
+                        containerColor = brandBlue(),
+                        contentColor = com.relay.sms.ui.theme.onBrandBlue(),
+                    ) {
                         Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
+                            Icons.Outlined.Add,
+                            contentDescription = stringResource(R.string.custom_category_new),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
-                },
-            )
-        },
-        floatingActionButton = {
-            Box {
-                FloatingActionButton(
-                    // Creating is the Pro action: free users get
-                    // the upgrade prompt, not the create dialog.
-                    onClick = {
-                        if (isPro) createOpen = true else proExplainOpen = true
-                    },
-                    modifier = Modifier.size(56.dp).proDim(isPro),
-                    shape = androidx.compose.material3.FloatingActionButtonDefaults.shape,
-                    containerColor = brandBlue(),
-                    contentColor = com.relay.sms.ui.theme.onBrandBlue(),
-                ) {
-                    Icon(
-                        Icons.Outlined.Add,
-                        contentDescription = stringResource(R.string.custom_category_new),
-                        modifier = Modifier.size(24.dp),
+                    if (!isPro) {
+                        ProPill(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 6.dp, y = (-4).dp),
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                // Relay Pro — the standalone Custom filters box,
+                // above all the categories it files into.
+                CustomFiltersSection(
+                    isPro = isPro,
+                    onOpen = { filtersOpen = true },
+                )
+                Spacer(Modifier.height(16.dp))
+                DragReorderFlow(
+                    items = items,
+                    keyOf = { it.key.storageKey() },
+                    onReorder = { ordered -> viewModel.reorderItems(ordered) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { item, dragging, handle ->
+                    CategoryManagePill(
+                        item = item,
+                        chosen = chosenKey == item.key.storageKey(),
+                        dragging = dragging,
+                        handle = handle,
+                        onGatedDrag = { proExplainOpen = true },
+                        onChoose = { chosenKey = item.key.storageKey() },
+                        onDetails = {
+                            chosenKey = item.key.storageKey()
+                            detailsKey = item.key.storageKey()
+                        },
                     )
                 }
-                if (!isPro) {
-                    ProPill(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 6.dp, y = (-4).dp),
-                    )
-                }
+                Spacer(Modifier.height(80.dp))
             }
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            // Relay Pro — the standalone Custom filters box,
-            // above all the categories it files into.
-            CustomFiltersSection(
+        }
+
+        NestedScreenPop(visible = filtersOpen) {
+            CustomFiltersScreen(
+                rules = filterRules,
+                customCategories = customCategories,
                 isPro = isPro,
-                onOpen = { filtersOpen = true },
+                onBack = { filtersOpen = false },
+                onSave = viewModel::saveFilterRule,
+                onSetEnabled = viewModel::setFilterRuleEnabled,
+                onDelete = viewModel::deleteFilterRule,
             )
-            Spacer(Modifier.height(16.dp))
-            DragReorderFlow(
-                items = items,
-                keyOf = { it.key.storageKey() },
-                onReorder = { ordered -> viewModel.reorderItems(ordered) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { item, dragging, handle ->
-                CategoryManagePill(
-                    item = item,
-                    chosen = chosenKey == item.key.storageKey(),
-                    dragging = dragging,
-                    handle = handle,
-                    onGatedDrag = { proExplainOpen = true },
-                    onChoose = { chosenKey = item.key.storageKey() },
-                    onDetails = {
-                        chosenKey = item.key.storageKey()
-                        detailsKey = item.key.storageKey()
+        }
+        NestedScreenPop(visible = detailsKey != null) {
+            val shownItem = detailsItem ?: lastDetailsItem
+            if (shownItem != null) {
+                CategoryDetailsScreen(
+                    item = shownItem,
+                    chats = chats,
+                    includedIds = includedByKey[shownItem.key.storageKey()].orEmpty(),
+                    retention = retention,
+                    isClientMode = isClientMode,
+                    onBack = { detailsKey = null },
+                    onSave = { draft ->
+                        viewModel.saveDetails(shownItem, draft)
+                        detailsKey = null
+                    },
+                    onMarkAllRead = { viewModel.markAllRead(shownItem) },
+                    onDeleteAllRequested = if (isClientMode) {
+                        null
+                    } else {
+                        { confirmDeleteAllFor = shownItem }
+                    },
+                    onDeleteRequested = { confirmDeleteFor = shownItem },
+                    onSetRetention = viewModel::setVerificationCodeRetention,
+                    // A custom category's details are look-only for free
+                    // users; any edit/use tap prompts to upgrade.
+                    gated = shownItem.key is CategoryManageKey.Custom && !isPro,
+                    onGatedTap = { proExplainOpen = true },
+                    isPro = isPro,
+                    onAutoDeleteProTap = { autoDeleteProOpen = true },
+                    onGrandfatheredAutoDeleteOff = {
+                        viewModel.toggleAutoDelete(shownItem)
                     },
                 )
             }
-            Spacer(Modifier.height(80.dp))
         }
     }
 
@@ -265,6 +263,12 @@ fun CustomCategoriesScreen(
         ProExplainDialog(
             feature = ProFeature.CUSTOM_CATEGORIES,
             onDismiss = { proExplainOpen = false },
+        )
+    }
+    if (autoDeleteProOpen) {
+        ProExplainDialog(
+            feature = ProFeature.AUTO_DELETE_24H,
+            onDismiss = { autoDeleteProOpen = false },
         )
     }
     if (createOpen) {
@@ -286,6 +290,7 @@ fun CustomCategoriesScreen(
         onDelete = { item ->
             if (item.key is CategoryManageKey.Custom) viewModel.delete(item.key.id)
             confirmDeleteFor = null
+            detailsKey = null
         },
         onDeleteAll = { item ->
             viewModel.deleteAllMessages(item)

@@ -2462,6 +2462,8 @@ class ClientSyncEngine @Inject constructor(
 
     private suspend fun onDisplaySettings(value: SyncProtocol.DisplaySettings) {
         val settings = displaySeams.settingsSource ?: return
+        val showWhenEmpty = value.showVaultScheduledWhenEmpty
+            ?: (value.showVaultTab || value.showScheduledTab)
         runCatching {
             settings.update {
                 it.copy(
@@ -2471,8 +2473,7 @@ class ClientSyncEngine @Inject constructor(
                         previewLines = value.previewLines.coerceIn(1, 2),
                         useAddressBookPhotos = value.useAddressBookPhotos,
                         linkPreviewsEnabled = value.linkPreviewsEnabled,
-                        showVaultTab = value.showVaultTab,
-                        showScheduledTab = value.showScheduledTab,
+                        showVaultScheduledWhenEmpty = showWhenEmpty,
                     ),
                 )
             }

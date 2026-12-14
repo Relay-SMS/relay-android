@@ -593,8 +593,8 @@
     <string name="settings_show_duplicate_number">Nummer unter doppelten Namen anzeigen</string>
     <string name="settings_show_duplicate_number_subtitle">Wenn zwei Unterhaltungen denselben Namen haben, wird die Nummer darunter angezeigt.</string>
     <string name="settings_show_categories">Kategorien anzeigen</string>
-    <string name="settings_show_vault_tab">Tresor-Tab anzeigen</string>
-    <string name="settings_show_scheduled_tab">Geplant-Tab anzeigen</string>
+    <string name="settings_show_vault_scheduled_when_empty">Tresor und Geplant auch leer anzeigen</string>
+    <string name="settings_show_vault_scheduled_when_empty_subtitle">Sie erscheinen immer, wenn sie etwas enthalten.</string>
     <string name="settings_show_categories_subtitle">Wenn deaktiviert, ist auch die Filterung deaktiviert und alle Unterhaltungen werden in einer Liste angezeigt.</string>
     <string name="settings_preview_lines">Preview lines</string>
     <string name="settings_preview_lines_1">1 line</string>
@@ -1867,7 +1867,7 @@
     <string name="custom_filters_description">Unterhaltungen automatisch einsortieren: Passt eine Regel, wandert die Unterhaltung in die gewählte Kategorie statt in die von Relay gewählte. Von Hand einsortierte Unterhaltungen wandern nie.</string>
     <string name="custom_filters_configure">Eigene Filter einrichten</string>
     <string name="custom_filters_explain_builtin_free">Relays eingebaute Kategoriefilter bleiben für alle kostenlos.</string>
-    <string name="custom_filters_explain_existing">Bereits erstellte Filter funktionieren weiter, und du kannst sie jederzeit ausschalten oder löschen. Filter hinzuzufügen oder zu bearbeiten ist Teil von Relay Pro.</string>
+    <string name="custom_filters_explain_existing">Bereits erstellte Filter bleiben erhalten, sind ohne Relay Pro aber ausgeschaltet und sortieren keine Unterhaltungen mehr ein. Du kannst sie jederzeit löschen; Filter hinzuzufügen, zu bearbeiten oder wieder einzuschalten ist Teil von Relay Pro.</string>
     <string name="custom_filters_empty">Noch keine Filter.</string>
     <string name="custom_filter_match_label">Kriterium</string>
     <string name="custom_filter_add">Filter hinzufügen</string>
@@ -1882,6 +1882,14 @@
     <string name="custom_filter_summary_sender">Absender enthält „%1$s“ → %2$s</string>
     <string name="custom_filter_summary_keyword">Neueste Nachricht enthält „%1$s“ → %2$s</string>
     <string name="custom_filter_summary_category">%1$s → %2$s</string>
+    <string name="custom_filter_title_keyword">Neueste Nachricht</string>
+    <string name="custom_filter_subtitle_sender">Enthält „%1$s“ → %2$s</string>
+    <string name="custom_filter_subtitle_keyword">Stichwort „%1$s“ → %2$s</string>
+    <string name="custom_filter_subtitle_category">Kategorie → %1$s</string>
+    <string name="custom_filter_subtitle_off">%1$s · Aus</string>
+    <string name="custom_filter_turn_on">Einschalten</string>
+    <string name="custom_filter_turn_off">Ausschalten</string>
+    <string name="custom_filter_actions">Filteraktionen</string>
     <string name="custom_filter_delete_title">Filter löschen?</string>
     <string name="custom_filter_delete_body">Von diesem Filter einsortierte Unterhaltungen kehren in die Kategorie zurück, die Relay für sie wählt.</string>
     <string name="schedule_repeat_label">Wiederholen</string>

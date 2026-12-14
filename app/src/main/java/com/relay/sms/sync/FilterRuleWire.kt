@@ -192,18 +192,13 @@ private fun parseCanonicalTarget(
 
 /**
  * Whether replacing [current] with [incoming] authors anything:
- * a rule whose id is new, or an existing rule changed in any way
- * other than being switched off. Authoring is Relay Pro;
- * deleting and switching off stay free after a lapse, so a set
- * that only removes rules or flips `enabled` true → false is not
- * authoring even while other rules stay enabled.
+ * a rule whose id is new, or an existing rule changed in any
+ * way at all (including its on/off switch). Authoring is Relay
+ * Pro; on Free the rules are kept but disabled and deleting is
+ * the only free action, so a set that only removes rules (or
+ * changes nothing) is not authoring.
  */
 fun filterSetAuthors(current: List<CustomFilterRule>, incoming: List<CustomFilterRule>): Boolean {
     val currentById = current.associateBy { it.id }
-    return incoming.any { rule ->
-        val existing = currentById[rule.id]
-        existing == null ||
-            rule.copy(enabled = existing.enabled) != existing ||
-            (!existing.enabled && rule.enabled)
-    }
+    return incoming.any { rule -> currentById[rule.id] != rule }
 }

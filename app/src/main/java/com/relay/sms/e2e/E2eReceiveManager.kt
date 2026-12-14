@@ -838,7 +838,14 @@ class E2eReceiveManager @Inject constructor(
                     payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT &&
                     payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE &&
                     !fromRepair,
-                allowKeyRequest = !fromRepair,
+                // Freshness too (2026-12-13 app-open pings): only
+                // a genuinely new message (sent within a day)
+                // may ask for a key. An old undecryptable set
+                // surfacing late — import, repair, carrier
+                // redelivery — must not emit a request on app
+                // open; the next fresh group message will.
+                allowKeyRequest = !fromRepair &&
+                    dateMs > 0 && now - dateMs in -3_600_000L..86_400_000L,
             )
             return
         }

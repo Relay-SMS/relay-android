@@ -600,8 +600,8 @@
     <string name="settings_show_duplicate_number">Show number under duplicate names</string>
     <string name="settings_show_duplicate_number_subtitle">When two conversations share a name, show the number underneath.</string>
     <string name="settings_show_categories">Show categories</string>
-    <string name="settings_show_vault_tab">Show Vault tab</string>
-    <string name="settings_show_scheduled_tab">Show Scheduled tab</string>
+    <string name="settings_show_vault_scheduled_when_empty">Show Vault and Scheduled when empty</string>
+    <string name="settings_show_vault_scheduled_when_empty_subtitle">They always appear when they contain something.</string>
     <string name="settings_show_categories_subtitle">When off, filtering is off too and all conversations show in one list.</string>
     <string name="settings_preview_lines">Preview lines</string>
     <string name="settings_preview_lines_1">1 line</string>
@@ -1889,7 +1889,7 @@
     <string name="custom_filters_description">File conversations automatically: when a rule matches, the conversation moves to the category you chose instead of the one Relay picks. Conversations you filed by hand never move.</string>
     <string name="custom_filters_configure">Set up custom filters</string>
     <string name="custom_filters_explain_builtin_free">Relay’s built-in category filtering stays free for everyone.</string>
-    <string name="custom_filters_explain_existing">Filters you already made keep working, and you can turn them off or delete them anytime. Adding or editing a filter is part of Relay Pro.</string>
+    <string name="custom_filters_explain_existing">Filters you already made are kept but turned off without Relay Pro, so they stop filing conversations. You can delete them anytime; adding, editing, or turning a filter back on is part of Relay Pro.</string>
     <string name="custom_filters_empty">No filters yet.</string>
     <string name="custom_filter_match_label">Match</string>
     <string name="custom_filter_add">Add filter</string>
@@ -1904,6 +1904,14 @@
     <string name="custom_filter_summary_sender">Sender contains “%1$s” → %2$s</string>
     <string name="custom_filter_summary_keyword">Latest message contains “%1$s” → %2$s</string>
     <string name="custom_filter_summary_category">%1$s → %2$s</string>
+    <string name="custom_filter_title_keyword">Latest message</string>
+    <string name="custom_filter_subtitle_sender">Contains “%1$s” → %2$s</string>
+    <string name="custom_filter_subtitle_keyword">Keyword “%1$s” → %2$s</string>
+    <string name="custom_filter_subtitle_category">Category → %1$s</string>
+    <string name="custom_filter_subtitle_off">%1$s · Off</string>
+    <string name="custom_filter_turn_on">Turn on</string>
+    <string name="custom_filter_turn_off">Turn off</string>
+    <string name="custom_filter_actions">Filter actions</string>
     <string name="custom_filter_delete_title">Delete filter?</string>
     <string name="custom_filter_delete_body">Conversations this filter filed will go back to the category Relay picks for them.</string>
     <string name="schedule_repeat_label">Repeat</string>

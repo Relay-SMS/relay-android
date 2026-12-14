@@ -3089,8 +3089,12 @@ object SyncProtocol {
      * [previewLines] is the list-row preview line count, 1 or
      * 2, default 2 — the conversation-list preview, NOT the
      * notification preview and NOT the link preview.
-     * [showVaultTab] / [showScheduledTab] are the opt-in bottom
-     * tabs, default OFF each (absent from an older hub = hidden).
+     * [showVaultScheduledWhenEmpty] is the one Vault/Scheduled
+     * tab toggle (show both even while empty; non-empty
+     * auto-shows). Null from an older hub — receivers fall
+     * back to the legacy per-tab fields below, either on = on.
+     * The legacy fields are still sent (both = the toggle) so
+     * an older linked device keeps showing the tabs.
      * A linked
      * device writes one value back with [SetDisplaySetting];
      * the collector's re-send of this frame is the confirmation.
@@ -3108,8 +3112,9 @@ object SyncProtocol {
         // absent = previews on (the historical behaviour).
         @SerialName("link_previews_enabled")
         val linkPreviewsEnabled: Boolean = true,
-        // Defaulted so a hub predating the toggles still
-        // parses: absent = tab hidden (the opt-in default).
+        @SerialName("show_vault_scheduled_when_empty")
+        val showVaultScheduledWhenEmpty: Boolean? = null,
+        // Legacy per-tab fields, kept for older receivers.
         @SerialName("show_vault_tab")
         val showVaultTab: Boolean = false,
         @SerialName("show_scheduled_tab")
@@ -3377,10 +3382,12 @@ object SyncProtocol {
             /** The link-previews privacy toggle. */
             const val SETTING_LINK_PREVIEWS_ENABLED = "link_previews_enabled"
 
-            /** The Vault bottom-tab toggle (opt-in, default off). */
-            const val SETTING_SHOW_VAULT_TAB = "show_vault_tab"
+            /** The one Vault/Scheduled show-when-empty toggle. */
+            const val SETTING_SHOW_VAULT_SCHEDULED_WHEN_EMPTY =
+                "show_vault_scheduled_when_empty"
 
-            /** The Scheduled bottom-tab toggle (opt-in, default off). */
+            /** Legacy per-tab names; either maps to the one toggle. */
+            const val SETTING_SHOW_VAULT_TAB = "show_vault_tab"
             const val SETTING_SHOW_SCHEDULED_TAB = "show_scheduled_tab"
 
             /** One toggle write: [value] is the new state. */

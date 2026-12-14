@@ -614,8 +614,8 @@ class CustomCategoriesViewModel @Inject constructor(
      * Creates ([CustomFilterRule.id] 0) or replaces one rule.
      * Authoring is Pro: without it the save is refused here as
      * well as dimmed in the UI, so no path creates or edits a
-     * rule for free. Disabling and deleting stay free (below),
-     * and existing rules keep filing after a lapse.
+     * rule for free. On Free the rules are kept but disabled
+     * and stop filing; deleting is the only free action.
      */
     fun saveFilterRule(rule: CustomFilterRule) = viewModelScope.launch {
         if (!repo.isCustomCategoriesAllowed()) return@launch
@@ -630,13 +630,13 @@ class CustomCategoriesViewModel @Inject constructor(
     }
 
     /**
-     * Flips one rule on or off. Switching OFF is always allowed
-     * (a lapsed user can stop a rule); switching ON is authoring
-     * and needs Pro.
+     * Flips one rule on or off. Pro only: on Free the rules are
+     * already disabled and can only be deleted, so no toggle
+     * path runs without Pro.
      */
     fun setFilterRuleEnabled(rule: CustomFilterRule, enabled: Boolean) =
         viewModelScope.launch {
-            if (enabled && !repo.isCustomCategoriesAllowed()) return@launch
+            if (!repo.isCustomCategoriesAllowed()) return@launch
             repo.updateFilterRule(rule.copy(enabled = enabled))
             pushFilterRulesToHub()
         }

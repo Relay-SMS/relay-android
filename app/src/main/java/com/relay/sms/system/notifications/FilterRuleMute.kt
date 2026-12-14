@@ -9,6 +9,7 @@ package com.relay.sms.system.notifications
 
 import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import kotlinx.coroutines.flow.first
 
@@ -41,6 +42,8 @@ internal suspend fun filterRuleMuteDecision(
     mutedBuiltins: Set<MessageCategory>,
     mutedCustomIds: Set<Long>,
 ): Boolean? {
+    // Without Pro the rules are disabled and decide nothing.
+    if (!ProEntitlement.isPro) return null
     val store = repo ?: return null
     return runCatching {
         val rules = store.observeFilterRules().first()

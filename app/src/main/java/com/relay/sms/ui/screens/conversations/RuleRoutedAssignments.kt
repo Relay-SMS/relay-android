@@ -25,6 +25,10 @@ import com.relay.sms.domain.model.Conversation
  *   files it into its target instead of the classifier category;
  * - a rule targeting a deleted custom category is skipped.
  *
+ * Without Pro the rules are kept but disabled: they file
+ * nothing (Kristin 2026-12-13 — a downgrade stops custom
+ * filtering; the rules can only be deleted until Pro returns).
+ *
  * Keyword rules match the list preview (the latest message text
  * the row carries); the notification path matches the full
  * incoming body. Notes are not conversations and are never
@@ -55,9 +59,10 @@ internal fun applyFilterRules(
     customAssignments: Map<Long, List<Long>>,
     rules: List<CustomFilterRule>,
     knownCustomIds: Set<Long>,
+    isPro: Boolean,
 ): RuleRoutedAssignments {
     val explicitCustomIds = customAssignments.values.flatten().toSet()
-    if (rules.none { it.enabled }) {
+    if (!isPro || rules.none { it.enabled }) {
         return RuleRoutedAssignments(builtinAssignments, customAssignments, explicitCustomIds)
     }
     val mergedBuiltins = HashMap(builtinAssignments)

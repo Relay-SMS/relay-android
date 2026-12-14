@@ -10,6 +10,7 @@ package com.relay.sms.ui.screens.linkeddevices
 import android.Manifest
 import android.os.SystemClock
 import android.util.Size
+import androidx.activity.compose.BackHandler
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -228,6 +229,13 @@ private fun HubLinkedDevicesScreen(
         }
     }
 
+    // The scanner is nested state inside this destination:
+    // back closes it to the linked-devices list instead of
+    // popping the whole route.
+    BackHandler(enabled = scannerOpen) {
+        viewModel.clearScanError()
+        scannerOpen = false
+    }
     if (scannerOpen) {
         QrScannerScreen(
             scanError = state.scanError,
@@ -639,6 +647,9 @@ private fun ClientLinkedDevicesScreen(
     var switchConfirmOpen by remember { mutableStateOf(false) }
     var resyncConfirmOpen by remember { mutableStateOf(false) }
 
+    // Same nested-state shape as the scanner: back closes
+    // the pairing QR to the linked-devices list.
+    BackHandler(enabled = qrOpen) { viewModel.closeQr() }
     if (qrOpen) {
         ClientQrScreen(
             pairUri = pairUri,

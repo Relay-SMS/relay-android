@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.conversations
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.relay.sms.R
 import com.relay.sms.domain.settings.VerificationCodeRetention
+import com.relay.sms.ui.components.NestedScreenPop
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayPillButton
@@ -138,255 +141,274 @@ fun CategoryDetailsScreen(
     // Which chat picker is open: true = include, false =
     // exclude, null = the editor itself.
     var pickerInclude by remember { mutableStateOf<Boolean?>(null) }
-    val picking = pickerInclude
-    if (picking != null) {
-        CategoryChatPickerScreen(
-            title = stringResource(
-                if (picking) {
-                    R.string.category_include_chats
-                } else {
-                    R.string.category_exclude_chats
-                },
-            ),
-            chats = chats,
-            selected = if (picking) included else excluded,
-            onToggle = { id ->
-                if (picking) {
-                    included = if (id in included) included - id else included + id
-                    if (id in included) excluded = excluded - id
-                } else {
-                    excluded = if (id in excluded) excluded - id else excluded + id
-                    if (id in excluded) included = included - id
-                }
-            },
-            onBack = { pickerInclude = null },
-        )
-        return
+    // The picker is nested state: back returns to the editor,
+    // not out of Categories altogether.
+    BackHandler(enabled = pickerInclude != null) { pickerInclude = null }
+    // Retained so the picker still has content to shrink
+    // away when it closes back to the editor.
+    var lastPicking by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(pickerInclude) {
+        if (pickerInclude != null) lastPicking = pickerInclude
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.category_details))
-                        if (gated) {
-                            Spacer(Modifier.width(8.dp))
-                            ProPill()
+    // The editor stays composed underneath; the picker pops
+    // in over it from the centre (NestedScreenPop), so the
+    // draft and scroll position survive the round trip.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.category_details))
+                            if (gated) {
+                                Spacer(Modifier.width(8.dp))
+                                ProPill()
+                            }
                         }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                val descriptionRes = item.descriptionRes
-                if (descriptionRes != null) {
-                    Text(
-                        text = stringResource(descriptionRes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-                // Same filled pill geometry as RelaySearchField
-                // (48dp high, 24dp corners, 16dp side padding),
-                // without the search icon.
-                Box {
-                    RelayTextField(
-                        value = name,
-                        onValueChange = { name = it.take(CUSTOM_CATEGORY_NAME_MAX) },
-                        singleLine = true,
-                        readOnly = gated,
-                        placeholder = stringResource(R.string.custom_category_name_hint),
-                        cornerRadius = 24.dp,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                    )
-                    if (gated) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .clickable(onClick = onGatedTap),
-                        )
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.custom_category_color),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.onSurfaceVariant,
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                            )
+                        }
+                    },
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    ColorSwatch(
-                        color = null,
-                        selected = color == null,
-                        contentDescription = stringResource(R.string.custom_category_no_color),
-                        onClick = { if (gated) onGatedTap() else color = null },
-                    )
-                    for (option in BubbleColorPalette.OPTIONS) {
-                        ColorSwatch(
-                            color = option.color,
-                            selected = color == option.color,
-                            contentDescription = stringResource(option.nameRes),
-                            onClick = {
-                                if (gated) onGatedTap() else color = option.color
-                            },
+                    val descriptionRes = item.descriptionRes
+                    if (descriptionRes != null) {
+                        Text(
+                            text = stringResource(descriptionRes),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
                         )
                     }
-                }
-                CategoryChatSection(
-                    title = stringResource(R.string.category_include_chats) +
-                        " (${included.size})",
-                    current = chats.filter { it.id in included },
-                    onAdd = { if (gated) onGatedTap() else pickerInclude = true },
-                    onRemove = { id ->
-                        if (gated) onGatedTap() else included = included - id
-                    },
-                )
-                CategoryChatSection(
-                    title = stringResource(R.string.category_exclude_chats) +
-                        " (${excluded.size})",
-                    current = chats.filter { it.id in excluded },
-                    onAdd = { if (gated) onGatedTap() else pickerInclude = false },
-                    onRemove = { id ->
-                        if (gated) onGatedTap() else excluded = excluded - id
-                    },
-                )
-            }
-            // Option rows match Settings/Details exactly: one
-            // RelaySettingsGroup (it carries its own 16dp side
-            // inset), icon on a round badge, same spacing and
-            // typography.
-            RelaySettingsGroup {
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.MarkEmailUnread,
-                        title = stringResource(R.string.category_only_unread),
-                        subtitle = stringResource(R.string.category_only_unread_sub),
-                        checked = onlyUnread,
-                        onCheckedChange = { if (gated) onGatedTap() else onlyUnread = it },
-                    )
-                }
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.VolumeOff,
-                        title = stringResource(R.string.category_include_muted),
-                        subtitle = stringResource(R.string.category_include_muted_sub),
-                        checked = includeMuted,
-                        onCheckedChange = { if (gated) onGatedTap() else includeMuted = it },
-                    )
-                }
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.NotificationsOff,
-                        title = stringResource(R.string.category_mute_notifications),
-                        subtitle = stringResource(
-                            R.string.category_mute_notifications_sub,
-                        ),
-                        checked = muted,
-                        onCheckedChange = { if (gated) onGatedTap() else muted = it },
-                    )
-                }
-                item(onClick = { if (gated) onGatedTap() else onMarkAllRead() }) {
-                    RelaySettingRow(
-                        icon = Icons.Outlined.MarkEmailRead,
-                        title = stringResource(R.string.action_mark_all_read),
-                    )
-                }
-                if (!item.isOtp) {
-                    item {
-                        CategoryAutoDeleteRow(
-                            item = item,
-                            checked = autoDelete,
-                            gated = gated,
-                            isPro = isPro,
-                            onCheckedChange = { autoDelete = it },
-                            onGatedTap = onGatedTap,
-                            onAutoDeleteProTap = onAutoDeleteProTap,
-                            onGrandfatheredAutoDeleteOff =
-                            onGrandfatheredAutoDeleteOff,
+                    // Same filled pill geometry as RelaySearchField
+                    // (48dp high, 24dp corners, 16dp side padding),
+                    // without the search icon.
+                    Box {
+                        RelayTextField(
+                            value = name,
+                            onValueChange = { name = it.take(CUSTOM_CATEGORY_NAME_MAX) },
+                            singleLine = true,
+                            readOnly = gated,
+                            placeholder = stringResource(R.string.custom_category_name_hint),
+                            cornerRadius = 24.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
                         )
-                    }
-                }
-                if (!isClientMode && onDeleteAllRequested != null) {
-                    item(onClick = { if (gated) onGatedTap() else onDeleteAllRequested() }) {
-                        RelaySettingRow(
-                            iconPainter = painterResource(R.drawable.ic_trash),
-                            title = stringResource(R.string.category_menu_delete_all),
-                            titleColor = cs.error,
-                        )
-                    }
-                }
-            }
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (item.isOtp) {
-                    VerificationCodeRetentionSection(
-                        retention = retention,
-                        onSetRetention = onSetRetention,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                RelayPillButton(
-                    text = stringResource(R.string.action_save),
-                    enabled = name.trim().isNotEmpty(),
-                    onClick = {
                         if (gated) {
-                            onGatedTap()
-                            return@RelayPillButton
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clickable(onClick = onGatedTap),
+                            )
                         }
-                        onSave(
-                            CategoryDetailsDraft(
-                                name = name,
-                                defaultName = defaultName,
-                                colorArgb = color?.toArgb(),
-                                includedIds = included,
-                                excludedIds = excluded,
-                                onlyUnread = onlyUnread,
-                                includeMuted = includeMuted,
-                                muted = muted,
-                                autoDeleteEnabled = autoDelete,
-                            ),
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = stringResource(R.string.custom_category_color),
+                            style = RelayText.SectionHeader,
+                            color = cs.onSurfaceVariant,
                         )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (item.canDelete) {
-                    RelayDestructiveButton(
-                        text = stringResource(R.string.custom_category_delete),
-                        onClick = { if (gated) onGatedTap() else onDeleteRequested() },
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            ColorSwatch(
+                                color = null,
+                                selected = color == null,
+                                contentDescription = stringResource(
+                                    R.string.custom_category_no_color,
+                                ),
+                                onClick = { if (gated) onGatedTap() else color = null },
+                            )
+                            for (option in BubbleColorPalette.OPTIONS) {
+                                ColorSwatch(
+                                    color = option.color,
+                                    selected = color == option.color,
+                                    contentDescription = stringResource(option.nameRes),
+                                    onClick = {
+                                        if (gated) onGatedTap() else color = option.color
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    CategoryChatSection(
+                        title = stringResource(R.string.category_include_chats) +
+                            " (${included.size})",
+                        current = chats.filter { it.id in included },
+                        onAdd = { if (gated) onGatedTap() else pickerInclude = true },
+                        onRemove = { id ->
+                            if (gated) onGatedTap() else included = included - id
+                        },
+                    )
+                    CategoryChatSection(
+                        title = stringResource(R.string.category_exclude_chats) +
+                            " (${excluded.size})",
+                        current = chats.filter { it.id in excluded },
+                        onAdd = { if (gated) onGatedTap() else pickerInclude = false },
+                        onRemove = { id ->
+                            if (gated) onGatedTap() else excluded = excluded - id
+                        },
+                    )
+                }
+                // Option rows match Settings/Details exactly: one
+                // RelaySettingsGroup (it carries its own 16dp side
+                // inset), icon on a round badge, same spacing and
+                // typography.
+                RelaySettingsGroup {
+                    item {
+                        RelaySwitchRow(
+                            icon = Icons.Outlined.MarkEmailUnread,
+                            title = stringResource(R.string.category_only_unread),
+                            subtitle = stringResource(R.string.category_only_unread_sub),
+                            checked = onlyUnread,
+                            onCheckedChange = { if (gated) onGatedTap() else onlyUnread = it },
+                        )
+                    }
+                    item {
+                        RelaySwitchRow(
+                            icon = Icons.Outlined.VolumeOff,
+                            title = stringResource(R.string.category_include_muted),
+                            subtitle = stringResource(R.string.category_include_muted_sub),
+                            checked = includeMuted,
+                            onCheckedChange = { if (gated) onGatedTap() else includeMuted = it },
+                        )
+                    }
+                    item {
+                        RelaySwitchRow(
+                            icon = Icons.Outlined.NotificationsOff,
+                            title = stringResource(R.string.category_mute_notifications),
+                            subtitle = stringResource(
+                                R.string.category_mute_notifications_sub,
+                            ),
+                            checked = muted,
+                            onCheckedChange = { if (gated) onGatedTap() else muted = it },
+                        )
+                    }
+                    item(onClick = { if (gated) onGatedTap() else onMarkAllRead() }) {
+                        RelaySettingRow(
+                            icon = Icons.Outlined.MarkEmailRead,
+                            title = stringResource(R.string.action_mark_all_read),
+                        )
+                    }
+                    if (!item.isOtp) {
+                        item {
+                            CategoryAutoDeleteRow(
+                                item = item,
+                                checked = autoDelete,
+                                gated = gated,
+                                isPro = isPro,
+                                onCheckedChange = { autoDelete = it },
+                                onGatedTap = onGatedTap,
+                                onAutoDeleteProTap = onAutoDeleteProTap,
+                                onGrandfatheredAutoDeleteOff =
+                                onGrandfatheredAutoDeleteOff,
+                            )
+                        }
+                    }
+                    if (!isClientMode && onDeleteAllRequested != null) {
+                        item(onClick = { if (gated) onGatedTap() else onDeleteAllRequested() }) {
+                            RelaySettingRow(
+                                iconPainter = painterResource(R.drawable.ic_trash),
+                                title = stringResource(R.string.category_menu_delete_all),
+                                titleColor = cs.error,
+                            )
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (item.isOtp) {
+                        VerificationCodeRetentionSection(
+                            retention = retention,
+                            onSetRetention = onSetRetention,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    RelayPillButton(
+                        text = stringResource(R.string.action_save),
+                        enabled = name.trim().isNotEmpty(),
+                        onClick = {
+                            if (gated) {
+                                onGatedTap()
+                                return@RelayPillButton
+                            }
+                            onSave(
+                                CategoryDetailsDraft(
+                                    name = name,
+                                    defaultName = defaultName,
+                                    colorArgb = color?.toArgb(),
+                                    includedIds = included,
+                                    excludedIds = excluded,
+                                    onlyUnread = onlyUnread,
+                                    includeMuted = includeMuted,
+                                    muted = muted,
+                                    autoDeleteEnabled = autoDelete,
+                                ),
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                } else {
-                    Text(
-                        text = stringResource(R.string.category_builtin_no_delete),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant,
-                    )
+                    if (item.canDelete) {
+                        RelayDestructiveButton(
+                            text = stringResource(R.string.custom_category_delete),
+                            onClick = { if (gated) onGatedTap() else onDeleteRequested() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.category_builtin_no_delete),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
-                Spacer(Modifier.height(16.dp))
+            }
+        }
+        NestedScreenPop(visible = pickerInclude != null) {
+            val picking = pickerInclude ?: lastPicking
+            if (picking != null) {
+                CategoryChatPickerScreen(
+                    title = stringResource(
+                        if (picking) {
+                            R.string.category_include_chats
+                        } else {
+                            R.string.category_exclude_chats
+                        },
+                    ),
+                    chats = chats,
+                    selected = if (picking) included else excluded,
+                    onToggle = { id ->
+                        if (picking) {
+                            included = if (id in included) included - id else included + id
+                            if (id in included) excluded = excluded - id
+                        } else {
+                            excluded = if (id in excluded) excluded - id else excluded + id
+                            if (id in excluded) included = included - id
+                        }
+                    },
+                    onBack = { pickerInclude = null },
+                )
             }
         }
     }
@@ -447,10 +469,10 @@ private fun CategoryChatSection(
     onRemove: (Long) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelMedium,
+            style = RelayText.SectionHeader,
             color = cs.onSurfaceVariant,
         )
         Row(

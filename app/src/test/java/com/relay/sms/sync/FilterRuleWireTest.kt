@@ -189,7 +189,7 @@ class FilterRuleWireTest {
         val other = on.copy(id = 2, matchValue = "rent")
         val current = listOf(on, other)
         assertThat(filterSetAuthors(current, current)).isFalse()
-        assertThat(filterSetAuthors(current, listOf(on.copy(enabled = false), other))).isFalse()
+        assertThat(filterSetAuthors(current, listOf(on.copy(enabled = false), other))).isTrue()
         assertThat(filterSetAuthors(current, listOf(other))).isFalse()
         assertThat(filterSetAuthors(current, emptyList())).isFalse()
         assertThat(filterSetAuthors(current, current + on.copy(id = 3))).isTrue()

@@ -29,6 +29,7 @@ import com.relay.sms.di.IoDispatcher
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.MessageSearchHit
 import com.relay.sms.domain.model.Note
@@ -613,6 +614,9 @@ class ConversationsViewModel @Inject constructor(
         val builtinAssignments: Map<Long, Set<MessageCategory>>,
         // Relay Pro — the custom filter rules, in creation order.
         val filterRules: List<CustomFilterRule> = emptyList(),
+        // Relay Pro — rules file only while Pro is active; on
+        // Free they are kept but disabled (delete-only).
+        val isPro: Boolean = false,
     )
 
     val state: StateFlow<UiState> = combine(
@@ -646,7 +650,10 @@ class ConversationsViewModel @Inject constructor(
                         ?: flowOf(emptyMap()),
                     optionalDeps.customCategoryRepo?.observeFilterRules()
                         ?: flowOf(emptyList()),
-                ) { builtinAssigns, filterRules -> builtinAssigns to filterRules },
+                    ProEntitlement.state.map { it.pro },
+                ) { builtinAssigns, filterRules, isPro ->
+                    Triple(builtinAssigns, filterRules, isPro)
+                },
             ) { notes, cats, assigns, customSel, builtinAndRules ->
                 NotesAndCategories(
                     notes,
@@ -655,6 +662,7 @@ class ConversationsViewModel @Inject constructor(
                     customSel,
                     builtinAndRules.first,
                     builtinAndRules.second,
+                    builtinAndRules.third,
                 )
             },
         ) { _, lockState, sel, cat, notesAndCategories ->
@@ -709,6 +717,7 @@ class ConversationsViewModel @Inject constructor(
             customAssignments = assignments,
             rules = notesAndCategories.filterRules,
             knownCustomIds = knownCustomIds,
+            isPro = notesAndCategories.isPro,
         )
         val listNotes = notes
             .filter { !it.inVault && it.archived == archivedFlag }

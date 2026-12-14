@@ -1012,6 +1012,10 @@ private fun InstalledPackRow(
                 modifier = Modifier.size(24.dp),
             )
         }
+        // The 40dp drag box centres its 24dp icon, leaving
+        // 8dp to the cover; +6dp matches the 14dp gap from
+        // cover to title (Kristin 2026-12-13).
+        Spacer(modifier = Modifier.width(6.dp))
         // No rounded clip over the cover artwork: the whole
         // sticker canvas shows.
         StickerImage(

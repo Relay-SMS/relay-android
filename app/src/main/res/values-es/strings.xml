@@ -594,8 +594,8 @@
     <string name="settings_show_duplicate_number">Mostrar el número bajo nombres duplicados</string>
     <string name="settings_show_duplicate_number_subtitle">Cuando dos conversaciones comparten un nombre, muestra el número debajo.</string>
     <string name="settings_show_categories">Mostrar categorías</string>
-    <string name="settings_show_vault_tab">Mostrar la pestaña Caja fuerte</string>
-    <string name="settings_show_scheduled_tab">Mostrar la pestaña Programados</string>
+    <string name="settings_show_vault_scheduled_when_empty">Mostrar Caja fuerte y Programados aunque estén vacíos</string>
+    <string name="settings_show_vault_scheduled_when_empty_subtitle">Siempre aparecen cuando contienen algo.</string>
     <string name="settings_show_categories_subtitle">Si está desactivado, el filtrado también se desactiva y todas las conversaciones se muestran en una lista.</string>
     <string name="settings_preview_lines">Preview lines</string>
     <string name="settings_preview_lines_1">1 line</string>
@@ -1897,7 +1897,7 @@
     <string name="custom_filters_description">Clasifica las conversaciones automáticamente: cuando una regla coincide, la conversación pasa a la categoría que elegiste en lugar de la que elige Relay. Las conversaciones que clasificaste a mano nunca se mueven.</string>
     <string name="custom_filters_configure">Configurar filtros personalizados</string>
     <string name="custom_filters_explain_builtin_free">El filtrado de categorías integrado de Relay sigue siendo gratis para todos.</string>
-    <string name="custom_filters_explain_existing">Los filtros que ya creaste seguirán funcionando, y puedes desactivarlos o eliminarlos cuando quieras. Añadir o editar un filtro forma parte de Relay Pro.</string>
+    <string name="custom_filters_explain_existing">Los filtros que ya creaste se conservan, pero sin Relay Pro están desactivados y dejan de clasificar conversaciones. Puedes eliminarlos cuando quieras; añadir, editar o volver a activar un filtro forma parte de Relay Pro.</string>
     <string name="custom_filters_empty">Todavía no hay filtros.</string>
     <string name="custom_filter_match_label">Criterio</string>
     <string name="custom_filter_add">Añadir filtro</string>
@@ -1912,6 +1912,14 @@
     <string name="custom_filter_summary_sender">El remitente contiene «%1$s» → %2$s</string>
     <string name="custom_filter_summary_keyword">El último mensaje contiene «%1$s» → %2$s</string>
     <string name="custom_filter_summary_category">%1$s → %2$s</string>
+    <string name="custom_filter_title_keyword">Último mensaje</string>
+    <string name="custom_filter_subtitle_sender">Contiene «%1$s» → %2$s</string>
+    <string name="custom_filter_subtitle_keyword">Palabra clave «%1$s» → %2$s</string>
+    <string name="custom_filter_subtitle_category">Categoría → %1$s</string>
+    <string name="custom_filter_subtitle_off">%1$s · Desactivado</string>
+    <string name="custom_filter_turn_on">Activar</string>
+    <string name="custom_filter_turn_off">Desactivar</string>
+    <string name="custom_filter_actions">Acciones del filtro</string>
     <string name="custom_filter_delete_title">¿Eliminar el filtro?</string>
     <string name="custom_filter_delete_body">Las conversaciones clasificadas por este filtro volverán a la categoría que Relay elija para ellas.</string>
     <string name="schedule_repeat_label">Repetir</string>

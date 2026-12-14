@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.conversations
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,10 +34,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -41,13 +49,13 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -61,14 +69,17 @@ import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
 import com.relay.sms.domain.licensing.ProFeature
+import com.relay.sms.ui.components.NestedScreenPop
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
+import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.relayGroupColor
 import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.brandBlue
 import com.relay.sms.ui.theme.onBrandBlue
@@ -84,10 +95,10 @@ import com.relay.sms.ui.theme.onBrandBlue
  *
  * Tapping the box itself explains what filters do; tapping the
  * wide chevron area opens the full-screen filters manager.
- * Authoring (add / edit / switch on) is Pro — the explain dialog
- * for free users — while existing rules stay visible in the
- * manager screen, keep filing, and can be switched off or
- * deleted without Pro.
+ * Authoring (add / edit / switch on or off) is Pro — the
+ * explain dialog for free users. Existing rules stay visible
+ * in the manager screen but are disabled without Pro and stop
+ * filing; deleting them is the only free action.
  */
 @Composable
 internal fun CustomFiltersSection(
@@ -182,10 +193,12 @@ internal fun CustomFiltersSection(
  * Full-screen custom filters manager (Kristin 2026-12-13):
  * the old configuration popup was too small and jammed, so
  * rules get a proper screen — description, spacious rule
- * rows, add at the foot — and add/edit opens its own
- * full-screen editor. Existing rules stay visible, keep
- * filing, and can be switched off or deleted without Pro;
- * authoring prompts to upgrade.
+ * rows, a + in the bottom corner like Categories
+ * (Kristin 2026-12-13) — and add/edit opens its own
+ * full-screen editor. Existing rules stay visible but are
+ * disabled without Pro (they stop filing and show switched
+ * off); deleting is the only free action, and authoring or
+ * toggling prompts to upgrade.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -203,115 +216,140 @@ internal fun CustomFiltersScreen(
     var deleteFor by remember { mutableStateOf<CustomFilterRule?>(null) }
     var proExplainOpen by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
-
-    if (creating || editorFor != null) {
-        FilterRuleEditorScreen(
-            existing = editorFor,
-            customCategories = customCategories,
-            onBack = {
-                creating = false
-                editorFor = null
-            },
-            onConfirm = { rule ->
-                onSave(rule)
-                creating = false
-                editorFor = null
-            },
-        )
-        return
+    // The editor is nested state: back returns to the filters
+    // list, not out of Categories altogether.
+    BackHandler(enabled = creating || editorFor != null) {
+        creating = false
+        editorFor = null
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.custom_filters_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.custom_filters_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(R.string.custom_filters_explain_existing),
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurfaceVariant,
-            )
-            if (rules.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.custom_filters_empty),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
-            }
-            for (rule in rules) {
-                FilterRuleRow(
-                    rule = rule,
-                    customCategories = customCategories,
-                    onEdit = {
-                        if (isPro) editorFor = rule else proExplainOpen = true
-                    },
-                    onSetEnabled = { enabled ->
-                        if (enabled && !isPro) {
-                            proExplainOpen = true
-                        } else {
-                            onSetEnabled(rule, enabled)
-                        }
-                    },
-                    onDelete = { deleteFor = rule },
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .clip(CircleShape)
-                    .background(cs.surfaceContainerHigh)
-                    .alpha(if (isPro) 1f else 0.5f)
-                    .clickable {
-                        if (isPro) creating = true else proExplainOpen = true
-                    }
-                    .padding(horizontal = 16.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.Add,
-                    contentDescription = null,
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-                Text(
-                    text = stringResource(R.string.custom_filter_add),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = cs.onSurface,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 12.dp),
-                )
-                if (!isPro) ProPill()
-            }
-            Spacer(Modifier.height(24.dp))
+    // Retained so the editor still has content to shrink
+    // away when it closes back to the list.
+    var lastCreating by remember { mutableStateOf(false) }
+    var lastEditorFor by remember { mutableStateOf<CustomFilterRule?>(null) }
+    LaunchedEffect(creating, editorFor) {
+        if (creating || editorFor != null) {
+            lastCreating = creating
+            lastEditorFor = editorFor
         }
     }
+    // The list stays composed underneath; the editor pops
+    // in over it from the centre (NestedScreenPop).
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.custom_filters_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.action_back),
+                            )
+                        }
+                    },
+                )
+            },
+            floatingActionButton = {
+                Box {
+                    FloatingActionButton(
+                        // Adding is the Pro action, exactly like the
+                        // Categories +: free users get the upgrade
+                        // prompt, not the editor.
+                        onClick = {
+                            if (isPro) creating = true else proExplainOpen = true
+                        },
+                        modifier = Modifier.size(56.dp).proDim(isPro),
+                        shape = FloatingActionButtonDefaults.shape,
+                        containerColor = brandBlue(),
+                        contentColor = onBrandBlue(),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Add,
+                            contentDescription = stringResource(R.string.custom_filter_add),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                    if (!isPro) {
+                        ProPill(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 6.dp, y = (-4).dp),
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.custom_filters_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.custom_filters_explain_existing),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                )
+                if (rules.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.custom_filters_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                }
+                for (rule in rules) {
+                    FilterRuleRow(
+                        rule = rule,
+                        isPro = isPro,
+                        customCategories = customCategories,
+                        onEdit = {
+                            if (isPro) editorFor = rule else proExplainOpen = true
+                        },
+                        onSetEnabled = { enabled ->
+                            if (!isPro) {
+                                proExplainOpen = true
+                            } else {
+                                onSetEnabled(rule, enabled)
+                            }
+                        },
+                        onDelete = { deleteFor = rule },
+                    )
+                }
+                // Clearance so the last rule can scroll clear of the +.
+                Spacer(Modifier.height(88.dp))
+            }
+        }
 
+        NestedScreenPop(visible = creating || editorFor != null) {
+            FilterRuleEditorScreen(
+                existing = when {
+                    creating -> null
+                    editorFor != null -> editorFor
+                    lastCreating -> null
+                    else -> lastEditorFor
+                },
+                customCategories = customCategories,
+                onBack = {
+                    creating = false
+                    editorFor = null
+                },
+                onConfirm = { rule ->
+                    onSave(rule)
+                    creating = false
+                    editorFor = null
+                },
+            )
+        }
+    }
     val deleteTarget = deleteFor
     if (deleteTarget != null) {
         RelayDialog(
@@ -351,8 +389,8 @@ internal fun CustomFiltersScreen(
 
 /**
  * What custom filters do, in plain words: the automatic filing,
- * the built-in filtering staying free, and existing rules
- * keeping working without Pro.
+ * the built-in filtering staying free, and existing rules being
+ * kept but disabled without Pro (delete-only).
  */
 @Composable
 private fun CustomFiltersExplainDialog(onDismiss: () -> Unit) {
@@ -388,11 +426,104 @@ private fun CustomFiltersExplainDialog(onDismiss: () -> Unit) {
     )
 }
 
-/** One rule row: its summary, the on/off switch, and delete. */
+/**
+ * One rule row, in the settings-row shape (Kristin 2026-12-13):
+ * a short title ("Latest message") over a muted subtext
+ * (Keyword "hu" → Promotional), with room to breathe — the old
+ * one-line summary jammed against the switch and trash. The
+ * switch and delete live in the three-dot bottom sheet; tapping
+ * the row itself still opens the editor.
+ */
 @Composable
 private fun FilterRuleRow(
     rule: CustomFilterRule,
+    isPro: Boolean,
     customCategories: List<CustomCategory>,
+    onEdit: () -> Unit,
+    onSetEnabled: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    // Without Pro every rule reads as off, whatever its stored
+    // switch says — it files nothing until Pro returns.
+    val effectiveEnabled = rule.enabled && isPro
+    val (title, subtitle) = filterRuleTitleSubtitle(rule, customCategories)
+    var actionsOpen by remember { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(relayGroupColor())
+            .clickable(onClick = onEdit)
+            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                color = if (effectiveEnabled) cs.onSurface else cs.onSurfaceVariant,
+            )
+            Text(
+                text = if (effectiveEnabled) {
+                    subtitle
+                } else {
+                    stringResource(R.string.custom_filter_subtitle_off, subtitle)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        IconButton(
+            onClick = { actionsOpen = true },
+            modifier = Modifier.size(40.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_more_vert_tall),
+                contentDescription = stringResource(R.string.custom_filter_actions),
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+    if (actionsOpen) {
+        FilterRuleActionsSheet(
+            title = title,
+            isPro = isPro,
+            effectiveEnabled = effectiveEnabled,
+            onDismiss = { actionsOpen = false },
+            onEdit = {
+                actionsOpen = false
+                onEdit()
+            },
+            onSetEnabled = { enabled ->
+                actionsOpen = false
+                onSetEnabled(enabled)
+            },
+            onDelete = {
+                actionsOpen = false
+                onDelete()
+            },
+        )
+    }
+}
+
+/**
+ * The three-dot menu as a bottom sheet, like the category
+ * actions sheet: Edit, the on/off switch, Delete. Toggling and
+ * editing are Pro (the caller prompts); deleting stays free.
+ */
+@Composable
+private fun FilterRuleActionsSheet(
+    title: String,
+    isPro: Boolean,
+    effectiveEnabled: Boolean,
+    onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onSetEnabled: (Boolean) -> Unit,
     onDelete: () -> Unit,
@@ -407,73 +538,140 @@ private fun FilterRuleRow(
         checkedThumbColor = if (surfaceLuma < 0.5f) Color(0xFF001A40) else cs.onPrimary,
         checkedIconColor = if (surfaceLuma < 0.5f) Color(0xFFE5EAFD) else cs.primary,
     )
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(relayGroupColor())
-            .padding(start = 16.dp, end = 4.dp),
-    ) {
-        Text(
-            text = filterRuleSummary(rule, customCategories),
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (rule.enabled) cs.onSurface else cs.onSurfaceVariant,
+    RelaySheet(onDismissRequest = onDismiss) {
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .clickable(onClick = onEdit)
-                .padding(vertical = 12.dp),
-        )
-        Switch(
-            checked = rule.enabled,
-            onCheckedChange = onSetEnabled,
-            colors = switchColors,
-        )
-        IconButton(onClick = onDelete) {
-            Icon(
-                painterResource(R.drawable.ic_trash),
-                contentDescription = stringResource(R.string.action_delete),
-                tint = cs.error,
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            )
+            ListItem(
+                leadingContent = {
+                    Icon(
+                        Icons.Outlined.Edit,
+                        contentDescription = null,
+                        modifier = Modifier.proDim(isPro),
+                    )
+                },
+                headlineContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.action_edit),
+                            modifier = Modifier.proDim(isPro),
+                        )
+                        if (!isPro) {
+                            ProPill(Modifier.padding(start = 8.dp))
+                        }
+                    }
+                },
+                modifier = Modifier.clickable(onClick = onEdit),
+            )
+            ListItem(
+                leadingContent = {
+                    Icon(
+                        Icons.Outlined.FilterList,
+                        contentDescription = null,
+                        modifier = Modifier.proDim(isPro),
+                    )
+                },
+                headlineContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(
+                                if (effectiveEnabled) {
+                                    R.string.custom_filter_turn_off
+                                } else {
+                                    R.string.custom_filter_turn_on
+                                },
+                            ),
+                            modifier = Modifier.proDim(isPro),
+                        )
+                        if (!isPro) {
+                            ProPill(Modifier.padding(start = 8.dp))
+                        }
+                    }
+                },
+                trailingContent = {
+                    Switch(
+                        checked = effectiveEnabled,
+                        onCheckedChange = { onSetEnabled(it) },
+                        colors = switchColors,
+                        modifier = Modifier.proDim(isPro),
+                    )
+                },
+                modifier = Modifier.clickable { onSetEnabled(!effectiveEnabled) },
+            )
+            ListItem(
+                leadingContent = {
+                    Icon(
+                        painterResource(R.drawable.ic_trash),
+                        contentDescription = null,
+                        tint = cs.error,
+                    )
+                },
+                headlineContent = {
+                    Text(
+                        stringResource(R.string.action_delete),
+                        color = cs.error,
+                    )
+                },
+                modifier = Modifier.clickable(onClick = onDelete),
             )
         }
     }
 }
 
-/** The one-line summary of a rule, e.g. `Sender contains "555" → Deals`. */
+/**
+ * A rule as title over subtext, e.g. "Latest message" over
+ * `Keyword "hu" → Promotional`. A desktop-authored name, when
+ * present, becomes the title.
+ */
 @Composable
-private fun filterRuleSummary(
+private fun filterRuleTitleSubtitle(
     rule: CustomFilterRule,
     customCategories: List<CustomCategory>,
-): String {
+): Pair<String, String> {
     val targetName = rule.targetBuiltin?.let { categoryLabel(it) }
         ?: customCategories.firstOrNull { it.id == rule.targetCustomId }?.name
         ?: stringResource(R.string.custom_filters_title)
-    val summary = when (rule.matchType) {
+    val (title, subtitle) = when (rule.matchType) {
         CustomFilterRule.MatchType.SENDER -> stringResource(
-            R.string.custom_filter_summary_sender,
+            R.string.custom_filter_match_sender,
+        ) to stringResource(
+            R.string.custom_filter_subtitle_sender,
             rule.matchValue,
             targetName,
         )
         CustomFilterRule.MatchType.KEYWORD -> stringResource(
-            R.string.custom_filter_summary_keyword,
+            R.string.custom_filter_title_keyword,
+        ) to stringResource(
+            R.string.custom_filter_subtitle_keyword,
             rule.matchValue,
             targetName,
         )
-        CustomFilterRule.MatchType.CATEGORY -> stringResource(
-            R.string.custom_filter_summary_category,
+        CustomFilterRule.MatchType.CATEGORY -> (
             MessageCategory.fromWireKey(rule.matchValue)?.let { categoryLabel(it) }
-                ?: rule.matchValue,
+                ?: rule.matchValue
+            ) to stringResource(
+            R.string.custom_filter_subtitle_category,
             targetName,
         )
     }
-    // A desktop-authored rule may carry a name; it leads the row.
-    return rule.name?.takeIf { it.isNotBlank() }?.let { "$it — $summary" } ?: summary
+    return (rule.name?.takeIf { it.isNotBlank() } ?: title) to subtitle
 }
 
 /**
- * One choice pill of the editor, in the category pills' shape:
- * fully rounded, grey when unchosen, brand blue with white text
- * when chosen — never a bordered rectangle.
+ * One choice pill of the editor, at the category tab pills'
+ * exact geometry (Kristin 2026-12-13): 48dp tall, 16dp side
+ * padding, 24dp radius, labelLarge — width follows the label,
+ * exactly like CategoryTabRow's pills. Grey when unchosen,
+ * brand blue with white text when chosen.
  */
 @Composable
 private fun FilterChoicePill(
@@ -484,11 +682,12 @@ private fun FilterChoicePill(
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
-            .clip(CircleShape)
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
             .background(if (chosen) brandBlue() else cs.surfaceContainerHigh)
             .clickable(onClick = onClick)
             .semantics { selected = chosen }
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

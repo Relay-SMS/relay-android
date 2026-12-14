@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,6 +102,14 @@ fun <T> DragReorderFlow(
                         .graphicsLayer {
                             translationY = offsetY
                             shadowElevation = if (dragging) 12f else 0f
+                            // Both row kinds are 24dp rounded; without
+                            // the shape the layer casts a RECTANGULAR
+                            // shadow, visible poking out behind the
+                            // corners in light mode (Kristin 2026-12-13).
+                            // clip stays false so the shadow can fall
+                            // outside the row.
+                            shape = RoundedCornerShape(24.dp)
+                            clip = false
                         }
                         .onGloballyPositioned { coordinates ->
                             if (draggingKey == null) {

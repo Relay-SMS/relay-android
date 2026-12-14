@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.conversations
 
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import kotlinx.coroutines.flow.first
@@ -61,6 +62,7 @@ internal suspend fun resolveBuiltinCategoryConversationIds(
         customAssignments = customAssigns,
         rules = rules,
         knownCustomIds = knownCustomIds,
+        isPro = ProEntitlement.isPro,
     )
     return categoryConversationIds(
         conversations,
@@ -91,7 +93,7 @@ internal suspend fun resolveCustomCategoryConversationIds(
     // explicit set is the whole answer, as before.
     val rules = runCatching { customRepo.observeFilterRules().first() }
         .getOrDefault(emptyList())
-    val conversations = if (rules.none { it.enabled }) {
+    val conversations = if (!ProEntitlement.isPro || rules.none { it.enabled }) {
         null
     } else {
         runCatching { repo?.observeAll(includeArchived = archived)?.first() }.getOrNull()
@@ -104,6 +106,7 @@ internal suspend fun resolveCustomCategoryConversationIds(
                 customAssignments = customRepo.observeAllAssignments().first(),
                 rules = rules,
                 knownCustomIds = customRepo.observeAll().first().map { it.id }.toSet(),
+                isPro = ProEntitlement.isPro,
             )
         }.getOrNull()
     }

@@ -583,8 +583,8 @@
     <string name="settings_show_duplicate_number">Afficher le numéro sous les noms en double</string>
     <string name="settings_show_duplicate_number_subtitle">Quand deux conversations partagent un nom, affiche le numéro en dessous.</string>
     <string name="settings_show_categories">Afficher les catégories</string>
-    <string name="settings_show_vault_tab">Afficher l\'onglet Coffre-fort</string>
-    <string name="settings_show_scheduled_tab">Afficher l\'onglet Programmés</string>
+    <string name="settings_show_vault_scheduled_when_empty">Afficher Coffre-fort et Programmés même vides</string>
+    <string name="settings_show_vault_scheduled_when_empty_subtitle">Ils apparaissent toujours quand ils contiennent quelque chose.</string>
     <string name="settings_show_categories_subtitle">Si désactivé, le filtrage est aussi désactivé et toutes les conversations apparaissent dans une seule liste.</string>
     <string name="settings_preview_lines">Preview lines</string>
     <string name="settings_preview_lines_1">1 line</string>
@@ -1872,7 +1872,7 @@
     <string name="custom_filters_description">Classez les conversations automatiquement : quand une règle correspond, la conversation va dans la catégorie choisie au lieu de celle de Relay. Les conversations classées à la main ne bougent jamais.</string>
     <string name="custom_filters_configure">Configurer les filtres personnalisés</string>
     <string name="custom_filters_explain_builtin_free">Le filtrage de catégories intégré de Relay reste gratuit pour tout le monde.</string>
-    <string name="custom_filters_explain_existing">Les filtres que vous avez déjà créés continuent de fonctionner, et vous pouvez les désactiver ou les supprimer à tout moment. Ajouter ou modifier un filtre fait partie de Relay Pro.</string>
+    <string name="custom_filters_explain_existing">Les filtres que vous avez déjà créés sont conservés, mais sans Relay Pro ils sont désactivés et ne classent plus les conversations. Vous pouvez les supprimer à tout moment ; ajouter, modifier ou réactiver un filtre fait partie de Relay Pro.</string>
     <string name="custom_filters_empty">Aucun filtre pour le moment.</string>
     <string name="custom_filter_match_label">Critère</string>
     <string name="custom_filter_add">Ajouter un filtre</string>
@@ -1887,6 +1887,14 @@
     <string name="custom_filter_summary_sender">L’expéditeur contient « %1$s » → %2$s</string>
     <string name="custom_filter_summary_keyword">Le dernier message contient « %1$s » → %2$s</string>
     <string name="custom_filter_summary_category">%1$s → %2$s</string>
+    <string name="custom_filter_title_keyword">Dernier message</string>
+    <string name="custom_filter_subtitle_sender">Contient « %1$s » → %2$s</string>
+    <string name="custom_filter_subtitle_keyword">Mot-clé « %1$s » → %2$s</string>
+    <string name="custom_filter_subtitle_category">Catégorie → %1$s</string>
+    <string name="custom_filter_subtitle_off">%1$s · Désactivé</string>
+    <string name="custom_filter_turn_on">Activer</string>
+    <string name="custom_filter_turn_off">Désactiver</string>
+    <string name="custom_filter_actions">Actions du filtre</string>
     <string name="custom_filter_delete_title">Supprimer le filtre ?</string>
     <string name="custom_filter_delete_body">Les conversations classées par ce filtre reviendront dans la catégorie que Relay choisit pour elles.</string>
     <string name="schedule_repeat_label">Répéter</string>

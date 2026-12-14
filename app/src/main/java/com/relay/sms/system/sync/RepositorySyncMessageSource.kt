@@ -2259,9 +2259,9 @@ class RepositorySyncMessageSource @Inject constructor(
      * Relay Pro — applies a linked device's whole filter-rule
      * set. The set is validated entire before anything lands
      * (see [SyncProtocol.SetCustomFilterRules]); without Pro,
-     * only a set that creates nothing new (empty, or every rule
-     * disabled) applies, so switching rules off stays possible
-     * after a lapse while authoring does not. The categories
+     * only a set that changes nothing but deletions applies —
+     * the rules are kept but disabled on Free and can only be
+     * deleted. The categories
      * collector broadcasts the result to every session.
      */
     override suspend fun setCustomFilterRules(
@@ -2305,8 +2305,8 @@ class RepositorySyncMessageSource @Inject constructor(
      * entries drop individually (see [parseCustomFilterWires]);
      * the surviving set replaces the hub's wholesale and files
      * conversations here exactly as a phone-authored set does.
-     * Without Pro, only a set that authors nothing (deletions /
-     * switch-offs) applies — the engine still sends the
+     * Without Pro, only a set that authors nothing (deletions
+     * only) applies — the engine still sends the
      * authoritative snapshot after this refusal.
      */
     override suspend fun setCustomFilters(

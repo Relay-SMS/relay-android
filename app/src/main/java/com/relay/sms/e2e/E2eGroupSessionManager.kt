@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import android.content.Context
 import com.relay.sms.core.crypto.AeadCipher
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.core.result.AppError
@@ -26,6 +27,7 @@ import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.e2e.E2eGroupSenderKeyMessage.SenderKeyDistribution
 import com.relay.sms.e2e.E2eGroupSenderKeyStore.StoreResult
 import dagger.Lazy
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 import java.io.File
@@ -121,14 +123,16 @@ class E2eGroupSessionManager @Inject constructor(
     // Relay/default), never send into a carrier block.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Persisted key-request bound (2026-12-13 app-open pings):
+    // the clock file lives in filesDir so a process restart /
+    // app reopen cannot reset the limit and re-ask. Null in
+    // hand-built tests (in-memory logic, same bounds).
+    @ApplicationContext private val context: Context? = null,
 ) : E2eGroupSendGate {
 
-    // In-memory key-request clock: (group id, sender) → last
-    // request time. A requester-side limit only (the responder's
-    // limit is persisted — see [onKeyRequestReceived]). Guarded
-    // by its own monitor; the manager is a singleton and the
-    // receive path can run on several threads.
-    private val keyRequests = mutableMapOf<Pair<String, String>, Long>()
+    private val keyRequestClock = GroupKeyRequestClock(
+        context?.let { File(it.filesDir, "group-key-requests.txt") },
+    )
 
     // ----- Own number + member lists -----
 
@@ -772,25 +776,13 @@ class E2eGroupSessionManager @Inject constructor(
         if (settings.hydratedOrNull()?.sending?.carrierSafeMode == true) return
         if (groupLeaves.exists(groupId)) return
         val sender = senderAddress.canonicalPhone()
-        if (isRequestRateLimited(groupId, sender, now)) return
-        markRequested(groupId, sender, now)
+        if (!keyRequestClock.tryAcquire(groupId, sender, now)) return
         sendManager.sendGroupKeyRequest(
             sender,
             E2eGroupSenderKeyMessage.encodeKeyRequest(groupId),
             now,
             subId,
         )
-    }
-
-    private fun isRequestRateLimited(groupId: String, sender: String, now: Long): Boolean {
-        synchronized(keyRequests) {
-            val last = keyRequests[groupId to sender] ?: return false
-            return now - last < KEY_REQUEST_INTERVAL_MS
-        }
-    }
-
-    private fun markRequested(groupId: String, sender: String, now: Long) {
-        synchronized(keyRequests) { keyRequests[groupId to sender] = now }
     }
 
     /**
@@ -1006,8 +998,7 @@ class E2eGroupSessionManager @Inject constructor(
     companion object {
         private val UTF_8 = StandardCharsets.UTF_8
 
-        /** Requester-side key-request limit: one per (group, sender) per day. */
-        const val KEY_REQUEST_INTERVAL_MS: Long = 86_400_000L
+        /** Requester-side key-request limit lives in [GroupKeyRequestClock] (persisted). */
 
         /** Responder-side key re-send limit: one re-send per member per day (persisted). */
         const val KEY_RESEND_INTERVAL_MS: Long = 86_400_000L
