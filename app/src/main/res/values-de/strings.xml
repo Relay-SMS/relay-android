@@ -616,7 +616,7 @@
     <string name="settings_verification_codes_keep">Behalten</string>
     <string name="settings_verification_codes_15min">15 Min.</string>
     <string name="settings_verification_codes_1hour">1 Stunde</string>
-    <string name="settings_verification_codes_24hours">24 Stunden</string>
+    <string name="settings_verification_codes_24hours">24 Std.</string>
     <string name="settings_send_delay_hint">Eine Nachricht nach dem Tippen auf „Senden“ einige Sekunden zurückhalten, damit du sie noch abbrechen kannst.</string>
     <string name="settings_send_delay_off">Aus</string>
     <string name="settings_send_delay_seconds">%1$d Sekunden</string>
@@ -943,7 +943,6 @@
     <string name="category_include_muted_sub">Stummgeschaltete Chats erscheinen weiterhin in dieser Kategorie</string>
     <string name="category_mute_notifications">Benachrichtigungen stummschalten</string>
     <string name="category_mute_notifications_sub">Benachrichtigungen für diese Kategorie ausschalten</string>
-    <string name="category_builtin_no_delete">Integrierte Kategorien können umbenannt und sortiert, aber nicht gelöscht werden.</string>
     <string name="category_manage_hint">Ziehen Sie den Griff zum Sortieren. Tippen Sie auf die drei Punkte, um eine Kategorie zu bearbeiten.</string>
     <string name="category_chat_unread">%1$d ungelesen</string>
     <string name="category_chat_muted">stumm</string>

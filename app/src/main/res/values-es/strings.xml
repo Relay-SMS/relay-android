@@ -617,7 +617,7 @@
     <string name="settings_verification_codes_keep">Conservar</string>
     <string name="settings_verification_codes_15min">15 min</string>
     <string name="settings_verification_codes_1hour">1 hora</string>
-    <string name="settings_verification_codes_24hours">24 horas</string>
+    <string name="settings_verification_codes_24hours">24 h</string>
     <string name="settings_send_delay_hint">Retén un mensaje unos segundos después de pulsar Enviar, para poder cancelarlo.</string>
     <string name="settings_send_delay_off">Desactivado</string>
     <string name="settings_send_delay_seconds">%1$d segundos</string>
@@ -949,7 +949,6 @@
     <string name="category_include_muted_sub">Los chats silenciados siguen apareciendo en esta categoría</string>
     <string name="category_mute_notifications">Silenciar notificaciones</string>
     <string name="category_mute_notifications_sub">Desactiva las notificaciones de esta categoría</string>
-    <string name="category_builtin_no_delete">Las categorías integradas se pueden renombrar y reordenar, no eliminar.</string>
     <string name="category_manage_hint">Arrastra el asa para reordenar. Toca los tres puntos para editar una categoría.</string>
     <string name="category_chat_unread">%1$d no leídos</string>
     <string name="category_chat_muted">silenciado</string>

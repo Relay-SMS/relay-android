@@ -374,12 +374,6 @@ fun CategoryDetailsScreen(
                             onClick = { if (gated) onGatedTap() else onDeleteRequested() },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.category_builtin_no_delete),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant,
-                        )
                     }
                     Spacer(Modifier.height(16.dp))
                 }

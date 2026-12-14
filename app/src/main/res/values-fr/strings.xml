@@ -606,7 +606,7 @@
     <string name="settings_verification_codes_keep">Conserver</string>
     <string name="settings_verification_codes_15min">15 min</string>
     <string name="settings_verification_codes_1hour">1 heure</string>
-    <string name="settings_verification_codes_24hours">24 heures</string>
+    <string name="settings_verification_codes_24hours">24 h</string>
     <string name="settings_send_delay_hint">Retenez un message quelques secondes après avoir appuyé sur Envoyer, pour pouvoir encore l’annuler.</string>
     <string name="settings_send_delay_off">Désactivé</string>
     <string name="settings_send_delay_seconds">%1$d secondes</string>
@@ -939,7 +939,6 @@
     <string name="category_include_muted_sub">Les discussions en sourdine restent visibles dans cette catégorie</string>
     <string name="category_mute_notifications">Couper les notifications</string>
     <string name="category_mute_notifications_sub">Désactiver les notifications pour cette catégorie</string>
-    <string name="category_builtin_no_delete">Les catégories intégrées peuvent être renommées et réordonnées, pas supprimées.</string>
     <string name="category_manage_hint">Glissez la poignée pour réordonner. Touchez les trois points pour modifier une catégorie.</string>
     <string name="category_chat_unread">%1$d non lus</string>
     <string name="category_chat_muted">en sourdine</string>

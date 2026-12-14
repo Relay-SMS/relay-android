@@ -623,7 +623,7 @@
     <string name="settings_verification_codes_keep">Keep</string>
     <string name="settings_verification_codes_15min">15 min</string>
     <string name="settings_verification_codes_1hour">1 hour</string>
-    <string name="settings_verification_codes_24hours">24 hours</string>
+    <string name="settings_verification_codes_24hours">24 hr</string>
     <string name="settings_send_delay_hint">Hold a message for a few seconds after you tap Send, so you can still cancel it.</string>
     <string name="settings_send_delay_off">Off</string>
     <string name="settings_send_delay_seconds">%1$d seconds</string>
@@ -951,7 +951,6 @@
     <string name="category_include_muted_sub">Muted chats still show in this category</string>
     <string name="category_mute_notifications">Mute notifications</string>
     <string name="category_mute_notifications_sub">Turn off notifications for this category</string>
-    <string name="category_builtin_no_delete">Built-in categories can be renamed and reordered, not deleted.</string>
     <string name="category_manage_hint">Drag the handle to reorder. Tap the three dots to edit a category.</string>
     <string name="category_chat_unread">%1$d unread</string>
     <string name="category_chat_muted">muted</string>
