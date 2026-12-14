@@ -38,10 +38,11 @@ import javax.inject.Singleton
  * density), and a create always appends after the current max.
  *
  * The paid gate ([isCustomCategoriesAllowed]) reads the live
- * entitlement: custom categories and smart-filter rules are Relay Pro,
- * the built-in categories stay free. Existing custom categories keep
- * showing and filtering when Pro lapses — only creating / assigning is
- * gated, so nothing is lost.
+ * entitlement: organizing ANY category (built-in or custom) and
+ * smart-filter rules are Relay Pro (Kristin 2026-12-14); the
+ * built-in tabs themselves stay free. Existing categories and
+ * assignments keep showing and filtering when Pro lapses — only
+ * organizing is gated, so nothing is lost.
  */
 @Singleton
 class CustomCategoryRepositoryImpl @Inject constructor(

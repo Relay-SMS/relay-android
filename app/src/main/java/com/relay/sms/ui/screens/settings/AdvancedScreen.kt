@@ -101,6 +101,7 @@ fun AdvancedScreen(
     onOpenErrorLog: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
     crashLogViewModel: CrashLogSettingsViewModel = hiltViewModel(),
+    threadDiagnosticsViewModel: ThreadDiagnosticsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     // The error-log switch, read HERE (not inside [ErrorLogRows]):
@@ -111,6 +112,7 @@ fun AdvancedScreen(
     // recomposes the group — but the parameter keeps the read at
     // screen level, where it belongs.)
     val crashLogEnabled by crashLogViewModel.enabled.collectAsStateWithLifecycle()
+    val threadDiagnosticsEnabled by threadDiagnosticsViewModel.enabled.collectAsStateWithLifecycle()
     var showNuke by remember { mutableStateOf(false) }
     // v1.28.6 — le compte rendu de la purge, lu avant de redemarrer l'application. `null` = pas de
     // dialogue ; sinon il confirme, ou dit ce qui a resiste — cf. [SettingsViewModel.Event.DataWiped].
@@ -306,6 +308,8 @@ fun AdvancedScreen(
                     onOpenErrorLog = onOpenErrorLog,
                     crashLogEnabled = crashLogEnabled,
                     crashLogViewModel = crashLogViewModel,
+                    threadDiagnosticsEnabled = threadDiagnosticsEnabled,
+                    threadDiagnosticsViewModel = threadDiagnosticsViewModel,
                 )
                 // Round 43 — testing/diagnostic reset (see
                 // [ResetEncryptionTimingRow]).
@@ -581,6 +585,8 @@ private fun RelayGroupScope.ErrorLogRows(
     onOpenErrorLog: () -> Unit,
     crashLogEnabled: Boolean,
     crashLogViewModel: CrashLogSettingsViewModel,
+    threadDiagnosticsEnabled: Boolean,
+    threadDiagnosticsViewModel: ThreadDiagnosticsViewModel,
 ) {
     // The switch value arrives as a parameter, read at screen level
     // (see [AdvancedScreen]) — the rows register with the value the
@@ -602,6 +608,18 @@ private fun RelayGroupScope.ErrorLogRows(
             checked = crashLogEnabled,
             onCheckedChange = { v -> crashLogViewModel.setEnabled(v) },
             infoText = stringResource(R.string.error_log_toggle_desc),
+        )
+    }
+    // Thread-open diagnostics (2026-12-14): default off; while
+    // on, thread opens record timing/count lines into the
+    // local ring shown under the Error log above.
+    item {
+        RelaySwitchRow(
+            icon = Icons.Outlined.Timer,
+            title = stringResource(R.string.thread_diagnostics_toggle_title),
+            checked = threadDiagnosticsEnabled,
+            onCheckedChange = { v -> threadDiagnosticsViewModel.setEnabled(v) },
+            infoText = stringResource(R.string.thread_diagnostics_toggle_desc),
         )
     }
 }

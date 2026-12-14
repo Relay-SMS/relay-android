@@ -22,9 +22,11 @@ import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.sms.SmsSegmentCounter
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.data.voice.VoiceRecorder
+import com.relay.sms.diagnostics.ThreadOpenTrace
 import com.relay.sms.domain.clientmode.MessageDeleteScope
 import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.licensing.VaultAccessPolicy
+import com.relay.sms.domain.mms.chunkedTransferMessageId
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.MessageWindowSpec
@@ -268,6 +270,24 @@ class ThreadViewModel @Inject constructor(
      */
     private var presenceActive = false
     private var presenceHeartbeatJob: Job? = null
+
+    // Gate-restart (2026-12-14): a VIEWING refused by the
+    // carrier cooldown (or a transient send failure) left
+    // [presenceActive] false with nothing armed to retry —
+    // presence stayed silent for the whole viewing episode
+    // even after the gate lifted, until the thread was left
+    // and re-entered. This job retries once the cooldown
+    // ends (or after a short delay for a transient failure)
+    // while the thread stays visible.
+    private var presenceRetryJob: Job? = null
+
+    // Last settings-gate verdict (presence toggle on and
+    // Carrier-safe off), for the settings collector's
+    // gated -> allowed transition restart. Null until the
+    // first snapshot: the visibility/conversation triggers
+    // own the initial start, so a pre-hydration default
+    // snapshot never starts presence on its own.
+    private var presenceSettingsGateAllowed: Boolean? = null
     private var presenceLastSentAtMs: Long = 0L
 
     // Episode start, for the no-response heartbeat backoff
@@ -1180,6 +1200,12 @@ class ThreadViewModel @Inject constructor(
 
     private var recorderJob: Job? = null
 
+    /**
+     * Thread-open diagnostics trace (toggle-only, default off;
+     * null while off). Begun here so +0ms is ViewModel creation.
+     */
+    private val openTrace = ThreadOpenTrace.begin(context, conversationId)
+
     /** Client mode C2 — the fetch-on-open guard (once per ViewModel, see `init`). */
     private var fetchOnOpenDone = false
 
@@ -1366,6 +1392,33 @@ class ThreadViewModel @Inject constructor(
                 // (JVM tests: the manager lookup fails and the
                 // refresh returns early).
                 refreshPeerPresence()
+                // Gate-restart (2026-12-14): flipping Carrier-safe
+                // off (directly, or by turning HD & Relay signals
+                // back on) or the presence toggle on while this
+                // thread is already open must start presence now
+                // — previously nothing restarted it until the
+                // thread was left and re-entered, so the peer
+                // kept seeing a stale "last seen". The reverse
+                // flip stops the signal at once instead of
+                // waiting for the heartbeat's next gate check.
+                val presenceGateAllowed = snapshot.encryption.presenceIndicators &&
+                    !snapshot.sending.carrierSafeMode
+                val previousPresenceGateAllowed = presenceSettingsGateAllowed
+                presenceSettingsGateAllowed = presenceGateAllowed
+                if (PresencePolicy.shouldRestartOnGateOpen(
+                        previousPresenceGateAllowed,
+                        presenceGateAllowed,
+                        threadVisible,
+                    )
+                ) {
+                    startPresence()
+                } else if (PresencePolicy.shouldStopOnGateClose(
+                        previousPresenceGateAllowed,
+                        presenceGateAllowed,
+                    )
+                ) {
+                    stopPresence()
+                }
                 // Audit P1 : recompute sur IO lorsque le toggle change.
                 if (enabled) {
                     recomputeSmishingVerdicts(_state.value.messages)
@@ -1396,6 +1449,7 @@ class ThreadViewModel @Inject constructor(
         // ContentProvider Contacts sur chaque frappe (jusqu'à 30 ms par lookup en cache miss).
         val convFlow = repo.observeOne(conversationId)
         convFlow.onEach { conv ->
+            openTrace?.markConversationRow()
             _state.update { st ->
                 // v1.6.1 (audit QUAL-06) — `conv?.draft.orEmpty()` au lieu de
                 // `conv!!.draft.orEmpty()`. Si `seededDraft = true` alors `conv.draft`
@@ -1731,6 +1785,23 @@ class ThreadViewModel @Inject constructor(
         // visible list a second time inside the open animation.
         repo.observeMessagesWindow(conversationId, windowSpec).onEach { window ->
             val msgs = window.messages
+            // Diagnostics only (null while off): window timing +
+            // media counts, so an HD-heavy open can be told from
+            // a slow query. Counts only, never content.
+            openTrace?.let { trace ->
+                val attachments = msgs.flatMap { it.attachments }
+                trace.markWindow(
+                    "msgs=${msgs.size} total=${window.totalCount} " +
+                        "attach=${attachments.size} " +
+                        "img=${attachments.count { it.isImage }} " +
+                        "vid=${attachments.count { it.isVideo }} " +
+                        "aud=${attachments.count { it.isAudio }} " +
+                        "chunked=${attachments.count { chunkedTransferMessageId(it.fileName) != null }} " +
+                        "enc=${msgs.count { it.encrypted }} " +
+                        "attachKB=${attachments.sumOf { it.sizeBytes } / 1024} " +
+                        "hasMore=${window.hasMore}",
+                )
+            }
             resoudreNomsDesExpediteurs(msgs)
             _state.update {
                 it.copy(
@@ -2638,12 +2709,59 @@ class ThreadViewModel @Inject constructor(
      */
     private fun startPresence() {
         if (presenceActive) return
-        if (!canSendPresence()) return
+        if (!canSendPresence()) {
+            // The carrier cooldown is the one gate with no
+            // observer to retry us when it lifts (settings,
+            // session and conversation flips all re-call
+            // [startPresence] themselves) — arm the retry.
+            schedulePresenceRetry()
+            return
+        }
         if (sendPresenceNow(viewing = true)) {
+            presenceRetryJob?.cancel()
+            presenceRetryJob = null
             presenceActive = true
             presenceLastSentAtMs = System.currentTimeMillis()
             presenceEpisodeStartedAtMs = presenceLastSentAtMs
             armPresenceHeartbeat()
+        } else {
+            // Refused send (carrier cooldown in the sender, or
+            // a transient radio failure): retry while visible
+            // instead of staying silent for the whole episode.
+            schedulePresenceRetry()
+        }
+    }
+
+    /**
+     * Gate-restart (2026-12-14) — one bounded retry of
+     * [startPresence] while the thread stays visible: at the
+     * carrier cooldown's end when that is what refused us,
+     * otherwise after [PRESENCE_RETRY_MS] for a transient
+     * send failure. No retry is armed for the gates that
+     * have their own restart triggers (presence toggle /
+     * Carrier-safe via the settings collector, session via
+     * the peer/group observers, blocked/Vault via the
+     * conversation observer) — retrying those on a timer
+     * would only wake the ViewModel to re-read a closed
+     * gate. Leaving the thread cancels the retry
+     * ([stopPresence] / [onVisibilityChanged]).
+     */
+    private fun schedulePresenceRetry() {
+        if (!threadVisible || presenceActive) return
+        val now = System.currentTimeMillis()
+        val cooldownUntil = runCatching { carrierBlockStore.automaticBlockedUntil(now) }
+            .getOrDefault(0L)
+        val delayMs = PresencePolicy.retryDelayMs(
+            nowMs = now,
+            cooldownUntilMs = cooldownUntil,
+            canSend = canSendPresence(),
+            retryMs = PRESENCE_RETRY_MS,
+            slackMs = PRESENCE_RETRY_SLACK_MS,
+        ) ?: return
+        presenceRetryJob?.cancel()
+        presenceRetryJob = viewModelScope.launch {
+            delay(delayMs)
+            if (threadVisible && !presenceActive) startPresence()
         }
     }
 
@@ -2657,6 +2775,10 @@ class ThreadViewModel @Inject constructor(
      * either way.
      */
     private fun stopPresence() {
+        // A pending gate-restart retry dies with the episode,
+        // even when no VIEWING ever went out.
+        presenceRetryJob?.cancel()
+        presenceRetryJob = null
         if (!presenceActive) return
         presenceActive = false
         presenceHeartbeatJob?.cancel()
@@ -7264,6 +7386,17 @@ class ThreadViewModel @Inject constructor(
          */
         const val CLIENT_TYPING_HEARTBEAT_MS: Long = 4_000L
         const val CLIENT_TYPING_IDLE_STOP_MS: Long = 5_000L
+
+        /**
+         * Gate-restart (2026-12-14) — presence retry after a
+         * transient send failure (slower than the 20 s
+         * heartbeat: nothing is out yet, so there is no
+         * active window to keep alive), plus the slack past
+         * the carrier cooldown's end so the retry never
+         * races the gate it is waiting on.
+         */
+        const val PRESENCE_RETRY_MS: Long = 30_000L
+        const val PRESENCE_RETRY_SLACK_MS: Long = 1_000L
     }
 }
 

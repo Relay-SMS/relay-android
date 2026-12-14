@@ -38,10 +38,12 @@ import javax.inject.Inject
  * Round 64 — the categories management screen's ViewModel: the
  * categories in the user's order, plus create / rename / move /
  * delete. Free users open the screen to look around (Kristin
- * 2026-12-13); the paid gate is checked on every custom-category
- * create / rename / save / reorder / delete here as well as in
- * the UI, so no path edits one for free. Built-in categories
- * are Free and never gated.
+ * 2026-12-13); organizing ANY category — built-in or custom —
+ * is Pro (Kristin 2026-12-14), and the paid gate is checked on
+ * every create / rename / save / reorder / delete here as well
+ * as in the UI, so no path organizes one for free. Mute, mark
+ * all read, delete all messages and the OTP retention stay Free
+ * (see [com.relay.sms.domain.licensing.CategoryOrganizationPolicy]).
  *
  * Round 67 — the screen lists the built-in filter categories too,
  * in ONE order with the customs (see [mergeCategoryOrder]), and
@@ -236,6 +238,8 @@ class CustomCategoriesViewModel @Inject constructor(
      * back to the default label.
      */
     fun renameBuiltin(category: MessageCategory, name: String) = viewModelScope.launch {
+        // Renaming a built-in is organizing: Pro (2026-12-14).
+        if (!repo.isCustomCategoriesAllowed()) return@launch
         val trimmed = name.trim()
         settings.update {
             val names = it.conversations.builtinCategoryNames
@@ -252,17 +256,10 @@ class CustomCategoriesViewModel @Inject constructor(
      * `set_custom_categories` to the hub.
      */
     fun reorderItems(ordered: List<CategoryManageItem>) = viewModelScope.launch {
-        // Free users may reorder built-ins; moving a custom
-        // category relative to the other customs is an edit.
-        if (!repo.isCustomCategoriesAllowed()) {
-            val before = items.value.mapNotNull {
-                (it.key as? CategoryManageKey.Custom)?.id
-            }
-            val after = ordered.mapNotNull {
-                (it.key as? CategoryManageKey.Custom)?.id
-            }
-            if (before.isNotEmpty() && before != after) return@launch
-        }
+        // Reordering any category, built-in or custom, is
+        // organizing: Pro (Kristin 2026-12-14). The existing
+        // order stays as it is on Free.
+        if (!repo.isCustomCategoriesAllowed()) return@launch
         settings.update {
             it.copy(
                 conversations = it.conversations.copy(
@@ -289,9 +286,12 @@ class CustomCategoriesViewModel @Inject constructor(
      */
     fun saveDetails(item: CategoryManageItem, draft: CategoryDetailsDraft) =
         viewModelScope.launch {
-            if (item.key is CategoryManageKey.Custom &&
-                !repo.isCustomCategoriesAllowed()
-            ) {
+            // Saving organizing edits for ANY category is Pro
+            // (2026-12-14). The Free actions in the details
+            // screen (mute, mark read, delete all, OTP
+            // retention, grandfathered auto-delete off) do not
+            // ride this Save — they apply immediately.
+            if (!repo.isCustomCategoriesAllowed()) {
                 return@launch
             }
             // Delete-after-24h is Pro to ENABLE. Already enabled
@@ -494,7 +494,10 @@ class CustomCategoriesViewModel @Inject constructor(
     /**
      * Round 67 — flips one box's mute: the built-in enum set for a
      * built-in, the custom id set for a custom category. The twin of
-     * the tab long-press mute, same stored entries.
+     * the tab long-press mute, same stored entries. Mute stays
+     * Free (2026-12-14): the details screen calls this immediately
+     * on Free, where the organizing Save is gated, and a linked
+     * tablet pushes the managed set so the hub agrees.
      */
     fun toggleMute(item: CategoryManageItem) = viewModelScope.launch {
         settings.update {
@@ -520,6 +523,7 @@ class CustomCategoriesViewModel @Inject constructor(
                 }
             }
         }
+        pushManagedToHub()
     }
 
     /**

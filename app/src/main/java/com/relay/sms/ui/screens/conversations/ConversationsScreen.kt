@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -185,18 +186,26 @@ private fun rowGating(
 )
 
 /**
- * Round 64 — the assign-to-custom-categories row action, as a
- * nullable lambda: phone-only in v1 (no sync frame carries the
+ * Round 64 — the assign-to-categories row action, as a nullable
+ * lambda: phone-only in v1 (no sync frame carries the
  * assignments), so null on a linked device; null in decoy/selection
- * like the other row actions. A helper (not inline) so the branch
- * does not push [ConversationsScreen] over Detekt's complexity
- * threshold.
+ * like the other row actions. Assigning is organizing — Pro
+ * (Kristin 2026-12-14) — so on Free the lambda explains instead
+ * of opening the assign sheet. A helper (not inline) so the
+ * branches do not push [ConversationsScreen] over Detekt's
+ * complexity threshold.
  */
 private fun assignCategoriesAction(
     gating: RowGating,
     isClientMode: Boolean,
+    isPro: Boolean,
     onAssign: () -> Unit,
-): (() -> Unit)? = if (gating.hideRowActions || isClientMode) null else onAssign
+    onExplain: () -> Unit,
+): (() -> Unit)? = when {
+    gating.hideRowActions || isClientMode -> null
+    isPro -> onAssign
+    else -> onExplain
+}
 
 /**
  * E2E — whether this conversation shows its avatar lock badge: a
@@ -1058,11 +1067,21 @@ fun ConversationsScreen(
                             onSelectMultiple = if (gating.hideMultiSelect) null else {
                                 selectMultipleCallback
                             },
-                            // Round 64 — assign to custom categories
-                            // (see [assignCategoriesAction]).
-                            onAssignCategories = assignCategoriesAction(gating, isClientMode) {
-                                assignCategoriesFor = conv
-                            },
+                            // Round 64 — assign to categories (see
+                            // [assignCategoriesAction]). Assigning is
+                            // organizing: Pro (Kristin 2026-12-14) —
+                            // on Free the row is dimmed with the PRO
+                            // pill and the tap explains instead of
+                            // opening the assign sheet.
+                            onAssignCategories = assignCategoriesAction(
+                                gating = gating,
+                                isClientMode = isClientMode,
+                                isPro = ProEntitlement.isPro,
+                                onAssign = { assignCategoriesFor = conv },
+                                onExplain = {
+                                    proExplainFeature = ProFeature.CUSTOM_CATEGORIES
+                                },
+                            ),
                             selected = isSelected,
                             selectionMode = state.selectionMode,
                         )
@@ -2060,6 +2079,7 @@ private fun DefaultAppBanner(onSetDefault: () -> Unit) {
             val isDark = surfaceLuma < 0.5f
             FilledTonalButton(
                 onClick = onSetDefault,
+                modifier = Modifier.heightIn(min = 40.dp),
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = if (isDark) Color(0xFFE5EAFD) else cs.primary,
@@ -2438,6 +2458,7 @@ private fun SwipeableConversationRow(
             },
             confirmButton = {
                 androidx.compose.material3.FilledTonalButton(
+                    modifier = Modifier.heightIn(min = 40.dp),
                     shape = RoundedCornerShape(50),
                     onClick = {
                         pendingBlock = false
@@ -2569,12 +2590,19 @@ private fun ConversationActionsSheet(
             // Round 64 — "Categories": opens the assign sheet for this
             // conversation (checkbox list + "New category"). Placed
             // with the other "put this conversation somewhere"
-            // actions, after Move to vault.
+            // actions, after Move to vault. Organizing is Pro
+            // (Kristin 2026-12-14): dimmed 50% with the PRO pill
+            // on Free, and the tap explains instead of assigning
+            // (the callback decides, like Move to Vault above).
             if (onCategoriesRequested != null) {
+                val categoriesIsPro = rememberIsPro()
                 androidx.compose.material3.ListItem(
                     leadingContent = { Icon(Icons.Outlined.Label, contentDescription = null) },
                     headlineContent = { Text(stringResource(R.string.custom_category_assign)) },
-                    modifier = Modifier.clickable(onClick = onCategoriesRequested),
+                    trailingContent = if (categoriesIsPro) null else ({ ProPill() }),
+                    modifier = Modifier
+                        .proDim(categoriesIsPro)
+                        .clickable(onClick = onCategoriesRequested),
                 )
             }
             if (onRenameRequested != null) {

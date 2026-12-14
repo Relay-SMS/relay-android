@@ -26,9 +26,10 @@ import java.text.Normalizer
  * Precedence, everywhere rules are applied: a conversation the user
  * assigned by hand is never re-filed by a rule; otherwise the first
  * matching enabled rule (creation order) wins over the classifier.
- * The built-in categories and the classifier itself stay free — only
- * authoring rules is Pro, and existing rules keep filing (and can be
- * disabled or deleted) if Pro lapses.
+ * The built-in smart-filter tabs and the classifier itself stay
+ * free — organizing categories and authoring rules is Pro
+ * (Kristin 2026-12-14), and existing rules are kept but disabled
+ * (delete-only) if Pro lapses.
  */
 data class CustomFilterRule(
     val id: Long,

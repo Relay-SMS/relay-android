@@ -519,6 +519,17 @@ private fun NoteActionsSheet(
                         }
                     },
             )
+            // Assigning a note to a category is organizing:
+            // Pro (Kristin 2026-12-14) — dimmed with the PRO
+            // pill on Free, and the tap explains instead of
+            // opening the picker.
+            val noteCategoryIsPro = rememberIsPro()
+            var noteCategoryExplainOpen by remember { mutableStateOf(false) }
+            if (noteCategoryExplainOpen) {
+                ProExplainDialog(ProFeature.CUSTOM_CATEGORIES) {
+                    noteCategoryExplainOpen = false
+                }
+            }
             ListItem(
                 leadingContent = {
                     Icon(Icons.Outlined.Label, contentDescription = null)
@@ -526,7 +537,20 @@ private fun NoteActionsSheet(
                 headlineContent = {
                     Text(stringResource(R.string.note_move_to_category))
                 },
-                modifier = Modifier.clickable(onClick = onMoveToCategory),
+                trailingContent = if (noteCategoryIsPro) {
+                    null
+                } else {
+                    ({ ProPill() })
+                },
+                modifier = Modifier
+                    .proDim(noteCategoryIsPro)
+                    .clickable {
+                        if (noteCategoryIsPro) {
+                            onMoveToCategory()
+                        } else {
+                            noteCategoryExplainOpen = true
+                        }
+                    },
             )
             ListItem(
                 leadingContent = {

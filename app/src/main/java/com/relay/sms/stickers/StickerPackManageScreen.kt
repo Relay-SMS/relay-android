@@ -686,7 +686,7 @@ private fun InstallStateSection(
                 text = stringResource(R.string.pro_explain_body),
                 modifier = Modifier.padding(top = 4.dp),
             )
-            TextButton(onClick = ProLicenseNavigator.open) {
+            TextButton(onClick = ProLicenseNavigator.open, modifier = Modifier.heightIn(min = 40.dp)) {
                 Text(
                     stringResource(
                         if (!com.relay.sms.ui.screens.license
@@ -711,6 +711,7 @@ private fun InstallStateSection(
                 modifier = Modifier.padding(top = 4.dp),
             )
             TextButton(
+                modifier = Modifier.heightIn(min = 40.dp),
                 onClick = {
                     uriHandler.openUri(
                         "https://z.tools/t/telegram-stickers-downloader",

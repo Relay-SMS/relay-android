@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -292,6 +293,7 @@ fun AppearanceDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         OutlinedButton(
+                            modifier = Modifier.heightIn(min = 40.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = relayPopupActionColor(),
                             ),

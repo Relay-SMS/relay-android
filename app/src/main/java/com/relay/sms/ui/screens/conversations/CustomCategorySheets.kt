@@ -237,8 +237,11 @@ fun CategoryAssignSheet(
     onDismiss: () -> Unit,
 ) {
     var createOpen by remember { mutableStateOf(false) }
-    // Barebones licensing — custom categories are Pro (built-ins
-    // above stay free; unassigning an existing custom stays open).
+    // Organizing is Pro for built-ins and customs alike (Kristin
+    // 2026-12-14): the long-press row prompts instead of opening
+    // this sheet on Free, and every toggle here prompts too, so
+    // no path assigns for free. Existing assignments stay as
+    // they are — visible in the checked boxes, not editable.
     val isPro = rememberIsPro()
     var proExplainOpen by remember { mutableStateOf(false) }
     // The sheet is keyed on the conversation: a new long-press target
@@ -266,38 +269,44 @@ fun CategoryAssignSheet(
             )
             for (category in builtinOrder) {
                 val checked = category in checkedBuiltins
-                ListItem(
-                    headlineContent = {
-                        Text(builtinDisplayNames[category] ?: categoryLabel(category))
-                    },
-                    trailingContent = {
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = {
-                                checkedBuiltins = if (checked) {
-                                    checkedBuiltins - category
-                                } else {
-                                    checkedBuiltins + category
-                                }
-                            },
-                        )
-                    },
-                    modifier = Modifier.clickable {
+                val toggle = {
+                    if (isPro) {
                         checkedBuiltins = if (checked) {
                             checkedBuiltins - category
                         } else {
                             checkedBuiltins + category
                         }
+                    } else {
+                        proExplainOpen = true
+                    }
+                }
+                ListItem(
+                    headlineContent = {
+                        Row {
+                            Text(builtinDisplayNames[category] ?: categoryLabel(category))
+                            if (!isPro) ProPill(Modifier.padding(start = 8.dp))
+                        }
                     },
+                    trailingContent = {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { toggle() },
+                        )
+                    },
+                    modifier = Modifier.proDim(isPro).clickable { toggle() },
                 )
             }
             for (category in categories) {
                 val assigned = category.id in checkedCustoms
                 val toggle = {
-                    when {
-                        assigned -> checkedCustoms = checkedCustoms - category.id
-                        isPro -> checkedCustoms = checkedCustoms + category.id
-                        else -> proExplainOpen = true
+                    if (isPro) {
+                        checkedCustoms = if (assigned) {
+                            checkedCustoms - category.id
+                        } else {
+                            checkedCustoms + category.id
+                        }
+                    } else {
+                        proExplainOpen = true
                     }
                 }
                 ListItem(
@@ -310,7 +319,7 @@ fun CategoryAssignSheet(
                     trailingContent = {
                         Checkbox(checked = assigned, onCheckedChange = { toggle() })
                     },
-                    modifier = Modifier.proDim(isPro || assigned).clickable { toggle() },
+                    modifier = Modifier.proDim(isPro).clickable { toggle() },
                 )
             }
             ListItem(
@@ -336,9 +345,14 @@ fun CategoryAssignSheet(
                 RelayPillButton(
                     text = stringResource(R.string.action_save),
                     onClick = {
-                        onSaveAssignment(checkedBuiltins, checkedCustoms.toList())
-                        onDismiss()
+                        if (isPro) {
+                            onSaveAssignment(checkedBuiltins, checkedCustoms.toList())
+                            onDismiss()
+                        } else {
+                            proExplainOpen = true
+                        }
                     },
+                    modifier = Modifier.proDim(isPro),
                 )
             }
         }

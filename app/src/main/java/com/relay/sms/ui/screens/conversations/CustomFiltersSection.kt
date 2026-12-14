@@ -389,8 +389,9 @@ internal fun CustomFiltersScreen(
 
 /**
  * What custom filters do, in plain words: the automatic filing,
- * the built-in filtering staying free, and existing rules being
- * kept but disabled without Pro (delete-only).
+ * the built-in smart-filter tabs staying free (organizing them
+ * is Pro), and existing rules being kept but disabled without
+ * Pro (delete-only).
  */
 @Composable
 private fun CustomFiltersExplainDialog(onDismiss: () -> Unit) {

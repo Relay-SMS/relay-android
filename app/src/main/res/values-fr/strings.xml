@@ -585,7 +585,7 @@
     <string name="settings_show_categories">Afficher les catégories</string>
     <string name="settings_show_vault_scheduled_when_empty">Afficher Coffre-fort et Programmés même vides</string>
     <string name="settings_show_vault_scheduled_when_empty_subtitle">Ils apparaissent toujours quand ils contiennent quelque chose.</string>
-    <string name="settings_show_categories_subtitle">Si désactivé, le filtrage est aussi désactivé et toutes les conversations apparaissent dans une seule liste.</string>
+    <string name="settings_show_categories_subtitle">Active ou désactive tous les onglets de filtre intelligent à la fois. Si désactivé, le filtrage est aussi désactivé et toutes les conversations apparaissent dans une seule liste.</string>
     <string name="settings_preview_lines">Preview lines</string>
     <string name="settings_preview_lines_1">1 line</string>
     <string name="settings_preview_lines_2">2 lines</string>
@@ -1114,6 +1114,9 @@
     <string name="error_log_info">Les rapports de plantage restent sur cet appareil. Envoyez-nous-en un uniquement si vous le souhaitez.</string>
     <string name="error_log_toggle_title">Enregistrer le journal d\'erreurs</string>
     <string name="error_log_toggle_desc">Enregistre les rapports de plantage sur cet appareil pour que vous puissiez les partager en cas de problème. Rien n\'est jamais envoyé ailleurs.</string>
+    <string name="thread_diagnostics_toggle_title">Diagnostic des fils</string>
+    <string name="thread_diagnostics_toggle_desc">Enregistre les temps d\'ouverture et le nombre de médias sur cet appareil pour diagnostiquer les lenteurs. Aucun texte ni nom. À voir ou copier dans le Journal d\'erreurs. Rien n\'est jamais envoyé.</string>
+    <string name="thread_diagnostics_section_title">Diagnostic des fils</string>
     <string name="error_log_empty">Aucun rapport de plantage pour l\'instant.</string>
     <string name="error_log_share">Partager</string>
     <string name="error_log_clear_all">Tout effacer</string>
@@ -1311,10 +1314,10 @@
     <string name="sticker_pack_bubble_title">Pack d\'autocollants</string>
     <string name="sticker_pack_bubble_waiting">En attente du reste de ce pack…</string>
     <string name="sticker_chunk_waiting">En attente du reste de cet autocollant…</string>
-    <string name="settings_chunked_hd_title">Envoi HD aux contacts Relay</string>
-    <string name="settings_chunked_hd_desc">Lorsque vous envoyez un autocollant, une photo, un GIF ou une vidéo volumineux à une personne sur Relay, Relay le divise en plusieurs MMS et le reconstitue sur son téléphone. Les limites sont d’environ 7 Mo pour une photo ou un GIF, 3,5 Mo pour un autocollant et 14 Mo pour une vidéo. Les grandes photos sont automatiquement compressées en HD (1920 px, environ 500 Ko) et les vidéos plus grandes transcodées pour s’adapter ; les autocollants et GIF trop volumineux sont refusés. Les fichiers de plus de 64 Mo affichent d’abord un avertissement, puis sont compressés ou transcodés pour s’adapter lorsque c’est possible ; les fichiers de plus de 512 Mo ne peuvent pas être sélectionnés. Cela ne fonctionne que de Relay à Relay et utilise plusieurs MMS : si votre forfait SMS/MMS est limité, vous voudrez peut-être désactiver cette option — les fichiers volumineux seront alors compressés ou refusés comme avant. La HD exige les MMS/données de l’opérateur et ne bascule pas vers les SMS de données.</string>
+    <string name="settings_chunked_hd_title">Médias HD et signaux Relay</string>
+    <string name="settings_chunked_hd_desc">Lorsque vous envoyez un autocollant, une photo, un GIF ou une vidéo volumineux à une personne sur Relay, Relay le divise en plusieurs MMS et le reconstitue sur son téléphone. Les limites sont d’environ 7 Mo pour une photo ou un GIF, 3,5 Mo pour un autocollant et 14 Mo pour une vidéo. Les grandes photos sont automatiquement compressées en HD (1920 px, environ 500 Ko) et les vidéos plus grandes transcodées pour s’adapter ; les autocollants et GIF trop volumineux sont refusés. Les fichiers de plus de 64 Mo affichent d’abord un avertissement, puis sont compressés ou transcodés pour s’adapter lorsque c’est possible ; les fichiers de plus de 512 Mo ne peuvent pas être sélectionnés. Cela ne fonctionne que de Relay à Relay et utilise plusieurs MMS : si votre forfait SMS/MMS est limité, vous voudrez peut-être désactiver cette option — les fichiers volumineux seront alors compressés ou refusés comme avant. La HD exige les MMS/données de l’opérateur et ne bascule pas vers les SMS de données. Réactiver cette option quitte aussi le mode sûr pour l’opérateur : la présence, les indicateurs de saisie et les accusés de lecture peuvent reprendre une fois la pause de l’opérateur terminée. La désactiver ne coupe que les médias HD — les signaux automatiques suivent leurs propres réglages, sauf si le mode sûr pour l’opérateur est activé.</string>
     <string name="settings_carrier_safe_title">Mode sûr pour l’opérateur</string>
-    <string name="settings_carrier_safe_desc">Activé automatiquement après un blocage de l’opérateur. L’envoi HD est désactivé, les médias utilisent un MMS compressé standard après la pause et les signaux automatiques sont réduits. Réactivez la HD ci-dessus pour quitter ce mode.</string>
+    <string name="settings_carrier_safe_desc">Activé automatiquement après un blocage de l’opérateur. Les médias HD sont désactivés, les médias utilisent un MMS compressé standard après la pause et les signaux automatiques (présence, indicateurs de saisie, accusés de lecture) restent réduits. Réactivez « Médias HD et signaux Relay » ci-dessus pour quitter ce mode ; les signaux reprennent une fois la pause de l’opérateur terminée.</string>
     <string name="chunked_hd_off">L\'envoi HD est désactivé (Réglages → Envoi).</string>
     <string name="chunked_encrypt_failed">Impossible de chiffrer ceci pour l\'envoi, il n\'a donc pas été envoyé. Réessayez.</string>
     <string name="carrier_blocked_send_paused">Votre opérateur bloque actuellement les messages vers ce contact — réessayez plus tard.</string>
@@ -1802,7 +1805,7 @@
     <string name="about_help_hd_title">Envoyer des photos et vidéos HD</string>
     <string name="about_help_hd_step1">Vers un autre utilisateur de Relay, les grandes photos en HD (1920 px, environ 500 Ko), les GIF jusqu’à environ 7 Mo, les autocollants jusqu’à environ 3,5 Mo et les vidéos jusqu’à environ 14 Mo peuvent être répartis entre MMS et reconstruits. Les photos plus grandes sont automatiquement compressées et les vidéos plus grandes transcodées pour s’adapter ; les autocollants et GIF trop volumineux sont refusés, et les fichiers de plus de 64 Mo affichent d’abord un avertissement, puis sont compressés ou transcodés pour s’adapter lorsque c’est possible ; les fichiers de plus de 512 Mo ne peuvent pas être sélectionnés. La HD exige les MMS/données de l’opérateur et ne bascule pas vers les SMS de données.</string>
     <string name="about_help_hd_step2">La progression montre les parties reçues ; Relay redemande automatiquement celles qui manquent</string>
-    <string name="about_help_hd_step3">Réglages → Envoi → « Envoi HD aux contacts Relay » peut désactiver ceci si votre forfait limite les MMS</string>
+    <string name="about_help_hd_step3">Réglages → Envoi → « Médias HD et signaux Relay » peut désactiver ceci si votre forfait limite les MMS</string>
     <string name="about_help_edit_delete_title">Modifier ou supprimer un message</string>
     <string name="about_help_edit_delete_step1">Appuyez longuement sur un de vos messages chiffrés pour modifier son texte</string>
     <string name="about_help_edit_delete_step2">« Supprimer pour tout le monde » retire de Relay des deux côtés les nouveaux messages et médias chiffrés éligibles</string>
@@ -1819,6 +1822,12 @@
     <string name="pro_free_trial">Essai gratuit</string>
     <string name="pro_trial_days_left">Plus que %1$d jours</string>
     <string name="pro_card_description">Réunissez vos messages, appels et fichiers dans un flux fluide sur tous vos appareils. Vault, catégories personnalisées et filtres intelligents, export PDF, et plus encore.</string>
+    <string name="pro_card_headline">Débloquez toute l’expérience Relay.</string>
+    <string name="pro_card_subtitle">Des outils puissants pour organiser, gérer et tirer le meilleur de vos messages sur tous vos appareils.</string>
+    <string name="pro_include_linked_unlimited">Appareils liés illimités et synchronisation locale</string>
+    <string name="pro_include_categories_delete">Catégories personnalisées et suppression après 24 h</string>
+    <string name="pro_include_safety_emergency">Appel de sécurité et mode urgence</string>
+    <string name="pro_include_uploads_packs">Packs de stickers personnalisés et envois</string>
     <string name="pro_upgrade_now">Passer à Pro</string>
     <string name="pro_try_free">Essayer Pro gratuitement</string>
     <string name="pro_go_pro">Passer à Pro</string>
@@ -1829,7 +1838,7 @@
     <string name="pro_feature_linked_devices">Appareils liés</string>
     <string name="pro_feature_vault">Coffre-fort</string>
     <string name="vault_free_message_blocked">Écrire dans le Coffre est une fonction Relay Pro. Sortez cette conversation du Coffre pour écrire gratuitement.</string>
-    <string name="pro_feature_custom_categories">Catégories personnalisées</string>
+    <string name="pro_feature_custom_categories">Organiser les catégories</string>
     <string name="pro_feature_pdf_export">Export PDF</string>
     <string name="pro_feature_safety_emergency">Appel de sécurité et mode urgence</string>
     <string name="pro_feature_notes_backup">Sauvegarde des notes</string>
@@ -1851,7 +1860,7 @@
     <string name="pro_includes_title">Relay Pro comprend</string>
     <string name="pro_include_linked">Appareils liés et synchronisation locale</string>
     <string name="pro_include_vault">Coffre-fort</string>
-    <string name="pro_include_categories">Catégories personnalisées</string>
+    <string name="pro_include_categories">Organiser les catégories</string>
     <string name="pro_include_filters">Filtres intelligents</string>
     <string name="pro_include_pdf">Export PDF</string>
     <string name="pro_include_safety">Appel de sécurité</string>
@@ -1864,7 +1873,7 @@
     <string name="pro_trial_button">Commencer l\'essai gratuit de 7 jours</string>
     <string name="pro_trial_note">Aucun paiement requis. L\'essai débloque toutes les fonctions Pro sur cet appareil et les appareils liés.</string>
     <string name="pro_key_label">Clé de licence</string>
-    <string name="pro_key_hint">Collez votre clé de licence</string>
+    <string name="pro_key_hint">Entrez votre clé</string>
     <string name="pro_key_activate">Activer</string>
     <string name="pro_key_remove">Retirer la clé de licence</string>
     <string name="pro_key_installed">Clé de licence installée : %1$s</string>
@@ -1878,7 +1887,7 @@
     <string name="custom_filters_subtitle">Classez les conversations automatiquement</string>
     <string name="custom_filters_description">Classez les conversations automatiquement : quand une règle correspond, la conversation va dans la catégorie choisie au lieu de celle de Relay. Les conversations classées à la main ne bougent jamais.</string>
     <string name="custom_filters_configure">Configurer les filtres personnalisés</string>
-    <string name="custom_filters_explain_builtin_free">Le filtrage de catégories intégré de Relay reste gratuit pour tout le monde.</string>
+    <string name="custom_filters_explain_builtin_free">Les onglets de filtre intelligent intégrés de Relay restent gratuits pour tout le monde — organiser les catégories fait partie de Relay Pro.</string>
     <string name="custom_filters_explain_existing">Les filtres que vous avez déjà créés sont conservés, mais sans Relay Pro ils sont désactivés et ne classent plus les conversations. Vous pouvez les supprimer à tout moment ; ajouter, modifier ou réactiver un filtre fait partie de Relay Pro.</string>
     <string name="custom_filters_empty">Aucun filtre pour le moment.</string>
     <string name="custom_filter_match_label">Critère</string>

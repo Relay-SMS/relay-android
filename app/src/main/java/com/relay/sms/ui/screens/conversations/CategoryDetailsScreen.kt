@@ -91,12 +91,17 @@ import com.relay.sms.ui.theme.RelayText
  * actions (mark all read / delete all), which keep their old
  * immediate behaviour and confirmations.
  *
- * [gated] is a custom category on the Free tier: the screen
- * opens to look around (Kristin 2026-12-13), but every
- * edit/use tap — name, colour, include/exclude, switches,
- * mark read, delete all, Save, Delete — prompts to upgrade
- * via [onGatedTap] instead of changing anything. Built-in
- * categories are Free and never gated.
+ * [gated] is any category — built-in or custom — on the Free
+ * tier (organizing is Pro, Kristin 2026-12-14): the screen
+ * opens to look around, but every organizing tap — name,
+ * colour, include/exclude, only-unread, include-muted, Save,
+ * Delete category — is dimmed and prompts to upgrade via
+ * [onGatedTap] instead of changing anything. The actions that
+ * stay Free keep working at full strength: mute (applied
+ * immediately via [onToggleMute], since the gated Save never
+ * runs), mark all read, delete all messages, the OTP
+ * verification-code retention, and turning an already-enabled
+ * delete-after-24-hours off.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,6 +117,8 @@ fun CategoryDetailsScreen(
     onDeleteAllRequested: (() -> Unit)?,
     onDeleteRequested: () -> Unit,
     onSetRetention: (VerificationCodeRetention) -> Unit,
+    /** Free-tier mute: flips the stored mute immediately. */
+    onToggleMute: () -> Unit = {},
     gated: Boolean = false,
     onGatedTap: () -> Unit = {},
     isPro: Boolean = true,
@@ -199,8 +206,13 @@ fun CategoryDetailsScreen(
                     }
                     // Same filled pill geometry as RelaySearchField
                     // (48dp high, 24dp corners, 16dp side padding),
-                    // without the search icon.
-                    Box {
+                    // without the search icon. Organizing controls
+                    // dim to 50% on Free; the Free actions below
+                    // (mute, mark read, delete all, OTP retention)
+                    // stay full strength.
+                    Box(
+                        modifier = gatedDim(gated),
+                    ) {
                         RelayTextField(
                             value = name,
                             onValueChange = { name = it.take(CUSTOM_CATEGORY_NAME_MAX) },
@@ -219,7 +231,10 @@ fun CategoryDetailsScreen(
                             )
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = gatedDim(gated),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text(
                             text = stringResource(R.string.custom_category_color),
                             style = RelayText.SectionHeader,
@@ -257,6 +272,7 @@ fun CategoryDetailsScreen(
                         onRemove = { id ->
                             if (gated) onGatedTap() else included = included - id
                         },
+                        modifier = gatedDim(gated),
                     )
                     CategoryChatSection(
                         title = stringResource(R.string.category_exclude_chats) +
@@ -266,6 +282,7 @@ fun CategoryDetailsScreen(
                         onRemove = { id ->
                             if (gated) onGatedTap() else excluded = excluded - id
                         },
+                        modifier = gatedDim(gated),
                     )
                 }
                 // Option rows match Settings/Details exactly: one
@@ -279,6 +296,8 @@ fun CategoryDetailsScreen(
                             title = stringResource(R.string.category_only_unread),
                             subtitle = stringResource(R.string.category_only_unread_sub),
                             checked = onlyUnread,
+                            showProPill = gated,
+                            modifier = gatedDim(gated),
                             onCheckedChange = { if (gated) onGatedTap() else onlyUnread = it },
                         )
                     }
@@ -288,10 +307,16 @@ fun CategoryDetailsScreen(
                             title = stringResource(R.string.category_include_muted),
                             subtitle = stringResource(R.string.category_include_muted_sub),
                             checked = includeMuted,
+                            showProPill = gated,
+                            modifier = gatedDim(gated),
                             onCheckedChange = { if (gated) onGatedTap() else includeMuted = it },
                         )
                     }
                     item {
+                        // Mute stays Free on every category: on
+                        // Free it flips the stored mute at once
+                        // (the gated Save never runs); on Pro it
+                        // rides the draft like the other options.
                         RelaySwitchRow(
                             icon = Icons.Outlined.NotificationsOff,
                             title = stringResource(R.string.category_mute_notifications),
@@ -299,10 +324,14 @@ fun CategoryDetailsScreen(
                                 R.string.category_mute_notifications_sub,
                             ),
                             checked = muted,
-                            onCheckedChange = { if (gated) onGatedTap() else muted = it },
+                            onCheckedChange = {
+                                muted = it
+                                if (gated) onToggleMute()
+                            },
                         )
                     }
-                    item(onClick = { if (gated) onGatedTap() else onMarkAllRead() }) {
+                    // Mark all read stays Free on every category.
+                    item(onClick = onMarkAllRead) {
                         RelaySettingRow(
                             icon = Icons.Outlined.MarkEmailRead,
                             title = stringResource(R.string.action_mark_all_read),
@@ -323,8 +352,9 @@ fun CategoryDetailsScreen(
                             )
                         }
                     }
+                    // Delete all messages stays Free on every category.
                     if (!isClientMode && onDeleteAllRequested != null) {
-                        item(onClick = { if (gated) onGatedTap() else onDeleteAllRequested() }) {
+                        item(onClick = onDeleteAllRequested) {
                             RelaySettingRow(
                                 iconPainter = painterResource(R.drawable.ic_trash),
                                 title = stringResource(R.string.category_menu_delete_all),
@@ -338,6 +368,8 @@ fun CategoryDetailsScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     if (item.isOtp) {
+                        // OTP retention stays Free: a privacy
+                        // deletion setting, not organizing.
                         VerificationCodeRetentionSection(
                             retention = retention,
                             onSetRetention = onSetRetention,
@@ -366,13 +398,17 @@ fun CategoryDetailsScreen(
                                 ),
                             )
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(gatedDim(gated)),
                     )
                     if (item.canDelete) {
                         RelayDestructiveButton(
                             text = stringResource(R.string.custom_category_delete),
                             onClick = { if (gated) onGatedTap() else onDeleteRequested() },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(gatedDim(gated)),
                         )
                     }
                     Spacer(Modifier.height(16.dp))
@@ -409,11 +445,19 @@ fun CategoryDetailsScreen(
 }
 
 /**
+ * The 50% dim for organizing controls on Free (full strength on
+ * Pro). A helper so the editor's many gated controls do not
+ * each add a branch to its complexity.
+ */
+private fun gatedDim(gated: Boolean): Modifier =
+    if (gated) Modifier.alpha(0.5f) else Modifier
+
+/**
  * Delete-after-24h is Pro to enable (Kristin 2026-12-13).
  * Already enabled is grandfathered: full strength, keeps
  * purging, and turning it off is free — immediately, even on a
- * gated custom category whose Save prompts. Mark read, mute
- * and delete-all stay as they were.
+ * gated category whose Save prompts. Mark read, mute and
+ * delete-all stay Free too.
  */
 @Composable
 private fun CategoryAutoDeleteRow(
@@ -461,9 +505,10 @@ private fun CategoryChatSection(
     current: List<CategoryChatRow>,
     onAdd: () -> Unit,
     onRemove: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             text = title,
             style = RelayText.SectionHeader,

@@ -84,9 +84,12 @@ import com.relay.sms.ui.theme.brandBlue
  * chevron area opens the full-screen filters manager.
  * Reached from the tab row's "+" circle and from Settings.
  * Free users can open it and look around (Kristin 2026-12-13,
- * like linked devices): built-in categories stay fully
- * editable (they are Free), while creating a custom category
- * or editing/reordering/deleting one prompts to upgrade.
+ * like linked devices): organizing ANY category — built-in or
+ * custom — is Pro (Kristin 2026-12-14), so every row is dimmed
+ * with the PRO pill and creating, editing, reordering or
+ * deleting prompts to upgrade. The built-in tabs themselves
+ * stay Free, as do mute, mark all read, delete all messages
+ * and the OTP retention inside the details.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -245,9 +248,15 @@ fun CustomCategoriesScreen(
                     },
                     onDeleteRequested = { confirmDeleteFor = shownItem },
                     onSetRetention = viewModel::setVerificationCodeRetention,
-                    // A custom category's details are look-only for free
-                    // users; any edit/use tap prompts to upgrade.
-                    gated = shownItem.key is CategoryManageKey.Custom && !isPro,
+                    // Mute applies immediately on Free (it is not
+                    // organizing and the gated Save never runs).
+                    onToggleMute = { viewModel.toggleMute(shownItem) },
+                    // Every category's details are look-only for
+                    // organizing on Free (built-in or custom);
+                    // organizing taps prompt to upgrade, while
+                    // mute / mark read / delete all / OTP
+                    // retention stay usable.
+                    gated = !isPro,
                     onGatedTap = { proExplainOpen = true },
                     isPro = isPro,
                     onAutoDeleteProTap = { autoDeleteProOpen = true },
@@ -320,14 +329,15 @@ private fun CategoryManagePill(
 ) {
     val cs = MaterialTheme.colorScheme
     val isPro = rememberIsPro()
-    val custom = item.key is CategoryManageKey.Custom
     val color = item.colorArgb?.let { Color(it) }
     val filled = dragging || chosen
     val title = item.name ?: item.builtin?.let { categoryLabel(it) }.orEmpty()
-    // Gated rows dim to 50%, but the PRO pill itself stays full
-    // brand blue — so the dim lands on the row's contents, not
-    // on the whole row (which washed the pill's colour out).
-    val contentDim = if (custom && !isPro) Modifier.alpha(0.5f) else Modifier
+    // Organizing is Pro for built-ins and customs alike (Kristin
+    // 2026-12-14): every row is gated on Free. Gated rows dim to
+    // 50%, but the PRO pill itself stays full brand blue — so
+    // the dim lands on the row's contents, not on the whole row
+    // (which washed the pill's colour out).
+    val contentDim = if (!isPro) Modifier.alpha(0.5f) else Modifier
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -346,10 +356,10 @@ private fun CategoryManagePill(
             .padding(start = 10.dp, end = 6.dp),
     ) {
         Box(
-            // Reordering a custom category is an edit: for free
+            // Reordering any category is organizing: for free
             // users the handle prompts instead of dragging. The
             // row tap and three dots still open it to look around.
-            modifier = if (custom && !isPro) {
+            modifier = if (!isPro) {
                 Modifier.size(40.dp).clickable(onClick = onGatedDrag)
             } else {
                 handle.size(40.dp)
@@ -387,7 +397,7 @@ private fun CategoryManagePill(
                 modifier = Modifier.size(16.dp).then(contentDim),
             )
         }
-        if (custom && !isPro) {
+        if (!isPro) {
             Spacer(Modifier.width(8.dp))
             ProPill()
         }

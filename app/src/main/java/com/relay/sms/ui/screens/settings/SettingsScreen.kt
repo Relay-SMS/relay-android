@@ -582,9 +582,10 @@ private fun AppearanceSectionContent(
     snackbarHost: androidx.compose.material3.SnackbarHostState,
 ) {
     val viewerState = rememberViewerChoicesState(snackbarHost)
-    // Barebones licensing — custom categories are Pro, but the
-    // management screen opens for free users to look around
-    // (Kristin 2026-12-13); create/edit inside prompts.
+    // Organizing categories is Pro (Kristin 2026-12-14), but
+    // the management screen opens for free users to look around
+    // (2026-12-13); organizing inside prompts. The Show
+    // categories master toggle below stays Free.
     val isPro = rememberIsPro()
     RelaySettingsGroup {
         item {
@@ -682,7 +683,9 @@ private fun AppearanceSectionContent(
         // Round 17 — the subtitle says the quiet part: hiding the
         // tabs also turns the filtering off (the ViewModel returns
         // the full list unfiltered), so the toggle never reads as
-        // display-only.
+        // display-only. This master toggle is the one category
+        // control Free keeps (Kristin 2026-12-14): all smart
+        // filters on or off together; organizing them is Pro.
         item {
             RelaySwitchRow(
                 icon = Icons.Outlined.Category,
@@ -717,8 +720,8 @@ private fun AppearanceSectionContent(
         // One toggle for both extra tabs (Kristin 2026-12-13):
         // show Vault and Scheduled even while empty. Non-empty
         // tabs auto-show regardless. Synced display setting.
-        // PRO pill for free users — the Vault itself is Pro;
-        // the toggle works for everyone.
+        // No PRO pill (Kristin 2026-12-14): this display toggle
+        // is not itself a Pro feature and works for everyone.
         item {
             RelaySwitchRow(
                 icon = Icons.Outlined.Lock,
@@ -729,7 +732,6 @@ private fun AppearanceSectionContent(
                     R.string.settings_show_vault_scheduled_when_empty_subtitle,
                 ),
                 checked = conversations.showVaultScheduledWhenEmpty,
-                showProPill = !isPro,
                 onCheckedChange = { v ->
                     onSetDisplaySetting(
                         SyncProtocol.SetDisplaySetting

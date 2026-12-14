@@ -98,6 +98,51 @@ object PresencePolicy {
      */
     const val VIEWING_COALESCE_MS: Long = 45_000L
 
+    /**
+     * Gate-restart (2026-12-14): whether a settings snapshot
+     * should (re)start presence for an already-open thread.
+     * Only the gated -> allowed transition counts — flipping
+     * Carrier-safe off (directly, or by turning HD & Relay
+     * signals back on) or the presence toggle on while the
+     * thread is visible. A null [previousAllowed] is the
+     * first snapshot: the visibility/conversation triggers
+     * own the initial start, so a pre-hydration default
+     * snapshot never starts presence on its own.
+     */
+    fun shouldRestartOnGateOpen(
+        previousAllowed: Boolean?,
+        allowed: Boolean,
+        threadVisible: Boolean,
+    ): Boolean = previousAllowed == false && allowed && threadVisible
+
+    /** Gate-restart: the reverse flip stops the signal at once. */
+    fun shouldStopOnGateClose(
+        previousAllowed: Boolean?,
+        allowed: Boolean,
+    ): Boolean = previousAllowed == true && !allowed
+
+    /**
+     * Gate-restart: how long to wait before retrying a
+     * refused VIEWING, or null for no retry. A running
+     * carrier cooldown retries at its end (plus slack) —
+     * it is the one gate with no observer to restart us.
+     * A transient send failure ([canSend] still true)
+     * retries after [retryMs]. Every other closed gate
+     * (toggle, Carrier-safe, session, blocked/Vault) has
+     * its own restart trigger, so no timer is armed.
+     */
+    fun retryDelayMs(
+        nowMs: Long,
+        cooldownUntilMs: Long,
+        canSend: Boolean,
+        retryMs: Long,
+        slackMs: Long,
+    ): Long? = when {
+        cooldownUntilMs > nowMs -> cooldownUntilMs - nowMs + slackMs
+        canSend -> retryMs
+        else -> null
+    }
+
     /** Whether the peer counts as active from a signal last seen at [lastSeenMs]. */
     fun isActive(lastSeenMs: Long, nowMs: Long): Boolean =
         nowMs - lastSeenMs <= ACTIVE_WINDOW_MS

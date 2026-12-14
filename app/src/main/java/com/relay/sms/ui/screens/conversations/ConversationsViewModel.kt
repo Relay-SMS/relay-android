@@ -1675,12 +1675,18 @@ class ConversationsViewModel @Inject constructor(
         noteRepo.setInVault(note.id, !note.inVault)
     }
 
-    /** Notes — moves a note to a built-in OR custom category (both null = Personal). */
+    /**
+     * Notes — moves a note to a built-in OR custom category (both
+     * null = Personal). Assigning is organizing: Pro (Kristin
+     * 2026-12-14); the row prompts instead on Free, and this is
+     * the backstop so no path assigns for free.
+     */
     fun setNoteCategory(
         note: Note,
         category: MessageCategory?,
         customCategoryId: Long?,
     ) = viewModelScope.launch {
+        if (!ProEntitlement.isPro) return@launch
         noteRepo.setCategory(note.id, category, customCategoryId)
     }
 

@@ -10,6 +10,7 @@ package com.relay.sms.di
 import android.content.Context
 import com.relay.sms.crashlog.CrashLogSettings
 import com.relay.sms.crashlog.CrashReportStore
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -46,4 +47,9 @@ object CrashLogModule {
     @Singleton
     fun crashLogSettings(@ApplicationContext context: Context): CrashLogSettings =
         CrashLogSettings(context)
+
+    @Provides
+    @Singleton
+    fun threadOpenDiagnostics(@ApplicationContext context: Context): ThreadOpenDiagnostics =
+        ThreadOpenDiagnostics(context)
 }

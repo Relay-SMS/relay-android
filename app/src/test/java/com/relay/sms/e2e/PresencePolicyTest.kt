@@ -135,4 +135,101 @@ class PresencePolicyTest {
         assertThat(PresencePolicy.lastSeenBucket(60_000L, 1_000L))
             .isEqualTo(PresencePolicy.LastSeenBucket.JustNow)
     }
+
+    // Gate-restart (2026-12-14): Carrier-safe / presence
+    // toggle flips while the thread is already open.
+    @Test
+    fun `gate opening while visible restarts presence`() {
+        assertThat(
+            PresencePolicy.shouldRestartOnGateOpen(
+                previousAllowed = false,
+                allowed = true,
+                threadVisible = true,
+            ),
+        ).isTrue()
+    }
+
+    @Test
+    fun `gate opening while not visible does not restart presence`() {
+        assertThat(
+            PresencePolicy.shouldRestartOnGateOpen(
+                previousAllowed = false,
+                allowed = true,
+                threadVisible = false,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `first snapshot never restarts presence`() {
+        assertThat(
+            PresencePolicy.shouldRestartOnGateOpen(
+                previousAllowed = null,
+                allowed = true,
+                threadVisible = true,
+            ),
+        ).isFalse()
+        assertThat(
+            PresencePolicy.shouldStopOnGateClose(
+                previousAllowed = null,
+                allowed = false,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `gate closing stops presence, staying open does not restart`() {
+        assertThat(
+            PresencePolicy.shouldStopOnGateClose(
+                previousAllowed = true,
+                allowed = false,
+            ),
+        ).isTrue()
+        assertThat(
+            PresencePolicy.shouldRestartOnGateOpen(
+                previousAllowed = true,
+                allowed = true,
+                threadVisible = true,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `cooldown refusal retries at cooldown end plus slack`() {
+        assertThat(
+            PresencePolicy.retryDelayMs(
+                nowMs = 1_000L,
+                cooldownUntilMs = 61_000L,
+                canSend = false,
+                retryMs = 30_000L,
+                slackMs = 1_000L,
+            ),
+        ).isEqualTo(61_000L)
+    }
+
+    @Test
+    fun `transient send failure retries after the retry delay`() {
+        assertThat(
+            PresencePolicy.retryDelayMs(
+                nowMs = 1_000L,
+                cooldownUntilMs = 0L,
+                canSend = true,
+                retryMs = 30_000L,
+                slackMs = 1_000L,
+            ),
+        ).isEqualTo(30_000L)
+    }
+
+    @Test
+    fun `closed gate without cooldown arms no retry`() {
+        assertThat(
+            PresencePolicy.retryDelayMs(
+                nowMs = 1_000L,
+                cooldownUntilMs = 0L,
+                canSend = false,
+                retryMs = 30_000L,
+                slackMs = 1_000L,
+            ),
+        ).isNull()
+    }
 }

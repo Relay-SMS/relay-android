@@ -109,11 +109,13 @@ interface CustomCategoryRepository : CustomFilterRuleRepository {
     suspend fun unassign(conversationId: Long, categoryId: Long)
 
     /**
-     * The paid gate: custom categories / smart-filter rules are Relay
-     * Pro, so this returns the live entitlement. The three call sites
-     * are: creating a category, assigning a conversation, and opening
-     * the categories management screen. Existing categories keep
-     * showing and filtering either way.
+     * The paid gate: organizing any category (built-in or custom)
+     * and authoring smart-filter rules are Relay Pro (Kristin
+     * 2026-12-14), so this returns the live entitlement. Call
+     * sites check it before every organizing write; viewing,
+     * selecting tabs, mute, mark-all-read, delete-all and the
+     * master Show-categories toggle never check it. Existing
+     * categories keep showing and filtering either way.
      */
     fun isCustomCategoriesAllowed(): Boolean
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -154,7 +155,8 @@ fun E2eVerificationSheet(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 16.dp),
+                                    .padding(top = 16.dp)
+                                    .heightIn(min = 40.dp),
                             ) {
                                 Text(text = stringResource(R.string.e2e_verify_remove))
                             }
@@ -167,7 +169,8 @@ fun E2eVerificationSheet(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 16.dp),
+                                    .padding(top = 16.dp)
+                                    .heightIn(min = 40.dp),
                             ) {
                                 Text(text = stringResource(R.string.e2e_verify_mark))
                             }

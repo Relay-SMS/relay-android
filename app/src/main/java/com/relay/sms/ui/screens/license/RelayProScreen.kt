@@ -8,6 +8,7 @@
 package com.relay.sms.ui.screens.license
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,15 +18,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,9 +50,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,7 +70,6 @@ import com.relay.sms.domain.licensing.TRIAL_LENGTH_MS
 import com.relay.sms.licensing.LicenseKey
 import com.relay.sms.licensing.LicenseStore
 import com.relay.sms.ui.components.RelayHint
-import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
@@ -119,22 +129,90 @@ fun RelayProScreen(onBack: () -> Unit) {
                 .verticalScroll(scrollState)
                 .padding(bottom = 32.dp),
         ) {
-            TrialCard(
+            ProCard(
                 entitlement = entitlement,
                 onStartTrial = { LicenseStore.startTrial() },
                 onUpgrade = {
                     scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
                 },
             )
-            Spacer(Modifier.height(24.dp))
-            RelaySectionLabel(stringResource(R.string.pro_includes_title))
-            ProIncludesRows()
-            Spacer(Modifier.height(24.dp))
 
-            RelaySectionLabel(stringResource(R.string.pro_key_label))
+            // License key (Kristin mockup 2026-12-14): label, then a
+            // rounded container holding the pill input and the blue
+            // circle arrow that activates — the arrow replaces the
+            // old full-width Activate button. Input and arrow are
+            // 48dp, matching the composer / search pill / send button.
+            Text(
+                text = stringResource(R.string.pro_key_label),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 8.dp),
+            )
+            val activate = {
+                message = when (LicenseStore.activate(keyText)) {
+                    is LicenseKey.Result.Valid -> activatedText
+                    LicenseKey.Result.VerificationUnavailable -> unavailableText
+                    else -> invalidText
+                }
+                if (message == activatedText) keyText = ""
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 16.dp, vertical = 22.dp),
+            ) {
+                RelayTextField(
+                    value = keyText,
+                    onValueChange = { keyText = it },
+                    placeholder = stringResource(R.string.pro_key_hint),
+                    singleLine = true,
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (keyText.isNotBlank()) activate() },
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                val activateLabel = stringResource(R.string.pro_key_activate)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .alpha(if (keyText.isNotBlank()) 1f else 0.38f)
+                        .clip(CircleShape)
+                        .background(brandBlue())
+                        .clickable(enabled = keyText.isNotBlank(), onClick = activate)
+                        .semantics {
+                            contentDescription = activateLabel
+                            role = Role.Button
+                        },
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = onBrandBlue(),
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            message?.let {
+                Spacer(Modifier.height(8.dp))
+                RelayHint(it)
+            }
             val masked = LicenseStore.maskedKey()
             if (masked != null) {
                 RelayHint(stringResource(R.string.pro_key_installed, masked))
+                Spacer(Modifier.height(12.dp))
                 OutlinedButton(
                     onClick = {
                         LicenseStore.removeKey()
@@ -142,44 +220,11 @@ fun RelayProScreen(onBack: () -> Unit) {
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp)
+                        .height(48.dp),
                 ) {
                     Text(stringResource(R.string.pro_key_remove))
                 }
-                Spacer(Modifier.height(12.dp))
-            }
-            // Same filled rounded geometry as the category name /
-            // search pill (24dp corners, 16dp side padding), taller
-            // because a pasted key wraps over several lines.
-            RelayTextField(
-                value = keyText,
-                onValueChange = { keyText = it },
-                placeholder = stringResource(R.string.pro_key_hint),
-                singleLine = false,
-                cornerRadius = 24.dp,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .heightIn(min = 48.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            RelayPrimaryButton(
-                text = stringResource(R.string.pro_key_activate),
-                onClick = {
-                    message = when (LicenseStore.activate(keyText)) {
-                        is LicenseKey.Result.Valid -> activatedText
-                        LicenseKey.Result.VerificationUnavailable -> unavailableText
-                        else -> invalidText
-                    }
-                    if (message == activatedText) keyText = ""
-                },
-                enabled = keyText.isNotBlank(),
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            message?.let {
-                Spacer(Modifier.height(8.dp))
-                RelayHint(it)
             }
 
             // Cloud is an add-on to Pro: the section appears only once
@@ -202,7 +247,8 @@ fun RelayProScreen(onBack: () -> Unit) {
                             enabled = false,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .height(48.dp),
                         ) {
                             Text(stringResource(R.string.pro_cloud_button))
                         }
@@ -214,75 +260,19 @@ fun RelayProScreen(onBack: () -> Unit) {
 }
 
 /**
- * What Pro includes, as grouped settings/details-style rectangle rows
- * (Kristin 2026-12-13): each feature is its own segment, with a plain
- * check mark where a settings row would carry its round icon badge
- * and the feature name to the right of it.
+ * The Pro card, matching Kristin's mockup exactly (2026-12-14,
+ * Relay_pro.jpg, measured at 390px wide): brand-blue card with
+ * 16dp side margins and 24dp corners, 28dp horizontal / 24dp
+ * vertical padding, "Free trial" left / days remaining right, the
+ * 9dp progress bar under that row, the bold headline, the muted
+ * subtitle, the feature list with 13dp solid-check glyphs on 20dp
+ * rows, then the white 48dp Upgrade pill (composer/search height)
+ * and the trial-end line centered at the bottom inside the card.
+ * Features come before the Upgrade button (Kristin). Other states
+ * keep the same shell so the page never changes shape.
  */
 @Composable
-private fun ProIncludesRows() {
-    val includes = listOf(
-        R.string.pro_include_linked,
-        R.string.pro_include_vault,
-        R.string.pro_include_categories,
-        R.string.pro_include_filters,
-        R.string.pro_include_pdf,
-        R.string.pro_include_safety,
-        R.string.pro_include_emergency,
-        R.string.pro_include_notes,
-        R.string.pro_include_stickers,
-        R.string.pro_include_uploads,
-        R.string.pro_include_recurring,
-        R.string.pro_include_auto_delete_24h,
-    )
-    RelaySettingsGroup {
-        includes.forEach { res ->
-            item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                ) {
-                    // The check takes the settings badge's 40dp slot
-                    // (22dp glyph, centred) without the round badge,
-                    // so feature names line up with settings titles.
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Text(
-                        text = stringResource(res),
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 16.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * The trial card, matching Kristin's screenshot exactly
- * (2026-12-13): brand-blue 24dp card, 22dp padding, "Free trial"
- * left / days remaining right, the 9dp progress bar directly
- * under that row, the description, a white Upgrade pill with
- * brand-blue text, and the trial-end line centered at the bottom
- * inside the card. Other states keep the same shell and button
- * treatment so the page never changes shape.
- */
-@Composable
-private fun TrialCard(
+private fun ProCard(
     entitlement: Entitlement,
     onStartTrial: () -> Unit,
     onUpgrade: () -> Unit,
@@ -292,10 +282,10 @@ private fun TrialCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(brandBlue())
-            .padding(22.dp),
+            .padding(horizontal = 28.dp, vertical = 24.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -341,13 +331,59 @@ private fun TrialCard(
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(20.dp))
         Text(
-            text = stringResource(R.string.pro_card_description),
-            color = onCard.copy(alpha = 0.72f),
+            text = stringResource(R.string.pro_card_headline),
+            color = onCard,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.pro_card_subtitle),
+            color = onCard.copy(alpha = 0.65f),
             fontSize = 14.sp,
             lineHeight = 20.sp,
         )
+        Spacer(Modifier.height(20.dp))
+        val features = listOf(
+            R.string.pro_include_linked_unlimited,
+            R.string.pro_include_categories_delete,
+            R.string.pro_include_filters,
+            R.string.pro_include_pdf,
+            R.string.pro_include_safety_emergency,
+            R.string.pro_include_vault,
+            R.string.pro_include_notes,
+            R.string.pro_include_stickers,
+            R.string.pro_include_uploads_packs,
+            R.string.pro_include_recurring,
+        )
+        features.forEach { res ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp),
+            ) {
+                // Kristin's check-solid glyph (the existing
+                // ic_check_circle is the same disc-and-check path),
+                // 13dp as supplied, white on the blue card.
+                Icon(
+                    painter = painterResource(R.drawable.ic_check_circle),
+                    contentDescription = null,
+                    tint = onCard,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = stringResource(res),
+                    color = onCard,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
         val buttonText = when {
             entitlement.onTrial -> R.string.pro_upgrade_now
             !entitlement.pro && !entitlement.trialUsed -> R.string.pro_try_free
@@ -355,7 +391,7 @@ private fun TrialCard(
             else -> null
         }
         if (buttonText != null) {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(28.dp))
             Button(
                 onClick = {
                     if (!entitlement.pro && !entitlement.trialUsed) onStartTrial() else onUpgrade()

@@ -76,6 +76,7 @@ fun ErrorLogScreen(
     viewModel: ErrorLogViewModel = hiltViewModel(),
 ) {
     val reports by viewModel.reports.collectAsStateWithLifecycle()
+    val threadDiagnosticsText by viewModel.threadDiagnosticsText.collectAsStateWithLifecycle()
     val selected by viewModel.selected.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHost = remember { SnackbarHostState() }
@@ -126,6 +127,7 @@ fun ErrorLogScreen(
         } else {
             ErrorLogList(
                 reports = reports,
+                threadDiagnosticsText = threadDiagnosticsText,
                 onSelect = { viewModel.select(it) },
                 onCopyAll = {
                     viewModel.copyAll(unexpectedStopTitle) { text ->
@@ -171,6 +173,7 @@ fun ErrorLogScreen(
 @Composable
 private fun ErrorLogList(
     reports: List<CrashReportSummary>,
+    threadDiagnosticsText: String,
     onSelect: (CrashReportSummary) -> Unit,
     onCopyAll: () -> Unit,
     onClearAll: () -> Unit,
@@ -192,7 +195,7 @@ private fun ErrorLogList(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
         )
-        if (reports.isEmpty()) {
+        if (reports.isEmpty() && threadDiagnosticsText.isEmpty()) {
             Text(
                 text = stringResource(R.string.error_log_empty),
                 style = MaterialTheme.typography.bodyMedium,
@@ -229,6 +232,36 @@ private fun ErrorLogList(
                     onClick = onClearAll,
                 )
             }
+        }
+        if (threadDiagnosticsText.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.thread_diagnostics_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 16.dp, top = 24.dp),
+            )
+            if (reports.isEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp),
+                ) {
+                    RelayTextButton(
+                        text = stringResource(R.string.error_log_copy_all),
+                        onClick = onCopyAll,
+                    )
+                    RelayDestructiveButton(
+                        text = stringResource(R.string.error_log_clear_all),
+                        onClick = onClearAll,
+                    )
+                }
+            }
+            Text(
+                text = threadDiagnosticsText,
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
     }
 }

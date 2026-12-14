@@ -13,6 +13,7 @@ import com.relay.sms.crashlog.CrashReportFormatter
 import com.relay.sms.crashlog.CrashReportStore
 import com.relay.sms.crashlog.CrashReportSummary
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,9 @@ import javax.inject.Inject
 class ErrorLogViewModel @Inject constructor(
     private val store: CrashReportStore,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    // Nullable with a null default: Hilt provides it in
+    // production; existing tests construct without it.
+    private val threadDiagnostics: ThreadOpenDiagnostics? = null,
 ) : ViewModel() {
 
     /** One report opened for reading, with its full text. */
@@ -43,6 +47,10 @@ class ErrorLogViewModel @Inject constructor(
 
     private val _reports = MutableStateFlow<List<CrashReportSummary>>(emptyList())
     val reports: StateFlow<List<CrashReportSummary>> = _reports.asStateFlow()
+
+    /** Thread-open diagnostics ring text ("" when off/empty). */
+    private val _threadDiagnostics = MutableStateFlow("")
+    val threadDiagnosticsText: StateFlow<String> = _threadDiagnostics.asStateFlow()
 
     private val _selected = MutableStateFlow<SelectedReport?>(null)
     val selected: StateFlow<SelectedReport?> = _selected.asStateFlow()
@@ -55,6 +63,7 @@ class ErrorLogViewModel @Inject constructor(
     fun refresh() {
         viewModelScope.launch(ioDispatcher) {
             _reports.value = store.listReports()
+            _threadDiagnostics.value = threadDiagnostics?.read().orEmpty()
         }
     }
 
@@ -76,8 +85,10 @@ class ErrorLogViewModel @Inject constructor(
     fun clearAll() {
         viewModelScope.launch(ioDispatcher) {
             store.clearAll()
+            threadDiagnostics?.clear()
             _selected.value = null
             _reports.value = emptyList()
+            _threadDiagnostics.value = ""
         }
     }
 
@@ -102,7 +113,7 @@ class ErrorLogViewModel @Inject constructor(
 
     /** Every readable report, newest first, separated by a rule. */
     private fun composeAllReports(unexpectedStopTitle: String): String {
-        return buildString {
+        val reportsText = buildString {
             var first = true
             for (summary in store.listReports()) {
                 val content = store.readReport(summary.id) ?: continue
@@ -118,6 +129,12 @@ class ErrorLogViewModel @Inject constructor(
                 appendLine()
                 append(content.trimEnd())
             }
+        }
+        val diagnosticsText = threadDiagnostics?.read().orEmpty()
+        return when {
+            diagnosticsText.isEmpty() -> reportsText
+            reportsText.isEmpty() -> "--- thread diagnostics ---\n$diagnosticsText"
+            else -> "$reportsText\n\n--- thread diagnostics ---\n$diagnosticsText"
         }
     }
 

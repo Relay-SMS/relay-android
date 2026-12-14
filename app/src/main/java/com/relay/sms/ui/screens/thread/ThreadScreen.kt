@@ -161,6 +161,8 @@ import com.relay.sms.data.stickers.SignalPackMessage
 import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.data.stickers.parseSignalPackMessage
 import com.relay.sms.data.voice.VoicePlaybackController
+import com.relay.sms.diagnostics.FrameGapStats
+import com.relay.sms.diagnostics.ThreadOpenTrace
 import com.relay.sms.domain.model.Attachment
 import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.PhoneAddress
@@ -385,6 +387,32 @@ fun ThreadScreen(
         MaterialTheme.colorScheme.background,
     ) ?: MaterialTheme.colorScheme.background
     val listState = rememberLazyListState()
+    // Thread-open diagnostics (toggle-only, default off): frame
+    // marks for the first seconds of the open — first frame
+    // after the window lands, then a frame-gap summary. Null
+    // trace (off) means this effect returns at once.
+    LaunchedEffect(conversationId) {
+        val trace = ThreadOpenTrace.current(conversationId) ?: return@LaunchedEffect
+        trace.mark("screen")
+        val stats = FrameGapStats()
+        try {
+            while (trace.elapsedMs() < 5_000L) {
+                withFrameNanos { frameTime ->
+                    stats.onFrame(frameTime)
+                    if (!viewModel.state.value.isLoading) {
+                        trace.markFirstFrame(
+                            "visible=" +
+                                listState.layoutInfo.visibleItemsInfo.size,
+                        )
+                    }
+                }
+            }
+        } finally {
+            if (trace.elapsedMs() > 500L) {
+                trace.mark("frames", stats.summary(trace.elapsedMs()))
+            }
+        }
+    }
     val formatters = rememberChatFormatters()
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -4869,6 +4897,7 @@ private fun DestructiveConfirmDialog(
         confirmButton = {
             FilledTonalButton(
                 onClick = onConfirm,
+                modifier = Modifier.heightIn(min = 40.dp),
                 // 🔴 v1.27.4 — LE LIBELLÉ SUIT LA TEINTE, il n'est plus blanc par principe.
                 //
                 // Ce bouton sert DEUX teintes : le rouge [BrandDanger] par défaut, et l'orange

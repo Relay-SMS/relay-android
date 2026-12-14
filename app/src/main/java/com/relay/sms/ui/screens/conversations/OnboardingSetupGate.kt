@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -246,12 +247,12 @@ internal fun OnboardingSetupGate(
                 OnboardingStep.DefaultSms -> {
                     Text(stringResource(R.string.error_not_default_app))
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = onSetDefault) {
+                    Button(onClick = onSetDefault, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.settings_set_default))
                     }
                     // Tablet path: link to the hub phone instead of
                     // becoming the default SMS app.
-                    TextButton(onClick = onOpenLinkedDevices) {
+                    TextButton(onClick = onOpenLinkedDevices, modifier = Modifier.heightIn(min = 40.dp)) {
                         Text(stringResource(R.string.linked_devices_title))
                     }
                 }
@@ -262,10 +263,11 @@ internal fun OnboardingSetupGate(
                         onClick = {
                             contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
                         },
+                        modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.conversations_contacts_banner_action))
                     }
-                    TextButton(onClick = { contactsResolved = true }) {
+                    TextButton(onClick = { contactsResolved = true }, modifier = Modifier.heightIn(min = 40.dp)) {
                         Text(stringResource(R.string.onboarding_not_now))
                     }
                 }
@@ -323,7 +325,7 @@ internal fun CoreSmsPermissionBannerIfNeeded(
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Text(stringResource(R.string.onboarding_core_sms_missing))
-            TextButton(onClick = onEnable) {
+            TextButton(onClick = onEnable, modifier = Modifier.heightIn(min = 40.dp)) {
                 Text(stringResource(R.string.notifications_off_fix))
             }
         }

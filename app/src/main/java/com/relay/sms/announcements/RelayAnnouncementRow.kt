@@ -61,11 +61,16 @@ import com.relay.sms.R
 import com.relay.sms.domain.announcements.RelayAnnouncementsSummary
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.screens.conversations.categoryLabel
+import com.relay.sms.ui.screens.license.ProExplainDialog
+import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.BrandDanger
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
@@ -488,6 +493,17 @@ private fun RelayAnnouncementActionsSheet(
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
             )
+            // Assigning to a category is organizing: Pro
+            // (Kristin 2026-12-14) — dimmed with the PRO pill
+            // on Free, and the tap explains instead of opening
+            // the picker. Mute and Delete stay Free.
+            val categoryIsPro = rememberIsPro()
+            var categoryExplainOpen by remember { mutableStateOf(false) }
+            if (categoryExplainOpen) {
+                ProExplainDialog(ProFeature.CUSTOM_CATEGORIES) {
+                    categoryExplainOpen = false
+                }
+            }
             ListItem(
                 leadingContent = {
                     Icon(Icons.Outlined.Label, contentDescription = null)
@@ -495,7 +511,20 @@ private fun RelayAnnouncementActionsSheet(
                 headlineContent = {
                     Text(stringResource(R.string.custom_category_assign))
                 },
-                modifier = Modifier.clickable(onClick = onMoveToCategory),
+                trailingContent = if (categoryIsPro) {
+                    null
+                } else {
+                    ({ ProPill() })
+                },
+                modifier = Modifier
+                    .proDim(categoryIsPro)
+                    .clickable {
+                        if (categoryIsPro) {
+                            onMoveToCategory()
+                        } else {
+                            categoryExplainOpen = true
+                        }
+                    },
             )
             ListItem(
                 leadingContent = {

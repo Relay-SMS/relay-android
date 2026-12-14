@@ -14,9 +14,14 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Barebones licensing — the entitlement model shared by every gate.
  *
- * Exactly these features are Pro (Kristin, 2026-12-11): linking / local
- * sync, Vault, custom categories and smart filters (including custom
- * rules; the built-in categories stay free), PDF export, Safety call /
+ * Exactly these features are Pro (Kristin, 2026-12-11; category
+ * organizing widened 2026-12-14): linking / local
+ * sync, Vault, organizing categories and smart filters — assigning,
+ * creating, renaming, reordering or editing ANY category, built-in
+ * or custom, plus custom filter rules (the built-in smart-filter
+ * tabs themselves stay free: they show, file and can be selected,
+ * and the master Show-categories toggle turns them all on or off;
+ * see [CategoryOrganizationPolicy]), PDF export, Safety call /
  * Emergency mode, notes backup / import / export, sticker packs beyond
  * [FREE_STICKER_PACK_LIMIT] installed and creating custom sticker packs
  * (own ZIP / image collection / picked images; Signal and Telegram
@@ -25,7 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * category delete-after-24-hours (mark read, mute and delete-all stay free;
  * already-enabled auto-delete keeps running after a lapse),
  * and custom filter rules (built-in spam/basic category filtering
- * stays free; existing rules keep filing after a lapse).
+ * stays free; existing rules are kept but disabled after a lapse,
+ * delete-only).
  * Everything else — end-to-end encryption, HD media, basic (.smsbk)
  * backup, smart actions, chat colors, basic spam filtering, one-time
  * scheduling — is free and must never be gated; [ProFeature] is the
@@ -40,6 +46,11 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class ProFeature {
     LINKED_DEVICES,
     VAULT,
+
+    // Organizing ANY category (built-in or custom) and authoring
+    // custom filter rules; shown to users as "Organizing
+    // categories". The enum name predates the 2026-12-14 widening
+    // from custom-only and is kept to avoid churn.
     CUSTOM_CATEGORIES,
     PDF_EXPORT,
     SAFETY_EMERGENCY,

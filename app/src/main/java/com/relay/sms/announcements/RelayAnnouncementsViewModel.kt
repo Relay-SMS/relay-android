@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.relay.sms.domain.announcements.RelayAnnouncement
 import com.relay.sms.domain.announcements.RelayAnnouncementsSummary
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.repository.RelayAnnouncementsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -66,9 +67,15 @@ class RelayAnnouncementsViewModel @Inject constructor(
 
     /**
      * Moves Relay Official to a category: a built-in OR a custom
-     * category, single assignment like a note (both null = Personal).
+     * category, single assignment like a note (both null =
+     * Personal). Assigning is organizing: Pro (Kristin
+     * 2026-12-14); the row prompts instead on Free, and this is
+     * the backstop so no path assigns for free.
      */
     fun setCategory(category: MessageCategory?, customCategoryId: Long?) {
-        viewModelScope.launch { repository.setCategory(category, customCategoryId) }
+        viewModelScope.launch {
+            if (!ProEntitlement.isPro) return@launch
+            repository.setCategory(category, customCategoryId)
+        }
     }
 }

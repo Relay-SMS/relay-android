@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,6 +99,7 @@ fun BanniereRoleSmsManquant(
             // large buttons app-wide.
             Button(
                 onClick = onCorriger,
+                modifier = Modifier.heightIn(min = 40.dp),
                 shape = RoundedCornerShape(50),
             ) {
                 Text(

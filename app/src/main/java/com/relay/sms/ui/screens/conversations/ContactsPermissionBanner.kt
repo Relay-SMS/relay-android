@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -150,7 +151,7 @@ private fun ContactsPermissionBanner(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) {
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 40.dp)) {
                     Text(stringResource(R.string.conversations_contacts_banner_dismiss))
                 }
                 Spacer(Modifier.size(8.dp))
@@ -165,6 +166,7 @@ private fun ContactsPermissionBanner(
                 val isDark = surfaceLuma < 0.5f
                 FilledTonalButton(
                     onClick = onEnable,
+                    modifier = Modifier.heightIn(min = 40.dp),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = if (isDark) Color(0xFFE5EAFD) else cs.primary,

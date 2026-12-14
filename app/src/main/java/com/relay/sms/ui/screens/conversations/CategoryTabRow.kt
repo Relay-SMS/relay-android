@@ -139,10 +139,11 @@ fun CategoryTabRow(
 @Composable
 private fun ManageCategoriesPill(onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    // Barebones licensing — custom categories are Pro: dimmed to 50%
-    // with the PRO pill for free users. The tap still opens the
-    // management screen to look around (Kristin 2026-12-13, like
-    // linked devices); create/edit actions inside prompt instead.
+    // Organizing categories is Pro (Kristin 2026-12-14): dimmed
+    // to 50% with the PRO pill for free users. The tap still
+    // opens the management screen to look around (2026-12-13,
+    // like linked devices); organizing inside prompts instead.
+    // Selecting a tab itself stays Free.
     val isPro = rememberIsPro()
     Box(contentAlignment = Alignment.Center) {
         Box(

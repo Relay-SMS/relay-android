@@ -34,7 +34,8 @@ import com.relay.sms.ui.theme.onBrandBlue
 
 /**
  * Primary action button of the Relay design system: full-width, brand blue with white
- * 16sp regular text, fully rounded (pill), 14dp vertical padding. Pressed state darkens
+ * 16sp regular text, fully rounded (pill), 48dp tall like the composer/search
+ * box. Pressed state darkens
  * to [brandBluePressed] and scales to 0.99.
  *
  * Round 20 — the blue is dynamic-aware ([brandBlue] / [onBrandBlue]): the fixed
@@ -62,6 +63,7 @@ fun RelayPrimaryButton(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .scale(pressScale),
         enabled = enabled,
         interactionSource = interactionSource,
@@ -83,7 +85,8 @@ fun RelayPrimaryButton(
  * of every dialog/sheet wears this instead of plain blue text. Same fill,
  * pressed darkening, scale, and label style as [RelayPrimaryButton], but
  * sized to its label so it sits beside a Cancel text button in a dialog's
- * button row. Cancel stays [RelayTextButton].
+ * button row. Popup/banner buttons are uniformly 40dp pills; primary
+ * buttons and inputs are 48dp. Cancel stays [RelayTextButton].
  */
 @Composable
 fun RelayPillButton(
@@ -101,7 +104,7 @@ fun RelayPillButton(
     Button(
         onClick = onClick,
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 40.dp)
             .scale(pressScale),
         enabled = enabled,
         interactionSource = interactionSource,
@@ -143,7 +146,7 @@ fun RelayDestructivePillButton(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 40.dp)
             .scale(pressScale),
         enabled = enabled,
         interactionSource = interactionSource,
@@ -154,7 +157,7 @@ fun RelayDestructivePillButton(
             disabledContainerColor = cs.error.copy(alpha = 0.38f),
             disabledContentColor = cs.onError.copy(alpha = 0.6f),
         ),
-        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 10.dp),
     ) {
         Text(text = text, style = RelayText.ButtonText)
     }
@@ -174,7 +177,7 @@ fun relayPopupActionColor(): Color {
 }
 
 /**
- * Text action button: 16sp text with no background and a 44dp minimum hit area.
+ * Text action button: 16sp text with no background and a 40dp minimum hit area.
  * Pass [confirm] = true for the confirming action of a dialog, which renders 600 weight
  * instead of 400. Colour: [relayPopupActionColor].
  */
@@ -197,8 +200,10 @@ fun RelayTextButton(
 }
 
 /**
- * Destructive action button: same geometry as [RelayTextButton] but in the error red
- * — for delete / block / leave actions.
+ * Destructive action button: the compact pill geometry of [RelayPillButton]
+ * (40dp, sized to its label) in the error red — the main action of a delete /
+ * block / leave popup wears a pill like Save does, never plain red text
+ * (Kristin 2026-12-14). Cancel stays [RelayTextButton].
  *
  * Phase 8 — the red comes from the colour scheme: the fixed `#D7263D` was 3.47:1 on
  * the dark canvas. The light scheme keeps `#D7263D`.
@@ -210,14 +215,31 @@ fun RelayDestructiveButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    RelayTextButtonContent(
-        text = text,
-        onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        color = MaterialTheme.colorScheme.error,
-        textStyle = RelayText.ButtonText,
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.99f else 1f,
+        label = "relayDestructivePressScale",
     )
+    val cs = MaterialTheme.colorScheme
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .scale(pressScale),
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(50),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = cs.error,
+            contentColor = cs.onError,
+            disabledContainerColor = cs.error.copy(alpha = 0.38f),
+            disabledContentColor = cs.onError.copy(alpha = 0.6f),
+        ),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+    ) {
+        Text(text = text, style = RelayText.ButtonText)
+    }
 }
 
 @Composable
@@ -231,7 +253,7 @@ private fun RelayTextButtonContent(
 ) {
     TextButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 44.dp),
+        modifier = modifier.heightIn(min = 40.dp),
         enabled = enabled,
         shape = RoundedCornerShape(50),
         colors = ButtonDefaults.textButtonColors(

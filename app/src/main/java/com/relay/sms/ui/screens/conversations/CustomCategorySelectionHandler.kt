@@ -139,9 +139,10 @@ class CustomCategorySelectionHandler(
      * at once (see
      * [CustomCategoryRepository.setExplicitAssignment]). Saving an
      * empty set on both sides clears the assignment — the
-     * conversation falls back to its classifier category. The paid
-     * gate applies when custom categories are involved (hook point
-     * 2); a built-in-only assignment is never gated.
+     * conversation falls back to its classifier category.
+     * Assigning is organizing, so the paid gate applies to every
+     * save, built-in-only included (Kristin 2026-12-14); existing
+     * assignments stay effective on Free, just not editable.
      */
     fun setExplicitAssignment(
         conversationId: Long,
@@ -150,7 +151,7 @@ class CustomCategorySelectionHandler(
     ) {
         scope.launch {
             val repo = repo ?: return@launch
-            if (customCategoryIds.isNotEmpty() && !repo.isCustomCategoriesAllowed()) return@launch
+            if (!repo.isCustomCategoriesAllowed()) return@launch
             repo.setExplicitAssignment(conversationId, builtinCategories, customCategoryIds)
         }
     }

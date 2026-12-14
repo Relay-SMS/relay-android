@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -106,6 +108,8 @@ fun RelayTextField(
      * the field as usual.
      */
     onPasteImages: ((List<Uri>) -> Unit)? = null,
+    /** Fill behind the field; defaults to the design-system surfaceVariant. */
+    containerColor: Color? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
@@ -117,8 +121,9 @@ fun RelayTextField(
     val placeholderColor = placeholderBase.copy(alpha = if (enabled) 1f else 0.38f)
     Box(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(cornerRadius))
-            .background(cs.surfaceVariant)
+            .background(containerColor ?: cs.surfaceVariant)
             .padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {
