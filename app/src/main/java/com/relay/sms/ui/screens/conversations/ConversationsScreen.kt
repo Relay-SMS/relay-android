@@ -99,6 +99,14 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
+import com.relay.sms.announcements.RelayAnnouncementRow
+import com.relay.sms.announcements.RelayAnnouncementsViewModel
+import com.relay.sms.announcements.announcementBlockedListItem
+import com.relay.sms.announcements.announcementListItem
+import com.relay.sms.announcements.announcementRowsAbsent
+import com.relay.sms.announcements.mergeAnnouncementItem
+import com.relay.sms.announcements.relayOfficialBlockedItem
+import com.relay.sms.announcements.showBlockedSection
 import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.domain.categories.CustomCategory
@@ -259,6 +267,8 @@ fun ConversationsScreen(
     onOpenThreadAtMessage: (Long, Long) -> Unit = { id, _ -> onOpenThread(id) },
     /** Notes — a note row opens the note thread. */
     onOpenNote: (Long) -> Unit = {},
+    /** Relay Official — the row opens its view-only thread. */
+    onOpenAnnouncements: () -> Unit = {},
     onCompose: () -> Unit,
     onComposeGroup: () -> Unit = {},
     /** Morning bundle — 3-dot menu "New note" (naming step). */
@@ -284,6 +294,7 @@ fun ConversationsScreen(
     onOpenCustomCategories: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     viewModel: ConversationsViewModel = hiltViewModel(),
+    announcementsViewModel: RelayAnnouncementsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     // Barebones licensing — the Pro feature whose explain dialog is
@@ -829,6 +840,25 @@ fun ConversationsScreen(
             // The disambiguation number under a shared name is
             // opt-in (Settings → Appearance, off by default).
             val showDuplicateNameNumber = state.settings.conversations.showDuplicateNameNumber
+            // Relay Official — the row for this list, or null
+            // (extracted: Detekt complexity ceiling). Seeding the
+            // built-in catalog happens inside, on main-list open.
+            val announcementItem = announcementListItem(
+                viewModel = announcementsViewModel,
+                archived = archived,
+                selectedCategory = state.selectedCategory,
+                selectedCustomCategoryId = state.selectedCustomCategoryId,
+                query = if (searchOpen) viewModel.searchInput else "",
+                knownCustomCategoryIds = state.customCategories
+                    .mapTo(HashSet()) { it.id },
+            )
+            // Relay Official blocked: hidden from the active list,
+            // shown in the Blocked section below (the unblock path,
+            // like a blocked conversation).
+            val blockedAnnouncement = announcementBlockedListItem(
+                viewModel = announcementsViewModel,
+                archived = archived,
+            )
             when {
                 state.isImporting -> ImportingPlaceholder(
                     count = state.importedCount,
@@ -836,7 +866,8 @@ fun ConversationsScreen(
                     phase = state.importPhase,
                 )
                 state.isLoading -> Unit
-                state.sansAucunResultat(messageHits) -> {
+                state.sansAucunResultat(messageHits) &&
+                    announcementRowsAbsent(announcementItem, blockedAnnouncement) -> {
                     ConversationsEmptyContent(
                         mode = state.settings.mode,
                         isDefaultSmsApp = state.isDefaultSmsApp,
@@ -868,7 +899,11 @@ fun ConversationsScreen(
                     // below): notes are never blocked, so every note
                     // item is active. [activeListItems] is extracted
                     // (Detekt complexity ceiling).
-                    val activeItems = activeListItems(state.items)
+                    val activeItems = mergeAnnouncementItem(
+                        activeListItems(state.items),
+                        announcementItem,
+                        state.settings.conversations.sortMode,
+                    )
                     // Round 4 — pinned chats get their own "Pinned" section above
                     // "Chats", like Kristin's list screenshot (see
                     // [conversationSections]). While the search pill is open the
@@ -1045,6 +1080,10 @@ fun ConversationsScreen(
                             showAvatars = state.settings.conversations.showAvatars,
                             previewLines = state.settings.conversations.previewLines.coerceIn(1, 2),
                             onOpenNote = onOpenNote,
+                            onOpenAnnouncements = onOpenAnnouncements,
+                            onDeleteAnnouncements = announcementsViewModel::deleteConversation,
+                            onSetAnnouncementsMuted = announcementsViewModel::setMuted,
+                            onSetAnnouncementsCategory = announcementsViewModel::setCategory,
                             onDeleteNote = viewModel::deleteNote,
                             onToggleNotePinned = viewModel::toggleNotePinned,
                             onToggleNoteArchived = viewModel::toggleNoteArchived,
@@ -1074,7 +1113,7 @@ fun ConversationsScreen(
                         ),
                     )
 
-                    if (blockedConversations.isNotEmpty()) {
+                    if (showBlockedSection(blockedConversations.isNotEmpty(), blockedAnnouncement)) {
                         item(key = "header-blocked", contentType = "header") {
                             Text(
                                 text = stringResource(R.string.conversations_section_blocked)
@@ -1141,6 +1180,19 @@ fun ConversationsScreen(
                             )
                         }
                     }
+
+                    // Relay Official blocked — its row in the Blocked
+                    // section (name + "Blocked" only, tap opens the
+                    // thread/details, long-press Unblock/Delete),
+                    // after the blocked conversations. Extracted:
+                    // Detekt complexity ceiling.
+                    relayOfficialBlockedItem(
+                        summary = blockedAnnouncement,
+                        showAvatars = state.settings.conversations.showAvatars,
+                        onOpen = onOpenAnnouncements,
+                        onUnblock = { announcementsViewModel.setBlocked(false) },
+                        onDelete = announcementsViewModel::deleteConversation,
+                    )
 
                     // v1.28.8 (issue #17) — les messages dont le TEXTE correspond, sous les
                     // conversations.
@@ -1515,6 +1567,7 @@ private fun activeListItems(items: List<ConversationListItem>): List<Conversatio
     items.filter { item ->
         when (item) {
             is ConversationListItem.NoteItem -> true
+            is ConversationListItem.AnnouncementItem -> true
             is ConversationListItem.ConversationItem -> !item.conversation.blocked
         }
     }
@@ -1528,6 +1581,7 @@ private fun activeListItems(items: List<ConversationListItem>): List<Conversatio
 private fun listItemKey(item: ConversationListItem): String = when (item) {
     is ConversationListItem.ConversationItem -> "c-${item.conversation.id}"
     is ConversationListItem.NoteItem -> "n-${item.note.id}"
+    is ConversationListItem.AnnouncementItem -> "relay-announcements"
 }
 
 /**
@@ -1544,6 +1598,13 @@ private fun LazyItemScope.ListItemRow(
     showAvatars: Boolean,
     previewLines: Int,
     onOpenNote: (Long) -> Unit,
+    onOpenAnnouncements: () -> Unit = {},
+    onDeleteAnnouncements: () -> Unit = {},
+    onSetAnnouncementsMuted: (Boolean) -> Unit = {},
+    onSetAnnouncementsCategory: (
+        com.relay.sms.domain.categories.MessageCategory?,
+        Long?,
+    ) -> Unit = { _, _ -> },
     onDeleteNote: (Long) -> Unit,
     onToggleNotePinned: (Note) -> Unit,
     onToggleNoteArchived: (Note) -> Unit,
@@ -1557,6 +1618,18 @@ private fun LazyItemScope.ListItemRow(
 ) {
     when (item) {
         is ConversationListItem.ConversationItem -> conversationItem(item.conversation)
+        is ConversationListItem.AnnouncementItem -> {
+            RelayAnnouncementRow(
+                summary = item.summary,
+                showAvatars = showAvatars,
+                previewLines = previewLines,
+                onOpen = onOpenAnnouncements,
+                onDelete = onDeleteAnnouncements,
+                onSetMuted = onSetAnnouncementsMuted,
+                customCategories = customCategories,
+                onSetCategory = onSetAnnouncementsCategory,
+            )
+        }
         is ConversationListItem.NoteItem -> {
             val note = item.note
             SwipeableNoteRow(

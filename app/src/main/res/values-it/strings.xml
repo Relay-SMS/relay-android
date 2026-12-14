@@ -1429,7 +1429,7 @@
     <string name="about_feat_ui_label">Interfaccia fluida</string>
     <string name="about_feat_ui_desc">Compose + ricomposizione isolata per ogni bolla. Ordinamento delle conversazioni nel menu a tre punti.</string>
     <string name="about_feat_noads_label">Zero pubblicità, zero tracker</string>
-    <string name="about_feat_noads_desc">Nessuna analisi, nessun servizio Google. Internet serve solo per la ricerca di GIF (Klipy), l\'anteprima dei link, l\'anteprima delle mappe e la sincronizzazione tra dispositivi; gli MMS usano il servizio dati del tuo operatore.</string>
+    <string name="about_feat_noads_desc">Nessuna analisi, nessun servizio Google. Internet serve solo per la ricerca di GIF (Klipy), l’anteprima dei link, l’anteprima delle mappe e la sincronizzazione tra dispositivi; gli MMS usano il servizio dati del tuo operatore.</string>
 
     <!-- Help recipes (7 titles + steps) -->
     <string name="about_help_default_title">Impostare come app SMS predefinita</string>
@@ -1955,4 +1955,9 @@
     <string name="schedule_with_repeat">Programma con ripetizione…</string>
     <string name="scheduled_repeats_until">fino al %1$s</string>
     <string name="scheduled_repeats_left">%1$d rimanenti</string>
+    <string name="announcements_name">Relay Official</string>
+    <string name="announcements_subtitle">Novità e annunci</string>
+    <string name="announcements_delete_title">Eliminare questa conversazione?</string>
+    <string name="announcements_delete_body">Questi annunci Relay verranno eliminati e non torneranno. Una futura versione dell’app potrà avviare una nuova conversazione Relay Official.</string>
+    <string name="announcements_read_only">Qui compaiono solo annunci importanti di Relay. Non puoi rispondere a questa conversazione.</string>
 </resources>

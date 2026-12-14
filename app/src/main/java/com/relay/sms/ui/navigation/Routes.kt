@@ -63,6 +63,11 @@ import kotlinx.serialization.Serializable
  * a note thread like a conversation thread. */
 @Serializable data class NoteThread(val noteId: Long) : Route
 
+/** Relay Official — the built-in, view-only announcement conversation.
+ * "Thread" in the name for the same AppRoot slide-back reason as
+ * [NoteThread]. No argument: there is exactly one such conversation. */
+@Serializable data object AnnouncementsThread : Route
+
 /**
  * Issue #59 — les photos et vidéos d'une conversation. Pas de « Thread » dans le nom : `AppRoot` repère
  * l'écran de fil par `route.contains("Thread")`.

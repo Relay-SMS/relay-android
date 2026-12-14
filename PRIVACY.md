@@ -11,13 +11,15 @@ Relay (`com.relay.sms`) is published by **Relay Messaging**. See also the [terms
 ## What we collect
 
 **Nothing.** Relay does not collect, transmit or aggregate any personal data of any kind —
-with three exceptions, all user-initiated: when you search for a GIF, the words you type are sent
+with a few narrow exceptions: when you search for a GIF, the words you type are sent
 to Klipy so it can return matching GIFs; when a message contains a link, Relay fetches that
 page once to show a preview card; and when a message contains a street address and you tap
 "Load map preview", Relay sends the address to Nominatim to geocode it and fetches a static map
-image (see [Network use](#network-use) below). Relay itself keeps
-nothing from those exchanges beyond the GIF you choose to send, the preview it shows you and the
-cached map coordinates.
+image (see [Network use](#network-use) below). Relay itself keeps nothing from those exchanges
+beyond the GIF you choose to send, the preview it shows you and the cached map coordinates, on
+your device. Major Relay announcements (the "Relay Official" conversation) are built into the
+app itself: nothing is downloaded, nothing about you is sent, and whether you read one is
+never reported anywhere.
 Linking a computer changes nothing about this: the phone and the computer talk directly to each
 other on your local Wi-Fi network — no Relay server, no cloud, nothing leaves the network.
 
@@ -68,9 +70,13 @@ devices whose public key you stored by scanning their pairing code, and only aft
 they hold the matching private key; the traffic never leaves your Wi-Fi network, and there is no
 Relay server or cloud account involved. The server can be turned off in Settings → Linked
 devices; the app then works fully standalone. That is the only network use in the app: no update
-check, no remote configuration, no analytics ping, no crash report. If the permission is blocked,
-the app still works — GIF search just returns nothing, links show no preview, map previews just
-don't load, and no computer can link. (The permission was removed in 1.28.13, when the app made
+check, no remote configuration, no analytics ping, no crash report. Major Relay announcements
+are not a network use at all: they are built into the app itself and appear as a local
+"Relay Official" conversation when you update — a major new feature, an important improvement
+or a significant announcement, never routine fixes and never advertising. You can mute,
+categorise, block or delete that conversation like any other, and deleted announcements never
+come back. If the permission is blocked, the app still works — GIF search just returns
+nothing, links show no preview, map previews just don't load, and no computer can link. (The permission was removed in 1.28.13, when the app made
 no network call at all; it returned for GIF search, then for link previews, then for map
 previews, and now for linked devices.)
 

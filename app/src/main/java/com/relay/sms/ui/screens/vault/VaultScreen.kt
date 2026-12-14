@@ -1262,6 +1262,10 @@ private fun VaultList(
                             onLongClick = { onShowNoteActions(note.id) },
                         )
                     }
+                    // Relay announcements never enter the Vault (the
+                    // row is main-list only and cannot be vaulted);
+                    // the branch exists for exhaustiveness.
+                    is ConversationListItem.AnnouncementItem -> Unit
                 }
             },
         )

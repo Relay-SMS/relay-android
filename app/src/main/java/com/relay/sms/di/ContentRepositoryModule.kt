@@ -7,6 +7,7 @@
 
 package com.relay.sms.di
 
+import com.relay.sms.data.announcements.RelayAnnouncementsRepositoryImpl
 import com.relay.sms.data.backup.NotesBackupService
 import com.relay.sms.data.categories.CustomCategoryRepositoryImpl
 import com.relay.sms.data.notes.NoteAttachmentResolverImpl
@@ -16,6 +17,7 @@ import com.relay.sms.domain.backup.NotesBackupRestorer
 import com.relay.sms.domain.notes.NoteAttachmentResolver
 import com.relay.sms.domain.repository.CustomCategoryRepository
 import com.relay.sms.domain.repository.NoteRepository
+import com.relay.sms.domain.repository.RelayAnnouncementsRepository
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPackGate
 import com.relay.sms.stickers.StickerPackGateImpl
@@ -62,6 +64,12 @@ abstract class ContentRepositoryModule {
 
     @Binds @Singleton
     abstract fun bindNoteAttachmentResolver(impl: NoteAttachmentResolverImpl): NoteAttachmentResolver
+
+    /** Relay Official — the built-in announcement conversation. */
+    @Binds @Singleton
+    abstract fun bindRelayAnnouncementsRepository(
+        impl: RelayAnnouncementsRepositoryImpl,
+    ): RelayAnnouncementsRepository
 
     /** Notes phase 1 — the `.notebk` restore port, mirroring the `.smsbk` one above. */
     @Binds @Singleton

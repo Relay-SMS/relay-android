@@ -1947,4 +1947,9 @@
     <string name="schedule_with_repeat">Schedule with repeat…</string>
     <string name="scheduled_repeats_until">until %1$s</string>
     <string name="scheduled_repeats_left">%1$d left</string>
+    <string name="announcements_name">Relay Official</string>
+    <string name="announcements_subtitle">News and Announcements</string>
+    <string name="announcements_delete_title">Delete this conversation?</string>
+    <string name="announcements_delete_body">These Relay announcements will be deleted and won\'t come back. A future app version can start a new Relay Official conversation.</string>
+    <string name="announcements_read_only">Only major Relay announcements appear here. You can\'t reply to this conversation.</string>
 </resources>

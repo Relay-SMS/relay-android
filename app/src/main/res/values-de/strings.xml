@@ -1925,4 +1925,9 @@
     <string name="schedule_with_repeat">Mit Wiederholung planen…</string>
     <string name="scheduled_repeats_until">bis %1$s</string>
     <string name="scheduled_repeats_left">noch %1$d</string>
+    <string name="announcements_name">Relay Official</string>
+    <string name="announcements_subtitle">Neuigkeiten und Ankündigungen</string>
+    <string name="announcements_delete_title">Diese Unterhaltung löschen?</string>
+    <string name="announcements_delete_body">Diese Relay-Ankündigungen werden gelöscht und kommen nicht zurück. Eine künftige App-Version kann eine neue Relay-Official-Unterhaltung beginnen.</string>
+    <string name="announcements_read_only">Hier erscheinen nur wichtige Relay-Ankündigungen. Sie können auf diese Unterhaltung nicht antworten.</string>
 </resources>

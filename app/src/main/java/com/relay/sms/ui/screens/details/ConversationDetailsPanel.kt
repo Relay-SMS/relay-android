@@ -405,14 +405,15 @@ fun NoteDetailsPanel(
 }
 
 /**
- * The shared panel shell: the [Dialog], the scrim, and the 300ms
+ * The shared panel shell (also Relay Official's details panel):
+ * the [Dialog], the scrim, and the 300ms
  * slide-in from the right / slide-out. The dialog unmounts only
  * after the slide-out finishes ([onDismiss] fires after the delay),
  * so the exit animation always plays. The content gets [onClose]
  * (back arrow, scrim tap, or any in-panel close).
  */
 @Composable
-private fun DetailsPanelShell(
+internal fun DetailsPanelShell(
     onDismiss: () -> Unit,
     content: @Composable (onClose: () -> Unit) -> Unit,
 ) {

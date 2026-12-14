@@ -7,6 +7,7 @@
 
 package com.relay.sms.ui.screens.conversations
 
+import com.relay.sms.domain.announcements.RelayAnnouncementsSummary
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.Note
 
@@ -50,5 +51,24 @@ sealed interface ConversationListItem {
         override val pinned: Boolean get() = note.pinned
         override val archived: Boolean get() = note.archived
         override val isUnread: Boolean get() = false
+    }
+
+    /**
+     * Relay Official — the built-in announcement conversation (major
+     * items only). Same sealed-type reasoning as notes, stronger: it
+     * is not an SMS conversation at all (no address, no thread, no
+     * SMS path may ever see it), so it carries only its summary —
+     * which does carry the normal local controls (muted, blocked,
+     * category). Never pinned, never archived; unread until the
+     * thread is opened; blocked rows never join the active list
+     * (the Blocked section renders them separately).
+     */
+    data class AnnouncementItem(
+        val summary: RelayAnnouncementsSummary,
+    ) : ConversationListItem {
+        override val sortKey: Long get() = summary.lastPublishedAt
+        override val pinned: Boolean get() = false
+        override val archived: Boolean get() = false
+        override val isUnread: Boolean get() = summary.unreadCount > 0
     }
 }

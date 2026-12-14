@@ -35,6 +35,7 @@ import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.data.local.db.dao.NotePinDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
+import com.relay.sms.data.local.db.dao.RelayAnnouncementDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
 import com.relay.sms.data.local.db.dao.StickerPackDao
 import com.relay.sms.data.local.db.dao.SyncedContactDao
@@ -127,6 +128,10 @@ object DatabaseModule {
         db.e2eGroupDistributionDao()
 
     @Provides fun e2eGroupLeaveDao(db: AppDatabase): E2eGroupLeaveDao = db.e2eGroupLeaveDao()
+
+    // Relay Official (schema v50) — the built-in announcement conversation.
+    @Provides fun relayAnnouncementDao(db: AppDatabase): RelayAnnouncementDao =
+        db.relayAnnouncementDao()
 
     // Edit/delete (schema v41) — the pending/tombstone mutation table.
     @Provides fun e2eMessageMutationDao(db: AppDatabase): E2eMessageMutationDao =

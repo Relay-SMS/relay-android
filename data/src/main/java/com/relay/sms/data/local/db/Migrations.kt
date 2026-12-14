@@ -1463,6 +1463,41 @@ object Migrations {
         }
     }
 
+    /**
+     * Relay Official: the built-in announcement conversation's three
+     * tables (visible built-in announcements, deleted-id tombstones,
+     * and the singleton mute/block/category state). Strictly
+     * additive, born empty — the 1.0.0 announcement is seeded from
+     * the built-in catalog on the first main-list open; nothing is
+     * ever fetched.
+     */
+    val MIGRATION_49_50: Migration = object : Migration(49, 50) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `relay_announcements` (" +
+                    "`id` TEXT NOT NULL, `title` TEXT NOT NULL, `body` TEXT NOT NULL, " +
+                    "`published_at` INTEGER NOT NULL, " +
+                    "`read` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_relay_announcements_published_at` " +
+                    "ON `relay_announcements` (`published_at`)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `relay_announcement_tombstones` (" +
+                    "`id` TEXT NOT NULL, `deleted_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `relay_announcement_state` (" +
+                    "`id` INTEGER NOT NULL, " +
+                    "`muted` INTEGER NOT NULL DEFAULT 0, " +
+                    "`blocked` INTEGER NOT NULL DEFAULT 0, " +
+                    "`category` TEXT, `custom_category_id` INTEGER, " +
+                    "PRIMARY KEY(`id`))",
+            )
+        }
+    }
+
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
@@ -1513,5 +1548,6 @@ object Migrations {
         MIGRATION_46_47,
         MIGRATION_47_48,
         MIGRATION_48_49,
+        MIGRATION_49_50,
     )
 }

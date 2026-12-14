@@ -11,13 +11,14 @@ package com.relay.sms.ui.screens.conversations
 import com.relay.sms.data.local.datastore.PeerProfileStore
 import com.relay.sms.domain.repository.BlockedNumberRepository
 import com.relay.sms.domain.repository.CustomCategoryRepository
+import com.relay.sms.domain.repository.RelayAnnouncementsRepository
 import com.relay.sms.domain.repository.ScheduledMessageRepository
 import com.relay.sms.e2e.E2eProbeManager
 import com.relay.sms.e2e.TypingIndicatorManager
 import javax.inject.Inject
 
 /**
- * Round 74 — the five nullable optional dependencies of
+ * Round 74 — the nullable optional dependencies of
  * [ConversationsViewModel], grouped so the ViewModel's
  * constructor stays under Detekt's LongParameterList threshold
  * (the five optionals pushed it to 21). All five are
@@ -27,7 +28,9 @@ import javax.inject.Inject
  * group-encrypted set, a null custom-category repo means no
  * custom tabs, a null scheduled repo means the "Scheduled"
  * menu item never shows, a null peer-profile store means no
- * pushed name / avatar ever shows.
+ * pushed name / avatar ever shows, a null announcements repo
+ * means Relay Official contributes no category tab (its row still
+ * renders from its own ViewModel).
  *
  * All nullable, same precedent as
  * [com.relay.sms.e2e.PeerActivityDeps] /
@@ -58,4 +61,7 @@ class ConversationsOptionalDeps @Inject constructor(
     // self-heal is thread-open only). Kept in the deps shape
     // so construction sites do not churn; unused.
     val probeManager: E2eProbeManager?,
+    // Relay Official — its summary, so its assigned category gets
+    // a tab (and its unread count) like a note's category does.
+    val announcementsRepo: RelayAnnouncementsRepository?,
 )

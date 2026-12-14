@@ -329,6 +329,7 @@ class CategoryFilterNotesTest {
                 scheduledRepo = null,
                 peerProfileStore = null,
                 probeManager = null,
+                announcementsRepo = null,
             ),
         )
     }

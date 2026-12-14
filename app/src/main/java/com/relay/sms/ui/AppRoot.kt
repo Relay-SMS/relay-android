@@ -39,6 +39,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.relay.sms.R
+import com.relay.sms.announcements.RelayAnnouncementsScreen
 import com.relay.sms.crashlog.SessionMarker
 import com.relay.sms.crashlog.SessionMarkerTracker
 import com.relay.sms.security.AppLockManager
@@ -47,6 +48,7 @@ import com.relay.sms.system.notifications.SafetyCallAckHolder
 import com.relay.sms.ui.components.RelaySnackbarHost
 import com.relay.sms.ui.navigation.About
 import com.relay.sms.ui.navigation.Advanced
+import com.relay.sms.ui.navigation.AnnouncementsThread
 import com.relay.sms.ui.navigation.Backup
 import com.relay.sms.ui.navigation.Blocked
 import com.relay.sms.ui.navigation.Compose
@@ -434,6 +436,7 @@ fun AppRoot() {
                 // single-top guard as a conversation row: a double
                 // tap must not stack two copies of the note).
                 onOpenNote = { id -> nav.navigate(NoteThread(id)) { launchSingleTop = true } },
+                onOpenAnnouncements = { nav.navigate(AnnouncementsThread) { launchSingleTop = true } },
                 onCompose = { nav.navigate(Compose()) },
                 onComposeGroup = { nav.navigate(Compose(groupe = true)) },
                 onNewNote = { nav.navigate(Compose(note = true)) },
@@ -458,6 +461,7 @@ fun AppRoot() {
             )
         }
         vaultDestination(nav)
+        announcementsDestination(nav)
         composable<Blocked> { BlockedNumbersScreen(onBack = { nav.popBackStack() }) }
         customCategoriesDestination(nav)
         // Feedback round 8 — Settings slides in from the right like the
@@ -1075,6 +1079,15 @@ private fun NavController.navigateToVaultGate(conversationId: Long) {
  * Media gallery destination, extracted from [AppRoot]
  * (Detekt LongMethod, like [customCategoriesDestination]).
  */
+/** Relay Official — the built-in, view-only announcement
+ * conversation, same slide as a thread. */
+private fun NavGraphBuilder.announcementsDestination(nav: NavController) {
+    composable<AnnouncementsThread>(
+        enterTransition = { glissementEntrant },
+        popExitTransition = { glissementSortant },
+    ) { RelayAnnouncementsScreen(onBack = { nav.popBackStack() }) }
+}
+
 /** Slice 1 — Linked devices, same slide as the Settings sub-screens. */
 private fun NavGraphBuilder.linkedDevicesDestination(nav: NavController) {
     composable<LinkedDevices>(

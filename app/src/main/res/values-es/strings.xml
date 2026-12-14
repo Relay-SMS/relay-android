@@ -1955,4 +1955,9 @@
     <string name="schedule_with_repeat">Programar con repetición…</string>
     <string name="scheduled_repeats_until">hasta el %1$s</string>
     <string name="scheduled_repeats_left">quedan %1$d</string>
+    <string name="announcements_name">Relay Official</string>
+    <string name="announcements_subtitle">Noticias y anuncios</string>
+    <string name="announcements_delete_title">¿Eliminar esta conversación?</string>
+    <string name="announcements_delete_body">Estos anuncios de Relay se eliminarán y no volverán. Una futura versión de la app puede iniciar una nueva conversación de Relay Official.</string>
+    <string name="announcements_read_only">Aquí solo aparecen anuncios importantes de Relay. No puedes responder a esta conversación.</string>
 </resources>

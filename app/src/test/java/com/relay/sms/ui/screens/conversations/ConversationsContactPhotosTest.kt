@@ -337,6 +337,7 @@ class ConversationsContactPhotosTest {
                 scheduledRepo = null,
                 peerProfileStore = null,
                 probeManager = null,
+                announcementsRepo = null,
             ),
         )
     }

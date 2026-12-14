@@ -247,6 +247,7 @@ class ConversationsGroupBadgeTest {
                 scheduledRepo = null,
                 peerProfileStore = null,
                 probeManager = null,
+                announcementsRepo = null,
             ),
         )
     }

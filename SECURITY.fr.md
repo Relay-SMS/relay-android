@@ -12,6 +12,9 @@ application ne le peut).
 Si vous trouvez une vulnérabilité, merci de la signaler à **support@getrelaysms.com** avec l'objet
 `Relay security report`. Nous répondons sous 5 jours ouvrés.
 
+Les annonces importantes de Relay (la conversation « Relay Official ») sont intégrées à
+l'application elle-même : aucune récupération réseau, aucun identifiant, rien n'est renvoyé.
+
 ---
 
 ## Modèle de menace

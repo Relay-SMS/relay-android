@@ -168,6 +168,7 @@ class ConversationsScheduledMenuTest {
                 scheduledRepo = scheduledRepo,
                 peerProfileStore = null,
                 probeManager = null,
+                announcementsRepo = null,
             ),
         )
     }

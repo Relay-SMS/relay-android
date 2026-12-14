@@ -58,6 +58,7 @@ class VaultDateSectionsTest {
         when (it) {
             is ConversationListItem.ConversationItem -> "c${it.conversation.id}"
             is ConversationListItem.NoteItem -> "n${it.note.id}"
+            is ConversationListItem.AnnouncementItem -> "relay"
         }
     }
 

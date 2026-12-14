@@ -51,8 +51,10 @@ encrypted device link on the local network; the keys themselves stay on the phon
 (`api.klipy.com`); link previews (Relay contacts the linked site once for its title and image —
 the site can see a preview was requested; can be turned off in Settings); downloading a sticker
 pack you choose to add, from that pack's host (for example `cdn.signal.org`, whose certificate
-Relay pins); and listening on your local network for linked devices. There is no analytics, no
-crash reporting, no remote logging, and no update check. MMS are carried by Android's own MMS
+Relay pins); and listening on your local network for linked devices. Major Relay announcements
+(the "Relay Official" conversation) are built into the app itself — no fetch, no identifier,
+nothing sent back. There is no analytics, no crash reporting, no remote logging, and no update
+check. MMS are carried by Android's own MMS
 service to your carrier's MMSC. See [PERMISSIONS.md](PERMISSIONS.md) for every permission.
 
 **Reporting.** If you find a vulnerability, please disclose it to **support@getrelaysms.com**

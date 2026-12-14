@@ -567,6 +567,7 @@ class CategoryMenuTest {
                 scheduledRepo = null,
                 peerProfileStore = null,
                 probeManager = null,
+                announcementsRepo = null,
             ),
         )
         return Harness(vm, repo, settingsFlow)

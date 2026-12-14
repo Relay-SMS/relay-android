@@ -3,7 +3,7 @@
 # Relay
 
 A modern, private SMS & MMS app for Android — built with Kotlin, Jetpack Compose and Material 3.
-No ads, no trackers, no analytics, no Google services. Internet is used only when you ask for it: GIF search and download (Klipy), link previews (can be turned off), and downloading a sticker pack you choose to add. Desktop linking runs over your local network only — no cloud, no account. The SMS Tech engine is Apache-2.0; Relay's own code and brand are reserved — see License & Copyright.
+No ads, no trackers, no analytics, no Google services. Internet is used only for GIF search and download (Klipy), link previews (can be turned off), and downloading a sticker pack you choose to add. Major Relay announcements are built into the app itself (the "Relay Official" conversation) — nothing is downloaded and nothing about you is sent. Desktop linking runs over your local network only — no cloud, no account. The SMS Tech engine is Apache-2.0; Relay's own code and brand are reserved — see License & Copyright.
 
 > **Fork note:** Relay is based on [SMS Tech](https://github.com/gitubpatrice/SMS-TECH) by Patrice Haltaya (Files Tech). It keeps the SMS Tech engine; Relay's UI and new features are © 2026 Relay Messaging.
 
@@ -118,6 +118,11 @@ Relay holds the `INTERNET` permission for these uses only:
 - **Linked devices on your local network** — the phone listens on your Wi-Fi network so your
   desktop, tablet, or second phone can connect. That traffic stays on your local network; there
   is no Relay cloud server and no account.
+- **Relay Official** — major announcements (a major new feature, an important improvement or a
+  significant announcement) are built into the app itself and appear as a local "Relay Official"
+  conversation when you update: nothing is downloaded, no identifier is sent, and nothing is
+  sent back. You can mute, categorise, block or delete it like any other conversation, and
+  deleted announcements never reappear. Never routine fixes, never advertising.
 
 Nothing else in the app uses the network: no analytics, no crash reporting, no update check
 (the About screen's links simply open in your browser when you tap them). The app still works if

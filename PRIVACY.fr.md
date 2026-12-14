@@ -72,8 +72,14 @@ serveur n'accepte que les appareils dont vous avez enregistré la clé publique 
 code d'appariement, et seulement après qu'ils ont prouvé détenir la clé privée correspondante ;
 le trafic ne quitte jamais votre réseau Wi-Fi, et aucun serveur Relay ni aucun compte cloud
 n'intervient. Le serveur se désactive dans Réglages → Appareils liés ; l'application fonctionne
-alors pleinement seule. C'est la seule utilisation réseau de l'application : aucune vérification
-de mise à jour, aucune configuration distante, aucun ping analytique, aucun rapport de plantage.
+alors pleinement seule. C'est la seule utilisation réseau de l'application : aucune
+vérification de mise à jour, aucune configuration distante, aucun ping analytique, aucun rapport
+de plantage. Les annonces importantes de Relay ne sont pas une utilisation réseau : elles sont
+intégrées à l'application elle-même et apparaissent comme une conversation locale
+« Relay Official » lorsque vous mettez l'application à jour — une nouveauté majeure, une
+amélioration importante ou une annonce significative, jamais de correctifs ordinaires et jamais
+de publicité. Vous pouvez mettre cette conversation en sourdine, la catégoriser, la bloquer ou
+la supprimer comme n'importe quelle autre, et les annonces supprimées ne reviennent jamais.
 Si la permission est bloquée, l'application fonctionne toujours — la recherche de GIF ne renvoie
 simplement rien, les liens n'affichent pas d'aperçu, les aperçus de cartes ne se chargent
 simplement pas, et aucun ordinateur ne peut se lier. (La

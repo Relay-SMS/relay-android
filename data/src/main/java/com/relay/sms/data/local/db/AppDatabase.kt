@@ -35,6 +35,7 @@ import com.relay.sms.data.local.db.dao.NoteDao
 import com.relay.sms.data.local.db.dao.NoteMessageDao
 import com.relay.sms.data.local.db.dao.NotePinDao
 import com.relay.sms.data.local.db.dao.QuickReplyDao
+import com.relay.sms.data.local.db.dao.RelayAnnouncementDao
 import com.relay.sms.data.local.db.dao.ScheduledMessageDao
 import com.relay.sms.data.local.db.dao.StickerPackDao
 import com.relay.sms.data.local.db.dao.SyncedContactDao
@@ -63,6 +64,9 @@ import com.relay.sms.data.local.db.entity.NoteAttachmentEntity
 import com.relay.sms.data.local.db.entity.NoteEntity
 import com.relay.sms.data.local.db.entity.NoteMessageEntity
 import com.relay.sms.data.local.db.entity.QuickReplyEntity
+import com.relay.sms.data.local.db.entity.RelayAnnouncementEntity
+import com.relay.sms.data.local.db.entity.RelayAnnouncementStateEntity
+import com.relay.sms.data.local.db.entity.RelayAnnouncementTombstoneEntity
 import com.relay.sms.data.local.db.entity.ScheduledMessageEntity
 import com.relay.sms.data.local.db.entity.StickerPackEntity
 import com.relay.sms.data.local.db.entity.StickerPackItemEntity
@@ -101,6 +105,9 @@ import com.relay.sms.data.local.db.entity.SyncedContactEntity
         ConversationBuiltinCategoryCrossRef::class,
         StickerPackEntity::class,
         StickerPackItemEntity::class,
+        RelayAnnouncementEntity::class,
+        RelayAnnouncementTombstoneEntity::class,
+        RelayAnnouncementStateEntity::class,
     ],
 )
 // v1.16.0 — TypeConverters pour les 3 enums MessageStatus/Type/Direction ↔ Int.
@@ -134,6 +141,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun customCategorySyncDao(): CustomCategorySyncDao
     abstract fun customFilterRuleDao(): CustomFilterRuleDao
     abstract fun stickerPackDao(): StickerPackDao
+    abstract fun relayAnnouncementDao(): RelayAnnouncementDao
 
     companion object {
         const val DATABASE_NAME = "relay.db"
@@ -380,6 +388,19 @@ abstract class AppDatabase : RoomDatabase() {
         // v49 (Relay Pro): `custom_filter_rules.name` (TEXT
         //   nullable, the optional rule label a desktop-authored
         //   rule carries). Strictly additive.
-        const val SCHEMA_VERSION = 49
+        // v50 (Relay Official): three tables neuves —
+        //   `relay_announcements` (the visible built-in
+        //   announcements of the Relay Official conversation,
+        //   seeded locally from the catalog shipped in the app —
+        //   never fetched),
+        //   `relay_announcement_tombstones` (deleted announcement
+        //   ids, so a deletion never resurrects) and
+        //   `relay_announcement_state` (the singleton mute / block /
+        //   category state, the normal-conversation controls).
+        //   Strictly additive: all three are born empty, and none
+        //   of them is a conversations/messages row, so no SMS path
+        //   (probe, presence, send, smart filter, backup, sync) can
+        //   ever see an announcement.
+        const val SCHEMA_VERSION = 50
     }
 }

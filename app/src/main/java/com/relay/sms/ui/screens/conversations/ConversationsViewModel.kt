@@ -26,6 +26,7 @@ import com.relay.sms.data.sms.DefaultSmsAppManager
 import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.di.ApplicationScope
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.announcements.RelayAnnouncementsSummary
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.CustomFilterRule
 import com.relay.sms.domain.categories.MessageCategory
@@ -617,6 +618,8 @@ class ConversationsViewModel @Inject constructor(
         // Relay Pro — rules file only while Pro is active; on
         // Free they are kept but disabled (delete-only).
         val isPro: Boolean = false,
+        // Relay Official — its summary, for the category tabs.
+        val announcementSummary: RelayAnnouncementsSummary? = null,
     )
 
     val state: StateFlow<UiState> = combine(
@@ -651,8 +654,22 @@ class ConversationsViewModel @Inject constructor(
                     optionalDeps.customCategoryRepo?.observeFilterRules()
                         ?: flowOf(emptyList()),
                     ProEntitlement.state.map { it.pro },
-                ) { builtinAssigns, filterRules, isPro ->
-                    Triple(builtinAssigns, filterRules, isPro)
+                    // Relay Official packs here too (the nested
+                    // combine still has room): its summary drives
+                    // its category tab, like a note's category.
+                    optionalDeps.announcementsRepo?.observeSummary()
+                        ?: flowOf(null),
+                ) { builtinAssigns, filterRules, isPro, announcementSummary ->
+                    NotesAndCategories(
+                        notes = emptyList(),
+                        customCategories = emptyList(),
+                        assignments = emptyMap(),
+                        selectedCustomCategoryId = null,
+                        builtinAssignments = builtinAssigns,
+                        filterRules = filterRules,
+                        isPro = isPro,
+                        announcementSummary = announcementSummary,
+                    )
                 },
             ) { notes, cats, assigns, customSel, builtinAndRules ->
                 NotesAndCategories(
@@ -660,9 +677,10 @@ class ConversationsViewModel @Inject constructor(
                     cats,
                     assigns,
                     customSel,
-                    builtinAndRules.first,
-                    builtinAndRules.second,
-                    builtinAndRules.third,
+                    builtinAndRules.builtinAssignments,
+                    builtinAndRules.filterRules,
+                    builtinAndRules.isPro,
+                    builtinAndRules.announcementSummary,
                 )
             },
         ) { _, lockState, sel, cat, notesAndCategories ->
@@ -731,12 +749,29 @@ class ConversationsViewModel @Inject constructor(
                 }
             }
         val hasNotes = listNotes.isNotEmpty()
+        // Relay Official contributes its one assigned category to
+        // the tabs exactly like a note (Personal by default, a
+        // built-in or a custom category), so its tab exists even
+        // when nothing else lives there. Blocked or empty: no
+        // contribution (it is not in the active list); a dangling
+        // custom id falls back to Personal, the note rule.
+        val announcement = notesAndCategories.announcementSummary
+            ?.takeIf { !archivedFlag && !it.blocked && it.hasAnnouncements }
+            ?.let {
+                if (it.customCategoryId != null &&
+                    it.customCategoryId !in knownCustomIds
+                ) {
+                    it.copy(customCategoryId = null)
+                } else {
+                    it
+                }
+            }
         val noteCategories = listNotes
             .mapNotNull { noteEffectiveBuiltinCategory(it) }
-            .toSet()
+            .toSet() + setOfNotNull(announcement?.effectiveBuiltinCategory)
         val noteCustomCategoryIds = listNotes
             .mapNotNull { it.customCategoryId }
-            .toSet()
+            .toSet() + setOfNotNull(announcement?.customCategoryId)
         // Round 64 — the custom selection is effective only while its
         // category still exists and still holds a conversation; a stale
         // id (deleted / emptied category) falls back to All. While a
@@ -782,7 +817,7 @@ class ConversationsViewModel @Inject constructor(
         // saving from it pins a manual assignment instead of
         // baking a rule outcome in.
         val explicitCustomIdsMap = customCategoryConversationIds(matched, assignments)
-        val customTabs = if (s.conversations.showCategories) {
+        val customTabsBase = if (s.conversations.showCategories) {
             buildCustomCategoryTabs(
                 customCategories,
                 customIds,
@@ -793,7 +828,7 @@ class ConversationsViewModel @Inject constructor(
         } else {
             emptyList()
         }
-        val (visibleBuiltIn, tabs) = applyCategoryFilter(
+        val (visibleBuiltIn, tabsBase) = applyCategoryFilter(
             matched,
             effectiveSelected,
             s.conversations.mutedCategories,
@@ -807,6 +842,33 @@ class ConversationsViewModel @Inject constructor(
             s.conversations.builtinCategoryColors,
             excludedBuiltins,
         )
+        // Relay Official's unread count joins its tabs (All plus
+        // its one assigned category), like a normal conversation's.
+        val announcementUnread = announcement?.unreadCount ?: 0
+        val tabs = if (announcementUnread == 0) {
+            tabsBase
+        } else {
+            tabsBase.map { tab ->
+                if (tab.category == null ||
+                    tab.category == announcement?.effectiveBuiltinCategory
+                ) {
+                    tab.copy(unreadCount = tab.unreadCount + announcementUnread)
+                } else {
+                    tab
+                }
+            }
+        }
+        val customTabs = if (announcementUnread == 0) {
+            customTabsBase
+        } else {
+            customTabsBase.map { tab ->
+                if (tab.id == announcement?.customCategoryId) {
+                    tab.copy(unreadCount = tab.unreadCount + announcementUnread)
+                } else {
+                    tab
+                }
+            }
+        }
         // Round 64 — a selected custom tab filters by assignment
         // instead of by the built-in classifier category.
         // Categories overhaul — then the selected category's
