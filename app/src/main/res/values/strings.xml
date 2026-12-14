@@ -1662,7 +1662,7 @@
     <string name="note_empty_files">Files saved in this note will show here.</string>
 
     <!-- Round A — custom sticker packs (mobile only). -->
-    <string name="sticker_pack_relay_title">Relay</string>
+    <string name="sticker_pack_relay_title">Relay Mix</string>
     <string name="sticker_pack_add">Add sticker pack</string>
     <string name="sticker_pack_add_description">Add a sticker pack</string>
     <string name="sticker_pack_install_title">Add sticker pack</string>

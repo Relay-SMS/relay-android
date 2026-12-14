@@ -1285,7 +1285,7 @@
     <string name="sticker_pack_install_title">Ajouter un pack d\'autocollants</string>
     <string name="sticker_pack_installed">Pack ajouté</string>
     <string name="sticker_pack_installing">Ajout du pack…</string>
-    <string name="sticker_pack_relay_title">Relay</string>
+    <string name="sticker_pack_relay_title">Relay Mix</string>
     <string name="sticker_pack_remove">Supprimer le pack</string>
     <string name="sticker_pack_remove_body">“%1$s” sera supprimé de ce téléphone. Les autocollants que vous avez déjà envoyés ne sont pas concernés.</string>
     <string name="sticker_pack_remove_title">Supprimer le pack ?</string>

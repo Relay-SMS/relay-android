@@ -1294,7 +1294,7 @@
     <string name="sticker_pack_install_title">Sticker-Pack hinzufügen</string>
     <string name="sticker_pack_installed">Pack hinzugefügt</string>
     <string name="sticker_pack_installing">Pack wird hinzugefügt…</string>
-    <string name="sticker_pack_relay_title">Relay</string>
+    <string name="sticker_pack_relay_title">Relay Mix</string>
     <string name="sticker_pack_remove">Pack entfernen</string>
     <string name="sticker_pack_remove_body">“%1$s” wird von diesem Telefon entfernt. Sticker, die Sie bereits gesendet haben, sind nicht betroffen.</string>
     <string name="sticker_pack_remove_title">Pack entfernen?</string>

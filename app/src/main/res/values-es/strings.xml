@@ -1300,7 +1300,7 @@
     <string name="sticker_pack_install_title">Añadir un paquete de pegatinas</string>
     <string name="sticker_pack_installed">Paquete añadido</string>
     <string name="sticker_pack_installing">Añadiendo paquete…</string>
-    <string name="sticker_pack_relay_title">Relay</string>
+    <string name="sticker_pack_relay_title">Relay Mix</string>
     <string name="sticker_pack_remove">Eliminar el paquete</string>
     <string name="sticker_pack_remove_body">“%1$s” se eliminará de este teléfono. Las pegatinas que ya ha enviado no se verán afectadas.</string>
     <string name="sticker_pack_remove_title">¿Eliminar el paquete?</string>

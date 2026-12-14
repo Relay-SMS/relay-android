@@ -1300,7 +1300,7 @@
     <string name="sticker_pack_install_title">Aggiungi un pacchetto di adesivi</string>
     <string name="sticker_pack_installed">Pacchetto aggiunto</string>
     <string name="sticker_pack_installing">Aggiunta del pacchetto…</string>
-    <string name="sticker_pack_relay_title">Relay</string>
+    <string name="sticker_pack_relay_title">Relay Mix</string>
     <string name="sticker_pack_remove">Rimuovi il pacchetto</string>
     <string name="sticker_pack_remove_body">“%1$s” verrà rimosso da questo telefono. Gli adesivi già inviati non sono interessati.</string>
     <string name="sticker_pack_remove_title">Rimuovere il pacchetto?</string>
