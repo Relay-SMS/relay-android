@@ -187,8 +187,8 @@ fun EmojiPickerPanel(
     modifier: Modifier = Modifier,
     /**
      * Round A — the installed custom packs shown as sections in the
-     * sticker tab (the built-in "Relay" pack is always first and is
-     * not in this list). Empty = built-in only.
+     * sticker tab (the built-in Relay Mix section slots in by
+     * title while installed and is not in this list).
      */
     packs: List<StickerPack> = emptyList(),
     /** Round A — a tap on a custom-pack sticker (pack + item). */

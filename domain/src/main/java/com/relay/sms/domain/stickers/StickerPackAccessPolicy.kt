@@ -17,8 +17,10 @@ import com.relay.sms.domain.licensing.FREE_STICKER_PACK_LIMIT
  * too-many-packs overlay. Other packs stay installed and
  * visible, dimmed with a PRO pill and inaccessible — never
  * deleted, and always manageable/removable. Pro: every pack
- * is active, unlimited installed. The built-in Relay pack is
- * not a stored pack and never counts.
+ * is active, unlimited installed. The built-in Relay Mix pack
+ * is not a stored pack, but while installed it counts toward
+ * the Free limit like any other pack (Kristin 2026-12-14);
+ * callers pass the count including it.
  *
  * Creating a custom pack (own ZIP / image collection /
  * picked images) is the one Pro-only install path; Signal

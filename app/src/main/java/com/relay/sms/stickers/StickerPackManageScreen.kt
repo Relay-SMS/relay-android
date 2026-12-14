@@ -41,6 +41,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +75,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
 import com.relay.sms.data.stickers.StickerPackImporter
@@ -88,6 +92,8 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.RenamePackDialog
 import com.relay.sms.ui.components.STICKER_EMOJIS
+import com.relay.sms.ui.components.rememberTwemojiImageLoader
+import com.relay.sms.ui.components.twemojiSvgAssetUri
 import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProLicenseNavigator
 import com.relay.sms.ui.screens.license.ProPill
@@ -109,20 +115,27 @@ private data class PickedStickerImage(
 /**
  * Kristin 2026-12-03 — the sticker packs screen (mockup
  * `Thread_-_Stickers_pop_up.jpg`), opened by the drawer bottom
- * bar's plus. Full screen like the pack view: back arrow, a
- * "Sticker pack URL…" pill with the help (?) inside it and the
- * blue circular + beside it, Add pack / Add images cards, then
- * the installed packs — each row drag-reorderable by its drag
- * bar (manual order overrides alphabetical everywhere), with
- * the same 3-dot menu as the drawer (View / Send / Rename /
- * Remove). The ? opens the explainer with tappable pack-source
- * links. The link field (Signal / Telegram) and pack
- * management are Free; the Add pack ZIP and Add images cards
- * create a custom pack, so on Free they sit dimmed with a PRO
- * pill and tapping explains instead of opening a picker
- * (Kristin 2026-12-14). The background extends behind the
- * status bar and cards/rows use the Settings/Details group
- * radius (24dp) and grey.
+ * bar's plus. Full screen like the pack view: back arrow, then
+ * Installed | Discover | Add tabs (Kristin 2026-12-14), all
+ * reachable on Free. Installed is only the installed packs —
+ * each row drag-reorderable by its drag bar (manual order
+ * overrides alphabetical everywhere), with the same 3-dot menu
+ * as the drawer (View / Send / Rename / Remove); the built-in
+ * Relay Mix sits among them with a Remove-only menu, so Free
+ * users can free one of their three slots. Discover is Relay's
+ * hosted catalog, Free to browse and install (cached, see
+ * [RelayStickerCatalog]). Add holds the "Sticker pack URL…"
+ * pill with the help (?) inside it and the blue circular +
+ * beside it, the Add pack / Add images cards, and the
+ * picked-images / install-state / conflict flows that belong
+ * to adding; a deep-linked pack lands here. The ? opens the
+ * explainer with tappable pack-source links. The link field
+ * (Signal / Telegram) and pack management are Free; the Add
+ * pack ZIP and Add images cards create a custom pack, so on
+ * Free they sit dimmed with a PRO pill and tapping explains
+ * instead of opening a picker (Kristin 2026-12-14). The
+ * background extends behind the status bar and cards/rows use
+ * the Settings/Details group radius (24dp) and grey.
  */
 @Composable
 internal fun StickerPackManageScreen(
@@ -148,8 +161,15 @@ internal fun StickerPackManageScreen(
     var renameTarget by remember { mutableStateOf<Int?>(null) }
     var removeTarget by remember { mutableStateOf<Int?>(null) }
     var proExplainOpen by remember { mutableStateOf(false) }
-    var discoverTab by remember { mutableStateOf(false) }
+    // A deep-linked pack is an add flow: land on Add.
+    var tab by remember(initialLink) {
+        mutableStateOf(
+            if (initialLink.isNullOrBlank()) ManageTab.Installed else ManageTab.Add,
+        )
+    }
     val catalogState by viewModel.catalog.collectAsStateWithLifecycle()
+    val builtinRelayMixInstalled by viewModel.builtinRelayMixInstalled
+        .collectAsStateWithLifecycle()
     val isPro = rememberIsPro()
     val working = installState == InstallUiState.Working
 
@@ -243,105 +263,112 @@ internal fun StickerPackManageScreen(
                         }
                     }
                     ManageTabRow(
-                        discoverSelected = discoverTab,
-                        onSelect = { discover ->
-                            discoverTab = discover
-                            if (discover) viewModel.loadCatalog()
+                        selected = tab,
+                        onSelect = { selected ->
+                            tab = selected
+                            if (selected == ManageTab.Discover) {
+                                viewModel.loadCatalog()
+                            }
                         },
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    if (discoverTab) {
-                        DiscoverSection(
-                            catalogState = catalogState,
-                            installedTitles = packs.map { it.title.lowercase() }.toSet(),
-                            onInstall = { viewModel.installCatalogPack(it) },
-                            onRetry = { viewModel.loadCatalog() },
-                        )
-                        InstallStateSection(
-                            installState = installState,
-                            onViewPack = onViewPack,
-                            onDismiss = onDismiss,
-                            onChooseTelegramZip = {
-                                telegramZipLauncher.launch(
-                                    arrayOf(
-                                        "application/zip",
-                                        "application/x-zip-compressed",
-                                    ),
-                                )
-                            },
-                        )
-                    } else {
-                        UrlAndCards(
-                            linkText = linkText,
-                            onLinkChange = { linkText = it },
-                            working = working,
-                            isPro = isPro,
-                            onProGate = { proExplainOpen = true },
-                            selectedCard = selectedCard,
-                            onSelectCard = { selectedCard = it },
-                            onHelp = { helpOpen = true },
-                            onSubmitUrl = {
-                                if (linkText.isNotBlank() && !working) {
-                                    viewModel.installFromLink(linkText)
-                                }
-                            },
-                            onAddPack = {
-                                zipLauncher.launch(
-                                    arrayOf("application/zip", "application/x-zip-compressed"),
-                                )
-                            },
-                            onAddImages = {
-                                imagesLauncher.launch(
-                                    PickVisualMediaRequest(
-                                        ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                    ),
-                                )
-                            },
-                        )
-
-                        if (pickedImages.isNotEmpty()) {
-                            PickedImagesSection(
-                                pickedImages = pickedImages,
-                                packTitle = packTitle,
-                                onPackTitleChange = { packTitle = it },
-                                working = working,
-                                onRemove = { removeTarget = it },
-                                onRename = { renameTarget = it },
-                                onEmoji = { emojiTarget = it },
-                                onAdd = {
-                                    viewModel.installImages(
-                                        images = pickedImages.associate { it.name to it.bytes },
-                                        title = packTitle,
-                                        author = null,
-                                        emojis = pickedImages.associate { it.name to it.emoji },
-                                    )
-                                },
-                            )
-                        }
-
-                        InstallStateSection(
-                            installState = installState,
-                            onViewPack = onViewPack,
-                            onDismiss = onDismiss,
-                            onChooseTelegramZip = {
-                                telegramZipLauncher.launch(
-                                    arrayOf(
-                                        "application/zip",
-                                        "application/x-zip-compressed",
-                                    ),
-                                )
-                            },
-                        )
-
-                        ConflictPackSection(packConflicts, viewModel::resolveConflict)
-
-                        InstalledPacksSection(
+                    when (tab) {
+                        ManageTab.Installed -> InstalledPacksSection(
                             packs = packs,
+                            builtinRelayMixInstalled = builtinRelayMixInstalled,
                             viewModel = viewModel,
                             onViewPack = onViewPack,
                             onSendPack = onSendPack,
                             onRemovePack = onRemovePack,
                         )
+                        ManageTab.Discover -> {
+                            DiscoverSection(
+                                catalogState = catalogState,
+                                installedTitles = packs.map { it.title.lowercase() }
+                                    .toSet(),
+                                builtinRelayMixInstalled = builtinRelayMixInstalled,
+                                onInstall = { viewModel.installCatalogPack(it) },
+                                onRetry = { viewModel.loadCatalog(force = true) },
+                            )
+                            InstallStateSection(
+                                installState = installState,
+                                onViewPack = onViewPack,
+                                onDismiss = onDismiss,
+                                onChooseTelegramZip = {
+                                    telegramZipLauncher.launch(
+                                        arrayOf(
+                                            "application/zip",
+                                            "application/x-zip-compressed",
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                        ManageTab.Add -> {
+                            UrlAndCards(
+                                linkText = linkText,
+                                onLinkChange = { linkText = it },
+                                working = working,
+                                isPro = isPro,
+                                onProGate = { proExplainOpen = true },
+                                selectedCard = selectedCard,
+                                onSelectCard = { selectedCard = it },
+                                onHelp = { helpOpen = true },
+                                onSubmitUrl = {
+                                    if (linkText.isNotBlank() && !working) {
+                                        viewModel.installFromLink(linkText)
+                                    }
+                                },
+                                onAddPack = {
+                                    zipLauncher.launch(
+                                        arrayOf("application/zip", "application/x-zip-compressed"),
+                                    )
+                                },
+                                onAddImages = {
+                                    imagesLauncher.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                        ),
+                                    )
+                                },
+                            )
+
+                            if (pickedImages.isNotEmpty()) {
+                                PickedImagesSection(
+                                    pickedImages = pickedImages,
+                                    packTitle = packTitle,
+                                    onPackTitleChange = { packTitle = it },
+                                    working = working,
+                                    onRemove = { removeTarget = it },
+                                    onRename = { renameTarget = it },
+                                    onEmoji = { emojiTarget = it },
+                                    onAdd = {
+                                        viewModel.installImages(
+                                            images = pickedImages.associate { it.name to it.bytes },
+                                            title = packTitle,
+                                            author = null,
+                                            emojis = pickedImages.associate { it.name to it.emoji },
+                                        )
+                                    },
+                                )
+                            }
+
+                            InstallStateSection(
+                                installState = installState,
+                                onViewPack = onViewPack,
+                                onDismiss = onDismiss,
+                                onChooseTelegramZip = {
+                                    telegramZipLauncher.launch(
+                                        arrayOf(
+                                            "application/zip",
+                                            "application/x-zip-compressed",
+                                        ),
+                                    )
+                                },
+                            )
+
+                            ConflictPackSection(packConflicts, viewModel::resolveConflict)
+                        }
                     }
                 }
             }
@@ -1081,29 +1108,140 @@ private fun ConflictPackRow(
  */
 @Composable
 private fun InstalledPackRows(
-    packs: List<StickerPack>,
+    rows: List<InstalledRow>,
     onReorder: (List<String>) -> Unit,
     onViewPack: (StickerPack) -> Unit,
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
+    onRemoveBuiltin: () -> Unit,
 ) {
     DragReorderFlow(
-        items = packs,
-        keyOf = { it.id },
-        onReorder = { ordered -> onReorder(ordered.map { it.id }) },
+        items = rows,
+        keyOf = { row ->
+            when (row) {
+                is InstalledRow.Pack -> row.pack.id
+                InstalledRow.BuiltinRelayMix -> "builtin-relay-mix"
+            }
+        },
+        // Only real packs persist an order; the built-in row
+        // re-slots alphabetically and is not draggable.
+        onReorder = { ordered ->
+            onReorder(
+                ordered.filterIsInstance<InstalledRow.Pack>().map { it.pack.id },
+            )
+        },
         modifier = Modifier.fillMaxWidth(),
         verticalSpacing = ROW_GAP_DP,
-    ) { pack, dragging, handle ->
-        InstalledPackRow(
-            pack = pack,
-            dragging = dragging,
-            handle = handle,
-            onViewPack = onViewPack,
-            onSendPack = onSendPack,
-            onRenamePack = onRenamePack,
-            onRemovePack = onRemovePack,
+    ) { row, dragging, handle ->
+        when (row) {
+            is InstalledRow.Pack -> InstalledPackRow(
+                pack = row.pack,
+                dragging = dragging,
+                handle = handle,
+                onViewPack = onViewPack,
+                onSendPack = onSendPack,
+                onRenamePack = onRenamePack,
+                onRemovePack = onRemovePack,
+            )
+            InstalledRow.BuiltinRelayMix -> BuiltinRelayMixRow(
+                onRemove = onRemoveBuiltin,
+            )
+        }
+    }
+}
+
+/**
+ * The built-in Relay Mix row, in the installed-row geometry
+ * (76dp, 24dp radius, group grey, 52dp cover — the first
+ * built-in sticker's artwork — 15sp title, sticker count).
+ * The drag slot stays empty: it is not reorderable. Its
+ * 3-dot menu holds the one honest action, Remove (Kristin
+ * 2026-12-14): no fake view / send / rename for a pack
+ * with no files. Removing frees a Free pack slot; Discover
+ * reinstalls it locally.
+ */
+@Composable
+private fun BuiltinRelayMixRow(onRemove: () -> Unit) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ROW_HEIGHT_DP.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(groupColor())
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(modifier = Modifier.size(40.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(twemojiSvgAssetUri(STICKER_EMOJIS.first()))
+                .size(156)
+                .build(),
+            imageLoader = rememberTwemojiImageLoader(),
+            contentDescription = stringResource(R.string.sticker_pack_relay_title),
+            modifier = Modifier.size(52.dp),
         )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.sticker_pack_relay_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(
+                    R.string.sticker_pack_count,
+                    STICKER_EMOJIS.size,
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+            )
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_more_vert_tall),
+                    contentDescription = stringResource(
+                        R.string.sticker_pack_add_description,
+                    ),
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.padding(horizontal = 10.dp),
+            ) {
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_trash),
+                            contentDescription = null,
+                            tint = cs.error,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(R.string.sticker_pack_remove),
+                            color = cs.error,
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onRemove()
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -1345,43 +1483,68 @@ private fun displayNameOf(context: Context, uri: Uri): String? = runCatching {
         }
 }.getOrNull()
 
-/** Installed packs header + rows (active toggles included). */
+/**
+ * The Installed tab: only the installed packs, no heading
+ * (Kristin 2026-12-14). The built-in Relay Mix row slots in
+ * alphabetically among them while it is installed and no
+ * real file pack already carries its title.
+ */
 @Composable
 private fun InstalledPacksSection(
     packs: List<StickerPack>,
+    builtinRelayMixInstalled: Boolean,
     viewModel: StickerPackViewModel,
     onViewPack: (StickerPack) -> Unit,
     onSendPack: (StickerPack) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
 ) {
-    Spacer(modifier = Modifier.height(24.dp))
-    Text(
-        text = stringResource(R.string.sticker_pack_installed_title),
-        style = RelayText.SectionHeader,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val showBuiltin = builtinRelayMixVisible(
+        builtinRelayMixInstalled,
+        packs.map { it.title },
     )
-    Spacer(modifier = Modifier.height(10.dp))
+    val rows: List<InstalledRow> = packs.map { InstalledRow.Pack(it) }
+        .toMutableList<InstalledRow>()
+        .apply {
+            if (showBuiltin) {
+                add(
+                    relayMixInsertIndex(packs.map { it.title }),
+                    InstalledRow.BuiltinRelayMix,
+                )
+            }
+        }
     InstalledPackRows(
-        packs = packs,
+        rows = rows,
         onReorder = { viewModel.reorderPacks(it) },
         onViewPack = onViewPack,
         onSendPack = onSendPack,
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
         onRemovePack = onRemovePack,
+        onRemoveBuiltin = { viewModel.removeBuiltinRelayMix() },
     )
 }
 
+/** One Installed-tab row: a real pack, or the built-in Relay Mix. */
+private sealed interface InstalledRow {
+    data class Pack(val pack: StickerPack) : InstalledRow
+    data object BuiltinRelayMix : InstalledRow
+}
+
+/** The manage screen's tabs (Kristin 2026-12-14). */
+private enum class ManageTab { Installed, Discover, Add }
+
 /**
- * Installed / Discover tabs (Kristin 2026-12-14): the exact
- * CategoryTabRow pill geometry — 48dp row, fully rounded
- * 24dp pills, grey surfaceContainerHigh unselected, brand
- * blue selected with white labelLarge text, 16dp pill
- * padding, 8dp spacing. No invented tab styling.
+ * Installed / Discover / Add tabs (Kristin 2026-12-14): the
+ * exact CategoryTabRow pill geometry — 48dp row, fully
+ * rounded 24dp pills, grey surfaceContainerHigh unselected,
+ * brand blue selected with white labelLarge text, 16dp pill
+ * padding, 8dp spacing. No invented tab styling. Every tab
+ * is reachable on Free; only the Add tab's custom-creation
+ * cards are Pro-gated.
  */
 @Composable
 private fun ManageTabRow(
-    discoverSelected: Boolean,
-    onSelect: (Boolean) -> Unit,
+    selected: ManageTab,
+    onSelect: (ManageTab) -> Unit,
 ) {
     Row(
         modifier = Modifier.height(48.dp),
@@ -1389,13 +1552,18 @@ private fun ManageTabRow(
     ) {
         ManageTabPill(
             label = stringResource(R.string.sticker_pack_tab_installed),
-            selected = !discoverSelected,
-            onClick = { onSelect(false) },
+            selected = selected == ManageTab.Installed,
+            onClick = { onSelect(ManageTab.Installed) },
         )
         ManageTabPill(
             label = stringResource(R.string.sticker_pack_tab_discover),
-            selected = discoverSelected,
-            onClick = { onSelect(true) },
+            selected = selected == ManageTab.Discover,
+            onClick = { onSelect(ManageTab.Discover) },
+        )
+        ManageTabPill(
+            label = stringResource(R.string.sticker_pack_tab_add),
+            selected = selected == ManageTab.Add,
+            onClick = { onSelect(ManageTab.Add) },
         )
     }
 }
@@ -1423,14 +1591,18 @@ private fun ManageTabPill(label: String, selected: Boolean, onClick: () -> Unit)
 /**
  * Discover: Relay's hosted catalog packs, one row per pack
  * in the installed-row shape (76dp, 24dp radius, group
- * grey, 52dp cover, 15sp title). Install downloads from
- * Relay's server and installs Free, counting toward the
- * Free 3-pack limit like any installed pack.
+ * grey, 52dp cover, 15sp title, author under it — no
+ * sticker count, no description; Kristin 2026-12-14).
+ * Free to browse and install, no Pro gate: Install
+ * downloads from Relay's server and counts toward the Free
+ * 3-pack limit like any installed pack. Relay Mix instead
+ * restores the built-in pack locally, with no download.
  */
 @Composable
 private fun DiscoverSection(
     catalogState: CatalogUiState,
     installedTitles: Set<String>,
+    builtinRelayMixInstalled: Boolean,
     onInstall: (RelayCatalogPack) -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -1465,7 +1637,8 @@ private fun DiscoverSection(
                 state.packs.forEach { pack ->
                     DiscoverPackRow(
                         pack = pack,
-                        installed = pack.title.lowercase() in installedTitles,
+                        installed = pack.title.lowercase() in installedTitles ||
+                            (pack.slug == RELAY_MIX_SLUG && builtinRelayMixInstalled),
                         installing = state.installingSlug == pack.slug,
                         onInstall = { onInstall(pack) },
                     )
@@ -1508,26 +1681,12 @@ private fun DiscoverPackRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (pack.stickerCount > 0) {
-                    stringResource(R.string.sticker_pack_count, pack.stickerCount) +
-                        " · " + pack.author
-                } else {
-                    pack.author
-                },
+                text = pack.author,
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (pack.description.isNotBlank()) {
-                Text(
-                    text = pack.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         if (installed) {

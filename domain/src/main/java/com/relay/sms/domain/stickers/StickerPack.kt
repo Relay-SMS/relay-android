@@ -10,10 +10,13 @@ package com.relay.sms.domain.stickers
 /**
  * Round A (mobile only) — a custom sticker pack.
  *
- * The built-in "Relay" pack (the 38 Twemoji in
+ * The built-in Relay Mix pack (the Twemoji in
  * [com.relay.sms.ui.components.STICKER_EMOJIS]) is NOT a
- * [StickerPack]: it stays a hardcoded list, has no Room row, no 3-dot menu
- * and cannot be removed. Every pack here is a user-installed pack: IMPORTED
+ * [StickerPack]: it stays a hardcoded list with no Room row, but
+ * since Kristin 2026-12-14 it is removable from the manage
+ * screen (freeing a Free pack slot) and reinstallable from
+ * Discover, tracked by a local installed-state store. Every
+ * pack here is a user-installed pack: IMPORTED
  * (from a zip, a signal.art link, or loose images), RECEIVED (a pack shared
  * to this phone — same storage, different install source for the gate),
  * PHONE (mirrored from the hub phone while this device is a linked

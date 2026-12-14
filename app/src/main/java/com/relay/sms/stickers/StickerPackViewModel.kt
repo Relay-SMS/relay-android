@@ -182,16 +182,38 @@ class StickerPackViewModel @Inject constructor(
     private var pendingNamePack: Pair<StickerPackImporter.AssembleResult.Ready, StickerPackInstallSource>? =
         null
 
+    /**
+     * The built-in Relay Mix pack's installed state (default
+     * installed): removing it frees a Free pack slot, and
+     * Discover's Relay Mix Install restores it locally.
+     */
+    private val builtinStore = BuiltinStickerPackStore(context)
+    val builtinRelayMixInstalled: StateFlow<Boolean> = builtinStore.installed
+
+    /** Removes the built-in Relay Mix pack (reinstallable in Discover). */
+    fun removeBuiltinRelayMix() {
+        builtinStore.setInstalled(false)
+    }
+
     /** Discover tab: Relay's hosted catalog (null = not loaded yet). */
     private val _catalog = MutableStateFlow<CatalogUiState>(CatalogUiState.Idle)
     val catalog: StateFlow<CatalogUiState> = _catalog.asStateFlow()
 
-    /** Loads the hosted catalog; called when the Discover tab opens. */
-    fun loadCatalog() {
-        if (_catalog.value == CatalogUiState.Loading) return
+    /**
+     * Loads the hosted catalog; called when the Discover tab
+     * opens. Already loaded (and not [force]) is a no-op —
+     * reopening the tab never refetches; the on-disk cache
+     * (24h, conditional revalidation after) keeps even a
+     * cold load off the server. Retry passes [force] to
+     * revalidate past the cache's freshness window.
+     */
+    fun loadCatalog(force: Boolean = false) {
+        val current = _catalog.value
+        if (current == CatalogUiState.Loading) return
+        if (!force && current is CatalogUiState.Loaded) return
         viewModelScope.launch {
             _catalog.update { CatalogUiState.Loading }
-            val packs = RelayStickerCatalog.fetchCatalog()
+            val packs = RelayStickerCatalog.fetchCatalog(context, force)
             _catalog.update {
                 if (packs == null) CatalogUiState.Failed else CatalogUiState.Loaded(packs)
             }
@@ -202,8 +224,17 @@ class StickerPackViewModel @Inject constructor(
      * Downloads and installs a catalog pack: Free (an existing
      * pack, not custom creation), counting toward the Free
      * 3-pack limit once installed like every other pack.
+     * Relay Mix is the built-in pack: installing it only
+     * restores the local installed state — its artwork ships
+     * in the app, so there is no download and no server hit
+     * beyond the cached catalog already on screen.
      */
     fun installCatalogPack(pack: RelayCatalogPack) {
+        if (pack.slug == RELAY_MIX_SLUG) {
+            builtinStore.setInstalled(true)
+            _installState.update { InstallUiState.Idle }
+            return
+        }
         viewModelScope.launch {
             _catalog.update { state ->
                 if (state is CatalogUiState.Loaded) {

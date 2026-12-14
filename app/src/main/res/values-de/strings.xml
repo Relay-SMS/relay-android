@@ -719,7 +719,7 @@
     <string name="safety_call_setup_section_template">Nachricht</string>
     <string name="safety_call_setup_toggle_enable">Safety call aktivieren</string>
     <string name="safety_call_setup_toggle_desc">Wenn aktiviert, setzt jedes Öffnen von Relay den Zeitgeber zurück. Öffnen Sie die App nicht innerhalb der gewählten Dauer, erhalten Ihre Kontakte automatisch eine SMS.</string>
-    <string name="safety_call_setup_duration_24h">24 Stunden</string>
+    <string name="safety_call_setup_duration_24h">24 Std.</string>
     <string name="safety_call_setup_duration_48h">48 Stunden</string>
     <string name="safety_call_setup_duration_72h">72 Stunden</string>
     <string name="safety_call_setup_duration_custom">Eigene</string>
@@ -1273,9 +1273,9 @@
     <string name="sticker_pack_install_sources_title">Packs finden</string>
     <string name="sticker_pack_url_hint">Stickerpack-URL…</string>
     <string name="sticker_pack_add_images_card">Bilder hinzufügen</string>
-    <string name="sticker_pack_installed_title">Installierte Packs</string>
     <string name="sticker_pack_tab_installed">Installiert</string>
     <string name="sticker_pack_tab_discover">Entdecken</string>
+    <string name="sticker_pack_tab_add">Hinzufügen</string>
     <string name="sticker_pack_catalog_install">Installieren</string>
     <string name="sticker_pack_catalog_installed">Installiert</string>
     <string name="sticker_pack_catalog_empty">Noch keine Relay-Packs. Neue Packs erscheinen hier.</string>

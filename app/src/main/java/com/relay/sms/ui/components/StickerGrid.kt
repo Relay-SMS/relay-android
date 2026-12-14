@@ -64,7 +64,9 @@ import coil.request.ImageRequest
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
+import com.relay.sms.stickers.BuiltinStickerPackStore
 import com.relay.sms.stickers.StickerImage
+import com.relay.sms.stickers.builtinRelayMixVisible
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.pickerPanelColor
 import com.relay.sms.ui.theme.pickerTabIndicatorColor
@@ -82,8 +84,12 @@ import java.io.File
  * ([RelayText.SectionHeader]) on the same vertical line as the first
  * cell. Each CUSTOM pack title carries a 3-dot (`ic_more_vert_tall`)
  * icon at the right end of the same line, opening View / Share /
- * Remove in the standard menu shape; the built-in "Relay" title has
- * NO 3-dot and cannot be removed. Tapping a built-in sticker calls
+ * Remove in the standard menu shape; the built-in Relay Mix title
+ * has no 3-dot here — it is removed (and reinstalled from
+ * Discover) in the manage screen, counts toward the Free pack
+ * limit while installed, and its section plus its recents
+ * disappear while removed or while a real Relay Mix file pack
+ * replaces it (Kristin 2026-12-14). Tapping a built-in sticker calls
  * [onStickerSelected] with the emoji Unicode string; tapping a
  * custom sticker calls [onCustomStickerSelected] with the pack +
  * item (the host resolves the send URI — plain MMS first-frame PNG,
@@ -114,13 +120,21 @@ fun StickerGrid(
     val context = LocalContext.current
     val imageLoader = rememberTwemojiImageLoader()
     val builtinTitle = stringResource(R.string.sticker_pack_relay_title)
+    val builtinStore = remember(context) {
+        BuiltinStickerPackStore(context.applicationContext)
+    }
+    val builtinInstalled by builtinStore.installed.collectAsState()
+    val builtinVisible = builtinRelayMixVisible(
+        builtinInstalled,
+        packs.map { it.title },
+    )
     val trimmedQuery = query.trim()
     val searching = trimmedQuery.isNotEmpty()
-    val builtinResults = remember(trimmedQuery) {
-        if (trimmedQuery.isEmpty()) {
-            STICKER_EMOJIS
-        } else {
-            STICKER_EMOJIS.filter { emojiMatchesQuery(it, trimmedQuery) }
+    val builtinResults = remember(trimmedQuery, builtinVisible) {
+        when {
+            !builtinVisible -> emptyList()
+            trimmedQuery.isEmpty() -> STICKER_EMOJIS
+            else -> STICKER_EMOJIS.filter { emojiMatchesQuery(it, trimmedQuery) }
         }
     }
     // Packs arrive in display order from the repository (manual
@@ -135,14 +149,24 @@ fun StickerGrid(
             }
         }
     }
-    // A null pack is the built-in "Relay" section. It slots in by
-    // title against the pack sequence, which reproduces the old
+    // A null pack is the built-in Relay Mix section, present
+    // only while it is installed (and not replaced by a file
+    // pack of the same title). It slots in by title against
+    // the pack sequence, which reproduces the old
     // alphabetical placement before any manual reorder.
-    val sections: List<StickerPack?> = remember(packResults, builtinTitle) {
-        val insertAt = packResults.indexOfFirst {
-            String.CASE_INSENSITIVE_ORDER.compare(it.title, builtinTitle) > 0
-        }.let { if (it < 0) packResults.size else it }
-        packResults.toMutableList<StickerPack?>().apply { add(insertAt, null) }
+    val sections: List<StickerPack?> = remember(
+        packResults,
+        builtinTitle,
+        builtinVisible,
+    ) {
+        if (!builtinVisible) {
+            packResults
+        } else {
+            val insertAt = packResults.indexOfFirst {
+                String.CASE_INSENSITIVE_ORDER.compare(it.title, builtinTitle) > 0
+            }.let { if (it < 0) packResults.size else it }
+            packResults.toMutableList<StickerPack?>().apply { add(insertAt, null) }
+        }
     }
     // Recently used row at the top (Kristin 2026-12-13), hidden
     // while searching. A removed pack's stickers drop out on
@@ -150,13 +174,23 @@ fun StickerGrid(
     val recentsStore = remember(context) { PickerRecentsStore(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val storedRecents by recentsStore.stickerRecents.collectAsState(initial = emptyList())
-    val resolvedRecents = remember(storedRecents, packs, searching) {
+    val resolvedRecents = remember(
+        storedRecents,
+        packs,
+        searching,
+        builtinVisible,
+    ) {
         if (searching) {
             emptyList()
         } else {
             storedRecents.mapNotNull { recent ->
                 if (recent.packId == null) {
-                    ResolvedStickerRecent(recent, null, null)
+                    // Built-in recents go with the built-in pack.
+                    if (builtinVisible) {
+                        ResolvedStickerRecent(recent, null, null)
+                    } else {
+                        null
+                    }
                 } else {
                     val pack = packs.firstOrNull { it.id == recent.packId }
                     val item = pack?.items?.firstOrNull { it.file == recent.file }

@@ -97,6 +97,8 @@ fun StickerPackPickerHost(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val packs by viewModel.packs.collectAsStateWithLifecycle()
+    val builtinRelayMixInstalled by viewModel.builtinRelayMixInstalled
+        .collectAsStateWithLifecycle()
     val packConflicts by viewModel.packConflicts.collectAsStateWithLifecycle()
     var installOpen by remember { mutableStateOf(false) }
     var detailPack by remember { mutableStateOf<StickerPack?>(null) }
@@ -154,10 +156,21 @@ fun StickerPackPickerHost(
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
         onInactivePack = { installOpen = true },
         // Free over three installed packs: overlay, no swaps
-        // (Kristin 2026-12-13). Remove packs opens management;
-        // Upgrade opens Relay Pro.
+        // (Kristin 2026-12-13). The built-in Relay Mix counts
+        // while visible, so removing it frees a slot (Kristin
+        // 2026-12-14). Remove packs opens management; Upgrade
+        // opens Relay Pro.
         stickerPackLimit = if (
-            StickerPackAccessPolicy.exceedsFreePackLimit(packs.size, rememberIsPro())
+            StickerPackAccessPolicy.exceedsFreePackLimit(
+                stickerPackCountForLimit(
+                    packs.size,
+                    builtinRelayMixVisible(
+                        builtinRelayMixInstalled,
+                        packs.map { it.title },
+                    ),
+                ),
+                rememberIsPro(),
+            )
         ) {
             StickerPackLimitActions(
                 onRemovePacks = { installOpen = true },

@@ -725,7 +725,7 @@
     <string name="safety_call_setup_section_template">Message</string>
     <string name="safety_call_setup_toggle_enable">Enable Safety call</string>
     <string name="safety_call_setup_toggle_desc">When enabled, opening Relay resets the timer. If you don\'t open it within the chosen duration, your contacts receive an automatic SMS.</string>
-    <string name="safety_call_setup_duration_24h">24 hours</string>
+    <string name="safety_call_setup_duration_24h">24 hr</string>
     <string name="safety_call_setup_duration_48h">48 hours</string>
     <string name="safety_call_setup_duration_72h">72 hours</string>
     <string name="safety_call_setup_duration_custom">Custom</string>
@@ -1672,9 +1672,9 @@
     <string name="sticker_pack_install_sources_title">Find packs</string>
     <string name="sticker_pack_url_hint">Sticker pack URL…</string>
     <string name="sticker_pack_add_images_card">Add images</string>
-    <string name="sticker_pack_installed_title">Installed packs</string>
     <string name="sticker_pack_tab_installed">Installed</string>
     <string name="sticker_pack_tab_discover">Discover</string>
+    <string name="sticker_pack_tab_add">Add</string>
     <string name="sticker_pack_catalog_install">Install</string>
     <string name="sticker_pack_catalog_installed">Installed</string>
     <string name="sticker_pack_catalog_empty">No Relay packs yet. New packs will show up here.</string>

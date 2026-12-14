@@ -18,8 +18,9 @@ import javax.inject.Singleton
  * drawer with the overlay), Pro is unlimited, and creating
  * a custom pack is Pro only while Signal / Telegram /
  * received installs stay Free (Kristin 2026-12-14). GIFs
- * and the built-in pack are never gated, and trial end /
- * Pro lapse never deletes a pack.
+ * are never gated; the built-in Relay Mix pack counts
+ * toward the Free limit while installed and can be removed
+ * to free a slot. Trial end / Pro lapse never deletes a pack.
  */
 @Singleton
 class StickerPackGateImpl @Inject constructor() : StickerPackGate {

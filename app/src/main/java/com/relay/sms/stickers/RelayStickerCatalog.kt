@@ -7,9 +7,11 @@
 
 package com.relay.sms.stickers
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -23,6 +25,14 @@ import java.security.MessageDigest
  * downloads when Install is tapped, and nothing polls. The
  * download is verified against the catalog's SHA-256 before
  * the importer ever sees it.
+ *
+ * The catalog response is cached on disk for
+ * [CATALOG_CACHE_TTL_MS] so reopening Discover costs zero
+ * server hits; a stale cache revalidates conditionally
+ * (If-None-Match), so an unchanged catalog answers 304 with
+ * no body. The server sends the ETag plus Cache-Control;
+ * this client cache is what keeps repeat opens off the
+ * network entirely.
  */
 data class RelayCatalogPack(
     val slug: String,
@@ -37,18 +47,211 @@ data class RelayCatalogPack(
     val sha256: String,
 )
 
+/** How long a cached catalog is served with no network at all. */
+internal const val CATALOG_CACHE_TTL_MS: Long = 24L * 60 * 60 * 1000
+
+/** One persisted catalog response: body, when fetched, its ETag. */
+internal data class CatalogCacheEntry(
+    val body: String,
+    val fetchedAtMs: Long,
+    val etag: String?,
+)
+
+/** What a catalog load should do, given the cache. Pure. */
+internal sealed interface CatalogFetchDecision {
+    /** Fresh cache: serve it, zero network. */
+    data class UseCache(val entry: CatalogCacheEntry) : CatalogFetchDecision
+
+    /** Stale (or forced) with an ETag: conditional request. */
+    data class Revalidate(val entry: CatalogCacheEntry) : CatalogFetchDecision
+
+    /** No usable cache: full request. */
+    data object FetchFresh : CatalogFetchDecision
+}
+
+/**
+ * The cache decision (Kristin 2026-12-14): fresh cache wins
+ * outright unless [force] (the Retry button); a stale or
+ * forced entry with an ETag revalidates conditionally; an
+ * entry without an ETag cannot revalidate, so it fetches
+ * fresh (the stale body still backs a failed request).
+ * Pure, unit-tested.
+ */
+internal fun catalogFetchDecision(
+    entry: CatalogCacheEntry?,
+    nowMs: Long,
+    force: Boolean,
+): CatalogFetchDecision = when {
+    entry == null -> CatalogFetchDecision.FetchFresh
+    !force && nowMs - entry.fetchedAtMs < CATALOG_CACHE_TTL_MS ->
+        CatalogFetchDecision.UseCache(entry)
+    entry.etag != null -> CatalogFetchDecision.Revalidate(entry)
+    else -> CatalogFetchDecision.FetchFresh
+}
+
+/** What a revalidation / fetch response means for the cache. Pure. */
+internal enum class CatalogResponseAction {
+    /** 304: keep the cached body, refresh its timestamp. */
+    REFRESH_CACHED,
+
+    /** 200: replace the cache with the new body + ETag. */
+    REPLACE_CACHE,
+
+    /** Failure: serve the stale cache if there is one. */
+    SERVE_STALE_OR_FAIL,
+}
+
+/** Maps an HTTP status (null = no response) to its cache action. Pure. */
+internal fun catalogResponseAction(statusCode: Int?): CatalogResponseAction =
+    when {
+        statusCode == HttpURLConnection.HTTP_NOT_MODIFIED ->
+            CatalogResponseAction.REFRESH_CACHED
+        statusCode != null && statusCode in 200..299 ->
+            CatalogResponseAction.REPLACE_CACHE
+        else -> CatalogResponseAction.SERVE_STALE_OR_FAIL
+    }
+
 object RelayStickerCatalog {
 
     const val BASE_URL = "https://getrelaysms.com"
     private const val MAX_CATALOG_BYTES = 512 * 1024
     private const val MAX_PACK_BYTES = 25 * 1024 * 1024
+    private const val CACHE_FILE_NAME = "sticker_catalog_cache.json"
 
-    /** Published catalog packs, featured first; null on any failure. */
-    suspend fun fetchCatalog(): List<RelayCatalogPack>? = withContext(Dispatchers.IO) {
-        val body = fetchBytes("$BASE_URL/api/stickers/catalog", MAX_CATALOG_BYTES)
-            ?: return@withContext null
+    /**
+     * Published catalog packs, featured first; null on
+     * failure with no cache to fall back on. A fresh cached
+     * catalog (under [CATALOG_CACHE_TTL_MS]) is served with
+     * zero network unless [force]; a stale one revalidates
+     * with If-None-Match and a 304 reuses the cached body.
+     */
+    suspend fun fetchCatalog(
+        context: Context,
+        force: Boolean = false,
+    ): List<RelayCatalogPack>? = withContext(Dispatchers.IO) {
+        val cacheFile = File(context.filesDir, CACHE_FILE_NAME)
+        val entry = readCache(cacheFile)
+        val decision = catalogFetchDecision(
+            entry,
+            System.currentTimeMillis(),
+            force,
+        )
+        when (decision) {
+            is CatalogFetchDecision.UseCache -> parseCatalog(decision.entry.body)
+            is CatalogFetchDecision.Revalidate ->
+                fetchAndCache(cacheFile, decision.entry)
+            CatalogFetchDecision.FetchFresh -> fetchAndCache(cacheFile, entry)
+        }
+    }
+
+    /**
+     * One network round: conditional when [entry] carries an
+     * ETag. 304 refreshes the cached entry's timestamp and
+     * reuses its body; 200 replaces the cache; anything else
+     * serves the stale entry when there is one.
+     */
+    private fun fetchAndCache(
+        cacheFile: File,
+        entry: CatalogCacheEntry?,
+    ): List<RelayCatalogPack>? {
+        val response = fetchCatalogResponse(entry?.etag)
+        return when (catalogResponseAction(response?.statusCode)) {
+            CatalogResponseAction.REFRESH_CACHED -> {
+                if (entry == null) {
+                    null
+                } else {
+                    val refreshed = entry.copy(
+                        fetchedAtMs = System.currentTimeMillis(),
+                        etag = response?.etag ?: entry.etag,
+                    )
+                    writeCache(cacheFile, refreshed)
+                    parseCatalog(refreshed.body)
+                }
+            }
+            CatalogResponseAction.REPLACE_CACHE -> {
+                val body = response?.body ?: return entry?.let { parseCatalog(it.body) }
+                val fresh = CatalogCacheEntry(
+                    body = String(body, Charsets.UTF_8),
+                    fetchedAtMs = System.currentTimeMillis(),
+                    etag = response.etag,
+                )
+                writeCache(cacheFile, fresh)
+                parseCatalog(fresh.body)
+            }
+            CatalogResponseAction.SERVE_STALE_OR_FAIL ->
+                entry?.let { parseCatalog(it.body) }
+        }
+    }
+
+    private class CatalogResponse(
+        val statusCode: Int,
+        val body: ByteArray?,
+        val etag: String?,
+    )
+
+    /** GET the catalog, conditionally when [etag] is known. */
+    private fun fetchCatalogResponse(etag: String?): CatalogResponse? =
         runCatching {
-            val packs = JSONObject(String(body, Charsets.UTF_8)).optJSONArray("packs")
+            val connection = URL("$BASE_URL/api/stickers/catalog")
+                .openConnection() as HttpURLConnection
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            connection.instanceFollowRedirects = true
+            if (etag != null) connection.setRequestProperty("If-None-Match", etag)
+            try {
+                val status = connection.responseCode
+                val body = if (status in 200..299) {
+                    readCapped(connection, MAX_CATALOG_BYTES)
+                } else {
+                    null
+                }
+                // An over-cap 200 is a failure, not a cache entry.
+                if (status in 200..299 && body == null) {
+                    CatalogResponse(statusCode = -1, body = null, etag = null)
+                } else {
+                    CatalogResponse(status, body, connection.getHeaderField("ETag"))
+                }
+            } finally {
+                connection.disconnect()
+            }
+        }.getOrNull()
+
+    private fun readCache(cacheFile: File): CatalogCacheEntry? = runCatching {
+        if (!cacheFile.isFile || cacheFile.length() > MAX_CATALOG_BYTES * 2L) {
+            return@runCatching null
+        }
+        val json = JSONObject(cacheFile.readText(Charsets.UTF_8))
+        val body = json.optString("body")
+        if (body.isBlank() || body.length > MAX_CATALOG_BYTES) {
+            null
+        } else {
+            CatalogCacheEntry(
+                body = body,
+                fetchedAtMs = json.optLong("fetched_at"),
+                etag = json.optString("etag").takeIf { it.isNotBlank() },
+            )
+        }
+    }.getOrNull()
+
+    /** Atomic-ish cache write: temp file, then rename over. */
+    private fun writeCache(cacheFile: File, entry: CatalogCacheEntry) {
+        runCatching {
+            val json = JSONObject()
+                .put("body", entry.body)
+                .put("fetched_at", entry.fetchedAtMs)
+                .put("etag", entry.etag ?: "")
+            val temp = File(cacheFile.parentFile, "$CACHE_FILE_NAME.tmp")
+            temp.writeText(json.toString(), Charsets.UTF_8)
+            if (!temp.renameTo(cacheFile)) {
+                cacheFile.writeText(json.toString(), Charsets.UTF_8)
+                temp.delete()
+            }
+        }
+    }
+
+    private fun parseCatalog(body: String): List<RelayCatalogPack>? =
+        runCatching {
+            val packs = JSONObject(body).optJSONArray("packs")
                 ?: return@runCatching emptyList()
             (0 until packs.length()).mapNotNull { i ->
                 val p = packs.optJSONObject(i) ?: return@mapNotNull null
@@ -75,7 +278,6 @@ object RelayStickerCatalog {
                 }
             }
         }.getOrNull()
-    }
 
     /**
      * The pack ZIP bytes, or null on failure / checksum
@@ -107,19 +309,25 @@ object RelayStickerCatalog {
         connection.instanceFollowRedirects = true
         try {
             if (connection.responseCode !in 200..299) return@runCatching null
-            connection.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    out.write(buffer, 0, read)
-                    if (out.size() > maxBytes) return@runCatching null
-                }
-                out.toByteArray()
-            }
+            readCapped(connection, maxBytes)
         } finally {
             connection.disconnect()
         }
     }.getOrNull()
+
+    /** The response body, or null when it exceeds [maxBytes]. */
+    private fun readCapped(
+        connection: HttpURLConnection,
+        maxBytes: Int,
+    ): ByteArray? = connection.inputStream.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            if (out.size() > maxBytes) return@use null
+        }
+        out.toByteArray()
+    }
 }

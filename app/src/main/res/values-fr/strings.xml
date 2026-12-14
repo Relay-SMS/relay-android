@@ -710,7 +710,7 @@
     <string name="safety_call_setup_section_template">Message</string>
     <string name="safety_call_setup_toggle_enable">Activer le Safety call</string>
     <string name="safety_call_setup_toggle_desc">Quand activé, ouvrir Relay réinitialise le minuteur. Si vous ne l\'ouvrez pas dans la durée choisie, vos contacts reçoivent un SMS automatique.</string>
-    <string name="safety_call_setup_duration_24h">24 heures</string>
+    <string name="safety_call_setup_duration_24h">24 h</string>
     <string name="safety_call_setup_duration_48h">48 heures</string>
     <string name="safety_call_setup_duration_72h">72 heures</string>
     <string name="safety_call_setup_duration_custom">Personnalisée</string>
@@ -1264,9 +1264,9 @@
     <string name="sticker_pack_install_sources_title">Trouver des packs</string>
     <string name="sticker_pack_url_hint">URL du pack de stickers…</string>
     <string name="sticker_pack_add_images_card">Ajouter des images</string>
-    <string name="sticker_pack_installed_title">Packs installés</string>
     <string name="sticker_pack_tab_installed">Installés</string>
     <string name="sticker_pack_tab_discover">Découvrir</string>
+    <string name="sticker_pack_tab_add">Ajouter</string>
     <string name="sticker_pack_catalog_install">Installer</string>
     <string name="sticker_pack_catalog_installed">Installé</string>
     <string name="sticker_pack_catalog_empty">Aucun pack Relay pour le moment. Les nouveaux packs apparaîtront ici.</string>
