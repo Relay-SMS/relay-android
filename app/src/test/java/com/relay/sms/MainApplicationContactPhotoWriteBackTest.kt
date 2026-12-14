@@ -56,7 +56,17 @@ class MainApplicationContactPhotoWriteBackTest {
 
     @Test
     fun `a contacts change triggers the photo write-back after the name refresh`() = runTest {
-        val app = MainApplication()
+        // Allocate without running the Application constructor: on a
+        // plain JVM android.jar's Application() throws Stub!, and
+        // whether Robolectric's android-all class wins depends on
+        // test order in the shared CI JVM. Fields are injected by
+        // reflection below, so no constructor state is needed.
+        @Suppress("DEPRECATION")
+        val unsafe = sun.misc.Unsafe::class.java
+            .getDeclaredField("theUnsafe")
+            .apply { isAccessible = true }
+            .get(null) as sun.misc.Unsafe
+        val app = unsafe.allocateInstance(MainApplication::class.java) as MainApplication
         val contactsReader = mockk<ContactsReader>()
         every { contactsReader.invalidate() } just Runs
         val mirror = mockk<ConversationMirror>()

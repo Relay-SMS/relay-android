@@ -13,6 +13,8 @@ import com.relay.sms.data.local.datastore.SettingsRepository
 import com.relay.sms.data.sync.TelephonySyncManager
 import com.relay.sms.domain.categories.CustomCategory
 import com.relay.sms.domain.categories.MessageCategory
+import com.relay.sms.domain.licensing.Entitlement
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.model.Conversation
 import com.relay.sms.domain.model.MessageSearchHit
 import com.relay.sms.domain.model.Note
@@ -436,6 +438,10 @@ class CategoryMenuTest {
 
     @Test
     fun `toggleCategoryAutoDelete24h enables then disables the category`() = runTest(dispatcher) {
+        // Enabling is Pro-gated (2026-12-13); grant it for this test and
+        // restore Free after so no other test inherits the entitlement.
+        ProEntitlement.publish(Entitlement(pro = true))
+        try {
         val harness = harness(
             MutableStateFlow(listOf(personalConversation(), otpConversation())),
             backgroundScope,
@@ -448,6 +454,9 @@ class CategoryMenuTest {
         harness.vm.categoryActions.toggleCategoryAutoDelete24h(MessageCategory.OTP)
         advanceUntilIdle()
         assertThat(harness.settingsFlow.value.conversations.autoDelete24hCategories).isEmpty()
+        } finally {
+            ProEntitlement.publish(Entitlement.FREE)
+        }
     }
 
     private class Harness(
