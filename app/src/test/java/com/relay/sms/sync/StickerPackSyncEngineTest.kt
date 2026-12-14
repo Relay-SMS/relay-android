@@ -494,10 +494,15 @@ class StickerPackSyncEngineTest {
     @Test fun `rename remove and reorder answer action_result with the pack id`() {
         val source = FakeStickerPackSyncSource()
         runEngineReal(source) { engine, sent ->
+            // Each action runs in its own launched job, so await
+            // each result before sending the next — otherwise the
+            // three action_results can arrive in any order.
             engine.onRenameStickerPack(
                 SyncProtocol.RenameStickerPack("pack-1", "Dogs"),
             )
+            sent.awaitFrames(1)
             engine.onRemoveStickerPack(SyncProtocol.RemoveStickerPack("pack-2"))
+            sent.awaitFrames(2)
             engine.onReorderStickerPacks(
                 SyncProtocol.ReorderStickerPacks(listOf("pack-2", "pack-1")),
             )
