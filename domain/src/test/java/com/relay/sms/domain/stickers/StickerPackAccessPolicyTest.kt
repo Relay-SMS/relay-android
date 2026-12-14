@@ -10,7 +10,11 @@ package com.relay.sms.domain.stickers
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
-/** Kristin 2026-12-12: 3 packs active on Free, swap, no deletion. */
+/**
+ * Kristin 2026-12-12/14: 3 packs usable on Free, overlay
+ * beyond that, no deletion; only custom-pack creation is
+ * Pro — Signal, Telegram and received installs stay Free.
+ */
 class StickerPackAccessPolicyTest {
 
     private val ids = listOf("a", "b", "c", "d", "e")
@@ -40,6 +44,24 @@ class StickerPackAccessPolicyTest {
         assertThat(StickerPackAccessPolicy.exceedsFreePackLimit(3, false)).isFalse()
         assertThat(StickerPackAccessPolicy.exceedsFreePackLimit(4, false)).isTrue()
         assertThat(StickerPackAccessPolicy.exceedsFreePackLimit(30, true)).isFalse()
+    }
+
+    @Test fun `only custom creation needs pro to install`() {
+        val policy = StickerPackAccessPolicy
+        assertThat(
+            policy.canInstall(StickerPackInstallSource.CUSTOM_CREATION, false),
+        ).isFalse()
+        assertThat(
+            policy.canInstall(StickerPackInstallSource.CUSTOM_CREATION, true),
+        ).isTrue()
+        for (source in listOf(
+            StickerPackInstallSource.SIGNAL_LINK,
+            StickerPackInstallSource.TELEGRAM_LINK,
+            StickerPackInstallSource.RECEIVED_PACK,
+        )) {
+            assertThat(policy.canInstall(source, false)).isTrue()
+            assertThat(policy.canInstall(source, true)).isTrue()
+        }
     }
 
     @Test fun `activating a fourth on free is refused until a swap`() {

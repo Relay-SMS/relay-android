@@ -45,8 +45,10 @@ import javax.inject.Singleton
  *
  * The single write path for custom packs (same shape as
  * [com.relay.sms.data.categories.CustomCategoryRepositoryImpl]):
- * the gate runs first (SELF_IMPORT only), then dedup on the pack
- * id, then the files land in `filesDir/sticker_packs/<id>/` and the
+ * the creation gate runs first (custom creation is Pro only;
+ * Signal / Telegram / received installs are Free), then dedup
+ * on the pack id, then the files land in
+ * `filesDir/sticker_packs/<id>/` and the
  * Room rows land in one transaction. A file-write failure deletes
  * the half-written dir and reports IO_ERROR — a pack is never
  * half-installed. Removal deletes the Room rows first, then the dir;
@@ -190,12 +192,20 @@ class StickerPackRepositoryImpl @Inject constructor(
         stickerBytes: Map<String, ByteArray>,
         source: StickerPackInstallSource,
     ): StickerPackRepository.InstallResult = withContext(io) {
+        // Creation gate (Kristin 2026-12-14), enforced at the
+        // store so no entry point bypasses it: creating a
+        // custom pack (own ZIP / images) is Pro only. Signal,
+        // Telegram and received packs install on Free at any
+        // count, and nothing is ever deleted on a lapse. A
+        // new pack becomes active only when a Free slot is
+        // free; otherwise it lands inactive, visible dimmed,
+        // behind the drawer's too-many-packs overlay.
+        if (!com.relay.sms.domain.stickers.StickerPackAccessPolicy
+                .canInstall(source, gate.isPro())
+        ) {
+            return@withContext StickerPackRepository.InstallResult.GateRefused
+        }
         val existing = dao.findPackById(pack.id)
-        // No install gate (Kristin 2026-12-12): installing is
-        // never refused and nothing is deleted. A new pack
-        // becomes active only when a Free slot is free (custom
-        // uploads count toward the 3); otherwise it lands
-        // inactive, visible dimmed, until swapped in.
         if (existing != null) {
             // Reinstalling must refresh the stored files, not just
             // report AlreadyInstalled: a pack installed by an older

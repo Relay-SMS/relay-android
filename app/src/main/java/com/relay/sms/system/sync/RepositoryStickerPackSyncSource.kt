@@ -51,7 +51,12 @@ import javax.inject.Singleton
  * Every installed pack syncs, whatever its source: a pack this
  * device itself mirrored from a hub while it was a linked
  * tablet is a real pack on this device, and serving it onward
- * when this device is the hub is the honest set. The snapshot
+ * when this device is the hub is the honest set. Hub-side
+ * upload acceptance is likewise ungated: the announcement
+ * carries no install origin, creation was gated on the
+ * device that made/imported the pack, and refusing here
+ * would strand Free Signal/Telegram/received packs and
+ * existing packs after a Pro lapse. The snapshot
  * carries the display order ([StickerPackRepository
  * .observeAll]'s order) so a reorder on any device lands on
  * every device. Tablet pack upload is the reverse glue: an

@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * Exactly these features are Pro (Kristin, 2026-12-11): linking / local
  * sync, Vault, custom categories and smart filters (including custom
  * rules; the built-in categories stay free), PDF export, Safety call /
- * Emergency mode, notes backup / import / export, sticker collections
- * beyond [FREE_STICKER_PACK_LIMIT] packs and custom sticker uploads, and
+ * Emergency mode, notes backup / import / export, sticker packs beyond
+ * [FREE_STICKER_PACK_LIMIT] installed and creating custom sticker packs
+ * (own ZIP / image collection / picked images; Signal and Telegram
+ * imports and packs received from Relay users stay free), and
  * recurring scheduled messages (one-time scheduled messages stay free),
  * category delete-after-24-hours (mark read, mute and delete-all stay free;
  * already-enabled auto-delete keeps running after a lapse),
@@ -81,22 +83,19 @@ data class Entitlement(
         -> pro
     }
 
-    /**
-     * Whether one more sticker pack may be added: free up to
-     * [FREE_STICKER_PACK_LIMIT] packs, unlimited with Pro. Existing packs
-     * are never removed or hidden when Pro lapses — this only gates
-     * adding another one.
-     */
-    fun canAddStickerPack(currentPackCount: Int): Boolean =
-        pro || currentPackCount < FREE_STICKER_PACK_LIMIT
-
     companion object {
         /** The free tier: no Pro, no Cloud. */
         val FREE = Entitlement()
     }
 }
 
-/** Sticker packs a free user may keep; the next one needs Pro. */
+/**
+ * Sticker packs usable on Free. More may stay installed (a
+ * lapse never deletes a pack) behind the drawer's
+ * too-many-packs overlay; Pro is unlimited. Creating a
+ * custom pack needs Pro at any count — see
+ * [com.relay.sms.domain.stickers.StickerPackAccessPolicy].
+ */
 const val FREE_STICKER_PACK_LIMIT: Int = 3
 
 /** Length of the free Pro trial, in days. */

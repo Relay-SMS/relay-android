@@ -13,12 +13,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * The active-pack gate, answering from the live entitlement
- * (Kristin 2026-12-12): Free keeps 3 packs active (custom
- * uploads count), the rest stay installed dimmed and
- * inaccessible until swapped in; Pro activates all. Installing
- * is never refused, GIFs and the built-in pack are never
- * gated, and trial end / Pro lapse never deletes a pack.
+ * The sticker gate, answering from the live entitlement:
+ * Free keeps 3 packs usable (more installed covers the
+ * drawer with the overlay), Pro is unlimited, and creating
+ * a custom pack is Pro only while Signal / Telegram /
+ * received installs stay Free (Kristin 2026-12-14). GIFs
+ * and the built-in pack are never gated, and trial end /
+ * Pro lapse never deletes a pack.
  */
 @Singleton
 class StickerPackGateImpl @Inject constructor() : StickerPackGate {

@@ -10,16 +10,31 @@ package com.relay.sms.domain.stickers
 import com.relay.sms.domain.licensing.FREE_STICKER_PACK_LIMIT
 
 /**
- * Sticker-pack access (Kristin 2026-12-12): GIFs and stickers
- * are usable on Free; at most [FREE_STICKER_PACK_LIMIT] sticker
- * packs are ACTIVE at once, custom uploads counting toward the
- * limit. Other packs stay installed and visible, dimmed with a
- * PRO pill and inaccessible — never deleted. A Free user swaps
- * which packs are active by deactivating one and activating
- * another. Pro: every pack is active. The built-in Relay pack
- * is not a stored pack and never counts.
+ * Sticker-pack access (Kristin 2026-12-12, creation gate
+ * 2026-12-14): GIFs and stickers are usable on Free; at most
+ * [FREE_STICKER_PACK_LIMIT] sticker packs are ACTIVE at once,
+ * and more installed than that covers the drawer with the
+ * too-many-packs overlay. Other packs stay installed and
+ * visible, dimmed with a PRO pill and inaccessible — never
+ * deleted, and always manageable/removable. Pro: every pack
+ * is active, unlimited installed. The built-in Relay pack is
+ * not a stored pack and never counts.
+ *
+ * Creating a custom pack (own ZIP / image collection /
+ * picked images) is the one Pro-only install path; Signal
+ * and Telegram imports and packs received from Relay users
+ * install on Free at any count — over the limit they simply
+ * land behind the overlay until packs are removed.
  */
 object StickerPackAccessPolicy {
+
+    /**
+     * True when a pack arriving through [source] may install.
+     * Only custom creation needs Pro; every other source is
+     * Free regardless of how many packs are installed.
+     */
+    fun canInstall(source: StickerPackInstallSource, isPro: Boolean): Boolean =
+        isPro || source != StickerPackInstallSource.CUSTOM_CREATION
 
     /**
      * The active ids among [packIdsInOrder]. Pro: all. Free with

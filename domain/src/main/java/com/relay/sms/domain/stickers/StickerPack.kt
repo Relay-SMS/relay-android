@@ -245,31 +245,53 @@ fun disambiguatedStickerPackTitle(
 }
 
 /**
- * Round A — which install path a pack arrived through. The gate applies
- * ONLY to [SELF_IMPORT] (the plus icon); installing a [RECEIVED_PACK]
- * is never gated, even after a trial ends.
+ * Which install path a pack arrived through (Kristin
+ * 2026-12-14). Only [CUSTOM_CREATION] is Pro: creating a pack
+ * from the user's own ZIP / image collection, or picking
+ * individual sticker images to assemble one. Importing an
+ * existing Signal or Telegram pack, and installing a pack a
+ * Relay user sent, stay Free — the pack already exists; the
+ * user is not creating it. Using, sending, sharing, renaming
+ * and removing packs are never gated either, and a Pro lapse
+ * never deletes a pack: Free keeps up to 3 installed packs
+ * usable (the drawer overlay covers the rest until packs are
+ * removed or Pro returns), Pro is unlimited.
  */
 enum class StickerPackInstallSource {
-    SELF_IMPORT,
+    /** The user's own ZIP / images assembled into a new pack. Pro only. */
+    CUSTOM_CREATION,
+
+    /** An existing pack imported from a Signal link. Free. */
+    SIGNAL_LINK,
+
+    /**
+     * An existing Telegram pack: its link guides the user to
+     * convert it, and the converted ZIP chosen from that flow
+     * installs under this source. Free.
+     */
+    TELEGRAM_LINK,
+
+    /** A pack a Relay user sent (pack card / offer install). Free. */
     RECEIVED_PACK,
+
+    /**
+     * A Relay-hosted catalog pack downloaded from Relay's own
+     * server (Discover tab, Kristin 2026-12-14). Free, like
+     * Signal/Telegram imports: the pack already exists. It
+     * counts toward the Free 3-pack limit once installed.
+     */
+    RELAY_CATALOG,
 }
 
 /**
- * The install gate. ONLY the plus-icon install flow consults this;
- * sharing, sending from an installed pack, receiving a friend's pack
- * and the built-in pack are never gated.
- *
- * Barebones licensing: free up to three packs, unlimited with Relay
- * Pro (custom uploads are self-imports, so they count the same way).
- * Trial end / Pro lapse never revokes installed packs, only the
- * ability to install NEW packs via the plus icon.
+ * The install gate's one question: is Relay Pro active?
+ * [StickerPackAccessPolicy.canInstall] decides what that
+ * means per [StickerPackInstallSource]; the repository
+ * enforces it on every install, so no entry point (manage
+ * screen, deep link, received pack, tablet) can create a
+ * custom pack on Free by reaching the store directly.
  */
 interface StickerPackGate {
-    /**
-     * True when Relay Pro is active: every pack is active.
-     * Installing is never refused (Kristin 2026-12-12) — a
-     * Free install beyond the 3 active packs lands inactive,
-     * visible dimmed, until the user swaps it in.
-     */
+    /** True when Relay Pro is active right now. */
     fun isPro(): Boolean
 }

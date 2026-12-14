@@ -93,7 +93,7 @@ interface StickerPackRepository : StickerPackSyncRepository {
         data class AlreadyInstalled(val pack: StickerPack) : InstallResult
         data class Rejected(val reason: InstallRejection) : InstallResult
 
-        /** The gate refused a [StickerPackInstallSource.SELF_IMPORT]. */
+        /** Custom-pack creation refused on Free (Pro only). */
         data object GateRefused : InstallResult
     }
 
@@ -113,10 +113,14 @@ interface StickerPackRepository : StickerPackSyncRepository {
 
     /**
      * Installs an already-assembled pack (files + manifest model, as
-     * produced by the zip / link / images importers). Applies the gate
-     * for [StickerPackInstallSource.SELF_IMPORT] only, dedups on the
-     * pack id, then writes the files and the Room rows atomically.
-     * The caller supplies the sticker bytes keyed by file name.
+     * produced by the zip / link / images importers). The creation
+     * gate runs here, at the store, so every entry point is covered:
+     * [StickerPackInstallSource.CUSTOM_CREATION] on Free answers
+     * [InstallResult.GateRefused] and writes nothing, while Signal,
+     * Telegram and received packs install on Free at any installed
+     * count. Then dedup on the pack id, then the files and the Room
+     * rows atomically. The caller supplies the sticker bytes keyed
+     * by file name.
      */
     suspend fun installAssembledPack(
         pack: StickerPack,
@@ -328,8 +332,12 @@ interface StickerPackSyncRepository {
      * or a malformed announcement answers false and writes
      * nothing. Idempotent: installing the same pack twice
      * leaves one pack. The installed pack's source is
-     * RECEIVED (it arrived from a linked device; the install
-     * gate never applies to it).
+     * RECEIVED (it arrived from a linked device). No creation
+     * gate applies here: the announcement carries no install
+     * origin, and the pack was already created/imported on
+     * the linked device under that device's gate — refusing
+     * it on the hub would strand Signal/Telegram/received
+     * packs and packs created while Pro was active.
      */
     suspend fun installUploadedPack(
         pack: SyncedStickerPack,

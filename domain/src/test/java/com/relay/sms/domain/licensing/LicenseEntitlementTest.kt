@@ -119,11 +119,18 @@ class LicenseEntitlementTest {
     }
 
     @Test
-    fun `sticker packs are free up to three then pro`() {
-        val free = Entitlement.FREE
-        assertThat(free.canAddStickerPack(0)).isTrue()
-        assertThat(free.canAddStickerPack(FREE_STICKER_PACK_LIMIT - 1)).isTrue()
-        assertThat(free.canAddStickerPack(FREE_STICKER_PACK_LIMIT)).isFalse()
-        assertThat(Entitlement(pro = true).canAddStickerPack(100)).isTrue()
+    fun `sticker collections beyond the free limit and custom creation are pro`() {
+        // The per-source install rule itself lives in
+        // StickerPackAccessPolicyTest: Signal / Telegram /
+        // received installs stay Free at any count, custom
+        // creation is Pro, and more than
+        // FREE_STICKER_PACK_LIMIT installed covers the drawer.
+        assertThat(FREE_STICKER_PACK_LIMIT).isEqualTo(3)
+        assertThat(
+            Entitlement.FREE.canUse(ProFeature.STICKER_COLLECTIONS),
+        ).isFalse()
+        assertThat(
+            Entitlement(pro = true).canUse(ProFeature.STICKER_COLLECTIONS),
+        ).isTrue()
     }
 }

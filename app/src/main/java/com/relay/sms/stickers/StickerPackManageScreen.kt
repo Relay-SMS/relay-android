@@ -76,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.data.stickers.SUGGESTED_STICKER_SOURCES
 import com.relay.sms.data.stickers.StickerPackImporter
+import com.relay.sms.domain.licensing.ProFeature
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackConflictResolution
@@ -87,8 +88,11 @@ import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
 import com.relay.sms.ui.components.RenamePackDialog
 import com.relay.sms.ui.components.STICKER_EMOJIS
+import com.relay.sms.ui.screens.license.ProExplainDialog
 import com.relay.sms.ui.screens.license.ProLicenseNavigator
 import com.relay.sms.ui.screens.license.ProPill
+import com.relay.sms.ui.screens.license.proDim
+import com.relay.sms.ui.screens.license.rememberIsPro
 import com.relay.sms.ui.theme.RelayText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -112,8 +116,11 @@ private data class PickedStickerImage(
  * bar (manual order overrides alphabetical everywhere), with
  * the same 3-dot menu as the drawer (View / Send / Rename /
  * Remove). The ? opens the explainer with tappable pack-source
- * links. Install paths are the existing ones (link / zip /
- * images, SELF_IMPORT gate); the background extends behind the
+ * links. The link field (Signal / Telegram) and pack
+ * management are Free; the Add pack ZIP and Add images cards
+ * create a custom pack, so on Free they sit dimmed with a PRO
+ * pill and tapping explains instead of opening a picker
+ * (Kristin 2026-12-14). The background extends behind the
  * status bar and cards/rows use the Settings/Details group
  * radius (24dp) and grey.
  */
@@ -130,7 +137,6 @@ internal fun StickerPackManageScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val uriHandler = LocalUriHandler.current
     val installState by viewModel.installState.collectAsStateWithLifecycle()
     val packConflicts by viewModel.packConflicts.collectAsStateWithLifecycle()
     var linkText by remember(initialLink) { mutableStateOf(initialLink.orEmpty()) }
@@ -141,6 +147,10 @@ internal fun StickerPackManageScreen(
     var selectedCard by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<Int?>(null) }
     var removeTarget by remember { mutableStateOf<Int?>(null) }
+    var proExplainOpen by remember { mutableStateOf(false) }
+    var discoverTab by remember { mutableStateOf(false) }
+    val catalogState by viewModel.catalog.collectAsStateWithLifecycle()
+    val isPro = rememberIsPro()
     val working = installState == InstallUiState.Working
 
     // Deep-linked pack: start the import once, like tapping + on a
@@ -156,6 +166,20 @@ internal fun StickerPackManageScreen(
         scope.launch {
             val bytes = readUriBytes(context, uri) ?: return@launch
             viewModel.installZip(bytes, displayNameOf(context, uri) ?: "pack.zip")
+        }
+    }
+    // The Telegram flow's own ZIP picker: an existing Telegram
+    // pack installs Free, unlike the Add pack card's ZIP.
+    val telegramZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bytes = readUriBytes(context, uri) ?: return@launch
+            viewModel.installTelegramPackZip(
+                bytes,
+                displayNameOf(context, uri) ?: "pack.zip",
+            )
         }
     }
     val imagesLauncher = rememberLauncherForActivityResult(
@@ -218,70 +242,117 @@ internal fun StickerPackManageScreen(
                             )
                         }
                     }
-                    UrlAndCards(
-                        linkText = linkText,
-                        onLinkChange = { linkText = it },
-                        working = working,
-                        selectedCard = selectedCard,
-                        onSelectCard = { selectedCard = it },
-                        onHelp = { helpOpen = true },
-                        onSubmitUrl = {
-                            if (linkText.isNotBlank() && !working) {
-                                viewModel.installFromLink(linkText)
-                            }
-                        },
-                        onAddPack = {
-                            zipLauncher.launch(
-                                arrayOf("application/zip", "application/x-zip-compressed"),
-                            )
-                        },
-                        onAddImages = {
-                            imagesLauncher.launch(
-                                PickVisualMediaRequest(
-                                    ActivityResultContracts.PickVisualMedia.ImageOnly,
-                                ),
-                            )
+                    ManageTabRow(
+                        discoverSelected = discoverTab,
+                        onSelect = { discover ->
+                            discoverTab = discover
+                            if (discover) viewModel.loadCatalog()
                         },
                     )
-
-                    if (pickedImages.isNotEmpty()) {
-                        PickedImagesSection(
-                            pickedImages = pickedImages,
-                            packTitle = packTitle,
-                            onPackTitleChange = { packTitle = it },
-                            working = working,
-                            onRemove = { removeTarget = it },
-                            onRename = { renameTarget = it },
-                            onEmoji = { emojiTarget = it },
-                            onAdd = {
-                                viewModel.installImages(
-                                    images = pickedImages.associate { it.name to it.bytes },
-                                    title = packTitle,
-                                    author = null,
-                                    emojis = pickedImages.associate { it.name to it.emoji },
+                    Spacer(modifier = Modifier.height(14.dp))
+                    if (discoverTab) {
+                        DiscoverSection(
+                            catalogState = catalogState,
+                            installedTitles = packs.map { it.title.lowercase() }.toSet(),
+                            onInstall = { viewModel.installCatalogPack(it) },
+                            onRetry = { viewModel.loadCatalog() },
+                        )
+                        InstallStateSection(
+                            installState = installState,
+                            onViewPack = onViewPack,
+                            onDismiss = onDismiss,
+                            onChooseTelegramZip = {
+                                telegramZipLauncher.launch(
+                                    arrayOf(
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                    ),
                                 )
                             },
                         )
+                    } else {
+                        UrlAndCards(
+                            linkText = linkText,
+                            onLinkChange = { linkText = it },
+                            working = working,
+                            isPro = isPro,
+                            onProGate = { proExplainOpen = true },
+                            selectedCard = selectedCard,
+                            onSelectCard = { selectedCard = it },
+                            onHelp = { helpOpen = true },
+                            onSubmitUrl = {
+                                if (linkText.isNotBlank() && !working) {
+                                    viewModel.installFromLink(linkText)
+                                }
+                            },
+                            onAddPack = {
+                                zipLauncher.launch(
+                                    arrayOf("application/zip", "application/x-zip-compressed"),
+                                )
+                            },
+                            onAddImages = {
+                                imagesLauncher.launch(
+                                    PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                    ),
+                                )
+                            },
+                        )
+
+                        if (pickedImages.isNotEmpty()) {
+                            PickedImagesSection(
+                                pickedImages = pickedImages,
+                                packTitle = packTitle,
+                                onPackTitleChange = { packTitle = it },
+                                working = working,
+                                onRemove = { removeTarget = it },
+                                onRename = { renameTarget = it },
+                                onEmoji = { emojiTarget = it },
+                                onAdd = {
+                                    viewModel.installImages(
+                                        images = pickedImages.associate { it.name to it.bytes },
+                                        title = packTitle,
+                                        author = null,
+                                        emojis = pickedImages.associate { it.name to it.emoji },
+                                    )
+                                },
+                            )
+                        }
+
+                        InstallStateSection(
+                            installState = installState,
+                            onViewPack = onViewPack,
+                            onDismiss = onDismiss,
+                            onChooseTelegramZip = {
+                                telegramZipLauncher.launch(
+                                    arrayOf(
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                    ),
+                                )
+                            },
+                        )
+
+                        ConflictPackSection(packConflicts, viewModel::resolveConflict)
+
+                        InstalledPacksSection(
+                            packs = packs,
+                            viewModel = viewModel,
+                            onViewPack = onViewPack,
+                            onSendPack = onSendPack,
+                            onRemovePack = onRemovePack,
+                        )
                     }
-
-                    InstallStateSection(
-                        installState = installState,
-                        onViewPack = onViewPack,
-                        onDismiss = onDismiss,
-                    )
-
-                    ConflictPackSection(packConflicts, viewModel::resolveConflict)
-
-                    InstalledPacksSection(
-                        packs = packs,
-                        viewModel = viewModel,
-                        onViewPack = onViewPack,
-                        onSendPack = onSendPack,
-                        onRemovePack = onRemovePack,
-                    )
                 }
             }
         }
+    }
+
+    if (proExplainOpen) {
+        ProExplainDialog(
+            feature = ProFeature.STICKER_COLLECTIONS,
+            onDismiss = { proExplainOpen = false },
+        )
     }
 
     renameTarget?.let { index ->
@@ -356,39 +427,7 @@ internal fun StickerPackManageScreen(
     }
 
     if (helpOpen) {
-        RelayDialog(
-            onDismissRequest = { helpOpen = false },
-            title = stringResource(R.string.sticker_pack_help_title),
-            content = {
-                Text(
-                    text = stringResource(R.string.sticker_pack_help_body),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                SUGGESTED_STICKER_SOURCES.forEach { url ->
-                    Text(
-                        text = url,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { uriHandler.openUri(url) }
-                            .padding(vertical = 6.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.sticker_pack_install_telegram_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_close),
-                    onClick = { helpOpen = false },
-                )
-            },
-        )
+        StickerPackHelpDialog(onDismiss = { helpOpen = false })
     }
 
     (installState as? InstallUiState.NeedsName)?.let { needsName ->
@@ -400,46 +439,102 @@ internal fun StickerPackManageScreen(
     }
 
     emojiTarget?.let { index ->
-        RelayDialog(
-            onDismissRequest = { emojiTarget = null },
-            title = stringResource(R.string.sticker_pack_images_emoji_hint),
-            content = {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 48.dp),
-                    modifier = Modifier.heightIn(max = 280.dp),
-                ) {
-                    items(STICKER_EMOJIS, key = { it }) { emoji ->
-                        Text(
-                            text = emoji,
-                            style = MaterialTheme.typography.headlineMedium,
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .clickable {
-                                    pickedImages = pickedImages.toMutableList().also { list ->
-                                        list[index] = list[index].copy(emoji = emoji)
-                                    }
-                                    emojiTarget = null
-                                },
-                        )
-                    }
+        StickerEmojiDialog(
+            onPick = { emoji ->
+                pickedImages = pickedImages.toMutableList().also { list ->
+                    list[index] = list[index].copy(emoji = emoji)
                 }
+                emojiTarget = null
             },
-            confirmButton = {
-                RelayTextButton(
-                    text = stringResource(R.string.action_close),
-                    onClick = { emojiTarget = null },
-                )
-            },
+            onDismiss = { emojiTarget = null },
         )
     }
 }
 
-/** The URL pill + blue plus, and the Add pack / Add images cards. */
+/** The ? explainer: how adding packs works, with tappable pack sources. */
+@Composable
+private fun StickerPackHelpDialog(onDismiss: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    RelayDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.sticker_pack_help_title),
+        content = {
+            Text(
+                text = stringResource(R.string.sticker_pack_help_body),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            SUGGESTED_STICKER_SOURCES.forEach { url ->
+                Text(
+                    text = url,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { uriHandler.openUri(url) }
+                        .padding(vertical = 6.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.sticker_pack_install_telegram_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_close),
+                onClick = onDismiss,
+            )
+        },
+    )
+}
+
+/** The emoji slot picker for one picked image. */
+@Composable
+private fun StickerEmojiDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    RelayDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.sticker_pack_images_emoji_hint),
+        content = {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 48.dp),
+                modifier = Modifier.heightIn(max = 280.dp),
+            ) {
+                items(STICKER_EMOJIS, key = { it }) { emoji ->
+                    Text(
+                        text = emoji,
+                        style = MaterialTheme.typography.headlineMedium,
+                        modifier = Modifier
+                            .padding(4.dp)
+                            .clickable { onPick(emoji) },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            RelayTextButton(
+                text = stringResource(R.string.action_close),
+                onClick = onDismiss,
+            )
+        },
+    )
+}
+
+/**
+ * The URL pill + blue plus, and the Add pack / Add images
+ * cards. The link field is Free (Signal / Telegram); both
+ * cards create a custom pack, so on Free they are dimmed
+ * with a PRO pill and tapping explains ([onProGate])
+ * instead of opening a picker.
+ */
 @Composable
 private fun UrlAndCards(
     linkText: String,
     onLinkChange: (String) -> Unit,
     working: Boolean,
+    isPro: Boolean,
+    onProGate: () -> Unit,
     selectedCard: String?,
     onSelectCard: (String) -> Unit,
     onHelp: () -> Unit,
@@ -484,10 +579,15 @@ private fun UrlAndCards(
             iconRes = R.drawable.ic_zip,
             label = stringResource(R.string.sticker_pack_offer_install),
             enabled = !working,
-            selected = selectedCard == "zip",
+            selected = isPro && selectedCard == "zip",
+            proGated = !isPro,
             onClick = {
-                onSelectCard("zip")
-                onAddPack()
+                if (isPro) {
+                    onSelectCard("zip")
+                    onAddPack()
+                } else {
+                    onProGate()
+                }
             },
             modifier = Modifier.weight(1f),
         )
@@ -495,10 +595,15 @@ private fun UrlAndCards(
             iconRes = R.drawable.ic_images_outline,
             label = stringResource(R.string.sticker_pack_add_images_card),
             enabled = !working,
-            selected = selectedCard == "images",
+            selected = isPro && selectedCard == "images",
+            proGated = !isPro,
             onClick = {
-                onSelectCard("images")
-                onAddImages()
+                if (isPro) {
+                    onSelectCard("images")
+                    onAddImages()
+                } else {
+                    onProGate()
+                }
             },
             modifier = Modifier.weight(1f),
         )
@@ -511,6 +616,7 @@ private fun InstallStateSection(
     installState: InstallUiState,
     onViewPack: (StickerPack) -> Unit,
     onDismiss: () -> Unit,
+    onChooseTelegramZip: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     when (val state = installState) {
@@ -586,6 +692,13 @@ private fun InstallStateSection(
             ) {
                 Text("z.tools")
             }
+            // The converted pack installs Free from here; the
+            // Add pack card's ZIP (custom creation) is Pro.
+            RelayPillButton(
+                text = stringResource(R.string.sticker_pack_choose_telegram_zip),
+                onClick = onChooseTelegramZip,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
     }
 }
@@ -755,38 +868,62 @@ private fun UrlPill(
     }
 }
 
-/** One Add pack / Add images card: group grey, 24dp radius. */
+/**
+ * One Add pack / Add images card: group grey, 24dp radius.
+ * [proGated] (Free): the icon + label dim to half strength
+ * and a PRO pill sits in the top-end corner at full
+ * strength, the design system's gated-row treatment; the
+ * tap itself is the caller's explain dialog.
+ */
 @Composable
 private fun AddCard(
     iconRes: Int,
     label: String,
     enabled: Boolean,
     selected: Boolean,
+    proGated: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(
+    Box(
         modifier = modifier
             .height(92.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(if (selected) BRAND_BLUE else groupColor())
             .clickable(enabled = enabled, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = if (selected) Color.White else cs.onSurfaceVariant,
-            modifier = Modifier.size(28.dp),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) Color.White.copy(alpha = 0.5f) else cs.onSurfaceVariant,
-        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .proDim(!proGated),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = if (selected) Color.White else cs.onSurfaceVariant,
+                modifier = Modifier.size(28.dp),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) {
+                    Color.White.copy(alpha = 0.5f)
+                } else {
+                    cs.onSurfaceVariant
+                },
+            )
+        }
+        if (proGated) {
+            ProPill(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp),
+            )
+        }
     }
 }
 
@@ -1232,4 +1369,180 @@ private fun InstalledPacksSection(
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },
         onRemovePack = onRemovePack,
     )
+}
+
+/**
+ * Installed / Discover tabs (Kristin 2026-12-14): the exact
+ * CategoryTabRow pill geometry — 48dp row, fully rounded
+ * 24dp pills, grey surfaceContainerHigh unselected, brand
+ * blue selected with white labelLarge text, 16dp pill
+ * padding, 8dp spacing. No invented tab styling.
+ */
+@Composable
+private fun ManageTabRow(
+    discoverSelected: Boolean,
+    onSelect: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.height(48.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ManageTabPill(
+            label = stringResource(R.string.sticker_pack_tab_installed),
+            selected = !discoverSelected,
+            onClick = { onSelect(false) },
+        )
+        ManageTabPill(
+            label = stringResource(R.string.sticker_pack_tab_discover),
+            selected = discoverSelected,
+            onClick = { onSelect(true) },
+        )
+    }
+}
+
+@Composable
+private fun ManageTabPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (selected) BRAND_BLUE else cs.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) Color.White else cs.onSurface,
+        )
+    }
+}
+
+/**
+ * Discover: Relay's hosted catalog packs, one row per pack
+ * in the installed-row shape (76dp, 24dp radius, group
+ * grey, 52dp cover, 15sp title). Install downloads from
+ * Relay's server and installs Free, counting toward the
+ * Free 3-pack limit like any installed pack.
+ */
+@Composable
+private fun DiscoverSection(
+    catalogState: CatalogUiState,
+    installedTitles: Set<String>,
+    onInstall: (RelayCatalogPack) -> Unit,
+    onRetry: () -> Unit,
+) {
+    when (val state = catalogState) {
+        CatalogUiState.Idle, CatalogUiState.Loading -> Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 16.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(stringResource(R.string.sticker_pack_installing))
+        }
+        CatalogUiState.Failed -> Column(modifier = Modifier.padding(top = 16.dp)) {
+            Text(
+                text = stringResource(R.string.sticker_pack_catalog_error),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            RelayTextButton(
+                text = stringResource(R.string.sticker_pack_catalog_retry),
+                onClick = onRetry,
+            )
+        }
+        is CatalogUiState.Loaded -> {
+            if (state.packs.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.sticker_pack_catalog_empty),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp)) {
+                state.packs.forEach { pack ->
+                    DiscoverPackRow(
+                        pack = pack,
+                        installed = pack.title.lowercase() in installedTitles,
+                        installing = state.installingSlug == pack.slug,
+                        onInstall = { onInstall(pack) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverPackRow(
+    pack: RelayCatalogPack,
+    installed: Boolean,
+    installing: Boolean,
+    onInstall: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ROW_HEIGHT_DP.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(groupColor())
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (pack.coverUrl != null) {
+            StickerImage(
+                model = Uri.parse(pack.coverUrl),
+                contentDescription = pack.title,
+                modifier = Modifier.size(52.dp),
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = pack.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (pack.stickerCount > 0) {
+                    stringResource(R.string.sticker_pack_count, pack.stickerCount) +
+                        " · " + pack.author
+                } else {
+                    pack.author
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (pack.description.isNotBlank()) {
+                Text(
+                    text = pack.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        if (installed) {
+            Text(
+                text = stringResource(R.string.sticker_pack_catalog_installed),
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurfaceVariant,
+            )
+        } else if (installing) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp))
+        } else {
+            RelayPillButton(
+                text = stringResource(R.string.sticker_pack_catalog_install),
+                onClick = onInstall,
+            )
+        }
+    }
 }

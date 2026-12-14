@@ -23,11 +23,13 @@ import com.relay.sms.data.stickers.signalPackMessage
 import com.relay.sms.data.stickers.splitStickerPackZip
 import com.relay.sms.data.stickers.stickerPackChunkFileName
 import com.relay.sms.di.IoDispatcher
+import com.relay.sms.domain.licensing.ProEntitlement
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ContactRepository
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.repository.StickerPackRepository
 import com.relay.sms.domain.stickers.StickerPack
+import com.relay.sms.domain.stickers.StickerPackAccessPolicy
 import com.relay.sms.domain.stickers.StickerPackConflictResolution
 import com.relay.sms.domain.stickers.StickerPackInstallSource
 import com.relay.sms.domain.stickers.disambiguatedStickerPackTitle
@@ -55,13 +57,15 @@ import javax.inject.Inject
 /**
  * Round A — backs the sticker picker + install flow.
  *
- * The install state machine ([InstallUiState]) covers all three
+ * The install state machine ([InstallUiState]) covers all the
  * import paths (zip, signal.art link, loose images) plus the
  * Telegram guidance: a `t.me/addstickers` link is accepted and
  * answered with conversion guidance, never with a failed download.
- * The gate applies ONLY to SELF_IMPORT installs (the plus icon);
- * [installReceivedPack] is the ungated entry point for a pack
- * received from a friend (free even after trial).
+ * Only custom creation is gated (Kristin 2026-12-14): a ZIP or
+ * picked images assembled into the user's own pack needs Pro,
+ * refused here before any work and again at the repository.
+ * Signal links, the Telegram flow's converted ZIP, and packs
+ * received from Relay users install on Free.
  */
 @HiltViewModel
 class StickerPackViewModel @Inject constructor(
@@ -178,6 +182,65 @@ class StickerPackViewModel @Inject constructor(
     private var pendingNamePack: Pair<StickerPackImporter.AssembleResult.Ready, StickerPackInstallSource>? =
         null
 
+    /** Discover tab: Relay's hosted catalog (null = not loaded yet). */
+    private val _catalog = MutableStateFlow<CatalogUiState>(CatalogUiState.Idle)
+    val catalog: StateFlow<CatalogUiState> = _catalog.asStateFlow()
+
+    /** Loads the hosted catalog; called when the Discover tab opens. */
+    fun loadCatalog() {
+        if (_catalog.value == CatalogUiState.Loading) return
+        viewModelScope.launch {
+            _catalog.update { CatalogUiState.Loading }
+            val packs = RelayStickerCatalog.fetchCatalog()
+            _catalog.update {
+                if (packs == null) CatalogUiState.Failed else CatalogUiState.Loaded(packs)
+            }
+        }
+    }
+
+    /**
+     * Downloads and installs a catalog pack: Free (an existing
+     * pack, not custom creation), counting toward the Free
+     * 3-pack limit once installed like every other pack.
+     */
+    fun installCatalogPack(pack: RelayCatalogPack) {
+        viewModelScope.launch {
+            _catalog.update { state ->
+                if (state is CatalogUiState.Loaded) {
+                    state.copy(installingSlug = pack.slug)
+                } else {
+                    state
+                }
+            }
+            _installState.update { InstallUiState.Working }
+            val bytes = RelayStickerCatalog.downloadPack(pack)
+            if (bytes == null) {
+                _installState.update {
+                    InstallUiState.Rejected(
+                        StickerPackRepository.InstallRejection.DOWNLOAD_FAILED,
+                    )
+                }
+            } else {
+                val assembled = withContext(io) {
+                    importer.importZip(bytes, "${pack.slug}.zip")
+                }
+                when (assembled) {
+                    is StickerPackImporter.AssembleResult.Ready ->
+                        installReady(assembled, StickerPackInstallSource.RELAY_CATALOG)
+                    is StickerPackImporter.AssembleResult.Rejected ->
+                        _installState.update { InstallUiState.Rejected(assembled.reason) }
+                }
+            }
+            _catalog.update { state ->
+                if (state is CatalogUiState.Loaded) {
+                    state.copy(installingSlug = null)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
     fun resetInstallState() {
         pendingNamePack = null
         _installState.update { InstallUiState.Idle }
@@ -202,11 +265,29 @@ class StickerPackViewModel @Inject constructor(
         _installState.update { InstallUiState.Idle }
     }
 
-    /** Installs a `.zip` picked from storage (Relay / Signal / bare images). */
+    /**
+     * Installs a `.zip` picked from storage as the user's own
+     * pack (Relay / Signal / bare images): custom creation,
+     * Pro only. A Telegram pack's converted ZIP goes through
+     * [installTelegramPackZip] instead and stays Free.
+     */
     fun installZip(zipBytes: ByteArray, zipFileName: String) {
         installFromAssembled(
             assemble = { importer.importZip(zipBytes, zipFileName) },
-            source = StickerPackInstallSource.SELF_IMPORT,
+            source = StickerPackInstallSource.CUSTOM_CREATION,
+        )
+    }
+
+    /**
+     * Installs the converted ZIP chosen from the Telegram
+     * link flow: an existing Telegram pack, Free. Only the
+     * Telegram guidance's own choose button calls this; the
+     * generic Add-pack ZIP card is [installZip] (Pro).
+     */
+    fun installTelegramPackZip(zipBytes: ByteArray, zipFileName: String) {
+        installFromAssembled(
+            assemble = { importer.importZip(zipBytes, zipFileName) },
+            source = StickerPackInstallSource.TELEGRAM_LINK,
         )
     }
 
@@ -223,7 +304,7 @@ class StickerPackViewModel @Inject constructor(
                 is PackLink.Signal -> {
                     when (val downloaded = signalDownloader.download(link.packId, link.packKeyHex)) {
                         is SignalStickerPackDownloader.DownloadResult.Ready ->
-                            installOrPromptName(downloaded.assembled, StickerPackInstallSource.SELF_IMPORT)
+                            installOrPromptName(downloaded.assembled, StickerPackInstallSource.SIGNAL_LINK)
                         is SignalStickerPackDownloader.DownloadResult.Rejected ->
                             _installState.update { InstallUiState.Rejected(downloaded.reason) }
                     }
@@ -238,7 +319,10 @@ class StickerPackViewModel @Inject constructor(
         }
     }
 
-    /** Installs loose images picked one by one (title + per-image emoji from the UI). */
+    /**
+     * Installs loose images picked one by one (title +
+     * per-image emoji from the UI): custom creation, Pro only.
+     */
     fun installImages(
         images: Map<String, ByteArray>,
         title: String,
@@ -247,15 +331,15 @@ class StickerPackViewModel @Inject constructor(
     ) {
         installFromAssembled(
             assemble = { importer.assembleFromImages(images, title, author, emojis) },
-            source = StickerPackInstallSource.SELF_IMPORT,
+            source = StickerPackInstallSource.CUSTOM_CREATION,
         )
     }
 
     /**
      * Installs a pack received from a friend (a Relay `.zip` shared
-     * into Relay). NOT gated — free even after trial. The received
-     * entry point is wired for the share-receive path; the plus-icon
-     * flow always uses [installZip] (SELF_IMPORT, gated).
+     * into Relay). NOT gated — free even after trial. The generic
+     * Add-pack ZIP card always uses [installZip] (custom creation,
+     * Pro); only a pack that arrived from a Relay user lands here.
      */
     fun installReceivedPack(zipBytes: ByteArray, zipFileName: String) {
         installFromAssembled(
@@ -272,6 +356,15 @@ class StickerPackViewModel @Inject constructor(
         source: StickerPackInstallSource,
         promptForName: Boolean = true,
     ) {
+        // Custom creation on Free refuses before any assembly
+        // or name prompt (the manage screen gates the cards
+        // too; this covers a downgrade mid-flow). The
+        // repository enforces the same rule at install.
+        if (!StickerPackAccessPolicy.canInstall(source, ProEntitlement.isPro)) {
+            pendingNamePack = null
+            _installState.update { InstallUiState.GateRefused }
+            return
+        }
         viewModelScope.launch {
             _installState.update { InstallUiState.Working }
             val assembled = withContext(io) { assemble() }
@@ -590,11 +683,22 @@ sealed interface InstallUiState {
     data class AlreadyInstalled(val pack: StickerPack) : InstallUiState
     data class Rejected(val reason: StickerPackRepository.InstallRejection) : InstallUiState
 
-    /** The gate refused a plus-icon install (Pro tier, later). */
+    /** Custom-pack creation refused on Free: Pro only. */
     data object GateRefused : InstallUiState
 
     /** A Telegram link: convertible elsewhere, not importable here. */
     data class TelegramLink(val url: String) : InstallUiState
+}
+
+/** The Discover tab's catalog state. */
+sealed interface CatalogUiState {
+    data object Idle : CatalogUiState
+    data object Loading : CatalogUiState
+    data object Failed : CatalogUiState
+    data class Loaded(
+        val packs: List<RelayCatalogPack>,
+        val installingSlug: String? = null,
+    ) : CatalogUiState
 }
 
 /** One row of the Relay-only send picker. */

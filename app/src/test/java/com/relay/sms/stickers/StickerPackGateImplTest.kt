@@ -14,9 +14,10 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 
 /**
- * The active-pack gate (Kristin 2026-12-12): it only answers
- * whether Pro is active. Installing is never refused; Free
- * keeps 3 packs active and swaps which ones.
+ * The sticker gate: it only answers whether Pro is active.
+ * Free keeps 3 packs usable (overlay beyond that) and
+ * custom-pack creation is Pro only, while Signal /
+ * Telegram / received installs stay Free.
  */
 class StickerPackGateImplTest {
 

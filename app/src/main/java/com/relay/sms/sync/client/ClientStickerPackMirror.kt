@@ -279,6 +279,13 @@ class ClientStickerPackMirror @Inject constructor(
      * in flight, and not refused this session. A conflicted
      * pack announces only when the user queued the replace
      * resolution — the one explicit overwrite.
+     *
+     * No Pro gate here (Kristin 2026-12-14): creation was
+     * already gated where the pack was made/imported on
+     * this device, and Signal / Telegram / received packs
+     * are Free — blocking their upload (or an existing
+     * pack's, after a lapse) would strand them on the
+     * tablet instead of syncing like every other pack.
      */
     private fun StickerPack.isUploadCandidate(
         pending: PendingStickerPackChanges,
