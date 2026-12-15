@@ -47,6 +47,19 @@ allprojects {
             exclude("**/generated/**", "**/build/**")
         }
     }
+
+    // Unit-test executors do not inherit the Gradle daemon heap. Leaving them on Gradle's
+    // small default eventually killed a CI executor with `Java heap space` while running the
+    // several-thousand-test app suite (Robolectric + MockK retain substantial classloader and
+    // mock state). Give every module's test JVM a bounded 2 GB heap and recycle it after 100
+    // test classes so retained state cannot accumulate for the whole suite. One fork per task
+    // keeps parallel module tasks from multiplying that memory unexpectedly.
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+        maxHeapSize = "2g"
+        forkEvery = 100
+        maxParallelForks = 1
+        jvmArgs("-XX:MaxMetaspaceSize=512m")
+    }
 }
 
 tasks.register("clean", Delete::class) {
