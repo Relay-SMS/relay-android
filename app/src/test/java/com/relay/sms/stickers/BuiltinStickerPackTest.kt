@@ -57,4 +57,18 @@ class BuiltinStickerPackTest {
         assertThat(relayMixInsertIndex(listOf("apple", "banana"))).isEqualTo(2)
         assertThat(relayMixInsertIndex(listOf("Zebra"))).isEqualTo(0)
     }
+
+    @Test
+    fun `dragged Relay Mix keeps its spot`() {
+        val ids = listOf("c", "a", "b")
+        val titles = listOf("Cats", "Alpha", "Beta")
+        // Never reordered: alphabetical slot.
+        assertThat(relayMixInsertIndex(ids, titles, null)).isEqualTo(3)
+        // Dragged to the top.
+        assertThat(relayMixInsertIndex(ids, titles, "")).isEqualTo(0)
+        // Dragged below Alpha.
+        assertThat(relayMixInsertIndex(ids, titles, "a")).isEqualTo(2)
+        // Anchor pack removed: alphabetical fallback.
+        assertThat(relayMixInsertIndex(ids, titles, "gone")).isEqualTo(3)
+    }
 }

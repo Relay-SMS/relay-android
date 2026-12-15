@@ -9,24 +9,37 @@ package com.relay.sms.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
@@ -46,6 +59,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.relay.sms.R
 import com.relay.sms.domain.scheduler.RecurrenceCadence
 import com.relay.sms.domain.scheduler.RecurrenceSelection
@@ -62,15 +77,19 @@ import java.util.Locale
 
 /**
  * Relay Pro — the schedule flow's Repeat picker: Does not repeat /
- * Daily / Weekly / Monthly / Custom. Custom expands in place to
- * every-N days/weeks/months, weekday toggles when weekly (0 =
- * Sunday, the sync contract's numbering and the engine's
- * Sunday-based weeks), and an end: never, on a date (inclusive —
- * the picked day's last moment), or after a total number of
- * occurrences including the first. Those are exactly the fields
+ * Daily / Weekly / Monthly / Custom. Custom opens its own
+ * full screen (Kristin 2026-12-14: expanding in place squeezed
+ * the unit pills until their labels wrapped) holding every-N
+ * days/weeks/months, weekday toggles when weekly (0 = Sunday,
+ * the sync contract's numbering and the engine's Sunday-based
+ * weeks), and an end: never, on a date (inclusive — the picked
+ * day's last moment), or after a total number of occurrences
+ * including the first. Those are exactly the fields
  * [com.relay.sms.domain.scheduler.RecurrenceRule] and the sync
  * wire already carry for desktop-authored series, so a custom
- * series authored here syncs to linked devices unchanged.
+ * series authored here syncs to linked devices unchanged. The
+ * screen edits a draft: Save commits it, Cancel/back discards
+ * it and leaves the previous row selected.
  *
  * Controlled: the caller holds the [RecurrenceSelection] and
  * gates its confirm button on [RecurrenceSelection.isValid]
@@ -83,6 +102,7 @@ fun RecurrencePicker(
     selection: RecurrenceSelection,
     onSelectionChange: (RecurrenceSelection) -> Unit,
 ) {
+    var customScreenOpen by remember { mutableStateOf(false) }
     Text(
         text = stringResource(R.string.schedule_repeat_label),
         style = MaterialTheme.typography.titleSmall,
@@ -118,22 +138,143 @@ fun RecurrencePicker(
     RepeatRadioRow(
         label = stringResource(R.string.schedule_repeat_custom),
         selected = selection.custom,
-        onClick = {
-            // First entry into Custom defaults to weekly on today's
-            // weekday (the weekday toggles are the point of the
-            // custom row); re-entry keeps whatever was set before.
-            val cadence = selection.cadence ?: RecurrenceCadence.WEEKLY
-            onSelectionChange(
-                selection.copy(
-                    cadence = cadence,
-                    custom = true,
-                    weekdays = selection.weekdays ?: setOf(todaySundayZero()),
-                ),
-            )
-        },
+        onClick = { customScreenOpen = true },
     )
     if (selection.custom && selection.cadence != null) {
-        CustomRecurrenceFields(selection = selection, onSelectionChange = onSelectionChange)
+        CustomSummary(selection = selection)
+    }
+    if (customScreenOpen) {
+        CustomRepeatScreen(
+            initial = selection,
+            onCancel = { customScreenOpen = false },
+            onSave = { saved ->
+                customScreenOpen = false
+                onSelectionChange(saved)
+            },
+        )
+    }
+}
+
+/**
+ * The committed custom rule in one line under the Custom row, so
+ * the send-time dialog still says what will repeat without
+ * reopening the custom screen: every N units, plus the weekday
+ * names when weekly.
+ */
+@Composable
+private fun CustomSummary(selection: RecurrenceSelection) {
+    val everyRes = when (selection.cadence) {
+        RecurrenceCadence.DAILY -> R.string.scheduled_repeats_every_days
+        RecurrenceCadence.MONTHLY -> R.string.scheduled_repeats_every_months
+        else -> R.string.scheduled_repeats_every_weeks
+    }
+    var summary = stringResource(everyRes, selection.interval)
+    val symbols = remember { DateFormatSymbols(Locale.getDefault()) }
+    val weekdays = selection.weekdays
+    if (selection.cadence == RecurrenceCadence.WEEKLY && !weekdays.isNullOrEmpty()) {
+        val days = weekdays.sorted().joinToString(", ") { weekday ->
+            symbols.shortWeekdays[weekday + 1]
+        }
+        summary = "$summary · $days"
+    }
+    Text(
+        text = summary,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 56.dp, end = 16.dp, bottom = 8.dp),
+    )
+}
+
+/**
+ * The Custom repeat screen: a full-screen dialog over the
+ * send-time dialog, so the interval, unit pills, weekday
+ * toggles, and end options each get the full width instead of
+ * the send-time dialog's remaining space. Edits a draft seeded
+ * from [initial] — first entry defaults to weekly on today's
+ * weekday (the weekday toggles are the point of the custom
+ * row), re-entry keeps whatever was set before. Save commits
+ * the draft (disabled while it is invalid, matching the
+ * send-time dialog's Schedule gate); Cancel and back discard.
+ */
+@Composable
+private fun CustomRepeatScreen(
+    initial: RecurrenceSelection,
+    onCancel: () -> Unit,
+    onSave: (RecurrenceSelection) -> Unit,
+) {
+    var draft by remember {
+        mutableStateOf(
+            initial.copy(
+                cadence = initial.cadence ?: RecurrenceCadence.WEEKLY,
+                custom = true,
+                weekdays = initial.weekdays ?: setOf(todaySundayZero()),
+            ),
+        )
+    }
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, top = 8.dp, end = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onCancel) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.schedule_repeat_custom_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp),
+                ) {
+                    CustomRecurrenceFields(
+                        selection = draft,
+                        onSelectionChange = { draft = it },
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RelayTextButton(
+                        text = stringResource(R.string.action_cancel),
+                        onClick = onCancel,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    RelayPillButton(
+                        text = stringResource(R.string.action_save),
+                        enabled = draft.isValid,
+                        onClick = { onSave(draft) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -146,7 +287,7 @@ private fun CustomRecurrenceFields(
     selection: RecurrenceSelection,
     onSelectionChange: (RecurrenceSelection) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(start = 40.dp, top = 4.dp, bottom = 8.dp)) {
+    Column(modifier = Modifier.padding(top = 12.dp, bottom = 16.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
@@ -156,32 +297,35 @@ private fun CustomRecurrenceFields(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(16.dp))
             RecurrenceNumberField(
                 value = selection.interval,
                 maxDigits = 2,
                 onValueChange = { onSelectionChange(selection.copy(interval = it)) },
             )
-            Spacer(Modifier.width(12.dp))
-            UnitPills(
-                cadence = selection.cadence ?: RecurrenceCadence.WEEKLY,
-                onCadenceChange = { cadence ->
-                    onSelectionChange(
-                        selection.copy(
-                            cadence = cadence,
-                            weekdays = if (cadence == RecurrenceCadence.WEEKLY &&
-                                selection.weekdays.isNullOrEmpty()
-                            ) {
-                                setOf(todaySundayZero())
-                            } else {
-                                selection.weekdays
-                            },
-                        ),
-                    )
-                },
-                modifier = Modifier.weight(1f),
-            )
         }
+        Spacer(Modifier.height(16.dp))
+        // The unit pills get their own full-width row: sharing the
+        // Every row squeezed each pill to a few characters and
+        // wrapped Days/Weeks/Months onto three lines.
+        UnitPills(
+            cadence = selection.cadence ?: RecurrenceCadence.WEEKLY,
+            onCadenceChange = { cadence ->
+                onSelectionChange(
+                    selection.copy(
+                        cadence = cadence,
+                        weekdays = if (cadence == RecurrenceCadence.WEEKLY &&
+                            selection.weekdays.isNullOrEmpty()
+                        ) {
+                            setOf(todaySundayZero())
+                        } else {
+                            selection.weekdays
+                        },
+                    ),
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
         if (selection.cadence == RecurrenceCadence.WEEKLY) {
             WeekdayToggles(
                 weekdays = selection.weekdays.orEmpty(),
@@ -204,13 +348,16 @@ private fun UnitPills(
         RecurrenceCadence.WEEKLY to R.string.schedule_repeat_unit_weeks,
         RecurrenceCadence.MONTHLY to R.string.schedule_repeat_unit_months,
     )
-    Row(modifier = modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         units.forEach { (unit, labelRes) ->
             val selected = cadence == unit
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 4.dp)
+                    .height(40.dp)
                     .clip(RoundedCornerShape(50))
                     .background(
                         if (selected) {
@@ -222,7 +369,7 @@ private fun UnitPills(
                     .selectable(selected = selected, role = Role.RadioButton) {
                         onCadenceChange(unit)
                     }
-                    .padding(vertical = 8.dp),
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -234,6 +381,8 @@ private fun UnitPills(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -255,7 +404,7 @@ private fun WeekdayToggles(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp),
+            .padding(top = 20.dp),
     ) {
         for (weekday in 0..6) {
             val selected = weekday in weekdays
@@ -265,7 +414,7 @@ private fun WeekdayToggles(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(
                             if (selected) {
@@ -326,7 +475,7 @@ private fun EndsFields(
         text = stringResource(R.string.schedule_repeat_ends),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(top = 28.dp, bottom = 4.dp),
     )
     RepeatRadioRow(
         label = stringResource(R.string.schedule_repeat_ends_never),
@@ -341,7 +490,7 @@ private fun EndsFields(
                 selected = selection.untilMs != null,
                 role = Role.RadioButton,
             ) { endDatePickerOpen = true }
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selection.untilMs != null, onClick = null)
@@ -351,13 +500,17 @@ private fun EndsFields(
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.weight(1f))
         // The chosen end date (full date), or the pick affordance;
-        // tapping it reopens the picker to change the date.
+        // tapping it reopens the picker to change the date. One
+        // line, right-aligned — sharing the row's leftover width
+        // wrapped "Pick end date" onto two lines.
         Text(
             text = untilLabel ?: stringResource(R.string.schedule_repeat_pick_end_date),
             style = MaterialTheme.typography.bodyLarge,
             color = brandBlue(),
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .clickable { endDatePickerOpen = true }
@@ -378,7 +531,7 @@ private fun EndsFields(
                     )
                 }
             }
-            .padding(vertical = 8.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selection.count != null, onClick = null)
@@ -525,7 +678,7 @@ private fun RepeatRadioRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The row owns the tap (selectable above); the button itself

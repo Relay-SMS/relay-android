@@ -73,6 +73,7 @@ import com.relay.sms.ui.components.NestedScreenPop
 import com.relay.sms.ui.components.RelayDestructiveButton
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayPillButton
+import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySheet
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RelayTextField
@@ -458,7 +459,9 @@ private fun FilterRuleRow(
             .clip(RoundedCornerShape(24.dp))
             .background(relayGroupColor())
             .clickable(onClick = onEdit)
-            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            // Left and right padding match (Kristin 2026-12-14):
+            // 16dp both sides, not 16 left / 6 right.
+            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 16.dp),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -867,7 +870,9 @@ private fun FilterRuleEditorScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            RelayPillButton(
+            // Full-width screen action: 48dp primary, not the
+            // 40dp popup pill.
+            RelayPrimaryButton(
                 text = stringResource(R.string.action_save),
                 enabled = valueValid && targetValid,
                 modifier = Modifier.fillMaxWidth(),

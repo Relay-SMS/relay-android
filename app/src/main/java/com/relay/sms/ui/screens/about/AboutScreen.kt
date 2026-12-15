@@ -254,14 +254,32 @@ fun AboutScreen(
                         chevron = true,
                     )
                 }
-                // Help Center: the support ticket page, matching desktop
-                // Settings → About. A public help page reveals nothing, so
-                // the row stays visible in a panic-decoy session.
-                item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL))) }) {
+                // Help funnel, matching desktop Settings → About: Help Center
+                // first, answered-question search second, a ticket only as
+                // the last resort (no support-email row). Public help pages
+                // reveal nothing, so the rows stay visible in a panic-decoy
+                // session.
+                item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(HELP_URL))) }) {
                     RelaySettingRow(
                         icon = Icons.Outlined.HelpOutline,
                         title = stringResource(R.string.about_help_center),
+                        subtitle = HELP_URL,
+                        chevron = true,
+                    )
+                }
+                item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL))) }) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.QuestionAnswer,
+                        title = stringResource(R.string.about_answered_questions),
                         subtitle = SUPPORT_URL,
+                        chevron = true,
+                    )
+                }
+                item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(TICKET_URL))) }) {
+                    RelaySettingRow(
+                        icon = Icons.Outlined.Email,
+                        title = stringResource(R.string.about_open_ticket),
+                        subtitle = TICKET_URL,
                         chevron = true,
                     )
                 }
@@ -279,23 +297,6 @@ fun AboutScreen(
                     RelaySettingRow(
                         icon = Icons.Outlined.Share,
                         title = stringResource(R.string.invite_friends_settings),
-                        chevron = true,
-                    )
-                }
-                // Round 36 — contact support by email: opens the
-                // email app with the Relay support address. An
-                // email address reveals nothing, so the row stays
-                // visible in a panic-decoy session.
-                item(onClick = {
-                    safeStartActivity(
-                        context,
-                        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL")),
-                    )
-                }) {
-                    RelaySettingRow(
-                        icon = Icons.Outlined.Email,
-                        title = stringResource(R.string.about_contact_support),
-                        subtitle = SUPPORT_EMAIL,
                         chevron = true,
                     )
                 }
@@ -470,7 +471,9 @@ private const val RELEASES_URL = "https://github.com/relay-sms/relay-android/rel
 
 // Round 36 — Relay has its own website now.
 private const val WEBSITE_URL = "https://getrelaysms.com"
+private const val HELP_URL = "https://getrelaysms.com/help"
 private const val SUPPORT_URL = "https://getrelaysms.com/support"
+private const val TICKET_URL = "https://getrelaysms.com/support/new.html"
 private const val DOWNLOAD_URL = "https://getrelaysms.com/download/"
 
 // Donate row (restored 2026-11-24): no donations page exists yet, so the row
@@ -478,9 +481,6 @@ private const val DOWNLOAD_URL = "https://getrelaysms.com/download/"
 // const when there's a real donations page.
 internal const val DONATE_URL = "https://getrelaysms.com"
 private const val LEGAL_BASE_URL = "https://github.com/relay-sms/relay-android/blob/main/"
-
-/** Round 36 — the support email, shown on the About screen. */
-private const val SUPPORT_EMAIL = "support@getrelaysms.com"
 
 /** Langues dans lesquelles PRIVACY et TERMS ont une traduction ; l'anglais est `PRIVACY.md`. */
 private val LANGUES_DES_TEXTES_JURIDIQUES = setOf("fr", "de", "it", "es")

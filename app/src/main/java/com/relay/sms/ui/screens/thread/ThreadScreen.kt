@@ -4342,13 +4342,20 @@ fun ThreadScreen(
             onDismissRequest = { viewModel.cancelPendingAttachmentSend() },
             title = stringResource(R.string.settings_confirm_send_title),
             content = {
-                Text(
-                    pluralStringResource(
-                        R.plurals.thread_confirm_attachments_body,
-                        state.pendingAttachments.size,
-                        state.pendingAttachments.size,
-                    ),
-                )
+                // A tapped sticker held for confirmation is not in
+                // pendingAttachments — counting that list read
+                // "0 attachments…" (Kristin, 2026-12-14).
+                if (state.pendingStickerSend) {
+                    Text(stringResource(R.string.thread_confirm_sticker_body))
+                } else {
+                    Text(
+                        pluralStringResource(
+                            R.plurals.thread_confirm_attachments_body,
+                            state.pendingAttachments.size,
+                            state.pendingAttachments.size,
+                        ),
+                    )
+                }
             },
             confirmButton = {
                 RelayPillButton(

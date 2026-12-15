@@ -67,6 +67,7 @@ import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.stickers.BuiltinStickerPackStore
 import com.relay.sms.stickers.StickerImage
 import com.relay.sms.stickers.builtinRelayMixVisible
+import com.relay.sms.stickers.relayMixInsertIndex
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.pickerPanelColor
 import com.relay.sms.ui.theme.pickerTabIndicatorColor
@@ -78,15 +79,15 @@ import java.io.File
  * built-in "Relay" pack (the expressive Twemoji subset,
  * [STICKER_EMOJIS]) and every installed custom pack — in the
  * repository's display order (the user's manual drag order when
- * set, alphabetical otherwise, built-in slotted by title).
+ * set, alphabetical otherwise; Relay Mix keeps its dragged spot).
  *
  * Section titles use the emoji grid's section-header style
  * ([RelayText.SectionHeader]) on the same vertical line as the first
- * cell. Each CUSTOM pack title carries a 3-dot (`ic_more_vert_tall`)
+ * cell. Each pack title carries a 3-dot (`ic_more_vert_tall`)
  * icon at the right end of the same line, opening View / Share /
- * Remove in the standard menu shape; the built-in Relay Mix title
- * has no 3-dot here — it is removed (and reinstalled from
- * Discover) in the manage screen, counts toward the Free pack
+ * Remove in the standard menu shape; the built-in Relay Mix
+ * title's 3-dot holds Remove (reinstalled from Discover in the
+ * manage screen, Kristin 2026-12-14), counts toward the Free pack
  * limit while installed, and its section plus its recents
  * disappear while removed or while a real Relay Mix file pack
  * replaces it (Kristin 2026-12-14). Tapping a built-in sticker calls
@@ -124,6 +125,7 @@ fun StickerGrid(
         BuiltinStickerPackStore(context.applicationContext)
     }
     val builtinInstalled by builtinStore.installed.collectAsState()
+    val builtinPosition by builtinStore.position.collectAsState()
     val builtinVisible = builtinRelayMixVisible(
         builtinInstalled,
         packs.map { it.title },
@@ -151,20 +153,22 @@ fun StickerGrid(
     }
     // A null pack is the built-in Relay Mix section, present
     // only while it is installed (and not replaced by a file
-    // pack of the same title). It slots in by title against
-    // the pack sequence, which reproduces the old
-    // alphabetical placement before any manual reorder.
+    // pack of the same title). It slots in by title until the
+    // user drag-reorders it in Manage → Installed, then keeps
+    // its dragged spot (Kristin 2026-12-14).
     val sections: List<StickerPack?> = remember(
         packResults,
-        builtinTitle,
         builtinVisible,
+        builtinPosition,
     ) {
         if (!builtinVisible) {
             packResults
         } else {
-            val insertAt = packResults.indexOfFirst {
-                String.CASE_INSENSITIVE_ORDER.compare(it.title, builtinTitle) > 0
-            }.let { if (it < 0) packResults.size else it }
+            val insertAt = relayMixInsertIndex(
+                packResults.map { it.id },
+                packResults.map { it.title },
+                builtinPosition,
+            )
             packResults.toMutableList<StickerPack?>().apply { add(insertAt, null) }
         }
     }
@@ -236,6 +240,7 @@ fun StickerGrid(
         }
     }
     var menuPackId by remember { mutableStateOf<String?>(null) }
+    var builtinMenuOpen by remember { mutableStateOf(false) }
     var renamePack by remember { mutableStateOf<StickerPack?>(null) }
     BoxWithConstraints(modifier = modifier) {
         // Same header alignment as the emoji grid: the section titles
@@ -286,22 +291,84 @@ fun StickerGrid(
                     )
                 }
             }
-            sections.forEach { pack ->
+            sections.forEachIndexed { sectionIndex, pack ->
+                // Header title spacing (Kristin 2026-12-14): the
+                // first header sits 8dp under the tabs/search,
+                // every later header 16dp below the stickers
+                // above it — the emoji sections' rule, whichever
+                // pack (Relay Mix included) comes first.
+                val headerTop = if (!showRecents && sectionIndex == 0) 8.dp else 16.dp
                 if (pack == null) {
                     if (!searching || builtinResults.isNotEmpty()) {
                         if (!searching) {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "header-builtin") {
-                                Text(
-                                    text = builtinTitle,
-                                    style = RelayText.SectionHeader,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(
-                                        start = headerStart,
-                                        end = 16.dp,
-                                        top = 8.dp,
-                                        bottom = 4.dp,
-                                    ),
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            start = headerStart,
+                                            end = 4.dp,
+                                            top = headerTop,
+                                            bottom = 4.dp,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = builtinTitle,
+                                        style = RelayText.SectionHeader,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box {
+                                        IconButton(
+                                            onClick = { builtinMenuOpen = true },
+                                            modifier = Modifier.size(40.dp),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(
+                                                    R.drawable.ic_more_vert_tall,
+                                                ),
+                                                contentDescription = stringResource(
+                                                    R.string.sticker_pack_add_description,
+                                                ),
+                                                tint = MaterialTheme.colorScheme
+                                                    .onSurfaceVariant,
+                                                modifier = Modifier.size(24.dp),
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = builtinMenuOpen,
+                                            onDismissRequest = { builtinMenuOpen = false },
+                                            shape = RoundedCornerShape(18.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                        ) {
+                                            DropdownMenuItem(
+                                                leadingIcon = {
+                                                    Icon(
+                                                        painter = painterResource(
+                                                            R.drawable.ic_trash,
+                                                        ),
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(24.dp),
+                                                    )
+                                                },
+                                                text = {
+                                                    Text(
+                                                        stringResource(
+                                                            R.string.sticker_pack_remove,
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.error,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    builtinMenuOpen = false
+                                                    builtinStore.setInstalled(false)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         items(builtinResults, key = { "builtin-$it" }) { emoji ->
@@ -340,7 +407,7 @@ fun StickerGrid(
                                     .padding(
                                         start = headerStart,
                                         end = 4.dp,
-                                        top = 16.dp,
+                                        top = headerTop,
                                         bottom = 4.dp,
                                     ),
                                 verticalAlignment = Alignment.CenterVertically,

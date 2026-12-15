@@ -170,6 +170,8 @@ internal fun StickerPackManageScreen(
     val catalogState by viewModel.catalog.collectAsStateWithLifecycle()
     val builtinRelayMixInstalled by viewModel.builtinRelayMixInstalled
         .collectAsStateWithLifecycle()
+    val builtinRelayMixPosition by viewModel.builtinRelayMixPosition
+        .collectAsStateWithLifecycle()
     val isPro = rememberIsPro()
     val working = installState == InstallUiState.Working
 
@@ -276,6 +278,7 @@ internal fun StickerPackManageScreen(
                         ManageTab.Installed -> InstalledPacksSection(
                             packs = packs,
                             builtinRelayMixInstalled = builtinRelayMixInstalled,
+                            builtinRelayMixPosition = builtinRelayMixPosition,
                             viewModel = viewModel,
                             onViewPack = onViewPack,
                             onSendPack = onSendPack,
@@ -1110,7 +1113,7 @@ private fun ConflictPackRow(
 @Composable
 private fun InstalledPackRows(
     rows: List<InstalledRow>,
-    onReorder: (List<String>) -> Unit,
+    onReorder: (List<InstalledRow>) -> Unit,
     onViewPack: (StickerPack) -> Unit,
     onSendPack: (StickerPack) -> Unit,
     onRenamePack: (StickerPack, String) -> Unit,
@@ -1125,13 +1128,10 @@ private fun InstalledPackRows(
                 InstalledRow.BuiltinRelayMix -> "builtin-relay-mix"
             }
         },
-        // Only real packs persist an order; the built-in row
-        // re-slots alphabetically and is not draggable.
-        onReorder = { ordered ->
-            onReorder(
-                ordered.filterIsInstance<InstalledRow.Pack>().map { it.pack.id },
-            )
-        },
+        // Every row drags, Relay Mix included (Kristin
+        // 2026-12-14); the caller persists the real packs'
+        // order plus Relay Mix's spot among them.
+        onReorder = onReorder,
         modifier = Modifier.fillMaxWidth(),
         verticalSpacing = ROW_GAP_DP,
     ) { row, dragging, handle ->
@@ -1146,6 +1146,8 @@ private fun InstalledPackRows(
                 onRemovePack = onRemovePack,
             )
             InstalledRow.BuiltinRelayMix -> BuiltinRelayMixRow(
+                dragging = dragging,
+                handle = handle,
                 onRemove = onRemoveBuiltin,
             )
         }
@@ -1155,15 +1157,19 @@ private fun InstalledPackRows(
 /**
  * The built-in Relay Mix row, in the installed-row geometry
  * (76dp, 24dp radius, group grey, 52dp cover — the first
- * built-in sticker's artwork — 15sp title, sticker count).
- * The drag slot stays empty: it is not reorderable. Its
- * 3-dot menu holds the one honest action, Remove (Kristin
- * 2026-12-14): no fake view / send / rename for a pack
+ * built-in sticker's artwork — 15sp title, sticker count),
+ * with the same drag handle and 3-dot menu as every other
+ * pack (Kristin 2026-12-14). The menu holds the one honest
+ * action, Remove: no fake view / send / rename for a pack
  * with no files. Removing frees a Free pack slot; Discover
  * reinstalls it locally.
  */
 @Composable
-private fun BuiltinRelayMixRow(onRemove: () -> Unit) {
+private fun BuiltinRelayMixRow(
+    dragging: Boolean,
+    handle: Modifier,
+    onRemove: () -> Unit,
+) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
@@ -1171,12 +1177,27 @@ private fun BuiltinRelayMixRow(onRemove: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .height(ROW_HEIGHT_DP.dp)
+            .alpha(if (dragging) 0.9f else 1f)
             .clip(RoundedCornerShape(24.dp))
             .background(groupColor())
-            .padding(horizontal = 8.dp),
+            // Right padding 16dp (Kristin 2026-12-14): the
+            // 3-dot button box sits as far from the row edge
+            // as Discover's Install pill and the filter rows'
+            // menus; the drag side stays 8dp.
+            .padding(start = 8.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(modifier = Modifier.size(40.dp))
+        Box(
+            modifier = handle.size(40.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_drag_bar),
+                contentDescription = stringResource(R.string.category_drag_reorder),
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
+        }
         Spacer(modifier = Modifier.width(6.dp))
         AsyncImage(
             model = ImageRequest.Builder(context)
@@ -1274,7 +1295,9 @@ private fun InstalledPackRow(
                 // by the drawer overlay, not by swapping.
                 onViewPack(pack)
             }
-            .padding(horizontal = 8.dp),
+            // Right padding 16dp, like the Relay Mix row
+            // above (Kristin 2026-12-14).
+            .padding(start = 8.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1416,6 +1439,16 @@ private fun NamePackDialog(
     )
 }
 
+/**
+ * The install result as a card in the installed-row geometry
+ * (24dp radius, group grey, 52dp cover, 16dp padding —
+ * Kristin 2026-12-14): "Pack added", the pack name and
+ * count, then View as the filled pill beside plain Close,
+ * like every other popup action row. The name's first
+ * letter is capitalised for display (a manifest title like
+ * "kitty" read as a typo next to "Pack added"); the stored
+ * title is untouched.
+ */
 @Composable
 private fun InstallResultRow(
     text: String,
@@ -1423,21 +1456,54 @@ private fun InstallResultRow(
     onViewPack: (StickerPack) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Column(modifier = Modifier.padding(top = 16.dp)) {
-        Text(text = text, style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = pack.title,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(modifier = Modifier.padding(top = 8.dp)) {
-            RelayTextButton(
-                text = stringResource(R.string.sticker_pack_view),
-                onClick = { onViewPack(pack) },
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .padding(top = 16.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(groupColor())
+            .padding(16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StickerImage(
+                model = File(
+                    context.filesDir,
+                    "sticker_packs/${pack.id}/${pack.coverFile}",
+                ),
+                contentDescription = pack.title,
+                modifier = Modifier.size(52.dp),
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = text, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = pack.title.replaceFirstChar { it.uppercaseChar() } +
+                        " · " + stringResource(
+                            R.string.sticker_pack_count,
+                            pack.stickerCount,
+                        ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .padding(top = 12.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             RelayTextButton(
                 text = stringResource(R.string.action_close),
                 onClick = onDismiss,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            RelayPillButton(
+                text = stringResource(R.string.sticker_pack_view),
+                onClick = { onViewPack(pack) },
             )
         }
     }
@@ -1487,13 +1553,15 @@ private fun displayNameOf(context: Context, uri: Uri): String? = runCatching {
 /**
  * The Installed tab: only the installed packs, no heading
  * (Kristin 2026-12-14). The built-in Relay Mix row slots in
- * alphabetically among them while it is installed and no
- * real file pack already carries its title.
+ * among them — alphabetically until dragged, then at its
+ * dragged spot — while it is installed and no real file
+ * pack already carries its title.
  */
 @Composable
 private fun InstalledPacksSection(
     packs: List<StickerPack>,
     builtinRelayMixInstalled: Boolean,
+    builtinRelayMixPosition: String?,
     viewModel: StickerPackViewModel,
     onViewPack: (StickerPack) -> Unit,
     onSendPack: (StickerPack) -> Unit,
@@ -1508,14 +1576,32 @@ private fun InstalledPacksSection(
         .apply {
             if (showBuiltin) {
                 add(
-                    relayMixInsertIndex(packs.map { it.title }),
+                    relayMixInsertIndex(
+                        packs.map { it.id },
+                        packs.map { it.title },
+                        builtinRelayMixPosition,
+                    ),
                     InstalledRow.BuiltinRelayMix,
                 )
             }
         }
     InstalledPackRows(
         rows = rows,
-        onReorder = { viewModel.reorderPacks(it) },
+        onReorder = { ordered ->
+            viewModel.reorderPacks(
+                ordered.filterIsInstance<InstalledRow.Pack>().map { it.pack.id },
+            )
+            val at = ordered.indexOf(InstalledRow.BuiltinRelayMix)
+            if (at >= 0) {
+                viewModel.setBuiltinRelayMixPosition(
+                    if (at == 0) {
+                        ""
+                    } else {
+                        (ordered[at - 1] as InstalledRow.Pack).pack.id
+                    },
+                )
+            }
+        },
         onViewPack = onViewPack,
         onSendPack = onSendPack,
         onRenamePack = { pack, title -> viewModel.renamePack(pack.id, title) },

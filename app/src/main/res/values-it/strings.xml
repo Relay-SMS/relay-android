@@ -70,6 +70,7 @@
         <item quantity="many">%1$d allegati saranno inviati in un unico MMS.</item>
         <item quantity="other">%1$d allegati saranno inviati in un unico MMS.</item>
     </plurals>
+    <string name="thread_confirm_sticker_body">Questo adesivo verrà inviato.</string>
     <string name="settings_app_lock">Blocco app</string>
     <string name="lock_mode_off">Nessuno</string>
     <string name="lock_mode_pin">PIN</string>
@@ -1078,6 +1079,8 @@
     <string name="about_report_issue">Segnala un problema</string>
     <string name="about_website">Sito web</string>
     <string name="about_help_center">Centro assistenza</string>
+    <string name="about_answered_questions">Domande con risposta</string>
+    <string name="about_open_ticket">Apri un ticket</string>
     <string name="about_contact_support">Contatta l\'assistenza</string>
     <string name="about_license">Licenza</string>
     <string name="about_support">Sostenere il progetto</string>
@@ -1337,7 +1340,7 @@
     <string name="chunked_encrypt_failed">Non è stato possibile cifrare questo per l\'invio, quindi non è stato inviato. Riprova.</string>
     <string name="carrier_blocked_send_paused">Il tuo operatore sta bloccando i messaggi a questo contatto in questo momento — riprova più tardi.</string>
     <string name="carrier_cooldown_title">Pausa operatore</string>
-    <string name="carrier_cooldown_body">Il tuo operatore ha segnalato un blocco per %1$s. Di solito significa che la tua linea è stata segnalata per invii rapidi o grandi, anche senza aver scritto di recente a %1$s, perché Relay invia piccoli segnali automatici. Un blocco dell’operatore può durare oltre 24 ore, forse 48. Relay ha messo in pausa scoperta, presenza, digitazione, conferme di lettura, profilo/avatar e segnali di avvio per tutti per 24 ore, e gli invii HD/multimediali per almeno 24 ore, di più se arriva un nuovo avviso. Riprovare prima non serve; riattiva solo il blocco. Il testo normale può passare, ma l’operatore potrebbe bloccarlo. %1$s potrebbe non vedere questo avviso e Relay non glielo comunica: altri messaggi aggiungerebbero solo traffico. La modalità sicura per l’operatore è attiva: dopo la pausa i media useranno MMS compressi standard e i segnali automatici resteranno ridotti finché non riattivi l’HD in Impostazioni → Invio. È temporaneo e dovrebbe finire da solo entro pochi giorni; Relay mette in pausa segnali automatici e HD/multimediali per non prolungarlo. Non si può promettere un tempo esatto.</string>
+    <string name="carrier_cooldown_body">Il tuo operatore ha segnalato un blocco per %1$s. Di solito significa che la tua linea è stata segnalata per invii rapidi o grandi. È temporaneo, ma può durare da 24 a 48 ore o più.\n\nRelay ha messo in pausa HD/media, presenza, digitazione e conferme di lettura per almeno 24 ore. Il testo normale può passare, ma l’operatore potrebbe bloccarlo.\n\nLa modalità sicura per l’operatore è attiva. Dopo la pausa, i media useranno MMS compressi standard. Per disattivarla: Impostazioni → Invio → Modalità sicura per l’operatore. Le funzioni in pausa riprenderanno al termine della pausa.</string>
     <string name="carrier_cooldown_banner">Pausa operatore — invii grandi in pausa. Tocca per saperne di più.</string>
     <string name="carrier_cooldown_banner_automatic">Pausa operatore — segnali automatici in pausa per 24 ore. Tocca per saperne di più.</string>
     <string name="sticker_send_failed">Impossibile inviare questo adesivo.</string>
@@ -1950,6 +1953,7 @@
     <string name="scheduled_repeats_every_weeks">Si ripete ogni %1$d settimane</string>
     <string name="scheduled_repeats_every_months">Si ripete ogni %1$d mesi</string>
     <string name="schedule_repeat_custom">Personalizzato…</string>
+    <string name="schedule_repeat_custom_title">Ripetizione personalizzata</string>
     <string name="schedule_repeat_every">Ogni</string>
     <string name="schedule_repeat_unit_days">Giorni</string>
     <string name="schedule_repeat_unit_weeks">Settimane</string>

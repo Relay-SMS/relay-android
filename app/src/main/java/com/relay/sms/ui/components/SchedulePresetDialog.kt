@@ -105,8 +105,8 @@ fun SchedulePresetDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.schedule_preset_title),
         content = {
-            // The custom repeat fields make this dialog taller than
-            // the screen on small phones; the whole list scrolls.
+            // The list scrolls on small phones; Custom repeat
+            // opens its own screen, so this stays a short list.
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 presets.forEach { (preset, label) ->
                     SchedulePresetRadioRow(
@@ -137,7 +137,7 @@ fun SchedulePresetDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { proExplainOpen = true }
-                            .padding(vertical = 12.dp)
+                            .padding(vertical = 4.dp)
                             .proDim(false),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -196,7 +196,7 @@ private fun SchedulePresetRadioRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The row owns the tap (selectable above); the button itself

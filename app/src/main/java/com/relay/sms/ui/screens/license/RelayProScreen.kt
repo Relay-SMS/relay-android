@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,6 +59,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -364,7 +367,10 @@ private fun ProCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(20.dp),
+                    // Min, not fixed: a fixed 20dp row clipped
+                    // descenders (the g in categories/messaging)
+                    // against the next row.
+                    .heightIn(min = 20.dp),
             ) {
                 // Kristin's check-solid glyph (the existing
                 // ic_check_circle is the same disc-and-check path),
@@ -378,8 +384,16 @@ private fun ProCard(
                 Text(
                     text = stringResource(res),
                     color = onCard,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
+                    // No font padding: the platform's extra
+                    // ascent/descent padding pushed descenders
+                    // past the 20dp line box and clipped them.
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        platformStyle = PlatformTextStyle(
+                            includeFontPadding = false,
+                        ),
+                    ),
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }

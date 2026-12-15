@@ -69,6 +69,7 @@
         <item quantity="one">%1$d Anhang wird als MMS gesendet.</item>
         <item quantity="other">%1$d Anhänge werden als eine einzige MMS gesendet.</item>
     </plurals>
+    <string name="thread_confirm_sticker_body">Dieser Sticker wird gesendet.</string>
     <string name="settings_app_lock">App-Sperre</string>
     <string name="lock_mode_off">Keine</string>
     <string name="lock_mode_pin">PIN</string>
@@ -1071,6 +1072,8 @@
     <string name="about_report_issue">Ein Problem melden</string>
     <string name="about_website">Webseite</string>
     <string name="about_help_center">Hilfezentrum</string>
+    <string name="about_answered_questions">Beantwortete Fragen</string>
+    <string name="about_open_ticket">Ticket öffnen</string>
     <string name="about_contact_support">Support kontaktieren</string>
     <string name="about_license">Lizenz</string>
     <string name="about_support">Das Projekt unterstützen</string>
@@ -1331,7 +1334,7 @@
     <string name="chunked_encrypt_failed">Dies konnte nicht verschlüsselt gesendet werden und wurde nicht gesendet. Bitte erneut versuchen.</string>
     <string name="carrier_blocked_send_paused">Ihr Mobilfunkanbieter blockiert gerade Nachrichten an diesen Kontakt — versuchen Sie es später erneut.</string>
     <string name="carrier_cooldown_title">Anbieter-Abkühlphase</string>
-    <string name="carrier_cooldown_body">Ihr Anbieter hat eine Blockierung für %1$s gemeldet. Das heißt meist, Ihre Leitung wurde wegen schneller oder großer Sendungen markiert — auch ohne kürzlich an %1$s geschrieben zu haben, weil Relay kleine automatische Signale sendet. Eine Anbietersperre kann über 24 Stunden dauern, vielleicht 48. Relay pausiert Entdeckung, Anwesenheit, Tippen, Lesebestätigungen, Profil/Avatar und Startsignale für alle 24 Stunden und HD-/Mediensendungen mindestens 24 Stunden — länger bei neuer Meldung. Ein früherer erneuter Versuch hilft nicht; er löst die Sperre nur erneut aus. Einfacher Text kann durchgehen, Ihr Anbieter kann ihn aber auch blockieren. %1$s sieht diesen Hinweis vielleicht nicht, und Relay meldet ihn nicht — zusätzliche Nachrichten wären nur mehr Verkehr. Der anbietersichere Modus ist an: Nach der Pause nutzen Medien standardmäßig komprimierte MMS, und automatische Signale bleiben reduziert, bis Sie HD in Einstellungen → Senden wieder einschalten. Das ist vorübergehend und sollte innerhalb weniger Tage von selbst enden; Relay pausiert automatische Signale und HD/Medien, um es nicht zu verlängern. Eine genaue Zeit kann nicht versprochen werden.</string>
+    <string name="carrier_cooldown_body">Ihr Anbieter hat eine Blockierung für %1$s gemeldet. Das heißt meist, Ihre Leitung wurde wegen schneller oder großer Sendungen markiert. Die Sperre ist vorübergehend, kann aber 24–48 Stunden oder länger dauern.\n\nRelay pausiert HD/Medien, Anwesenheit, Tippen und Lesebestätigungen für mindestens 24 Stunden. Einfacher Text kann durchgehen, Ihr Anbieter kann ihn aber auch blockieren.\n\nDer anbietersichere Modus ist an. Nach der Pause nutzen Medien standardmäßig komprimierte MMS. Zum Ausschalten: Einstellungen → Senden → Anbietersicherer Modus. Pausierte Funktionen laufen nach Ende der Pause wieder.</string>
     <string name="carrier_cooldown_banner">Abkühlphase — große Sendungen pausiert. Tippen für mehr.</string>
     <string name="carrier_cooldown_banner_automatic">Anbieter-Abkühlphase — automatische Signale 24 Stunden pausiert. Tippen für mehr.</string>
     <string name="sticker_send_failed">Dieser Sticker konnte nicht gesendet werden.</string>
@@ -1920,6 +1923,7 @@
     <string name="scheduled_repeats_every_weeks">Wiederholt sich alle %1$d Wochen</string>
     <string name="scheduled_repeats_every_months">Wiederholt sich alle %1$d Monate</string>
     <string name="schedule_repeat_custom">Benutzerdefiniert…</string>
+    <string name="schedule_repeat_custom_title">Benutzerdefinierte Wiederholung</string>
     <string name="schedule_repeat_every">Alle</string>
     <string name="schedule_repeat_unit_days">Tage</string>
     <string name="schedule_repeat_unit_weeks">Wochen</string>

@@ -73,8 +73,9 @@ import com.relay.sms.ui.theme.brandBlue
  * category (built-in + custom, one order) as a bordered pill
  * wrapping over multiple rows, drag-reordered by its menu
  * handle in one continuous gesture (no tiny up/down arrows).
- * The chosen pill fills with its colour (brand blue when it has
- * none); its three dots open the full-screen details editor
+ * A row fills solid only while it is being dragged — tapping
+ * it leaves no highlight behind (Kristin 2026-12-14); its
+ * three dots open the full-screen details editor
  * (name, manual include/exclude chats, colour, only unread,
  * include muted, mute notifications, mark all as read, delete
  * all messages, delete after 24h / OTP retention, delete
@@ -106,7 +107,6 @@ fun CustomCategoriesScreen(
     val chats by viewModel.conversations.collectAsStateWithLifecycle()
     val includedByKey by viewModel.includedIdsByKey.collectAsStateWithLifecycle()
     var createOpen by remember { mutableStateOf(false) }
-    var chosenKey by remember { mutableStateOf<String?>(null) }
     var detailsKey by remember { mutableStateOf<String?>(null) }
     var confirmDeleteFor by remember { mutableStateOf<CategoryManageItem?>(null) }
     var confirmDeleteAllFor by remember { mutableStateOf<CategoryManageItem?>(null) }
@@ -200,15 +200,10 @@ fun CustomCategoriesScreen(
                 ) { item, dragging, handle ->
                     CategoryManagePill(
                         item = item,
-                        chosen = chosenKey == item.key.storageKey(),
                         dragging = dragging,
                         handle = handle,
                         onGatedDrag = { proExplainOpen = true },
-                        onChoose = { chosenKey = item.key.storageKey() },
-                        onDetails = {
-                            chosenKey = item.key.storageKey()
-                            detailsKey = item.key.storageKey()
-                        },
+                        onDetails = { detailsKey = item.key.storageKey() },
                     )
                 }
                 Spacer(Modifier.height(80.dp))
@@ -313,24 +308,23 @@ fun CustomCategoriesScreen(
  * 2026-12-12): a full-width bordered rounded row — menu drag
  * handle left, the category name in its own inner pill (grey,
  * or the category colour), muted bell / PRO pill, three dots
- * right opening the details editor. While dragging (and for
- * the chosen row) the row fills with the group surface and the
- * border drops, like the mockup's Promotional row.
+ * right opening the details editor. Only while dragging does
+ * the row fill with the group surface and the border drop,
+ * like the mockup's Promotional row; a plain tap highlights
+ * nothing and leaves nothing highlighted.
  */
 @Composable
 private fun CategoryManagePill(
     item: CategoryManageItem,
-    chosen: Boolean,
     dragging: Boolean,
     handle: Modifier,
     onGatedDrag: () -> Unit,
-    onChoose: () -> Unit,
     onDetails: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val isPro = rememberIsPro()
     val color = item.colorArgb?.let { Color(it) }
-    val filled = dragging || chosen
+    val filled = dragging
     val title = item.name ?: item.builtin?.let { categoryLabel(it) }.orEmpty()
     // Organizing is Pro for built-ins and customs alike (Kristin
     // 2026-12-14): every row is gated on Free. Gated rows dim to
@@ -352,7 +346,6 @@ private fun CategoryManagePill(
                     Modifier.border(1.5.dp, cs.outlineVariant, RoundedCornerShape(24.dp))
                 },
             )
-            .clickable(onClick = onChoose)
             .padding(start = 10.dp, end = 6.dp),
     ) {
         Box(

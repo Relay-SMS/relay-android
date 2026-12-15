@@ -56,6 +56,28 @@ internal fun relayMixInsertIndex(packTitles: List<String>): Int {
 }
 
 /**
+ * Where Relay Mix sits once the user drag-reorders it in
+ * Manage → Installed (Kristin 2026-12-14): [afterPackId] null
+ * = never reordered (alphabetical, as before), empty = dragged
+ * to the top, otherwise directly below that pack. Anchoring
+ * to the pack above keeps the spot when other packs come and
+ * go; if that pack is removed, placement falls back to
+ * alphabetical. Pure, unit-tested.
+ */
+internal fun relayMixInsertIndex(
+    packIds: List<String>,
+    packTitles: List<String>,
+    afterPackId: String?,
+): Int = when {
+    afterPackId == null -> relayMixInsertIndex(packTitles)
+    afterPackId.isEmpty() -> 0
+    else -> {
+        val anchor = packIds.indexOf(afterPackId)
+        if (anchor >= 0) anchor + 1 else relayMixInsertIndex(packTitles)
+    }
+}
+
+/**
  * The built-in Relay Mix pack's installed state (Kristin
  * 2026-12-14): installed by default, removable from the
  * manage screen's Installed tab so Free users can free one
@@ -79,26 +101,41 @@ internal class BuiltinStickerPackStore(context: Context) {
     init {
         synchronized(lock) {
             if (!seeded) {
-                _installed.value = prefs.getBoolean(KEY_INSTALLED, true)
+                mutableInstalled.value = prefs.getBoolean(KEY_INSTALLED, true)
+                mutablePosition.value = prefs.getString(KEY_POSITION, null)
                 seeded = true
             }
         }
     }
 
     /** True while Relay Mix counts as installed (the default). */
-    val installed: StateFlow<Boolean> = _installed.asStateFlow()
+    val installed: StateFlow<Boolean> = mutableInstalled.asStateFlow()
 
     /** Installs or removes the built-in pack; persists at once. */
     fun setInstalled(installed: Boolean) {
         prefs.edit().putBoolean(KEY_INSTALLED, installed).apply()
-        _installed.value = installed
+        mutableInstalled.value = installed
+    }
+
+    /**
+     * Drag-reordered spot among the packs: null = never
+     * reordered, empty = top, otherwise the pack id above it.
+     */
+    val position: StateFlow<String?> = mutablePosition.asStateFlow()
+
+    /** Persists a drag-reordered spot ("" = top, else pack id above). */
+    fun setPosition(afterPackId: String) {
+        prefs.edit().putString(KEY_POSITION, afterPackId).apply()
+        mutablePosition.value = afterPackId
     }
 
     private companion object {
         const val PREFS_NAME = "builtin_sticker_pack"
         const val KEY_INSTALLED = "relay_mix_installed"
+        const val KEY_POSITION = "relay_mix_position"
         val lock = Any()
         var seeded = false
-        val _installed = MutableStateFlow(true)
+        val mutableInstalled = MutableStateFlow(true)
+        val mutablePosition = MutableStateFlow<String?>(null)
     }
 }

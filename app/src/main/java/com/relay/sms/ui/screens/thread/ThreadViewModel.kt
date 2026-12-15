@@ -22,6 +22,7 @@ import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.sms.SmsSegmentCounter
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.data.voice.VoiceRecorder
+import com.relay.sms.diagnostics.ThreadOpenDiagnostics
 import com.relay.sms.diagnostics.ThreadOpenTrace
 import com.relay.sms.domain.clientmode.MessageDeleteScope
 import com.relay.sms.domain.licensing.ProEntitlement
@@ -58,6 +59,7 @@ import com.relay.sms.e2e.PresenceManager
 import com.relay.sms.e2e.PresencePolicy
 import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptPolicy
+import com.relay.sms.e2e.SignalGatePolicy
 import com.relay.sms.e2e.TypingIndicatorPolicy
 import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.sync.MessageMutationEntryPoint
@@ -289,6 +291,32 @@ class ThreadViewModel @Inject constructor(
     // snapshot never starts presence on its own.
     private var presenceSettingsGateAllowed: Boolean? = null
     private var presenceLastSentAtMs: Long = 0L
+
+    // Signal gate diagnostics (2026-12-14): the last logged
+    // verdict per signal, so the diagnostics ring records a
+    // refusal once per reason change instead of once per
+    // trigger (the conversation row re-emits per message and
+    // every emission re-calls [startPresence]).
+    private var lastPresenceSignalReason: SignalGatePolicy.Reason? = null
+    private var lastTypingSignalReason: SignalGatePolicy.Reason? = null
+
+    // Typing retry (2026-12-14): a START refused by the
+    // carrier cooldown / a transient failure armed nothing —
+    // presence got a bounded retry, typing only retried on
+    // the NEXT keystroke, so a draft typed during the pause
+    // and then left sitting never signalled. One bounded
+    // retry, mirroring [presenceRetryJob].
+    private var typingRetryJob: Job? = null
+
+    /**
+     * The thread diagnostics ring, built from the context
+     * like [carrierBlockStore]. [ThreadOpenDiagnostics.append]
+     * reads the toggle live and no-ops while off, so signal
+     * verdicts land only when Kristin turned diagnostics on.
+     */
+    private val signalDiagnostics by lazy {
+        runCatching { ThreadOpenDiagnostics(context) }.getOrNull()
+    }
 
     // Episode start, for the no-response heartbeat backoff
     // (PresencePolicy.heartbeatIntervalMs).
@@ -806,6 +834,15 @@ class ThreadViewModel @Inject constructor(
          * coûteux était devenu le seul à partir sans confirmation.
          */
         val pendingAttachmentSend: Boolean = false,
+        /**
+         * True when [pendingAttachmentSend] is holding a tapped
+         * sticker rather than the staged composer attachments.
+         * The sticker is not in [pendingAttachments] (it sends
+         * alone), so the confirm dialog must not count that
+         * list for it — doing so read "0 attachments will be
+         * sent as a single MMS" (Kristin, 2026-12-14).
+         */
+        val pendingStickerSend: Boolean = false,
         /**
          * Active contextual-reply target (#8). Set by [startReply] when the user picks
          * "Répondre" from a bubble's overflow menu; the composer paints a cartouche with the
@@ -2388,15 +2425,138 @@ class ThreadViewModel @Inject constructor(
         typingLastKeystrokeAtMs = System.currentTimeMillis()
         when (TypingIndicatorPolicy.typingAction(typingActive, draftEmpty)) {
             TypingIndicatorPolicy.TypingAction.START -> {
-                if (!canSendTyping()) return
+                if (!canSendTyping()) {
+                    logSignalReason(
+                        signal = "typing",
+                        reason = typingGateReason(),
+                    )
+                    scheduleTypingRetry()
+                    return
+                }
                 if (sendTypingNow(typing = true)) {
+                    typingRetryJob?.cancel()
+                    typingRetryJob = null
                     typingActive = true
                     typingLastSentAtMs = System.currentTimeMillis()
+                    logSignalReason("typing", SignalGatePolicy.Reason.SENT)
                     armTypingHeartbeat()
+                } else {
+                    logSignalReason(
+                        "typing",
+                        SignalGatePolicy.outcomeReason(typingGateReason(), sent = false),
+                    )
+                    scheduleTypingRetry()
                 }
             }
             TypingIndicatorPolicy.TypingAction.STOP -> stopTyping()
             TypingIndicatorPolicy.TypingAction.NONE -> Unit
+        }
+    }
+
+    /**
+     * Signal gate diagnostics (2026-12-14): records one
+     * presence/typing verdict in the thread diagnostics ring
+     * when it CHANGES (toggle-only, counts/reasons only — no
+     * address, no text). This is what separates "Carrier-safe
+     * silently re-enabled by a fresh notice" from "the timed
+     * pause is still running" from "the packet was accepted
+     * but never arrived" on the next device test.
+     */
+    private fun logSignalReason(signal: String, reason: SignalGatePolicy.Reason?) {
+        val verdict = reason ?: SignalGatePolicy.Reason.SENT
+        val previous = if (signal == "typing") {
+            lastTypingSignalReason
+        } else {
+            lastPresenceSignalReason
+        }
+        if (verdict == previous) return
+        if (signal == "typing") {
+            lastTypingSignalReason = verdict
+        } else {
+            lastPresenceSignalReason = verdict
+        }
+        val cooldownUntil = runCatching {
+            carrierBlockStore.automaticBlockedUntil()
+        }.getOrDefault(0L)
+        signalDiagnostics?.append(
+            "signal conv=$conversationId $signal=${verdict.name} " +
+                "carrierSafe=${cachedSettings.value.sending.carrierSafeMode} " +
+                "cooldownUntil=$cooldownUntil " +
+                "peerState=${_state.value.e2ePeerState} " +
+                "groupState=${_state.value.e2eGroupState}",
+        )
+    }
+
+    /** The typing gate verdict, or null when a START may go out. */
+    private fun typingGateReason(): SignalGatePolicy.Reason? {
+        val conv = _state.value.conversation
+        return SignalGatePolicy.gateReason(
+            hasConversation = conv != null,
+            // Typing has no blocked/Vault gate (presence does).
+            threadClosed = false,
+            toggleOn = cachedSettings.value.encryption.typingIndicators,
+            carrierSafeMode = cachedSettings.value.sending.carrierSafeMode,
+            encrypted = if (conv?.isGroup == true) {
+                _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+            } else {
+                _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+            },
+            cooldownUntilMs = runCatching {
+                carrierBlockStore.automaticBlockedUntil()
+            }.getOrDefault(0L),
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    /** The presence gate verdict, or null when a VIEWING may go out. */
+    private fun presenceGateReason(): SignalGatePolicy.Reason? {
+        val conv = _state.value.conversation
+        return SignalGatePolicy.gateReason(
+            hasConversation = conv != null,
+            threadClosed = conv != null && (conv.blocked || conv.inVault ||
+                conv.groupLeftAt != null || conv.groupBlockedAt != null),
+            toggleOn = cachedSettings.value.encryption.presenceIndicators,
+            carrierSafeMode = cachedSettings.value.sending.carrierSafeMode,
+            encrypted = if (conv?.isGroup == true) {
+                _state.value.e2eGroupState == GroupEncryptionState.Encrypted
+            } else {
+                _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
+            },
+            cooldownUntilMs = runCatching {
+                carrierBlockStore.automaticBlockedUntil()
+            }.getOrDefault(0L),
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * Typing retry (2026-12-14): one bounded retry of a
+     * refused typing START while the draft sits non-empty in
+     * the visible thread — at the carrier cooldown's end, or
+     * after [PRESENCE_RETRY_MS] for a transient failure. The
+     * mirror of [schedulePresenceRetry]; gates with their own
+     * restart triggers (toggle, Carrier-safe, session) arm
+     * nothing. Leaving / emptying the draft cancels it
+     * ([stopTyping] / [onVisibilityChanged]).
+     */
+    private fun scheduleTypingRetry() {
+        if (!threadVisible || typingActive) return
+        val now = System.currentTimeMillis()
+        val cooldownUntil = runCatching { carrierBlockStore.automaticBlockedUntil(now) }
+            .getOrDefault(0L)
+        val delayMs = PresencePolicy.retryDelayMs(
+            nowMs = now,
+            cooldownUntilMs = cooldownUntil,
+            canSend = canSendTyping(),
+            retryMs = PRESENCE_RETRY_MS,
+            slackMs = PRESENCE_RETRY_SLACK_MS,
+        ) ?: return
+        typingRetryJob?.cancel()
+        typingRetryJob = viewModelScope.launch {
+            delay(delayMs)
+            if (threadVisible && !typingActive && _state.value.draft.isNotBlank()) {
+                onTypingDraftChanged(draftEmpty = false)
+            }
         }
     }
 
@@ -2518,6 +2678,10 @@ class ThreadViewModel @Inject constructor(
      * ([sendClientTypingNow]), so it lands from [onCleared] too.
      */
     private fun stopTyping() {
+        // A pending refused-START retry dies with the episode,
+        // even when no START ever went out.
+        typingRetryJob?.cancel()
+        typingRetryJob = null
         if (!typingActive) return
         typingActive = false
         typingHeartbeatJob?.cancel()
@@ -2710,6 +2874,7 @@ class ThreadViewModel @Inject constructor(
     private fun startPresence() {
         if (presenceActive) return
         if (!canSendPresence()) {
+            logSignalReason("presence", presenceGateReason())
             // The carrier cooldown is the one gate with no
             // observer to retry us when it lifts (settings,
             // session and conversation flips all re-call
@@ -2723,8 +2888,17 @@ class ThreadViewModel @Inject constructor(
             presenceActive = true
             presenceLastSentAtMs = System.currentTimeMillis()
             presenceEpisodeStartedAtMs = presenceLastSentAtMs
+            // SENT here means the sender accepted/coalesced the
+            // packet — if the peer still sees a stale last-seen,
+            // the packet died after acceptance (carrier/radio),
+            // which the error log's sent-intent verdict separates.
+            logSignalReason("presence", SignalGatePolicy.Reason.SENT)
             armPresenceHeartbeat()
         } else {
+            logSignalReason(
+                "presence",
+                SignalGatePolicy.outcomeReason(presenceGateReason(), sent = false),
+            )
             // Refused send (carrier cooldown in the sender, or
             // a transient radio failure): retry while visible
             // instead of staying silent for the whole episode.
@@ -3248,7 +3422,13 @@ class ThreadViewModel @Inject constructor(
             val confirm = cachedSettings.value.sending.confirmBeforeBroadcast
             if (hasAttachments) {
                 if (confirm) {
-                    _state.update { it.copy(pendingAttachmentSend = true) }
+                    pendingStickerConfirm = null
+                    _state.update {
+                        it.copy(
+                            pendingAttachmentSend = true,
+                            pendingStickerSend = false,
+                        )
+                    }
                 } else {
                     dispatchPendingAttachments()
                 }
@@ -3270,7 +3450,9 @@ class ThreadViewModel @Inject constructor(
      * [dispatchPendingAttachments] capture déjà (audit M2 v1.3.4).
      */
     fun confirmPendingAttachmentSend() {
-        _state.update { it.copy(pendingAttachmentSend = false) }
+        _state.update {
+            it.copy(pendingAttachmentSend = false, pendingStickerSend = false)
+        }
         // A sticker tap held for confirmation sends only itself;
         // the staged attachments/draft are not part of it.
         pendingStickerConfirm?.let { action ->
@@ -3285,7 +3467,9 @@ class ThreadViewModel @Inject constructor(
     /** v1.28.3 (F30) — l'utilisateur refuse : rien ne part, les pièces jointes restent stagées. */
     fun cancelPendingAttachmentSend() {
         pendingStickerConfirm = null
-        _state.update { it.copy(pendingAttachmentSend = false) }
+        _state.update {
+            it.copy(pendingAttachmentSend = false, pendingStickerSend = false)
+        }
     }
 
     /** Called from the UI when the user accepts the "Send this message?" confirmation. */
@@ -4006,7 +4190,9 @@ class ThreadViewModel @Inject constructor(
         if (vaultMessageBlocked()) return
         if (cachedSettings.value.sending.confirmBeforeBroadcast) {
             pendingStickerConfirm = { dispatchStickerNow(uri) }
-            _state.update { it.copy(pendingAttachmentSend = true) }
+            _state.update {
+                it.copy(pendingAttachmentSend = true, pendingStickerSend = true)
+            }
             return
         }
         dispatchStickerNow(uri)
@@ -6266,6 +6452,10 @@ class ThreadViewModel @Inject constructor(
         } else {
             threadVisible = false
             activeConversationTracker.clearActive(conversationId)
+            // A refused typing START's retry dies on leave too
+            // (it re-arms on the next keystroke after return).
+            typingRetryJob?.cancel()
+            typingRetryJob = null
             // Round 67 — leaving the thread stops the presence
             // signal (best effort: the receiver expires it after
             // 45 s without a heartbeat even if this send is lost).
@@ -6769,7 +6959,9 @@ class ThreadViewModel @Inject constructor(
         // it used to bypass the setting ordinary stickers obeyed.
         if (cachedSettings.value.sending.confirmBeforeBroadcast) {
             pendingStickerConfirm = { dispatchChunkedSticker(packId, itemFile) }
-            _state.update { it.copy(pendingAttachmentSend = true) }
+            _state.update {
+                it.copy(pendingAttachmentSend = true, pendingStickerSend = true)
+            }
             return
         }
         dispatchChunkedSticker(packId, itemFile)

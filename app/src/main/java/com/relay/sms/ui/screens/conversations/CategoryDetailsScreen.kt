@@ -66,7 +66,7 @@ import com.relay.sms.domain.settings.VerificationCodeRetention
 import com.relay.sms.ui.components.NestedScreenPop
 import com.relay.sms.ui.components.RelayAvatar
 import com.relay.sms.ui.components.RelayDestructiveButton
-import com.relay.sms.ui.components.RelayPillButton
+import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySearchField
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
@@ -375,14 +375,19 @@ fun CategoryDetailsScreen(
                             onSetRetention = onSetRetention,
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    RelayPillButton(
+                    // No extra spacer: the outer column's 24dp
+                    // section gap is the whole gap above Save
+                    // (the old spacer + inner spacing stacked
+                    // it to 48dp). Save is a full-width screen
+                    // action, so it wears the 48dp primary, not
+                    // the 40dp popup pill.
+                    RelayPrimaryButton(
                         text = stringResource(R.string.action_save),
                         enabled = name.trim().isNotEmpty(),
                         onClick = {
                             if (gated) {
                                 onGatedTap()
-                                return@RelayPillButton
+                                return@RelayPrimaryButton
                             }
                             onSave(
                                 CategoryDetailsDraft(
@@ -690,7 +695,7 @@ private fun CategoryChatPickerScreen(
                     }
                 }
             }
-            RelayPillButton(
+            RelayPrimaryButton(
                 text = stringResource(R.string.action_continue),
                 onClick = onBack,
                 modifier = Modifier

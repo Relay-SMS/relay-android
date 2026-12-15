@@ -71,6 +71,7 @@
         <item quantity="many">%1$d archivos adjuntos se enviarán en un único MMS.</item>
         <item quantity="other">%1$d archivos adjuntos se enviarán en un único MMS.</item>
     </plurals>
+    <string name="thread_confirm_sticker_body">Esta pegatina se enviará.</string>
     <string name="settings_app_lock">Bloqueo de la app</string>
     <string name="lock_mode_off">Ninguno</string>
     <string name="lock_mode_pin">PIN</string>
@@ -1078,6 +1079,8 @@
     <string name="about_report_issue">Informar de un problema</string>
     <string name="about_website">Sitio web</string>
     <string name="about_help_center">Centro de ayuda</string>
+    <string name="about_answered_questions">Preguntas respondidas</string>
+    <string name="about_open_ticket">Abrir un ticket</string>
     <string name="about_contact_support">Contactar con soporte</string>
     <string name="about_license">Licencia</string>
     <string name="about_support">Apoyar el proyecto</string>
@@ -1337,7 +1340,7 @@
     <string name="chunked_encrypt_failed">No se pudo cifrar esto para enviarlo, así que no se envió. Inténtalo de nuevo.</string>
     <string name="carrier_blocked_send_paused">Tu operador está bloqueando los mensajes a este contacto ahora mismo: inténtalo de nuevo más tarde.</string>
     <string name="carrier_cooldown_title">Pausa del operador</string>
-    <string name="carrier_cooldown_body">Tu operador envió un aviso de bloqueo para %1$s. Suele significar que tu línea fue marcada por envíos rápidos o grandes, incluso sin haber escrito a %1$s recientemente, porque Relay envía pequeñas señales automáticas. Un bloqueo del operador puede durar más de 24 horas, quizá 48. Relay ha pausado descubrimiento, presencia, escritura, confirmaciones de lectura, perfil/avatar y señales de inicio para todos durante 24 horas, y los envíos HD/multimedia al menos 24 horas, más si llega un aviso nuevo. Reintentar antes no sirve; solo vuelve a activar el bloqueo. El texto normal puede pasar, pero tu operador también puede bloquearlo. %1$s quizá no vea este aviso y Relay no se lo comunica: más mensajes solo añadirían tráfico. El modo seguro para el operador está activado: tras la pausa, los medios usarán MMS comprimido estándar y las señales automáticas seguirán reducidas hasta que vuelvas a activar HD en Ajustes → Envío. Es temporal y debería terminar solo en pocos días; Relay pausa las señales automáticas y HD/multimedia para no prolongarlo. No se puede prometer una hora exacta.</string>
+    <string name="carrier_cooldown_body">Tu operador envió un aviso de bloqueo para %1$s. Suele significar que tu línea fue marcada por envíos rápidos o grandes. Es temporal, pero puede durar de 24 a 48 horas o más.\n\nRelay ha pausado HD/multimedia, presencia, escritura y confirmaciones de lectura durante al menos 24 horas. El texto normal puede pasar, pero tu operador también puede bloquearlo.\n\nEl modo seguro para el operador está activado. Tras la pausa, los medios usarán MMS comprimido estándar. Para desactivarlo: Ajustes → Envío → Modo seguro para el operador. Las funciones pausadas se reanudarán cuando termine la pausa.</string>
     <string name="carrier_cooldown_banner">Pausa del operador: envíos grandes en pausa. Toca para saber más.</string>
     <string name="carrier_cooldown_banner_automatic">Pausa del operador: señales automáticas en pausa 24 horas. Toca para saber más.</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
@@ -1950,6 +1953,7 @@
     <string name="scheduled_repeats_every_weeks">Se repite cada %1$d semanas</string>
     <string name="scheduled_repeats_every_months">Se repite cada %1$d meses</string>
     <string name="schedule_repeat_custom">Personalizado…</string>
+    <string name="schedule_repeat_custom_title">Repetición personalizada</string>
     <string name="schedule_repeat_every">Cada</string>
     <string name="schedule_repeat_unit_days">Días</string>
     <string name="schedule_repeat_unit_weeks">Semanas</string>

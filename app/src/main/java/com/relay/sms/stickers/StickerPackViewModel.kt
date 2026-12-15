@@ -190,9 +190,17 @@ class StickerPackViewModel @Inject constructor(
     private val builtinStore = BuiltinStickerPackStore(context)
     val builtinRelayMixInstalled: StateFlow<Boolean> = builtinStore.installed
 
+    /** Relay Mix's drag-reordered spot (null = alphabetical). */
+    val builtinRelayMixPosition: StateFlow<String?> = builtinStore.position
+
     /** Removes the built-in Relay Mix pack (reinstallable in Discover). */
     fun removeBuiltinRelayMix() {
         builtinStore.setInstalled(false)
+    }
+
+    /** Persists Relay Mix's dragged spot ("" = top, else pack above). */
+    fun setBuiltinRelayMixPosition(afterPackId: String) {
+        builtinStore.setPosition(afterPackId)
     }
 
     /** Discover tab: Relay's hosted catalog (null = not loaded yet). */

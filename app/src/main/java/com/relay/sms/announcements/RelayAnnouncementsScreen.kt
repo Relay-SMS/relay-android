@@ -9,6 +9,7 @@ package com.relay.sms.announcements
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -94,7 +96,9 @@ fun RelayAnnouncementsScreen(
         val listState = rememberLazyListState()
         LaunchedEffect(announcements.size) {
             if (announcements.isNotEmpty()) {
-                listState.scrollToItem(announcements.lastIndex)
+                // The intro card is item 0, so the newest
+                // announcement sits at index == announcements.size.
+                listState.scrollToItem(announcements.size)
             }
         }
         LazyColumn(
@@ -104,16 +108,14 @@ fun RelayAnnouncementsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
         ) {
+            item(key = "official-intro") {
+                RelayOfficialIntroCard()
+            }
             items(announcements, key = { it.id }) { announcement ->
                 AnnouncementBubble(announcement)
             }
-            item(key = "read-only-note") {
-                Text(
-                    text = stringResource(R.string.announcements_read_only),
-                    style = RelayText.Preview,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 20.dp),
-                )
+            item(key = "bottom-space") {
+                Spacer(Modifier.height(20.dp))
             }
         }
     }
@@ -211,6 +213,65 @@ private fun RelayAnnouncementsHeader(
     }
 }
 
+/**
+ * The centered intro card at the top of the thread (Kristin
+ * 2026-12-14, from her reference screenshot): avatar, name, the
+ * "News and Announcements" pill, and what this conversation is —
+ * the read-only note lives here now instead of under the last
+ * announcement, so it is the first thing read, not the last.
+ */
+@Composable
+private fun RelayOfficialIntroCard() {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp, start = 24.dp, end = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(bubbleIncomingColor(cs))
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            RelayAnnouncementAvatar(size = 72.dp)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.announcements_name),
+                style = RelayText.LargeTitle,
+                color = cs.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(cs.surface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.announcements_subtitle),
+                    style = RelayText.Preview.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.primary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.announcements_read_only),
+                style = RelayText.MessageBody,
+                color = cs.onSurface,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
 @Composable
 private fun AnnouncementBubble(announcement: RelayAnnouncement) {
     val cs = MaterialTheme.colorScheme
@@ -225,13 +286,18 @@ private fun AnnouncementBubble(announcement: RelayAnnouncement) {
             yesterdayLabel = yesterdayLabel,
         )
     }
-    Column(modifier = Modifier.padding(top = 16.dp)) {
-        Text(
-            text = dateLabel,
-            style = RelayText.Timestamp,
-            color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
-        )
+    // Centered like the intro card (Kristin 2026-12-14), but the
+    // bubble itself keeps the normal incoming text bubble's exact
+    // geometry: 16dp / 12dp padding, 24dp corners, 6dp tail at the
+    // bottom-start (MessageBubble's solo incoming shape). The date
+    // sits bottom-right inside the bubble, where a text message's
+    // timestamp sits, instead of as a "Today" label above it.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             modifier = Modifier
                 .widthIn(max = 560.dp)
@@ -240,25 +306,35 @@ private fun AnnouncementBubble(announcement: RelayAnnouncement) {
                         topStart = 24.dp,
                         topEnd = 24.dp,
                         bottomEnd = 24.dp,
-                        bottomStart = 4.dp,
+                        bottomStart = 6.dp,
                     ),
                 )
                 .background(bubbleIncomingColor(cs))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            Column {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = announcement.title,
                     style = RelayText.MessageBody
                         .copy(fontWeight = FontWeight.SemiBold)
                         .scaledBy(textFactor),
                     color = cs.onSurface,
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = announcement.body,
                     style = RelayText.MessageBody.scaledBy(textFactor),
                     color = cs.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = dateLabel,
+                    style = RelayText.Timestamp,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .align(Alignment.End),
                 )
             }
         }

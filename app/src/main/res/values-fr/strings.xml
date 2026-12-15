@@ -68,6 +68,7 @@
         <item quantity="other">%1$d pièces jointes seront envoyées en un seul MMS.</item>
         <item quantity="many">%1$d pièces jointes seront envoyées en un seul MMS.</item>
     </plurals>
+    <string name="thread_confirm_sticker_body">Cet autocollant sera envoyé.</string>
     <string name="settings_app_lock">Verrouillage de l\'app</string>
     <string name="lock_mode_off">Aucun</string>
     <string name="lock_mode_pin">Code PIN</string>
@@ -1067,6 +1068,8 @@
     <string name="about_report_issue">Signaler un problème</string>
     <string name="about_website">Site web</string>
     <string name="about_help_center">Centre d\'aide</string>
+    <string name="about_answered_questions">Questions répondues</string>
+    <string name="about_open_ticket">Ouvrir un ticket</string>
     <string name="about_contact_support">Contacter le support</string>
     <string name="about_license">Licence</string>
     <string name="about_support">Soutenir le projet</string>
@@ -1322,7 +1325,7 @@
     <string name="chunked_encrypt_failed">Impossible de chiffrer ceci pour l\'envoi, il n\'a donc pas été envoyé. Réessayez.</string>
     <string name="carrier_blocked_send_paused">Votre opérateur bloque actuellement les messages vers ce contact — réessayez plus tard.</string>
     <string name="carrier_cooldown_title">Pause opérateur</string>
-    <string name="carrier_cooldown_body">Votre opérateur a signalé un blocage pour %1$s. Cela signifie généralement que votre ligne a été signalée pour des envois rapides ou volumineux — même sans avoir écrit récemment à %1$s, car Relay envoie de petits signaux automatiques. Un blocage opérateur peut durer plus de 24 heures, peut-être 48. Relay a mis en pause découverte, présence, saisie, accusés de lecture, profil/avatar et signaux de démarrage pour tout le monde pendant 24 heures, et les envois HD/médias au moins 24 heures — davantage si un nouvel avis arrive. Réessayer avant ne sert à rien ; cela redéclenche seulement le blocage. Le texte simple peut passer, mais votre opérateur peut aussi le bloquer. %1$s ne voit peut-être pas cet avis, et Relay ne le lui signale pas : des messages en plus ajouteraient du trafic. Le mode sûr pour l’opérateur est activé : après la pause, les médias utiliseront un MMS compressé standard et les signaux automatiques resteront réduits jusqu’à réactivation de la HD dans Paramètres → Envoi. C’est temporaire et cela devrait se terminer seul en quelques jours ; Relay met en pause les signaux automatiques et la HD/les médias pour ne pas le prolonger. Aucun délai exact ne peut être promis.</string>
+    <string name="carrier_cooldown_body">Votre opérateur a signalé un blocage pour %1$s. Cela signifie généralement que votre ligne a été signalée pour des envois rapides ou volumineux. C’est temporaire, mais cela peut durer de 24 à 48 heures, voire plus.\n\nRelay a mis en pause la HD/les médias, la présence, la saisie et les accusés de lecture pendant au moins 24 heures. Le texte simple peut passer, mais votre opérateur peut aussi le bloquer.\n\nLe mode sûr pour l’opérateur est activé. Après la pause, les médias utiliseront un MMS compressé standard. Pour le désactiver : Réglages → Envoi → Mode sûr pour l’opérateur. Les fonctions en pause reprendront à la fin de la pause.</string>
     <string name="carrier_cooldown_banner">Pause opérateur — envois volumineux en pause. Touchez pour en savoir plus.</string>
     <string name="carrier_cooldown_banner_automatic">Pause opérateur — signaux automatiques en pause 24 heures. Touchez pour en savoir plus.</string>
     <string name="sticker_send_failed">Impossible d\'envoyer cet autocollant.</string>
@@ -1925,6 +1928,7 @@
     <string name="scheduled_repeats_every_weeks">Se répète toutes les %1$d semaines</string>
     <string name="scheduled_repeats_every_months">Se répète tous les %1$d mois</string>
     <string name="schedule_repeat_custom">Personnalisé…</string>
+    <string name="schedule_repeat_custom_title">Répétition personnalisée</string>
     <string name="schedule_repeat_every">Tous les</string>
     <string name="schedule_repeat_unit_days">Jours</string>
     <string name="schedule_repeat_unit_weeks">Semaines</string>
