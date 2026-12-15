@@ -115,8 +115,9 @@ private data class PickedStickerImage(
 /**
  * Kristin 2026-12-03 — the sticker packs screen (mockup
  * `Thread_-_Stickers_pop_up.jpg`), opened by the drawer bottom
- * bar's plus. Full screen like the pack view: back arrow, then
- * Installed | Discover | Add tabs (Kristin 2026-12-14), all
+ * bar's plus. Full screen like the pack view: back arrow and
+ * "Stickers" title, then Installed | Discover | Add tabs
+ * (Kristin 2026-12-14) with 16dp above and 20dp below them, all
  * reachable on Free. Installed is only the installed packs —
  * each row drag-reorderable by its drag bar (manual order
  * overrides alphabetical everywhere), with the same 3-dot menu
@@ -250,10 +251,16 @@ internal fun StickerPackManageScreen(
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 24.dp),
                 ) {
+                    // Kristin 2026-12-14: a "Stickers" title at the
+                    // top beside the back arrow, with home-screen
+                    // air around the tabs — 16dp below this header
+                    // row (the search pill's bottom padding above
+                    // the home category tabs) and 20dp below the
+                    // tabs before the content.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(top = 8.dp, bottom = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
@@ -263,6 +270,11 @@ internal fun StickerPackManageScreen(
                                 modifier = Modifier.size(24.dp),
                             )
                         }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.sticker_pack_manage_title),
+                            style = RelayText.ThreadTitle,
+                        )
                     }
                     ManageTabRow(
                         selected = tab,
@@ -273,7 +285,7 @@ internal fun StickerPackManageScreen(
                             }
                         },
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(20.dp))
                     when (tab) {
                         ManageTab.Installed -> InstalledPacksSection(
                             packs = packs,

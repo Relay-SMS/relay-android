@@ -50,10 +50,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.domain.announcements.RelayAnnouncement
+import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
 import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.bubbleIncomingColor
@@ -219,6 +221,8 @@ private fun RelayAnnouncementsHeader(
  * "News and Announcements" pill, and what this conversation is —
  * the read-only note lives here now instead of under the last
  * announcement, so it is the first thing read, not the last.
+ * Kristin 2026-12-15: the first cut was huge — avatar, name and
+ * body text all step down a size from that version.
  */
 @Composable
 private fun RelayOfficialIntroCard() {
@@ -235,15 +239,15 @@ private fun RelayOfficialIntroCard() {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
                 .background(bubbleIncomingColor(cs))
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            RelayAnnouncementAvatar(size = 72.dp)
-            Spacer(Modifier.height(12.dp))
+            RelayAnnouncementAvatar(size = 56.dp)
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.announcements_name),
-                style = RelayText.LargeTitle,
+                style = RelayText.ThreadTitle.copy(fontSize = 20.sp, lineHeight = 24.sp),
                 color = cs.onSurface,
                 textAlign = TextAlign.Center,
             )
@@ -256,15 +260,15 @@ private fun RelayOfficialIntroCard() {
             ) {
                 Text(
                     text = stringResource(R.string.announcements_subtitle),
-                    style = RelayText.Preview.copy(fontWeight = FontWeight.SemiBold),
+                    style = RelayText.Timestamp.copy(fontWeight = FontWeight.SemiBold),
                     color = cs.primary,
                     textAlign = TextAlign.Center,
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.announcements_read_only),
-                style = RelayText.MessageBody,
+                style = RelayText.Preview,
                 color = cs.onSurface,
                 textAlign = TextAlign.Center,
             )
@@ -286,12 +290,17 @@ private fun AnnouncementBubble(announcement: RelayAnnouncement) {
             yesterdayLabel = yesterdayLabel,
         )
     }
-    // Centered like the intro card (Kristin 2026-12-14), but the
-    // bubble itself keeps the normal incoming text bubble's exact
-    // geometry: 16dp / 12dp padding, 24dp corners, 6dp tail at the
-    // bottom-start (MessageBubble's solo incoming shape). The date
-    // sits bottom-right inside the bubble, where a text message's
-    // timestamp sits, instead of as a "Today" label above it.
+    // The BUBBLE is centered like the intro card (Kristin
+    // 2026-12-14), but inside it reads exactly like a real text
+    // bubble (Kristin 2026-12-15): title and body left-aligned,
+    // not centered, with wider left/right padding (24dp, matching
+    // her reference) than a normal bubble's 16dp. Corners stay
+    // MessageBubble's solo incoming shape: 24dp, 6dp tail at the
+    // bottom-start. The date sits bottom-right inside the bubble
+    // in the real bubble timestamp style — BubbleMeta at full
+    // text colour inside FixedTypeSize, exactly as
+    // BubbleTimestamp renders an incoming message's time — not
+    // the larger, greyer Timestamp style this first shipped with.
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -310,32 +319,35 @@ private fun AnnouncementBubble(announcement: RelayAnnouncement) {
                     ),
                 )
                 .background(bubbleIncomingColor(cs))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column {
                 Text(
                     text = announcement.title,
                     style = RelayText.MessageBody
                         .copy(fontWeight = FontWeight.SemiBold)
                         .scaledBy(textFactor),
                     color = cs.onSurface,
-                    textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = announcement.body,
                     style = RelayText.MessageBody.scaledBy(textFactor),
                     color = cs.onSurface,
-                    textAlign = TextAlign.Center,
                 )
-                Text(
-                    text = dateLabel,
-                    style = RelayText.Timestamp,
-                    color = cs.onSurfaceVariant,
+                Row(
                     modifier = Modifier
                         .padding(top = 12.dp)
                         .align(Alignment.End),
-                )
+                ) {
+                    FixedTypeSize {
+                        Text(
+                            text = dateLabel,
+                            style = RelayText.BubbleMeta,
+                            color = cs.onSurface,
+                        )
+                    }
+                }
             }
         }
     }

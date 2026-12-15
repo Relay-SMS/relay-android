@@ -1285,6 +1285,7 @@
     <string name="sticker_pack_install_sources_title">Trova pacchetti</string>
     <string name="sticker_pack_url_hint">URL del pacchetto di sticker…</string>
     <string name="sticker_pack_add_images_card">Aggiungi immagini</string>
+    <string name="sticker_pack_manage_title">Adesivi</string>
     <string name="sticker_pack_tab_installed">Installati</string>
     <string name="sticker_pack_tab_discover">Scopri</string>
     <string name="sticker_pack_tab_add">Aggiungi</string>

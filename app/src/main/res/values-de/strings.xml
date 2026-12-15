@@ -1279,6 +1279,7 @@
     <string name="sticker_pack_install_sources_title">Packs finden</string>
     <string name="sticker_pack_url_hint">Stickerpack-URL…</string>
     <string name="sticker_pack_add_images_card">Bilder hinzufügen</string>
+    <string name="sticker_pack_manage_title">Sticker</string>
     <string name="sticker_pack_tab_installed">Installiert</string>
     <string name="sticker_pack_tab_discover">Entdecken</string>
     <string name="sticker_pack_tab_add">Hinzufügen</string>

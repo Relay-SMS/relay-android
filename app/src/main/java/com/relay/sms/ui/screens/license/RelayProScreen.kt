@@ -364,7 +364,11 @@ private fun ProCard(
         )
         features.forEach { res ->
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                // Top, not center: a wrapped feature ("Custom
+                // categories & delete after 24 / hours") centered
+                // the check between its two lines. The icon's top
+                // padding centers it on the first 20dp line instead.
+                verticalAlignment = Alignment.Top,
                 modifier = Modifier
                     .fillMaxWidth()
                     // Min, not fixed: a fixed 20dp row clipped
@@ -379,7 +383,9 @@ private fun ProCard(
                     painter = painterResource(R.drawable.ic_check_circle),
                     contentDescription = null,
                     tint = onCard,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier
+                        .padding(top = 3.dp)
+                        .size(13.dp),
                 )
                 Text(
                     text = stringResource(res),

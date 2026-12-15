@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,21 +50,20 @@ import com.relay.sms.domain.announcements.RelayAnnouncementsSummary
 import com.relay.sms.ui.components.RelaySettingRow
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySwitchRow
+import com.relay.sms.ui.screens.about.HELP_URL
 import com.relay.sms.ui.screens.details.DetailsPanelShell
 import com.relay.sms.ui.screens.details.muteIconFor
 import com.relay.sms.ui.theme.RelayText
-
-/** Relay Official's support address, shown in details; tap opens mailto:. */
-internal const val RELAY_SUPPORT_EMAIL = "support@getrelaysms.com"
 
 /**
  * Relay Official's details panel: the conversation details panel's
  * shell and grouped-row treatment, with NO media tabs (there is no
  * media) and no members/encryption/schedule/export rows. The
  * avatar block names it ("Relay Official" over "News and
- * Announcements"), then one settings group: the support email
- * (tap opens the mail app addressed to it), the Mute switch (the
- * normal details mute row), Block/Unblock, and Delete.
+ * Announcements"), then one settings group: Help Center (the same
+ * help-first destination as About's Help Center row — no
+ * support-email row), the Mute switch (the normal details mute
+ * row), Block/Unblock, and Delete.
  */
 @Composable
 internal fun RelayOfficialDetailsPanel(
@@ -178,17 +178,18 @@ private fun RelayOfficialDetailsContent(
                                 runCatching {
                                     context.startActivity(
                                         Intent(
-                                            Intent.ACTION_SENDTO,
-                                            Uri.parse("mailto:$RELAY_SUPPORT_EMAIL"),
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse(HELP_URL),
                                         ),
                                     )
                                 }
                             },
                         ) {
                             RelaySettingRow(
-                                iconPainter = painterResource(R.drawable.ic_mail_outline),
-                                title = RELAY_SUPPORT_EMAIL,
-                                subtitle = stringResource(R.string.details_action_email),
+                                icon = Icons.Outlined.HelpOutline,
+                                title = stringResource(R.string.about_help_center),
+                                subtitle = HELP_URL,
+                                chevron = true,
                             )
                         }
                         item {

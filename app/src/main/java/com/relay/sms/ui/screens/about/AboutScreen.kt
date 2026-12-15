@@ -471,7 +471,10 @@ private const val RELEASES_URL = "https://github.com/relay-sms/relay-android/rel
 
 // Round 36 — Relay has its own website now.
 private const val WEBSITE_URL = "https://getrelaysms.com"
-private const val HELP_URL = "https://getrelaysms.com/help"
+
+// Internal: Relay Official details' Help Center row opens the same
+// destination (help-first, no support-email row there either).
+internal const val HELP_URL = "https://getrelaysms.com/help"
 private const val SUPPORT_URL = "https://getrelaysms.com/support"
 private const val TICKET_URL = "https://getrelaysms.com/support/new.html"
 private const val DOWNLOAD_URL = "https://getrelaysms.com/download/"

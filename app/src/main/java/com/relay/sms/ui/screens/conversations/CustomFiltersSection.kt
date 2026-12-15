@@ -459,9 +459,11 @@ private fun FilterRuleRow(
             .clip(RoundedCornerShape(24.dp))
             .background(relayGroupColor())
             .clickable(onClick = onEdit)
-            // Left and right padding match (Kristin 2026-12-14):
-            // 16dp both sides, not 16 left / 6 right.
-            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 16.dp),
+            // The dots sit ~24dp from the right edge (6dp end
+            // padding + the centered glyph inside its 40dp
+            // button) — that side was already right; the text
+            // inset matches it at 24dp start (Kristin 2026-12-14).
+            .padding(start = 24.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(2.dp),
