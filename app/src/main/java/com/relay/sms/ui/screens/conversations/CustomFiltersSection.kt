@@ -96,10 +96,12 @@ import com.relay.sms.ui.theme.onBrandBlue
  *
  * Tapping the box itself explains what filters do; tapping the
  * wide chevron area opens the full-screen filters manager.
- * Authoring (add / edit / switch on or off) is Pro — the
- * explain dialog for free users. Existing rules stay visible
- * in the manager screen but are disabled without Pro and stop
- * filing; deleting them is the only free action.
+ * Saving, editing, or switching a rule on or off is Pro.
+ * Existing rules stay visible in the manager screen but are
+ * disabled without Pro and stop filing; deleting them is the
+ * only free action. The + still opens the new-filter editor
+ * for free users so they can see and try it — only its Save
+ * is disabled (Kristin 2026-12-15).
  */
 @Composable
 internal fun CustomFiltersSection(
@@ -198,8 +200,9 @@ internal fun CustomFiltersSection(
  * (Kristin 2026-12-13) — and add/edit opens its own
  * full-screen editor. Existing rules stay visible but are
  * disabled without Pro (they stop filing and show switched
- * off); deleting is the only free action, and authoring or
- * toggling prompts to upgrade.
+ * off); deleting is the only free action, and editing or
+ * toggling prompts to upgrade. The + opens the editor for
+ * everyone; without Pro its Save stays disabled.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -254,13 +257,12 @@ internal fun CustomFiltersScreen(
             floatingActionButton = {
                 Box {
                     FloatingActionButton(
-                        // Adding is the Pro action, exactly like the
-                        // Categories +: free users get the upgrade
-                        // prompt, not the editor.
-                        onClick = {
-                            if (isPro) creating = true else proExplainOpen = true
-                        },
-                        modifier = Modifier.size(56.dp).proDim(isPro),
+                        // The editor opens for everyone so free
+                        // users can see and try it; only Save is
+                        // disabled without Pro, which the PRO
+                        // pill here signals (Kristin 2026-12-15).
+                        onClick = { creating = true },
+                        modifier = Modifier.size(56.dp),
                         shape = FloatingActionButtonDefaults.shape,
                         containerColor = brandBlue(),
                         contentColor = onBrandBlue(),
@@ -332,6 +334,7 @@ internal fun CustomFiltersScreen(
 
         NestedScreenPop(visible = creating || editorFor != null) {
             FilterRuleEditorScreen(
+                isPro = isPro,
                 existing = when {
                     creating -> null
                     editorFor != null -> editorFor
@@ -709,13 +712,16 @@ private fun FilterChoicePill(
  * The full-screen rule editor: match type (sender / keyword / category), the
  * value (text, or a built-in category for a category rule), and
  * the target category (built-ins plus the user's customs). Save
- * stays disabled until the value and target are both chosen.
+ * stays disabled until the value and target are both chosen —
+ * and always without Pro, so free users can explore the editor
+ * but not save from it (Kristin 2026-12-15).
  * Choices are pills and the value field is the search pill's
  * shape, so nothing on the screen is a rectangle.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilterRuleEditorScreen(
+    isPro: Boolean,
     existing: CustomFilterRule?,
     customCategories: List<CustomCategory>,
     onBack: () -> Unit,
@@ -872,11 +878,19 @@ private fun FilterRuleEditorScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
+            if (!isPro) {
+                Text(
+                    text = stringResource(R.string.custom_filter_save_pro),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+            }
             // Full-width screen action: 48dp primary, not the
             // 40dp popup pill.
             RelayPrimaryButton(
                 text = stringResource(R.string.action_save),
-                enabled = valueValid && targetValid,
+                enabled = isPro && valueValid && targetValid,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     onConfirm(

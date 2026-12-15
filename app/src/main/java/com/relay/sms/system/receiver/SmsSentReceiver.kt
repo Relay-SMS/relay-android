@@ -10,6 +10,7 @@ import com.relay.sms.domain.model.MessageStatus
 import com.relay.sms.domain.repository.OutgoingMessageMirror
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
@@ -40,6 +41,17 @@ class SmsSentReceiver : BroadcastReceiver() {
 
     @Inject @ApplicationScope lateinit var scope: CoroutineScope
 
+    // Carrier-safe recovery evidence (2026-12-15): radio
+    // acceptance of a user SMS starts the quiet grace period;
+    // no test text is sent. Lazy like the other collaborators.
+    @Inject lateinit var settingsLazy: dagger.Lazy<
+        com.relay.sms.domain.settings.AppSettingsSource,
+        >
+
+    @Inject lateinit var carrierBlockStoreLazy: dagger.Lazy<
+        com.relay.sms.system.carrier.CarrierBlockStore,
+        >
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != SmsSenderImpl.ACTION_SMS_SENT) return
         val localId = intent.getLongExtra(SmsSenderImpl.EXTRA_LOCAL_ID, -1L)
@@ -55,6 +67,21 @@ class SmsSentReceiver : BroadcastReceiver() {
                 val mirror = mirrorLazy.get()
                 if (rc == Activity.RESULT_OK) {
                     mirror.updateOutgoingStatus(localId, MessageStatus.SENT, attempt = attempt)
+                    val recovery = com.relay.sms.system.carrier.CarrierSafeRecovery(
+                        settingsLazy.get(),
+                        carrierBlockStoreLazy.get(),
+                    )
+                    recovery.recordUserSmsSentOk()
+                    // If the process lives, re-check after the
+                    // grace period; if it dies, the persisted
+                    // candidate is checked on next app start.
+                    scope.launch {
+                        delay(
+                            com.relay.sms.system.carrier.CarrierBlockStore
+                                .RECOVERY_GRACE_MS + 1_000L,
+                        )
+                        runCatching { recovery.check() }
+                    }
                 } else {
                     Timber.w("SMS sent failed for id=%d attempt=%d resultCode=%d", localId, attempt, rc)
                     // v1.28.3 — on ne notifie QUE si l'ecriture a reellement pris.

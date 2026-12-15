@@ -199,7 +199,9 @@ class ChunkRecoveryManager @Inject constructor(
             // Blocked / carrier-blocked sender (2026-12-11):
             // no ask, and no request slot claimed — the first
             // re-check after the pause/unblock asks at once.
-            if (carrierBlockStore?.isBlocked(sender, now) == true) {
+            if (carrierBlockStore?.isBlocked(sender, now) == true ||
+                settings.hydratedOrNull()?.sending?.carrierSafeMode == true
+            ) {
                 return@runCatching false
             }
             val userBlocked = blockedRepo?.let { repo ->

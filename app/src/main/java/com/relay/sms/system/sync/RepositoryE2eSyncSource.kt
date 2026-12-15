@@ -173,6 +173,12 @@ class RepositoryE2eSyncSource @Inject constructor(
     // E2E source. The raw PIN is never read here — it is not
     // stored anywhere; only the salted verifier crosses.
     private val securityStore: SecurityStore?,
+    // Carrier episode store: turning Carrier-safe off from a
+    // linked device clears the hub's automatic-traffic pause,
+    // same as the phone's own toggle. Nullable, no default
+    // (round-67 Hilt trap); tests pass null explicitly.
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore?,
 ) : E2eSyncSource {
 
     override suspend fun safetyNumbers(): List<SyncedE2ePeer> =
@@ -382,6 +388,7 @@ class RepositoryE2eSyncSource @Inject constructor(
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
             if (!current.encryption.typingIndicators || current.sending.carrierSafeMode) return@withContext false
+            typingSender.allowSignalsAfterExplicitOverride()
             val subId = current.sending.defaultSubId
             if (addresses.size == 1) {
                 typingSender.sendTyping(addresses.first(), subId, typing)
@@ -432,6 +439,7 @@ class RepositoryE2eSyncSource @Inject constructor(
             }
             val current = settings.hydratedOrNull() ?: AppSettings()
             if (!current.encryption.presenceIndicators || current.sending.carrierSafeMode) return@withContext false
+            presenceSender.allowSignalsAfterExplicitOverride()
             val subId = current.sending.defaultSubId
             val sent = if (addresses.size == 1) {
                 presenceSender.sendPresence(addresses.first(), subId, viewing)
@@ -521,6 +529,12 @@ class RepositoryE2eSyncSource @Inject constructor(
             message = "Unknown encryption setting.",
         )
         settings.update(fn)
+        if (setting ==
+            SyncProtocol.SetEncryptionSetting.SETTING_CARRIER_SAFE_MODE &&
+            !value
+        ) {
+            runCatching { carrierBlockStore?.clearCarrierSafeEpisode() }
+        }
         return ActionResult(ok = true)
     }
 

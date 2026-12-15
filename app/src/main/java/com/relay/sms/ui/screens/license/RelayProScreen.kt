@@ -7,6 +7,14 @@
 
 package com.relay.sms.ui.screens.license
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,10 +27,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -32,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -63,6 +75,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +85,7 @@ import com.relay.sms.domain.licensing.EntitlementSource
 import com.relay.sms.domain.licensing.TRIAL_LENGTH_MS
 import com.relay.sms.licensing.LicenseKey
 import com.relay.sms.licensing.LicenseStore
+import com.relay.sms.ui.components.QrScannerScreen
 import com.relay.sms.ui.components.RelayHint
 import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingRow
@@ -102,9 +116,26 @@ fun RelayProScreen(onBack: () -> Unit) {
     val entitlement = rememberEntitlement()
     var keyText by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
+    var scannerOpen by remember { mutableStateOf(false) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    // The analyzer decodes the same code frame after frame; only a
+    // new payload is acted on, so an invalid code shows its error
+    // once and pointing at a different code still works.
+    var lastScannedText by remember { mutableStateOf<String?>(null) }
     val activatedText = stringResource(R.string.pro_key_activated)
     val invalidText = stringResource(R.string.pro_key_invalid)
     val unavailableText = stringResource(R.string.pro_key_unavailable)
+    val scanInvalidText = stringResource(R.string.pro_key_scan_invalid)
+    // Shared by the arrow button and the QR scanner: a scanned key
+    // activates immediately, no extra tap.
+    val activate = { key: String ->
+        message = when (LicenseStore.activate(key)) {
+            is LicenseKey.Result.Valid -> activatedText
+            LicenseKey.Result.VerificationUnavailable -> unavailableText
+            else -> invalidText
+        }
+        if (message == activatedText) keyText = ""
+    }
     LaunchedEffect(Unit) { LicenseStore.refresh() }
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -129,6 +160,12 @@ fun RelayProScreen(onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                // Without imePadding the column kept the full screen
+                // height and the keyboard covered the license-key
+                // field at the bottom (Kristin, free mode). Shrinking
+                // the scroll viewport by the IME height lets the
+                // focused field scroll above the keyboard.
+                .imePadding()
                 .verticalScroll(scrollState)
                 .padding(bottom = 32.dp),
         ) {
@@ -145,20 +182,43 @@ fun RelayProScreen(onBack: () -> Unit) {
             // circle arrow that activates — the arrow replaces the
             // old full-width Activate button. Input and arrow are
             // 48dp, matching the composer / search pill / send button.
-            Text(
-                text = stringResource(R.string.pro_key_label),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 8.dp),
-            )
-            val activate = {
-                message = when (LicenseStore.activate(keyText)) {
-                    is LicenseKey.Result.Valid -> activatedText
-                    LicenseKey.Result.VerificationUnavailable -> unavailableText
-                    else -> invalidText
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 28.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.pro_key_label),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                // Scan instead of typing/pasting: opens the shared
+                // QR scanner; a scanned key activates right away.
+                OutlinedButton(
+                    onClick = {
+                        scanError = null
+                        lastScannedText = null
+                        scannerOpen = true
+                    },
+                    modifier = Modifier.height(40.dp),
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.QrCodeScanner,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.pro_key_scan),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
-                if (message == activatedText) keyText = ""
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -179,7 +239,7 @@ fun RelayProScreen(onBack: () -> Unit) {
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
-                        onDone = { if (keyText.isNotBlank()) activate() },
+                        onDone = { if (keyText.isNotBlank()) activate(keyText) },
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -194,7 +254,7 @@ fun RelayProScreen(onBack: () -> Unit) {
                         .alpha(if (keyText.isNotBlank()) 1f else 0.38f)
                         .clip(CircleShape)
                         .background(brandBlue())
-                        .clickable(enabled = keyText.isNotBlank(), onClick = activate)
+                        .clickable(enabled = keyText.isNotBlank()) { activate(keyText) }
                         .semantics {
                             contentDescription = activateLabel
                             role = Role.Button
@@ -260,6 +320,29 @@ fun RelayProScreen(onBack: () -> Unit) {
             }
         }
     }
+    if (scannerOpen) {
+        BackHandler { scannerOpen = false }
+        QrScannerScreen(
+            title = stringResource(R.string.pro_key_scan_title),
+            hint = stringResource(R.string.pro_key_scan_hint),
+            scanError = scanError,
+            onQrScanned = { text ->
+                if (text != lastScannedText) {
+                    lastScannedText = text
+                    val key = LicenseKey.extractFromQrText(text)
+                    if (key == null) {
+                        scanError = scanInvalidText
+                    } else {
+                        scannerOpen = false
+                        scanError = null
+                        keyText = key
+                        activate(key)
+                    }
+                }
+            },
+            onClose = { scannerOpen = false },
+        )
+    }
 }
 
 /**
@@ -268,11 +351,13 @@ fun RelayProScreen(onBack: () -> Unit) {
  * 16dp side margins and 24dp corners, 28dp horizontal / 24dp
  * vertical padding, "Free trial" left / days remaining right, the
  * 9dp progress bar under that row, the bold headline, the muted
- * subtitle, the feature list with 13dp solid-check glyphs on 20dp
- * rows, then the white 48dp Upgrade pill (composer/search height)
- * and the trial-end line centered at the bottom inside the card.
- * Features come before the Upgrade button (Kristin). Other states
- * keep the same shell so the page never changes shape.
+ * subtitle, the collapsed "Features" row (Kristin's supplied
+ * arrow-down-circle glyph), then the white 48dp Upgrade pill
+ * (composer/search height) and the trial-end line centered at the
+ * bottom inside the card. Tapping Features slides the feature list
+ * (13dp solid-check glyphs on 20dp rows) open above the Upgrade
+ * button; it starts collapsed every time this screen is entered.
+ * Other states keep the same shell so the page never changes shape.
  */
 @Composable
 private fun ProCard(
@@ -349,7 +434,7 @@ private fun ProCard(
             fontSize = 14.sp,
             lineHeight = 20.sp,
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
         val features = listOf(
             R.string.pro_include_linked_unlimited,
             R.string.pro_include_categories_delete,
@@ -362,46 +447,113 @@ private fun ProCard(
             R.string.pro_include_uploads_packs,
             R.string.pro_include_recurring,
         )
-        features.forEach { res ->
-            Row(
-                // Top, not center: a wrapped feature ("Custom
-                // categories & delete after 24 / hours") centered
-                // the check between its two lines. The icon's top
-                // padding centers it on the first 20dp line instead.
-                verticalAlignment = Alignment.Top,
+        // Plain remember, deliberately not saveable: leaving the
+        // screen destroys this composition, so Features is collapsed
+        // again on return (Kristin).
+        var featuresExpanded by remember { mutableStateOf(false) }
+        val arrowRotation by animateFloatAsState(
+            targetValue = if (featuresExpanded) 180f else 0f,
+            animationSpec = tween(durationMillis = 300),
+            label = "proFeaturesArrow",
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = featuresExpanded,
+                    role = Role.Button,
+                    onValueChange = { featuresExpanded = it },
+                )
+                .padding(vertical = 4.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_down_circle),
+                contentDescription = null,
+                tint = onCard,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    // Min, not fixed: a fixed 20dp row clipped
-                    // descenders (the g in categories/messaging)
-                    // against the next row.
-                    .heightIn(min = 20.dp),
-            ) {
-                // Kristin's check-solid glyph (the existing
-                // ic_check_circle is the same disc-and-check path),
-                // 13dp as supplied, white on the blue card.
-                Icon(
-                    painter = painterResource(R.drawable.ic_check_circle),
-                    contentDescription = null,
-                    tint = onCard,
-                    modifier = Modifier
-                        .padding(top = 3.dp)
-                        .size(13.dp),
-                )
-                Text(
-                    text = stringResource(res),
-                    color = onCard,
-                    // No font padding: the platform's extra
-                    // ascent/descent padding pushed descenders
-                    // past the 20dp line box and clipped them.
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        platformStyle = PlatformTextStyle(
-                            includeFontPadding = false,
-                        ),
-                    ),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+                    .size(18.dp)
+                    .rotate(arrowRotation),
+            )
+            Text(
+                text = stringResource(R.string.pro_features),
+                color = onCard,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+        AnimatedVisibility(
+            visible = featuresExpanded,
+            enter = expandVertically(
+                animationSpec = tween(durationMillis = 300),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(animationSpec = tween(durationMillis = 300)),
+            exit = shrinkVertically(
+                animationSpec = tween(durationMillis = 300),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(animationSpec = tween(durationMillis = 300)),
+        ) {
+            Column {
+                Spacer(Modifier.height(12.dp))
+                features.forEach { res ->
+                    Row(
+                        // Top, not center: a wrapped feature ("Custom
+                        // categories & delete after 24 / hrs" at a large
+                        // font size) centered the check between its two
+                        // lines. The icon's top padding centers it on the
+                        // first line instead.
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // Min, not fixed: a fixed 20dp row clipped
+                            // descenders (the g in categories/messaging)
+                            // against the next row.
+                            .heightIn(min = 20.dp),
+                    ) {
+                        // Kristin's check-solid glyph (the existing
+                        // ic_check_circle is the same disc-and-check path),
+                        // 13dp as supplied, white on the blue card.
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check_circle),
+                            contentDescription = null,
+                            tint = onCard,
+                            modifier = Modifier
+                                .padding(top = 3.dp)
+                                .size(13.dp),
+                        )
+                        Text(
+                            text = stringResource(res),
+                            color = onCard,
+                            // No font padding: the platform's extra
+                            // ascent/descent padding pushed descenders
+                            // past the line box and clipped them. Trim
+                            // None + Center: the default style trims the
+                            // extra leading off the first and last lines,
+                            // so a wrapped feature's second line sat a
+                            // full line-height below the first while
+                            // separate rows sat closer — the gap above
+                            // "hours" looked too big, worse at larger
+                            // font sizes. Untrimmed, every line box is
+                            // the same 18sp and baseline spacing is
+                            // uniform wrapped or not; the row's 20dp
+                            // minimum keeps the item rhythm.
+                            style = TextStyle(
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                platformStyle = PlatformTextStyle(
+                                    includeFontPadding = false,
+                                ),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.None,
+                                ),
+                            ),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
         val buttonText = when {
@@ -411,7 +563,7 @@ private fun ProCard(
             else -> null
         }
         if (buttonText != null) {
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(18.dp))
             Button(
                 onClick = {
                     if (!entitlement.pro && !entitlement.trialUsed) onStartTrial() else onUpgrade()

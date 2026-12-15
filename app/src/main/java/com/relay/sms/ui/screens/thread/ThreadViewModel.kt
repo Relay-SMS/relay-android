@@ -201,12 +201,12 @@ class ThreadViewModel @Inject constructor(
     }
 
     /**
-     * Carrier-blocking backoff (2026-12-11), built from the
-     * context like [hdCancelStore]: the chunk dispatch loops
-     * check it before every chunk and stop instead of bursting
-     * more MMS at a carrier that just said "blocking is
-     * active". The store re-reads its file on change, so this
-     * instance sees the receiver's writes.
+     * Carrier episode store, built from the context like
+     * [hdCancelStore]. User HD/media sends are never gated by
+     * it; chunk loops only stop when a fresh notice arrives
+     * mid-dispatch, and automatic signals consult its pause.
+     * The store re-reads its file on change, so this instance
+     * sees the receiver's writes.
      */
     private val carrierBlockStore by lazy {
         com.relay.sms.system.carrier.CarrierBlockStore(context)
@@ -2433,6 +2433,12 @@ class ThreadViewModel @Inject constructor(
                     scheduleTypingRetry()
                     return
                 }
+                // Carrier-safe already off is the user's explicit
+                // override: resume signals even if the timed
+                // automatic pause is still running (HD/probes stay
+                // paused). A fresh notice re-enables Carrier-safe
+                // and clears this override.
+                runCatching { carrierBlockStore.allowSignalsAfterExplicitOverride() }
                 if (sendTypingNow(typing = true)) {
                     typingRetryJob?.cancel()
                     typingRetryJob = null
@@ -2476,7 +2482,7 @@ class ThreadViewModel @Inject constructor(
             lastPresenceSignalReason = verdict
         }
         val cooldownUntil = runCatching {
-            carrierBlockStore.automaticBlockedUntil()
+            carrierBlockStore.signalBlockedUntil()
         }.getOrDefault(0L)
         signalDiagnostics?.append(
             "signal conv=$conversationId $signal=${verdict.name} " +
@@ -2502,7 +2508,7 @@ class ThreadViewModel @Inject constructor(
                 _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
             },
             cooldownUntilMs = runCatching {
-                carrierBlockStore.automaticBlockedUntil()
+                carrierBlockStore.signalBlockedUntil()
             }.getOrDefault(0L),
             nowMs = System.currentTimeMillis(),
         )
@@ -2523,7 +2529,7 @@ class ThreadViewModel @Inject constructor(
                 _state.value.e2ePeerState == E2ePeerState.ENCRYPTED
             },
             cooldownUntilMs = runCatching {
-                carrierBlockStore.automaticBlockedUntil()
+                carrierBlockStore.signalBlockedUntil()
             }.getOrDefault(0L),
             nowMs = System.currentTimeMillis(),
         )
@@ -2542,7 +2548,7 @@ class ThreadViewModel @Inject constructor(
     private fun scheduleTypingRetry() {
         if (!threadVisible || typingActive) return
         val now = System.currentTimeMillis()
-        val cooldownUntil = runCatching { carrierBlockStore.automaticBlockedUntil(now) }
+        val cooldownUntil = runCatching { carrierBlockStore.signalBlockedUntil(now) }
             .getOrDefault(0L)
         val delayMs = PresencePolicy.retryDelayMs(
             nowMs = now,
@@ -2882,6 +2888,7 @@ class ThreadViewModel @Inject constructor(
             schedulePresenceRetry()
             return
         }
+        runCatching { carrierBlockStore.allowSignalsAfterExplicitOverride() }
         if (sendPresenceNow(viewing = true)) {
             presenceRetryJob?.cancel()
             presenceRetryJob = null
@@ -2923,7 +2930,7 @@ class ThreadViewModel @Inject constructor(
     private fun schedulePresenceRetry() {
         if (!threadVisible || presenceActive) return
         val now = System.currentTimeMillis()
-        val cooldownUntil = runCatching { carrierBlockStore.automaticBlockedUntil(now) }
+        val cooldownUntil = runCatching { carrierBlockStore.signalBlockedUntil(now) }
             .getOrDefault(0L)
         val delayMs = PresencePolicy.retryDelayMs(
             nowMs = now,
@@ -4699,29 +4706,13 @@ class ThreadViewModel @Inject constructor(
      * Si `pendingAttachments` est vide ET draft non vide : route vers le SMS texte
      * standard (pas via cette méthode — `doSend` est l'autre chemin pour texte pur).
      */
-    /** Carrier cooldown: media waits; plain text remains sendable. */
-    private fun carrierMediaBlocked(
-        conv: com.relay.sms.domain.model.Conversation,
-    ): Boolean {
-        val blocked = carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })
-        if (blocked) {
-            _events.tryEmit(
-                Event.ShowSnackbar(
-                    context.getString(com.relay.sms.R.string.carrier_blocked_send_paused),
-                    isError = true,
-                ),
-            )
-        }
-        return blocked
-    }
-
     private suspend fun dispatchPendingAttachments() {
         // v1.3.4 M2 — snapshot des PJ au moment du send. Si l'user ajoute une N+1ᵉ PJ
         // pendant que le dispatch est in-flight (1-5 s), elle ne sera PAS wipée par
         // le clear post-Success — on filtre uniquement les PJ effectivement envoyées.
         val pending = _state.value.pendingAttachments
         val conv = _state.value.conversation
-        if (pending.isEmpty() || conv == null || carrierMediaBlocked(conv)) return
+        if (pending.isEmpty() || conv == null) return
         val textBody = _state.value.draft
         // v1.28.3 (F22) — cf. [effacerBrouillonSiIntact]. La fenêtre est ici la plus large du
         // fichier : le commentaire M2 juste au-dessus la chiffre lui-même à 1-5 s.
@@ -6406,6 +6397,18 @@ class ThreadViewModel @Inject constructor(
         if (visible) {
             threadVisible = true
             activeConversationTracker.setActive(conversationId)
+            // Carrier-safe auto-recovery: opening a thread is a
+            // natural moment to notice the cooldown expired or
+            // a user text got through. The settings collector
+            // restarts presence when Carrier-safe flips off.
+            viewModelScope.launch {
+                runCatching {
+                    com.relay.sms.system.carrier.CarrierSafeRecovery(
+                        settings,
+                        carrierBlockStore,
+                    ).check()
+                }
+            }
             // Round 67 — becoming visible starts the presence
             // signal (a no-op until the conversation hydrates and
             // the session is live — the conversation and peer-state
@@ -6718,22 +6721,10 @@ class ThreadViewModel @Inject constructor(
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached(), isError = true))
             return
         }
-        // Carrier blocking (2026-12-11): while the carrier is
-        // blocking this address, a chunk burst only deepens the
-        // block. Refuse up front (before any transcode work)
-        // with the honest reason; the attachment re-stages so
-        // the user can retry after the pause.
-        if (carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })) {
-            finishOptimisticSend(optimisticSendId, success = false)
-            restage()
-            _events.tryEmit(
-                Event.ShowSnackbar(
-                    context.getString(com.relay.sms.R.string.carrier_blocked_send_paused),
-                    isError = true,
-                ),
-            )
-            return
-        }
+        // Carrier-safe never blocks media the user explicitly
+        // sends. Only a FRESH notice arriving during dispatch
+        // stops the remaining chunks (checked in the loop).
+        val carrierNoticeAtStart = carrierBlockStore.lastNoticeAt()
         _state.update { it.copy(isSending = true) }
         var cancelledByUser = false
         var lowerQualityFailed = false
@@ -6847,13 +6838,12 @@ class ThreadViewModel @Inject constructor(
                             cancelledByUser = true
                             return@withContext false
                         }
-                        // Carrier blocking started mid-dispatch:
-                        // stop here — remaining chunks would only
-                        // deepen the block. The transfer fails
-                        // honestly and re-stages for a later retry.
-                        if (carrierBlockStore.anyBlocked(
-                                conv.addresses.map { it.raw },
-                            )
+                        // A fresh carrier notice arrived during
+                        // this dispatch: stop the remaining
+                        // chunks. A pre-existing episode does not
+                        // stop a send the user explicitly started.
+                        if (carrierBlockStore.lastNoticeAt() >
+                            carrierNoticeAtStart
                         ) {
                             carrierBlocked = true
                             return@withContext false
@@ -6982,18 +6972,13 @@ class ThreadViewModel @Inject constructor(
             )
             return
         }
-        // Carrier blocking (2026-12-11) refuses here too: no
-        // chunk burst at a carrier that just said "blocking is
-        // active" — before the optimistic bubble, with the
-        // honest reason.
-        val carrierBlocked = carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })
-        if (!encrypted || carrierBlocked) {
-            val message = if (carrierBlocked && encrypted) {
-                context.getString(com.relay.sms.R.string.carrier_blocked_send_paused)
-            } else {
-                snackStickerTooLarge()
-            }
-            _events.tryEmit(Event.ShowSnackbar(message, isError = true))
+        // Carrier-safe does not block a sticker the user
+        // explicitly sends; only a fresh notice mid-dispatch
+        // stops remaining chunks (loop below).
+        if (!encrypted) {
+            _events.tryEmit(
+                Event.ShowSnackbar(snackStickerTooLarge(), isError = true),
+            )
             return
         }
         // Over the send cap (~3.5 MB): refused even Relay-to-Relay,
@@ -7027,6 +7012,7 @@ class ThreadViewModel @Inject constructor(
         viewModelScope.launch {
             var encryptRefused = false
             var carrierBlocked = false
+            val carrierNoticeAtStart = carrierBlockStore.lastNoticeAt()
             var dispatchedTransferId: String? = null
             val ok = withContext(io) {
                 val source = com.relay.sms.data.stickers.StickerPackFiles
@@ -7065,11 +7051,10 @@ class ThreadViewModel @Inject constructor(
                         if (hdCancelStore.isCancelled(transferId)) {
                             return@withContext false
                         }
-                        // Carrier blocking started mid-dispatch:
-                        // stop — remaining chunks only deepen it.
-                        if (carrierBlockStore.anyBlocked(
-                                conv.addresses.map { it.raw },
-                            )
+                        // Fresh notice mid-dispatch: stop the
+                        // remaining chunks.
+                        if (carrierBlockStore.lastNoticeAt() >
+                            carrierNoticeAtStart
                         ) {
                             carrierBlocked = true
                             return@withContext false
@@ -7228,19 +7213,9 @@ class ThreadViewModel @Inject constructor(
      */
     fun retryChunkedTransfer(transferId: String, extension: String, isSticker: Boolean) {
         val conv = _state.value.conversation ?: return
-        // Carrier blocking (2026-12-11): even a manual retry
-        // waits out the backoff — re-bursting chunks at a
-        // carrier that just refused only deepens the block.
-        // The card and its Retry stay; the reason is said plainly.
-        if (carrierBlockStore.anyBlocked(conv.addresses.map { it.raw })) {
-            _events.tryEmit(
-                Event.ShowSnackbar(
-                    context.getString(com.relay.sms.R.string.carrier_blocked_send_paused),
-                    isError = true,
-                ),
-            )
-            return
-        }
+        // A manual retry is user-initiated: Carrier-safe does
+        // not block it. Only a fresh notice during the retry
+        // stops remaining chunks.
         val preview = File(context.cacheDir, "chunked_media/$transferId.$extension")
         viewModelScope.launch {
             val retained = withContext(io) { chunkRetainedStore.get(transferId) }
@@ -7255,6 +7230,8 @@ class ThreadViewModel @Inject constructor(
                     retained.total,
                     isSticker,
                 )
+                val carrierNoticeAtRetryStart =
+                    carrierBlockStore.lastNoticeAt()
                 val ok = withContext(io) {
                     com.relay.sms.e2e.resendRetainedChunks(
                         envoyer = envoyer,
@@ -7264,9 +7241,8 @@ class ThreadViewModel @Inject constructor(
                         conversationId = conversationId,
                         isCancelled = { hdCancelStore.isCancelled(it) },
                         isCarrierBlocked = {
-                            carrierBlockStore.anyBlocked(
-                                conv.addresses.map { it.raw },
-                            )
+                            carrierBlockStore.lastNoticeAt() >
+                                carrierNoticeAtRetryStart
                         },
                     )
                 }

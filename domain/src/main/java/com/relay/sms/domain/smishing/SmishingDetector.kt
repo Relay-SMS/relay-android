@@ -99,6 +99,8 @@ object SmishingDetector {
         if (containsUrgencyKeyword(lower)) reasons += SmishingReason.UrgencyKeyword
         if (containsPremiumNumber(capped)) reasons += SmishingReason.PremiumNumber
         if (containsTyposquattedDomain(lower)) reasons += SmishingReason.TyposquattedDomain
+        // US coverage (Relay): IP / punycode / throwaway-TLD link shape.
+        if (UsScamSignals.containsSuspiciousLink(lower)) reasons += SmishingReason.SuspiciousLink
 
         return SmishingVerdict(
             score = reasons.size,
@@ -127,7 +129,7 @@ object SmishingDetector {
         // FR-specific : raccourcisseurs souvent vus dans campagnes de smishing
         // se faisant passer pour des opérateurs ou des services publics.
         "n9.cl", "url.cn",
-    )
+    ) + UsScamSignals.URL_SHORTENER_HOSTS
 
     /**
      * URL avec scheme `http(s)://` explicite — utilisé pour l'heuristique
@@ -237,7 +239,7 @@ object SmishingDetector {
         // EN — common phishing
         "click here", "click below", "verify your", "your account has been",
         "limited time",
-    )
+    ) + UsScamSignals.URGENCY_PHRASES
 
     /**
      * Les mots qui ne peuvent PAS être cherchés comme simple sous-chaîne, parce qu'ils
@@ -459,7 +461,8 @@ object SmishingDetector {
     private fun containsPremiumNumber(body: String): Boolean {
         val compact = body.replace(SEPARATEUR_DE_NUMERO, "")
         return MOTIFS_COURTS.any { it.containsMatchIn(body) } ||
-            PREMIUM_PATTERNS.any { it.containsMatchIn(compact) }
+            PREMIUM_PATTERNS.any { it.containsMatchIn(compact) } ||
+            UsScamSignals.containsPremiumNumber(compact)
     }
 
     // ──────────────── Heuristique 4 : typosquatting de domaines officiels ────────────────
@@ -539,7 +542,7 @@ object SmishingDetector {
         // à une faute d'`inpost`, un service de casiers à colis bien réel et répandu.
         "hmrc.gov.uk", "dvla.gov.uk", "royalmail.com", "postoffice.co.uk", "evri.com",
         "revenue.ie", "eflow.ie",
-    )
+    ) + UsScamSignals.OFFICIAL_DOMAINS
 
     /**
      * Liste des "labels racines" (partie sans TLD) pour la comparaison
@@ -586,7 +589,7 @@ object SmishingDetector {
         "engie",
         "elster",
         "impots",
-    )
+    ) + UsScamSignals.COMMON_LABELS
 
     /**
      * Les organismes pour lesquels un nom officiel collé à un mot par un tiret est un
@@ -616,7 +619,7 @@ object SmishingDetector {
         "correos",
         "hmrc",
         "dvla",
-    )
+    ) + UsScamSignals.CONCATENATION_NAMES
 
     /**
      * Les domaines de tête à bas coût, ceux que les campagnes achètent par milliers.
@@ -894,4 +897,7 @@ enum class SmishingReason {
     UrgencyKeyword,
     PremiumNumber,
     TyposquattedDomain,
+
+    /** Relay US coverage: IP-address, punycode or throwaway-TLD link. */
+    SuspiciousLink,
 }

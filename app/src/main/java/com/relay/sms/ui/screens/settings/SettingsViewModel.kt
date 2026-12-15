@@ -452,7 +452,24 @@ class SettingsViewModel @Inject constructor(
         const val REMAINING_NOT_ARMED: Long = Long.MIN_VALUE
     }
 
-    fun update(transform: (AppSettings) -> AppSettings) = viewModelScope.launch { settings.update(transform) }
+    fun update(transform: (AppSettings) -> AppSettings) = viewModelScope.launch {
+        val before = settings.hydratedOrNull()
+        settings.update(transform)
+        val after = settings.hydratedOrNull()
+        // Leaving Carrier-safe is the user's explicit
+        // override: clear the whole automatic-traffic pause,
+        // not just presence/typing/read receipts. HD was
+        // never gated by Carrier-safe. A fresh carrier notice
+        // re-enables it and starts a new episode.
+        val leftCarrierSafe = before?.sending?.carrierSafeMode == true &&
+            after?.sending?.carrierSafeMode == false
+        if (leftCarrierSafe) {
+            runCatching {
+                com.relay.sms.system.carrier.CarrierBlockStore(context)
+                    .clearCarrierSafeEpisode()
+            }
+        }
+    }
 
     /**
      * Display-settings sync — sets ONE display value (show

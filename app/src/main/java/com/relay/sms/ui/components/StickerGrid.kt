@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -54,10 +55,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -242,6 +254,25 @@ fun StickerGrid(
     var menuPackId by remember { mutableStateOf<String?>(null) }
     var builtinMenuOpen by remember { mutableStateOf(false) }
     var renamePack by remember { mutableStateOf<StickerPack?>(null) }
+    // Backdrop blur for the fixed bottom pack bar (Kristin
+    // 2026-12-15): the bar used to be only 80% opacity, so the
+    // stickers scrolling under it showed through sharp. Compose
+    // has no backdrop-blur modifier, so the grid records itself
+    // into [backdropLayer] each draw, [blurredBackdropLayer]
+    // records that layer with a blur render effect, and the bar
+    // draws the blurred copy clipped to itself under its usual
+    // translucent panel colour. The radius matches the picker
+    // overlay's blur (EmojiPickerPanel). Below Android 12 the
+    // render effect is a no-op and the bar looks exactly as it
+    // did before — translucent, stickers dimmed under it.
+    val backdropLayer = rememberGraphicsLayer()
+    val blurredBackdropLayer = rememberGraphicsLayer()
+    val density = LocalDensity.current
+    val packBarBlurEffect = remember(density) {
+        val radiusPx = with(density) { PACK_BAR_BLUR_DP.dp.toPx() }
+        BlurEffect(radiusPx, radiusPx)
+    }
+    SideEffect { blurredBackdropLayer.renderEffect = packBarBlurEffect }
     BoxWithConstraints(modifier = modifier) {
         // Same header alignment as the emoji grid: the section titles
         // sit on the same vertical line as the first cell of each row.
@@ -254,7 +285,18 @@ fun StickerGrid(
             // Bottom padding clears the fixed pack bar so the
             // last row can scroll fully above it.
             contentPadding = PaddingValues(bottom = PACK_BAR_HEIGHT_DP.dp + 8.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    val layerSize = IntSize(size.width.toInt(), size.height.toInt())
+                    backdropLayer.record(this, layoutDirection, layerSize) {
+                        this@drawWithContent.drawContent()
+                    }
+                    blurredBackdropLayer.record(this, layoutDirection, layerSize) {
+                        drawLayer(backdropLayer)
+                    }
+                    drawLayer(backdropLayer)
+                },
         ) {
             val empty = builtinResults.isEmpty() && packResults.all { it.items.isEmpty() }
             if (empty) {
@@ -492,6 +534,8 @@ fun StickerGrid(
             sections = sections,
             builtinTitle = builtinTitle,
             activeSection = activeSection,
+            blurredBackdropLayer = blurredBackdropLayer,
+            containerHeight = maxHeight,
             onAddPackClick = onAddPackClick,
             onPackTap = { index ->
                 val target = sectionStarts.getOrElse(index) { -1 }
@@ -644,10 +688,13 @@ private fun CustomStickerCell(
 
 /**
  * Kristin 2026-12-03 — the sticker tab's fixed bottom pack bar:
- * 45dp high, translucent panel colour at 80% opacity (the app
- * has no backdrop blur — its glass bars are a gradient veil —
- * so this is the 80% surface, stickers scrolling under it show
- * through dimmed). The install plus is FIXED at the left; the
+ * 45dp high, translucent panel colour at 80% opacity over a
+ * blurred copy of the grid scrolling under it (Kristin
+ * 2026-12-15 — it was opacity only before, stickers showed
+ * through sharp; the capture lives in [StickerGrid], this bar
+ * draws [blurredBackdropLayer] clipped to itself, shifted so
+ * the slice behind the bar lines up with the grid). The
+ * install plus is FIXED at the left; the
  * pack icons beside it scroll horizontally when more packs
  * than fit. Each pack icon is 27dp, unclipped; the
  * active pack (tapped, or the one currently visible in the
@@ -663,6 +710,8 @@ private fun StickerPackBar(
     sections: List<StickerPack?>,
     builtinTitle: String,
     activeSection: Int,
+    blurredBackdropLayer: GraphicsLayer,
+    containerHeight: Dp,
     onAddPackClick: (() -> Unit)?,
     onPackTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -676,6 +725,16 @@ private fun StickerPackBar(
         modifier = modifier
             .fillMaxWidth()
             .height(PACK_BAR_HEIGHT_DP.dp)
+            // Blurred grid slice behind the bar, clipped to the
+            // bar so nothing paints over the grid above it; the
+            // translucent panel colour then veils it as before.
+            .clipToBounds()
+            .drawBehind {
+                val shiftPx = containerHeight.toPx() - size.height
+                withTransform({ translate(left = 0f, top = -shiftPx) }) {
+                    drawLayer(blurredBackdropLayer)
+                }
+            }
             .background(pickerPanelColor(cs).copy(alpha = 0.8f))
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -762,6 +821,9 @@ internal fun activeStickerSection(sectionStarts: List<Int>, firstVisibleIndex: I
 
 /** Fixed bottom pack bar height (Kristin's Figma: 45). */
 private const val PACK_BAR_HEIGHT_DP = 45
+
+/** Pack bar backdrop blur radius, matching the picker overlay's blur. */
+private const val PACK_BAR_BLUR_DP = 18
 
 /** Pack icon size in the bottom bar (Kristin's Figma: ~27). */
 private const val PACK_ICON_DP = 27

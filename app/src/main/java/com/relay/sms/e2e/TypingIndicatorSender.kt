@@ -53,6 +53,11 @@ class TypingIndicatorSender @Inject constructor(
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
+    /** Explicit Carrier-safe-off override for signals only. */
+    fun allowSignalsAfterExplicitOverride() {
+        carrierBlockStore?.allowSignalsAfterExplicitOverride()
+    }
+
     /**
      * Sends one typing packet to [address] (START when [typing]
      * is true, STOP when false), from the subscription [subId]
@@ -93,7 +98,7 @@ class TypingIndicatorSender @Inject constructor(
 
     /** One data SMS on the handshake port; `true` when accepted. */
     private fun sendData(address: String, subId: Int?, data: ByteArray): Boolean {
-        if (carrierBlockStore?.isAutomaticBlocked() == true) return false
+        if (carrierBlockStore?.isSignalBlocked() == true) return false
         // Coalescing (2026-12-11): replaceable signals
         // inside a 1 s window collapse to the first —
         // the next state change/heartbeat re-sends, and

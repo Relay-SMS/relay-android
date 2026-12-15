@@ -48,13 +48,17 @@ import org.junit.jupiter.api.Test
  */
 class DecryptFailedListPreviewTest {
 
-    private fun conversation(id: Long, inVault: Boolean = false) = ConversationEntity(
+    private fun conversation(
+        id: Long,
+        inVault: Boolean = false,
+        preview: String = "",
+    ) = ConversationEntity(
         id = id,
         threadId = id,
         addressesCsv = "+3360000000$id",
         displayName = null,
         lastMessageAt = NOW,
-        lastMessagePreview = "",
+        lastMessagePreview = preview,
         unreadCount = 0,
         inVault = inVault,
     )
@@ -109,6 +113,19 @@ class DecryptFailedListPreviewTest {
         // The flag is additive: nothing else about the rows changes.
         assertThat(list.all { !it.blocked }).isTrue()
         assertThat(list.single { it.id == CONV_TWO }.lastMessagePreview).isEqualTo("")
+    }
+
+    @Test
+    fun `observeAll keeps readable preview words over a stale decrypt-failed flag`() = runTest {
+        val repo = repository(
+            rows = listOf(conversation(CONV_ONE, preview = "actual last words")),
+            decryptFailedIds = flowOf(listOf(CONV_ONE)),
+        )
+
+        val list = repo.observeAll(includeArchived = false).first()
+
+        assertThat(list.single().lastMessageDecryptFailed).isFalse()
+        assertThat(list.single().lastMessagePreview).isEqualTo("actual last words")
     }
 
     @Test

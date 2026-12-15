@@ -103,9 +103,7 @@ class CarrierBlockNoticeGate(
             recorder.recordEvent(
                 "carrier-block-notice",
                 "Carrier message-blocking notice received; " +
-                    "HD sending paused for " +
-                    "${(blockedUntil - now) / 60_000} min; " +
-                    "automatic signals paused for " +
+                    "automatic traffic paused for " +
                     "${(automaticBlockedUntil - now) / 60_000} min; " +
                     "pill recorded=$pillRecorded; " +
                     "conversationId=$conversationId; " +

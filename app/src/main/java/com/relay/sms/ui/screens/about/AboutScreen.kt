@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -78,6 +78,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.relay.sms.BuildConfig
 import com.relay.sms.BuildMarker
 import com.relay.sms.R
@@ -180,25 +181,52 @@ fun AboutScreen(
             // Feedback round 5 — Quick Help moved out of About onto its own
             // Help screen, reached from Settings (see HelpScreen); this
             // section is gone from here.
-            RelaySectionLabel(text = stringResource(R.string.about_security_title))
+            // Security & limits as a normal item like the rows above:
+            // round icon badge, title, and the body in the smaller
+            // subtitle style. Not RelaySettingRow itself — that centers
+            // the badge, which would float mid-paragraph here; the badge
+            // stays top-aligned with the title instead. The 24dp spacer
+            // keeps the section gap the label used to carry.
+            Spacer(Modifier.size(24.dp))
             RelaySettingsGroup {
                 item {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.about_security_body),
-                            style = RelayText.Preview,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 16.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.about_security_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.about_security_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -255,10 +283,9 @@ fun AboutScreen(
                     )
                 }
                 // Help funnel, matching desktop Settings → About: Help Center
-                // first, answered-question search second, a ticket only as
-                // the last resort (no support-email row). Public help pages
-                // reveal nothing, so the rows stay visible in a panic-decoy
-                // session.
+                // first, then Support. No direct ticket or support-email row.
+                // Public help pages reveal nothing, so the rows stay visible
+                // in a panic-decoy session.
                 item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(HELP_URL))) }) {
                     RelaySettingRow(
                         icon = Icons.Outlined.HelpOutline,
@@ -270,16 +297,8 @@ fun AboutScreen(
                 item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL))) }) {
                     RelaySettingRow(
                         icon = Icons.Outlined.QuestionAnswer,
-                        title = stringResource(R.string.about_answered_questions),
+                        title = stringResource(R.string.about_support),
                         subtitle = SUPPORT_URL,
-                        chevron = true,
-                    )
-                }
-                item(onClick = { safeStartActivity(context, Intent(Intent.ACTION_VIEW, Uri.parse(TICKET_URL))) }) {
-                    RelaySettingRow(
-                        icon = Icons.Outlined.Email,
-                        title = stringResource(R.string.about_open_ticket),
-                        subtitle = TICKET_URL,
                         chevron = true,
                     )
                 }
@@ -336,7 +355,7 @@ fun AboutScreen(
                 }) {
                     RelaySettingRow(
                         icon = Icons.Outlined.VolunteerActivism,
-                        title = stringResource(R.string.about_support),
+                        title = stringResource(R.string.about_support_project),
                         subtitle = stringResource(R.string.about_support_desc),
                         chevron = true,
                     )
@@ -476,7 +495,6 @@ private const val WEBSITE_URL = "https://getrelaysms.com"
 // destination (help-first, no support-email row there either).
 internal const val HELP_URL = "https://getrelaysms.com/help"
 private const val SUPPORT_URL = "https://getrelaysms.com/support"
-private const val TICKET_URL = "https://getrelaysms.com/support/new.html"
 private const val DOWNLOAD_URL = "https://getrelaysms.com/download/"
 
 // Donate row (restored 2026-11-24): no donations page exists yet, so the row

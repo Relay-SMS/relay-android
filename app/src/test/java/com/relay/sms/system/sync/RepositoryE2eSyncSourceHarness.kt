@@ -57,6 +57,8 @@ internal class RepositoryE2eSyncSourceHarness(
     // Vault-PIN sync — the vault verifier store. Null by
     // default (the existing tests skip the `vault_pin` frame).
     private val securityStore: com.relay.sms.data.local.datastore.SecurityStore? = null,
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
     val peers = mockk<E2ePeerRepository>()
     val accounts = mockk<E2eAccountManager>()
@@ -123,6 +125,7 @@ internal class RepositoryE2eSyncSourceHarness(
             profileSender = null,
         ),
         securityStore = securityStore,
+        carrierBlockStore = carrierBlockStore,
     )
 }
 

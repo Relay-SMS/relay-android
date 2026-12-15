@@ -196,6 +196,9 @@ class E2eChunkResender internal constructor(
     // the same gate at the send funnel, for any other caller.
     private val blockedRepo:
     com.relay.sms.domain.repository.BlockedNumberRepository? = null,
+    // Manual Carrier-safe pauses automatic re-sends too.
+    private val settings:
+    com.relay.sms.domain.settings.AppSettingsSource? = null,
 ) : E2eChunkRequestHandler {
 
     @Inject
@@ -211,6 +214,7 @@ class E2eChunkResender internal constructor(
         deletionForwarder: com.relay.sms.sync.MessageMutationSyncForwarder,
         carrierBlockStore: CarrierBlockStore,
         blockedRepo: com.relay.sms.domain.repository.BlockedNumberRepository,
+        settings: com.relay.sms.domain.settings.AppSettingsSource,
     ) : this(
         context.cacheDir,
         retainedStore,
@@ -223,6 +227,7 @@ class E2eChunkResender internal constructor(
         deletionForwarder,
         carrierBlockStore,
         blockedRepo,
+        settings,
     )
 
     private data class ResendClock(val lastAt: Long, val count: Int)
@@ -254,6 +259,12 @@ class E2eChunkResender internal constructor(
                 runCatching { repo.isBlocked(address) }.getOrDefault(true)
             } == true
             if (userBlocked) return@runCatching
+            // Carrier-safe: automatic re-sends pause (manual
+            // retry by the user is a different path and stays
+            // available). No slot claimed.
+            if (settings?.hydratedOrNull()?.sending?.carrierSafeMode == true) {
+                return@runCatching
+            }
             val validated = validate(requester, request, now)
                 ?: return@runCatching
             if (!claimResendSlot(requester, validated.retained.transferId, now)) {

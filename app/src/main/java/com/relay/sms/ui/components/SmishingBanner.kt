@@ -153,4 +153,5 @@ private fun reasonStringRes(reason: SmishingReason): Int = when (reason) {
     SmishingReason.UrgencyKeyword -> R.string.smishing_reason_urgency
     SmishingReason.PremiumNumber -> R.string.smishing_reason_premium
     SmishingReason.TyposquattedDomain -> R.string.smishing_reason_typosquatting
+    SmishingReason.SuspiciousLink -> R.string.smishing_reason_suspicious_link
 }

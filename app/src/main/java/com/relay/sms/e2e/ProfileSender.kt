@@ -105,6 +105,9 @@ class ProfileSender @Inject constructor(
     // into a carrier block. Nullable for hand-built tests;
     // Hilt provides it.
     private val carrierBlockStore: CarrierBlockStore? = null,
+    // Manual Carrier-safe (no carrier episode) pauses profile
+    // traffic too. Nullable for hand-built tests.
+    private val settings: com.relay.sms.domain.settings.AppSettingsSource? = null,
 ) {
 
     /**
@@ -225,7 +228,7 @@ class ProfileSender @Inject constructor(
         includeChunks: Boolean = true,
         forceChunks: Boolean = false,
     ): Boolean {
-        if (isBlocked(address) || carrierBlocked(carrierBlockStore)) {
+        if (isBlocked(address) || carrierPaused()) {
             return false
         }
         // Hard stop (Kristin 2026-12-08): no active
@@ -598,7 +601,7 @@ class ProfileSender @Inject constructor(
             // either (2026-12-11): this path sends the packet
             // directly, bypassing [sendProfile]'s gates, so the
             // same two checks filter the target list here.
-            val unblocked = addresses.filter { !isBlocked(it) && !carrierBlocked(carrierBlockStore) }
+            val unblocked = addresses.filter { !isBlocked(it) && !carrierPaused() }
             val targets = if (recent == null) {
                 unblocked
             } else {
@@ -780,10 +783,9 @@ class ProfileSender @Inject constructor(
         chunkCount: Int,
         missingIndices: List<Int>,
     ): Boolean {
-        // Carrier blocking (2026-12-11): no automatic
-        // profile traffic into a carrier block. (User-blocked
-        // is gated by the signal-handler callers.)
-        if (carrierBlocked(carrierBlockStore)) return false
+        // Carrier-safe: no automatic profile traffic while
+        // paused. (User-blocked is gated by callers.)
+        if (carrierPausedSync()) return false
         val packet = runCatching {
             ProfileAvatarChunkRequestPacket.encode(
                 updatedAtMs,
@@ -818,10 +820,9 @@ class ProfileSender @Inject constructor(
         knownAvatarHashHex: String?,
         hasAvatarFile: Boolean,
     ): Boolean {
-        // Carrier blocking (2026-12-11): no automatic
-        // profile traffic into a carrier block. (User-blocked
-        // is gated by the signal-handler callers.)
-        if (carrierBlocked(carrierBlockStore)) return false
+        // Carrier-safe: no automatic profile traffic while
+        // paused. (User-blocked is gated by callers.)
+        if (carrierPausedSync()) return false
         val packet = runCatching {
             ProfileRequestPacket.encode(
                 knownUpdatedAtMs,
@@ -860,7 +861,7 @@ class ProfileSender @Inject constructor(
         // senders; this is the same gate at the send funnel,
         // folded into the state read (a blocked sender reads
         // as not-encrypted and refuses below).
-        val senderBlocked = isBlocked(address) || carrierBlocked(carrierBlockStore)
+        val senderBlocked = isBlocked(address) || carrierPaused()
         val state = if (senderBlocked) null else runCatching { peerRepository.state(address) }.getOrNull()
         val snapshot = if (state == E2ePeerState.ENCRYPTED) {
             runCatching { ownProfileRepository.snapshot() }.getOrNull()
@@ -1062,6 +1063,21 @@ class ProfileSender @Inject constructor(
             }
         }.getOrDefault(false)
     }
+
+    /**
+     * Carrier-safe gate shared by the profile funnels: the
+     * timed automatic pause OR manual Carrier-safe mode.
+     * Profile/avatar is automatic traffic; HD/media the user
+     * sends is never gated by either.
+     */
+    private suspend fun carrierPaused(): Boolean =
+        carrierBlockStore?.isAutomaticBlocked() == true ||
+            settings?.hydratedOrNull()?.sending?.carrierSafeMode == true
+
+    /** Non-suspend twin for the synchronous request senders. */
+    private fun carrierPausedSync(): Boolean =
+        carrierBlockStore?.isAutomaticBlocked() == true ||
+            settings?.state?.value?.sending?.carrierSafeMode == true
 }
 
 /** Whether [last] burst already sent this exact avatar recently. */
@@ -1082,7 +1098,3 @@ private data class PendingAck(
     val attempts: Int,
     val lastSentAtMs: Long,
 )
-
-/** Carrier-blocking gate shared by [ProfileSender]'s funnels (2026-12-11). */
-private fun carrierBlocked(store: CarrierBlockStore?): Boolean =
-    store?.isAutomaticBlocked() == true

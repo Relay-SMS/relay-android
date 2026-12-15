@@ -334,7 +334,7 @@ private fun TonePickerPopup(
  * so the grid is never an empty wall of invisible cells.
  */
 @Composable
-private fun TwemojiImage(
+internal fun TwemojiImage(
     emoji: String,
     imageLoader: coil.ImageLoader,
 ) {
@@ -364,10 +364,10 @@ private fun TwemojiImage(
 }
 
 /** Grid cell minimum size — the adaptive column count derives from this. */
-private const val EMOJI_CELL_MIN_DP = 48
+internal const val EMOJI_CELL_MIN_DP = 48
 
 /** The Twemoji image size inside each cell (centred, so the header inset is half the leftover cell width). */
-private const val EMOJI_IMAGE_SIZE_DP = 36
+internal const val EMOJI_IMAGE_SIZE_DP = 36
 
 /**
  * Tap-highlight corner radius for emoji cells and tone options (round 15) —

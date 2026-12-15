@@ -112,4 +112,35 @@ class LicenseKeyTest {
         assertThat(LicenseKey.verify(key))
             .isEqualTo(LicenseKey.Result.VerificationUnavailable)
     }
+
+    @Test
+    fun `a scanned bare signed key is extracted as-is`() {
+        val key = mint("""{"v":1,"tier":"pro"}""")
+        assertThat(LicenseKey.extractFromQrText(key)).isEqualTo(key)
+    }
+
+    @Test
+    fun `a scanned website key is extracted as-is`() {
+        assertThat(LicenseKey.extractFromQrText("RLY-AB12-CD34-EF56-GH78"))
+            .isEqualTo("RLY-AB12-CD34-EF56-GH78")
+    }
+
+    @Test
+    fun `a key wrapped in a URL or sentence is still found`() {
+        val key = mint("""{"v":1,"tier":"pro"}""")
+        assertThat(
+            LicenseKey.extractFromQrText("https://getrelaysms.com/activate?key=$key"),
+        ).isEqualTo(key)
+        assertThat(
+            LicenseKey.extractFromQrText("Your Relay Pro key: RLY-AB12-CD34-EF56-GH78 — enjoy!"),
+        ).isEqualTo("RLY-AB12-CD34-EF56-GH78")
+    }
+
+    @Test
+    fun `a QR code with no Relay key extracts nothing`() {
+        assertThat(LicenseKey.extractFromQrText("https://example.com/menu")).isNull()
+        assertThat(LicenseKey.extractFromQrText("WIFI:T:WPA;S:home;P:secret;;")).isNull()
+        assertThat(LicenseKey.extractFromQrText("")).isNull()
+        assertThat(LicenseKey.extractFromQrText("RLY-short")).isNull()
+    }
 }

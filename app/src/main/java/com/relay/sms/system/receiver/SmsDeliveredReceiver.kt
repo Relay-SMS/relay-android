@@ -35,6 +35,20 @@ class SmsDeliveredReceiver : BroadcastReceiver() {
     // kept lazy for symmetry with the mirror).
     @Inject lateinit var fragmentTrackerLazy: dagger.Lazy<E2eFragmentDeliveryTracker>
 
+    // Carrier-safe recovery: a delivery report for a user SMS
+    // sent after the carrier notice proves texting works.
+    @Inject lateinit var messageDaoLazy: dagger.Lazy<
+        com.relay.sms.data.local.db.dao.MessageDao,
+        >
+
+    @Inject lateinit var settingsLazy: dagger.Lazy<
+        com.relay.sms.domain.settings.AppSettingsSource,
+        >
+
+    @Inject lateinit var carrierBlockStoreLazy: dagger.Lazy<
+        com.relay.sms.system.carrier.CarrierBlockStore,
+        >
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != SmsSenderImpl.ACTION_SMS_DELIVERED) return
         val localId = intent.getLongExtra(SmsSenderImpl.EXTRA_LOCAL_ID, -1L)
@@ -55,6 +69,15 @@ class SmsDeliveredReceiver : BroadcastReceiver() {
             try {
                 val mirror = mirrorLazy.get()
                 mirror.updateOutgoingStatus(localId, MessageStatus.DELIVERED, attempt = attempt)
+                val deliveredMessageAt = runCatching {
+                    messageDaoLazy.get().findById(localId)?.date
+                }.getOrNull()
+                runCatching {
+                    com.relay.sms.system.carrier.CarrierSafeRecovery(
+                        settingsLazy.get(),
+                        carrierBlockStoreLazy.get(),
+                    ).check(deliveredMessageAt = deliveredMessageAt)
+                }
             } finally {
                 pending.finish()
             }

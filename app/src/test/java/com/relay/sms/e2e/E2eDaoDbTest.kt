@@ -325,13 +325,19 @@ class E2eDaoDbTest {
                 lastMessagePreview = null,
             ),
         )
-        suspend fun message(conversationId: Long, date: Long, decryptFailed: Boolean = false, hidden: Boolean = false) =
+        suspend fun message(
+            conversationId: Long,
+            date: Long,
+            decryptFailed: Boolean = false,
+            hidden: Boolean = false,
+            body: String = if (decryptFailed) "" else "hello",
+        ) =
             messageDao.insert(
                 MessageEntity(
                     conversationId = conversationId,
                     telephonyUri = null,
                     address = address,
-                    body = if (decryptFailed) "" else "hello",
+                    body = body,
                     type = MessageType.SMS,
                     direction = MessageDirection.INCOMING,
                     date = date,
@@ -359,6 +365,15 @@ class E2eDaoDbTest {
         // No failure at all → not listed.
         val plain = conversation("+33600000004")
         message(plain, now)
+        // A failed flag on a row with readable words (caption/restored
+        // body) → not listed; those words are the preview.
+        val readableFailed = conversation("+33600000005")
+        message(
+            readableFailed,
+            now,
+            decryptFailed = true,
+            body = "actual last words",
+        )
 
         val ids = messageDao.observeDecryptFailedLatestConversationIds().first()
         assertThat(ids).containsExactly(failedLatest, sentinelAbove).inOrder()

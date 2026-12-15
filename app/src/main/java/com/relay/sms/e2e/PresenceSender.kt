@@ -62,39 +62,44 @@ class PresenceSender @Inject constructor(
     internal var nowMs: () -> Long = System::currentTimeMillis
 
     // VIEWING coalescing (2026-12-12): last accepted VIEWING per
-    // canonical peer. Thread open/close flapping across screens
-    // (each with its own ViewModel) previously emitted a VIEWING
-    // per flap; the peer already holds the signal inside
-    // [PresencePolicy.VIEWING_COALESCE_MS], so a repeat is
-    // dropped here, at the one sender every path shares. A STOP
-    // clears the entry, so leaving and genuinely returning
-    // re-sends at once. Heartbeats (20 s+) inside a live episode
-    // are also coalesced at 45 s — the receiver's active window
-    // is 45 s, so the signal never lapses, and the ping rate to
-    // an unresponsive peer halves before the policy backoff
-    // slows it further.
+    // signal key (1:1 peer, or group + member — a group VIEWING
+    // must never coalesce away the 1:1 signal to the same
+    // person, or the reverse). Thread open/close flapping
+    // across screens (each with its own ViewModel) previously
+    // emitted a VIEWING per flap; the peer already holds the
+    // signal inside [PresencePolicy.VIEWING_COALESCE_MS], so a
+    // repeat is dropped here, at the one sender every path
+    // shares. A STOP clears the entry, so leaving and
+    // genuinely returning re-sends at once. The window sits
+    // below the 20 s heartbeat, so heartbeats always go out
+    // (see [PresencePolicy.VIEWING_COALESCE_MS]). Only a send
+    // the radio accepted is recorded (2026-12-15): recording
+    // before the send let one refused/dropped packet coalesce
+    // away its own retries.
     private val lastViewingAtMs = mutableMapOf<String, Long>()
 
-    /** True when this VIEWING is a coalesced duplicate (and records a fresh one). */
-    private fun coalesceViewing(address: String): Boolean {
-        val canonical = address.canonicalPhone()
+    /** True when this VIEWING is a coalesced duplicate. */
+    private fun isCoalescedViewing(key: String): Boolean {
         val now = nowMs()
         return synchronized(lastViewingAtMs) {
-            val last = lastViewingAtMs[canonical]
-            if (last != null && now - last < PresencePolicy.VIEWING_COALESCE_MS) {
-                true
-            } else {
-                lastViewingAtMs[canonical] = now
-                false
-            }
+            val last = lastViewingAtMs[key]
+            last != null && now - last < PresencePolicy.VIEWING_COALESCE_MS
         }
     }
 
+    /** Records an accepted VIEWING for [key] (see the coalescing note above). */
+    private fun recordViewing(key: String) {
+        synchronized(lastViewingAtMs) { lastViewingAtMs[key] = nowMs() }
+    }
+
+    /** Explicit Carrier-safe-off override for signals only. */
+    fun allowSignalsAfterExplicitOverride() {
+        carrierBlockStore?.allowSignalsAfterExplicitOverride()
+    }
+
     /** A STOP ends the episode: the next VIEWING is never coalesced. */
-    private fun clearViewing(address: String) {
-        synchronized(lastViewingAtMs) {
-            lastViewingAtMs.remove(address.canonicalPhone())
-        }
+    private fun clearViewing(key: String) {
+        synchronized(lastViewingAtMs) { lastViewingAtMs.remove(key) }
     }
 
     /**
@@ -104,16 +109,19 @@ class PresenceSender @Inject constructor(
      * the radio accepted the send.
      */
     fun sendPresence(address: String, subId: Int?, viewing: Boolean): Boolean {
-        if (carrierBlockStore?.isAutomaticBlocked() == true) return false
-        if (viewing && coalesceViewing(address)) return true
-        if (!viewing) clearViewing(address)
-        return dataSmsSender.sendDataMessage(
+        if (carrierBlockStore?.isSignalBlocked() == true) return false
+        val key = "peer:${address.canonicalPhone()}"
+        if (viewing && isCoalescedViewing(key)) return true
+        if (!viewing) clearViewing(key)
+        val sent = dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = PresencePacket.encode(viewing),
             kind = DataSmsKind.PRESENCE,
         )
+        if (viewing && sent) recordViewing(key)
+        return sent
     }
 
     /**
@@ -136,12 +144,13 @@ class PresenceSender @Inject constructor(
         if (memberAddresses.isEmpty()) return false
         val full = runCatching { groupSessions.resolveMemberList(memberAddresses) }.getOrNull()
             ?: return false
+        val groupIdHex = E2eGroupWireFormat.deriveGroupIdHex(full)
         val packet = runCatching {
-            GroupPresencePacket.encode(E2eGroupWireFormat.deriveGroupIdHex(full), viewing)
+            GroupPresencePacket.encode(groupIdHex, viewing)
         }.getOrNull() ?: return false
         var anySent = false
         for (address in memberAddresses) {
-            if (sendGroupData(address, subId, packet, viewing)) anySent = true
+            if (sendGroupData(address, subId, packet, viewing, groupIdHex)) anySent = true
         }
         return anySent
     }
@@ -152,16 +161,20 @@ class PresenceSender @Inject constructor(
         subId: Int?,
         data: ByteArray,
         viewing: Boolean,
+        groupIdHex: String,
     ): Boolean {
-        if (carrierBlockStore?.isAutomaticBlocked() == true) return false
-        if (viewing && coalesceViewing(address)) return true
-        if (!viewing) clearViewing(address)
-        return dataSmsSender.sendDataMessage(
+        if (carrierBlockStore?.isSignalBlocked() == true) return false
+        val key = "group:$groupIdHex:${address.canonicalPhone()}"
+        if (viewing && isCoalescedViewing(key)) return true
+        if (!viewing) clearViewing(key)
+        val sent = dataSmsSender.sendDataMessage(
             address = address,
             subId = subId,
             port = E2eHandshake.E2E_DATA_SMS_PORT,
             data = data,
             kind = DataSmsKind.PRESENCE,
         )
+        if (viewing && sent) recordViewing(key)
+        return sent
     }
 }

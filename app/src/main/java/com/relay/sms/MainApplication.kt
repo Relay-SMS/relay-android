@@ -274,6 +274,20 @@ class MainApplication : Application(), Configuration.Provider {
         // Chaque migration garde son propre flag comme source de vérité. Async, aucun blocage du
         // main thread, erreurs catchées et loguées sans crash.
         appScope.launch { startupMigrations.run() }
+        // Carrier-safe auto-recovery (2026-12-15): if the
+        // cooldown expired, or an accepted user SMS survived
+        // its quiet grace period while the process was dead,
+        // turn Carrier-safe off by itself. No test text.
+        appScope.launch(ioDispatcher) {
+            runCatching {
+                com.relay.sms.system.carrier.CarrierSafeRecovery(
+                    settingsRepository,
+                    com.relay.sms.system.carrier.CarrierBlockStore(
+                        this@MainApplication,
+                    ),
+                ).check()
+            }.onFailure { Timber.w(it, "Carrier-safe recovery check failed") }
+        }
         // Audit P-P0-5: the historical R6 fix used `runBlocking(IO) { appLock.resolveInitialState() }`
         // here to pre-resolve the lock state before any broadcast receiver could read it. That
         // blocked the main thread for 50-200 ms on DataStore on cold-start. We now kick the

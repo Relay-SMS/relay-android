@@ -841,13 +841,14 @@ private fun SendingSectionContent(
                 RelaySwitchRow(
                     iconPainter = painterResource(R.drawable.ic_image_outline),
                     title = stringResource(R.string.settings_chunked_hd_title),
-                    checked = sending.effectiveChunkedHdSending,
+                    checked = sending.chunkedHdSending,
                     onCheckedChange = { v ->
+                        // HD only: this toggle neither enters nor
+                        // leaves Carrier-safe mode.
                         onUpdate {
                             it.copy(
                                 sending = it.sending.copy(
                                     chunkedHdSending = v,
-                                    carrierSafeMode = if (v) false else it.sending.carrierSafeMode,
                                 ),
                             )
                         }

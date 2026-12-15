@@ -360,78 +360,89 @@ private fun RelayAnnouncementRowContent(
             .combinedClickable(onClick = onOpen, onLongClick = onLongClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        // The avatar and the name/preview column share one top edge
+        // (Kristin 2026-12-15): centring each child separately put the
+        // name above the avatar whenever the text column was taller
+        // (two preview lines). The Box centres the whole block in the
+        // 72dp row; inside it the avatar and text start together, for
+        // one- and two-line previews alike.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 72.dp)
                 .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.CenterStart,
         ) {
-            if (showAvatars) {
-                RelayAnnouncementAvatar()
-                Spacer(Modifier.width(17.dp))
-            }
-            MessageTextSize {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(R.string.announcements_name),
-                            style = RelayText.ConvoName.scaledBy(textFactor),
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        // The normal conversation row's mute icon,
-                        // next to the name (ic_volume_mute, 14dp).
-                        if (summary.muted && !blocked) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_volume_mute),
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = cs.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        if (!blocked) {
-                            val dateLabel = remember(summary.lastPublishedAt) {
-                                formatters.relativeRowLabel(summary.lastPublishedAt)
-                            }
-                            FixedTypeSize {
-                                Text(
-                                    text = dateLabel,
-                                    style = RelayText.Timestamp.copy(
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = cs.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.size(3.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (blocked) {
-                            // Blocked row: name + Blocked only, the
-                            // blocked-conversation rule.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (showAvatars) {
+                    RelayAnnouncementAvatar()
+                    Spacer(Modifier.width(17.dp))
+                }
+                MessageTextSize {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = stringResource(R.string.conversation_blocked_label),
-                                style = previewStyle.copy(fontWeight = FontWeight.SemiBold),
-                                color = blockedTextColor(cs),
+                                text = stringResource(R.string.announcements_name),
+                                style = RelayText.ConvoName.scaledBy(textFactor),
+                                color = cs.onSurface,
                                 maxLines = 1,
-                                modifier = Modifier.weight(1f),
-                            )
-                        } else {
-                            Text(
-                                text = summary.preview,
-                                style = previewStyle,
-                                color = cs.onSurfaceVariant,
-                                maxLines = previewLines,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
                             )
-                            if (summary.unreadCount > 0) {
-                                Spacer(Modifier.width(8.dp))
-                                AnnouncementUnreadChip(count = summary.unreadCount)
+                            // The normal conversation row's mute icon,
+                            // next to the name (ic_volume_mute, 14dp).
+                            if (summary.muted && !blocked) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_volume_mute),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = cs.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            if (!blocked) {
+                                val dateLabel = remember(summary.lastPublishedAt) {
+                                    formatters.relativeRowLabel(summary.lastPublishedAt)
+                                }
+                                FixedTypeSize {
+                                    Text(
+                                        text = dateLabel,
+                                        style = RelayText.Timestamp.copy(
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.size(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (blocked) {
+                                // Blocked row: name + Blocked only, the
+                                // blocked-conversation rule.
+                                Text(
+                                    text = stringResource(R.string.conversation_blocked_label),
+                                    style = previewStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = blockedTextColor(cs),
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                Text(
+                                    text = summary.preview,
+                                    style = previewStyle,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = previewLines,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (summary.unreadCount > 0) {
+                                    Spacer(Modifier.width(8.dp))
+                                    AnnouncementUnreadChip(count = summary.unreadCount)
+                                }
                             }
                         }
                     }

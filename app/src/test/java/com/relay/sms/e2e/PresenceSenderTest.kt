@@ -57,17 +57,33 @@ class PresenceSenderTest {
         val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
 
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
-        // Thread open/close flapping: repeats inside 45 s are
-        // coalesced (reported sent, nothing on the radio).
+        // Thread open/close flapping: repeats inside the window
+        // are coalesced (reported sent, nothing on the radio).
         now += 10_000L
-        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
-        now += 30_000L
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
         assertThat(sender.sent).hasSize(1)
 
-        // Past the window the heartbeat goes out again.
+        // The 20 s heartbeat is past the window and always goes
+        // out — at the old 45 s window it was coalesced away
+        // and real sends landed 60 s apart, past the receiver's
+        // 45 s active window.
         now += 10_000L
         assertThat(presence.sendPresence(address, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+    }
+
+    @Test
+    fun `a refused VIEWING does not coalesce away its retry`() {
+        var now = 1_000_000L
+        val sender = RecordingDataSmsSender(result = false)
+        val presence = PresenceSender(sender, mockk()).apply { nowMs = { now } }
+
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isFalse()
+        // Only an accepted send is recorded: the retry inside
+        // the window reaches the radio instead of being
+        // reported sent without sending.
+        now += 5_000L
+        assertThat(presence.sendPresence(address, subId = null, viewing = true)).isFalse()
         assertThat(sender.sent).hasSize(2)
     }
 
@@ -131,6 +147,22 @@ class PresenceSenderTest {
         )
         assertThat(sender.sent[1].address).isEqualTo(carol)
         assertThat(GroupPresencePacket.decode(sender.sent[1].data)?.viewing).isTrue()
+    }
+
+    @Test
+    fun `group VIEWING does not coalesce the 1-1 VIEWING to the same member`() = runTest {
+        var now = 1_000_000L
+        val (sender, presence) = groupSender()
+        presence.nowMs = { now }
+
+        assertThat(presence.sendGroupPresence(listOf(bob, carol), subId = null, viewing = true))
+            .isTrue()
+        assertThat(sender.sent).hasSize(2)
+        // Same person, different signal: the 1:1 VIEWING inside
+        // the window still goes out (separate coalescing keys).
+        now += 5_000L
+        assertThat(presence.sendPresence(bob, subId = null, viewing = true)).isTrue()
+        assertThat(sender.sent).hasSize(3)
     }
 
     @Test

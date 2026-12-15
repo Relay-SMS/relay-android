@@ -16,36 +16,37 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Carrier-blocking backoff (2026-12-11), with two separate
- * gates because the traffic is not equally necessary:
+ * Carrier-blocking backoff (2026-12-11; narrowed 2026-12-15
+ * at Kristin's direction): Carrier-safe pauses only Relay's
+ * AUTOMATIC traffic — discovery probes, presence, typing,
+ * read receipts, profile/avatar, group-key requests, boot
+ * pings and automatic missing-chunk requests/re-sends — for
+ * [AUTOMATIC_BLOCK_MS] (24 h) after a fresh notice.
  *
- * 1. Automatic nonessential traffic — discovery probes,
- *    presence, typing, avatars/profile, read receipts and boot
- *    pings — pauses account-wide for [AUTOMATIC_BLOCK_MS]
- *    (24 h) after a fresh notice. A carrier flag can take
- *    about a day to clear, and none of this traffic is worth
- *    re-tripping it. Plain user text is never gated here.
- * 2. HD/media sends (chunk dispatch, sticker/pack chunks and
- *    missing-chunk re-sends) pause for at least
- *    [BASE_BLOCK_MS] (24 h — Kristin 2026-12-12: a carrier
- *    block can last over 24 h, maybe 48; there is no
- *    30-minute HD retry, it only re-trips the block). A fresh
- *    notice inside the episode extends the pause from that
- *    notice; a new episode within [ESCALATION_WINDOW_MS] of
- *    the previous one ending escalates to [MAX_BLOCK_MS]
- *    (48 h). No pointless manual retry while the pause runs:
- *    the gate refuses HD/media until it lifts.
+ * It does NOT turn off HD photos/videos or other media the
+ * user explicitly sends. Kristin's block was triggered by
+ * SMS volume and stopped even a plain "hi"; forcing HD off
+ * did nothing for that. User-authored text/media therefore
+ * remains attemptable (paced as before), while the machine
+ * traffic that can keep re-tripping the carrier goes quiet.
+ * A fresh notice during a chunk dispatch still stops the
+ * remaining automatic continuation of that dispatch.
+ *
+ * Recovery is evidence-based, not a test text: a delivery
+ * report for a user SMS sent after the notice, a user SMS
+ * accepted by the radio with no fresh notice for
+ * [RECOVERY_GRACE_MS], or the 24-hour cooldown expiring lets
+ * [CarrierSafeRecovery] turn Carrier-safe back off by itself.
  *
  * Persisted in filesDir (one `canonical|blockedUntil|level|
- * lastNoticeAt|automaticBlockedUntil` line per address, pruned
- * after [TTL_MS]) so a
- * process death does not un-block an address mid-episode.
- * Instances re-read the file when it changes on disk, so the
- * Hilt singleton (receiver, re-sender, probe manager) and the
- * context-built instances in ViewModels (whose constructors are
- * at the Detekt parameter limit) observe the same state.
- * Best-effort and never throws: a failed write still blocks in
- * memory for this process.
+ * lastNoticeAt|automaticBlockedUntil|signalOverrideAt|
+ * recoveryCandidateAt|recoveredAt` line per address, pruned
+ * after [TTL_MS]) so a process death does not un-block an
+ * address mid-episode. Instances re-read the file when it
+ * changes on disk, so the Hilt singleton and context-built
+ * ViewModel instances observe the same state. Best-effort
+ * and never throws: a failed write still blocks in memory
+ * for this process.
  */
 @Singleton
 class CarrierBlockStore internal constructor(
@@ -62,6 +63,9 @@ class CarrierBlockStore internal constructor(
         val level: Int,
         val lastNoticeAt: Long,
         val automaticBlockedUntil: Long = 0L,
+        val signalOverrideAt: Long = 0L,
+        val recoveryCandidateAt: Long = 0L,
+        val recoveredAt: Long = 0L,
     )
 
     // Canonical address -> backoff entry. Guarded by its own
@@ -84,40 +88,31 @@ class CarrierBlockStore internal constructor(
     ): Long = synchronized(entries) {
         reloadLocked()
         val key = address.canonicalPhone()
-        val existing = entries[key]
-        val level = when {
-            existing == null -> 1
-            // Same episode (still blocked): refresh, no escalation.
-            existing.blockedUntil > now -> existing.level
-            // New episode soon after the last one ended: escalate.
-            now - existing.blockedUntil <= ESCALATION_WINDOW_MS ->
-                (existing.level + 1).coerceAtMost(MAX_LEVEL)
-            // A quiet stretch resets to the base pause.
-            else -> 1
-        }
-        val until = now + blockDurationMs(level)
-        entries[key] = Entry(blockedUntil = until, level = level, lastNoticeAt = now)
-        // Any notice pauses sending to EVERYONE, not just
-        // this destination: the carrier answers each refused
-        // attempt under that destination's number, and a
-        // notice in a dormant thread (2026-12-11, last
-        // message Dec 5) proved automatic traffic — the
-        // auto-probe sweep checks contacts active within 30
-        // days — collects one notice per contact while the
-        // sender line is flagged. Per-address-only backoff
-        // therefore kept feeding the block. The HD gate keeps
-        // the shorter escalating window above; automatic
-        // nonessential traffic gets its own flat 24 h gate.
-        // Plain user text stays allowed throughout.
-        val global = entries[GLOBAL_KEY]
-        entries[GLOBAL_KEY] = Entry(
-            blockedUntil = maxOf(until, global?.blockedUntil ?: 0L),
-            level = maxOf(level, global?.level ?: 1),
+        val until = now + AUTOMATIC_BLOCK_MS
+        entries[key] = Entry(
+            blockedUntil = until,
+            level = 1,
             lastNoticeAt = now,
-            automaticBlockedUntil = maxOf(
-                now + AUTOMATIC_BLOCK_MS,
-                global?.automaticBlockedUntil ?: 0L,
-            ),
+            automaticBlockedUntil = until,
+        )
+        // Any notice pauses automatic traffic to EVERYONE, not
+        // just this destination: the carrier answers each
+        // refused attempt under that destination's number, so
+        // per-address-only backoff collected one notice per
+        // contact while the sender line was flagged. Plain
+        // user text and explicitly sent HD/media stay allowed.
+        val global = entries[GLOBAL_KEY]
+        val globalUntil = maxOf(until, global?.automaticBlockedUntil ?: 0L)
+        entries[GLOBAL_KEY] = Entry(
+            blockedUntil = globalUntil,
+            level = 1,
+            lastNoticeAt = now,
+            automaticBlockedUntil = globalUntil,
+            // A fresh notice invalidates any earlier override
+            // or recovery evidence: Carrier-safe is on again.
+            signalOverrideAt = 0L,
+            recoveryCandidateAt = 0L,
+            recoveredAt = 0L,
         )
         pruneLocked(now)
         persistLocked()
@@ -142,13 +137,131 @@ class CarrierBlockStore internal constructor(
                 .takeIf { it > now } ?: 0L
         }
 
-    /** True while [address] is inside the HD/large-send backoff. */
+    /**
+     * Explicit signal override: when Carrier-safe is already
+     * off, presence/typing/read receipts may resume even if a
+     * timed automatic pause has not been cleared yet. This is
+     * a self-heal for older builds/manual toggles; leaving
+     * Carrier-safe normally clears the whole episode through
+     * [clearCarrierSafeEpisode]. A fresh notice clears this
+     * override in [recordNotice].
+     */
+    fun allowSignalsAfterExplicitOverride(
+        now: Long = System.currentTimeMillis(),
+    ): Unit = synchronized(entries) {
+        reloadLocked()
+        val global = entries[GLOBAL_KEY] ?: return
+        if (global.signalOverrideAt >= global.lastNoticeAt &&
+            global.signalOverrideAt != 0L
+        ) {
+            return
+        }
+        entries[GLOBAL_KEY] = global.copy(signalOverrideAt = now)
+        persistLocked()
+    }
+
+    /** True while presence/typing/read receipts are carrier-paused. */
+    fun isSignalBlocked(now: Long = System.currentTimeMillis()): Boolean =
+        signalBlockedUntil(now) > now
+
+    /** Signal pause end (epoch ms), or 0 when signals may go out. */
+    fun signalBlockedUntil(now: Long = System.currentTimeMillis()): Long =
+        synchronized(entries) {
+            reloadLocked()
+            val global = entries[GLOBAL_KEY]
+            val until = global?.automaticBlockedUntil ?: 0L
+            val overridden = global != null &&
+                global.signalOverrideAt >= global.lastNoticeAt &&
+                global.signalOverrideAt != 0L
+            if (overridden) 0L else until.takeIf { it > now } ?: 0L
+        }
+
+    /** Latest fresh carrier notice in the current episode, or 0. */
+    fun lastNoticeAt(): Long = synchronized(entries) {
+        reloadLocked()
+        entries[GLOBAL_KEY]?.lastNoticeAt ?: 0L
+    }
+
+    /**
+     * Records that the radio accepted a user-authored SMS
+     * after the latest notice. This alone is not proof the
+     * carrier delivered it — a blocking notice can follow —
+     * so [recoveryDue] also requires [RECOVERY_GRACE_MS]
+     * with no fresher notice. No test message is ever sent.
+     */
+    fun recordUserSmsSentOk(now: Long = System.currentTimeMillis()): Unit =
+        synchronized(entries) {
+            reloadLocked()
+            val global = entries[GLOBAL_KEY] ?: return
+            if (global.lastNoticeAt <= global.recoveredAt ||
+                now <= global.lastNoticeAt
+            ) {
+                return
+            }
+            if (global.recoveryCandidateAt > global.lastNoticeAt) return
+            entries[GLOBAL_KEY] = global.copy(recoveryCandidateAt = now)
+            persistLocked()
+        }
+
+    /**
+     * True when Carrier-safe may turn itself off: a delivery
+     * report proves a user SMS sent after the notice got
+     * through, an accepted user SMS survived the grace
+     * period without a fresh notice, or the automatic-traffic
+     * cooldown simply expired. Manual Carrier-safe with no
+     * carrier episode is never auto-disabled here.
+     */
+    fun recoveryDue(
+        now: Long = System.currentTimeMillis(),
+        deliveredMessageAt: Long? = null,
+    ): Boolean = synchronized(entries) {
+        reloadLocked()
+        val global = entries[GLOBAL_KEY] ?: return@synchronized false
+        if (global.lastNoticeAt <= global.recoveredAt) {
+            return@synchronized false
+        }
+        val deliveredProof = deliveredMessageAt != null &&
+            deliveredMessageAt > global.lastNoticeAt
+        val sentOkProof = global.recoveryCandidateAt > global.lastNoticeAt &&
+            now - global.recoveryCandidateAt >= RECOVERY_GRACE_MS
+        val cooldownExpired = global.automaticBlockedUntil in 1..now
+        deliveredProof || sentOkProof || cooldownExpired
+    }
+
+    /**
+     * Ends the carrier episode: every automatic-traffic pause
+     * lifts and later recovery checks stay quiet until a
+     * fresh notice. Used both by automatic recovery and by
+     * the user deliberately turning Carrier-safe off.
+     */
+    fun clearCarrierSafeEpisode(
+        now: Long = System.currentTimeMillis(),
+    ): Unit = synchronized(entries) {
+        reloadLocked()
+        if (entries.isEmpty()) return
+        entries.replaceAll { _, entry ->
+            entry.copy(
+                blockedUntil = 0L,
+                automaticBlockedUntil = 0L,
+                signalOverrideAt = 0L,
+                recoveryCandidateAt = 0L,
+                recoveredAt = now,
+            )
+        }
+        persistLocked()
+    }
+
+    /**
+     * True while automatic chunk recovery/re-sends to
+     * [address] are paused. Explicit user HD/media sends do
+     * not consult this gate.
+     */
     fun isBlocked(
         address: String,
         now: Long = System.currentTimeMillis(),
     ): Boolean = blockedUntil(address, now) > now
 
-    /** HD/large-send blocked-until for [address], or 0 when not blocked. */
+    /** Automatic-traffic blocked-until for [address], or 0. */
     fun blockedUntil(
         address: String,
         now: Long = System.currentTimeMillis(),
@@ -160,26 +273,21 @@ class CarrierBlockStore internal constructor(
         ).takeIf { it > now } ?: 0L
     }
 
-    /**
-     * True when ANY of [addresses] is carrier-blocked — the
-     * chunk-dispatch gate: a group transfer to one blocked
-     * member pauses whole rather than bursting at the carrier
-     * that just refused.
-     */
-    /** True while the account-wide HD/large-send pause runs. */
+    /** True while the account-wide automatic pause runs. */
     fun isGloballyBlocked(now: Long = System.currentTimeMillis()): Boolean =
         synchronized(entries) {
             reloadLocked()
             (entries[GLOBAL_KEY]?.blockedUntil ?: 0L) > now
         }
 
+    /**
+     * True when ANY of [addresses] is in the automatic
+     * pause — used by automatic chunk recovery/re-sends.
+     */
     fun anyBlocked(
         addresses: Collection<String>,
         now: Long = System.currentTimeMillis(),
     ): Boolean = addresses.any { isBlocked(it, now) }
-
-    private fun blockDurationMs(level: Int): Long =
-        (BASE_BLOCK_MS shl (level - 1)).coerceAtMost(MAX_BLOCK_MS)
 
     private fun pruneLocked(now: Long) {
         entries.entries.removeAll { now - it.value.lastNoticeAt > TTL_MS }
@@ -199,13 +307,28 @@ class CarrierBlockStore internal constructor(
             val fromDisk = mutableMapOf<String, Entry>()
             target.readLines().forEach { line ->
                 val parts = line.split('|')
-                if (parts.size == 4 || parts.size == 5) {
+                if (parts.size in 4..8) {
                     val until = parts[1].toLongOrNull()
                     val level = parts[2].toIntOrNull()
                     val last = parts[3].toLongOrNull()
                     // Older files have no automatic-gate column.
-                    val automatic = if (parts.size == 5) {
+                    val automatic = if (parts.size >= 5) {
                         parts[4].toLongOrNull()
+                    } else {
+                        0L
+                    }
+                    val signalOverride = if (parts.size >= 6) {
+                        parts[5].toLongOrNull()
+                    } else {
+                        0L
+                    }
+                    val recoveryCandidate = if (parts.size >= 7) {
+                        parts[6].toLongOrNull()
+                    } else {
+                        0L
+                    }
+                    val recovered = if (parts.size == 8) {
+                        parts[7].toLongOrNull()
                     } else {
                         0L
                     }
@@ -214,13 +337,19 @@ class CarrierBlockStore internal constructor(
                         level?.toLong(),
                         last,
                         automatic,
+                        signalOverride,
+                        recoveryCandidate,
+                        recovered,
                     )
-                    if (parts[0].isNotEmpty() && parsed.size == 4) {
+                    if (parts[0].isNotEmpty() && parsed.size == 7) {
                         fromDisk[parts[0]] = Entry(
                             until!!,
                             level!!,
                             last!!,
                             automatic!!,
+                            signalOverride!!,
+                            recoveryCandidate!!,
+                            recovered!!,
                         )
                     }
                 }
@@ -240,7 +369,9 @@ class CarrierBlockStore internal constructor(
             tmp.writeText(
                 entries.entries.joinToString("\n") { (address, entry) ->
                     "$address|${entry.blockedUntil}|${entry.level}|" +
-                        "${entry.lastNoticeAt}|${entry.automaticBlockedUntil}"
+                        "${entry.lastNoticeAt}|${entry.automaticBlockedUntil}|" +
+                        "${entry.signalOverrideAt}|" +
+                        "${entry.recoveryCandidateAt}|${entry.recoveredAt}"
                 },
             )
             if (!tmp.renameTo(target)) {
@@ -260,16 +391,23 @@ class CarrierBlockStore internal constructor(
         /** Flat account-wide pause for automatic nonessential traffic. */
         const val AUTOMATIC_BLOCK_MS: Long = 24L * 60 * 60 * 1000
 
-        /** First-episode HD/media pause after a notice: 24 h. */
-        const val BASE_BLOCK_MS: Long = 24L * 60 * 60 * 1000
+        /**
+         * Compatibility names for older callers/tests. There
+         * is no separate HD pause or escalation any more:
+         * every automatic-traffic pause is the same 24 hours.
+         */
+        const val BASE_BLOCK_MS: Long = AUTOMATIC_BLOCK_MS
+        const val MAX_BLOCK_MS: Long = AUTOMATIC_BLOCK_MS
+        const val ESCALATION_WINDOW_MS: Long = AUTOMATIC_BLOCK_MS
 
-        /** HD escalation cap: never pause longer than this per episode. */
-        const val MAX_BLOCK_MS: Long = 48L * 60 * 60 * 1000
-
-        private const val MAX_LEVEL = 2
-
-        /** A new episode this soon after the last one escalates. */
-        const val ESCALATION_WINDOW_MS: Long = 24L * 60 * 60 * 1000
+        /**
+         * Quiet period after an accepted user SMS before it
+         * counts as recovery evidence. A carrier blocking
+         * notice normally follows a refused send promptly;
+         * fifteen minutes with no fresh notice is the
+         * no-delivery-report fallback.
+         */
+        const val RECOVERY_GRACE_MS: Long = 15L * 60 * 1000
 
         /** Entries older than this are forgotten entirely. */
         const val TTL_MS: Long = 7L * 24 * 60 * 60 * 1000

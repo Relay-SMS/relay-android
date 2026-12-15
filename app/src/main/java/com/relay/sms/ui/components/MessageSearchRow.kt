@@ -9,6 +9,7 @@
 package com.relay.sms.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -96,7 +97,7 @@ fun MessageSearchRow(
     }
     // Facteur taille du texte, lu au-dessus de [MessageTextSize] comme dans [ConversationRow].
     val textFactor = LocalMessageTextFactor.current
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -108,61 +109,70 @@ fun MessageSearchRow(
             )
             .heightIn(min = 72.dp)
             .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        if (showAvatars) {
-            RelayAvatar(
-                label = conversation.title,
-                customUri = PeerProfileResolver.resolveConversationPhoto(
+        // Same top edge for avatar and name/preview as
+        // [ConversationRow] (Kristin 2026-12-15): the two-line
+        // excerpt makes the text taller than the avatar, and
+        // centring each child put the name above the avatar.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (showAvatars) {
+                RelayAvatar(
+                    label = conversation.title,
+                    customUri = PeerProfileResolver.resolveConversationPhoto(
+                        isGroup = conversation.isGroup,
+                        customPhotoUri = conversation.avatarUri,
+                        resolvedPhotoUri = contactPhotoUri,
+                    ),
+                    fallbackUri = if (conversation.isGroup) {
+                        contactPhotoUri
+                    } else {
+                        conversation.avatarUri
+                    },
                     isGroup = conversation.isGroup,
-                    customPhotoUri = conversation.avatarUri,
-                    resolvedPhotoUri = contactPhotoUri,
-                ),
-                fallbackUri = if (conversation.isGroup) {
-                    contactPhotoUri
-                } else {
-                    conversation.avatarUri
-                },
-                isGroup = conversation.isGroup,
-                // Feedback round 10 — grey person avatar for a non-contact.
-                isUnknownContact = !conversation.isGroup &&
-                    conversation.displayName == null,
-            )
-            Spacer(Modifier.width(12.dp))
-        }
-        // Taille du texte des messages : la colonne de texte seulement, comme ConversationRow.
-        MessageTextSize {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = conversation.title,
-                        style = RelayText.ConvoName.scaledBy(textFactor),
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    // Phase 8 — l'heure est du méta-texte de mise en page, fixe (voir
-                    // [FixedTypeSize]), comme dans [ConversationRow].
-                    FixedTypeSize {
-                        Text(
-                            text = dateLabel,
-                            style = RelayText.Timestamp,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
-                Spacer(Modifier.size(3.dp))
-                Text(
-                    text = extrait,
-                    // Same 14sp/18sp preview as [ConversationRow] — the two rows share a list.
-                    style = RelayText.Preview.copy(fontSize = 14.sp, lineHeight = 18.sp)
-                        .scaledBy(textFactor),
-                    color = cs.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    // Feedback round 10 — grey person avatar for a non-contact.
+                    isUnknownContact = !conversation.isGroup &&
+                        conversation.displayName == null,
                 )
+                Spacer(Modifier.width(12.dp))
+            }
+            // Taille du texte des messages : la colonne de texte seulement, comme ConversationRow.
+            MessageTextSize {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = conversation.title,
+                            style = RelayText.ConvoName.scaledBy(textFactor),
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        // Phase 8 — l'heure est du méta-texte de mise en page, fixe (voir
+                        // [FixedTypeSize]), comme dans [ConversationRow].
+                        FixedTypeSize {
+                            Text(
+                                text = dateLabel,
+                                style = RelayText.Timestamp,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.size(3.dp))
+                    Text(
+                        text = extrait,
+                        // Same 14sp/18sp preview as [ConversationRow] — the two rows share a list.
+                        style = RelayText.Preview.copy(fontSize = 14.sp, lineHeight = 18.sp)
+                            .scaledBy(textFactor),
+                        color = cs.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

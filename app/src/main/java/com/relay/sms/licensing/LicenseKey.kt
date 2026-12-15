@@ -69,6 +69,23 @@ object LicenseKey {
     }
 
     /**
+     * Pulls a license key out of scanned QR text. The site encodes
+     * the bare key, but a QR wrapping it in a URL or a sentence
+     * still scans: the first key-shaped token wins. Both key shapes
+     * are recognised — the signed offline `RELAY1.…` key this file
+     * verifies and the website-issued `RLY-XXXX-…` key — so the
+     * scanner can fill the field either way and activation decides.
+     * Null when the code holds no Relay key at all.
+     */
+    fun extractFromQrText(text: String): String? =
+        QR_KEY_REGEX.find(text)?.value
+
+    private val QR_KEY_REGEX = Regex(
+        "RELAY1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+" +
+            "|RLY-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}",
+    )
+
+    /**
      * Verifies [key] against [publicKeyBase64] (the embedded key by
      * default; injectable so tests can sign with a throwaway keypair —
      * a test keypair is never shipped). Expiry is NOT checked here: an

@@ -9,7 +9,9 @@ package com.relay.sms.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -113,14 +116,55 @@ fun ReactionEmojiPickerSheet(
             // their emoji reads as theirs before it is tapped. Shown
             // only when the reaction's owner is known.
             if (reactedByLabel != null) {
-                Text(
-                    text = reactedByLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                )
+                // Kristin 2026-12-15 — the reactor's emoji renders at
+                // the grid's own size ([EMOJI_IMAGE_SIZE_DP] Twemoji,
+                // not a small text glyph) and its left edge sits on
+                // the same line as the first grid emoji below: the
+                // grid cells are adaptive (48dp minimum) with the
+                // image centred, so the inset is half the leftover
+                // cell width, computed from the real width exactly as
+                // [EmojiGrid] computes its section-header inset.
+                // Breathing room above and below the row.
+                val reactedEmoji = currentReaction
+                    ?.takeIf { reactedByLabel.startsWith(it) }
+                if (reactedEmoji != null) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val columns = maxOf(1, (maxWidth / EMOJI_CELL_MIN_DP.dp).toInt())
+                        val cellWidth = maxWidth / columns
+                        val emojiStart =
+                            ((cellWidth - EMOJI_IMAGE_SIZE_DP.dp) / 2).coerceAtLeast(0.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(
+                                start = emojiStart,
+                                top = 8.dp,
+                                bottom = 16.dp,
+                            ),
+                        ) {
+                            TwemojiImage(
+                                emoji = reactedEmoji,
+                                imageLoader = rememberTwemojiImageLoader(),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = reactedByLabel
+                                    .removePrefix(reactedEmoji)
+                                    .trimStart(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = reactedByLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 16.dp),
+                    )
+                }
             }
             // Round 54 — the composer's search bar ([EmojiPickerSearchBar]):
             // same pill and placeholder as the composer panel's emoji

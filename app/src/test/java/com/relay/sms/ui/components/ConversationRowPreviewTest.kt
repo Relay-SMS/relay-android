@@ -25,6 +25,12 @@ class ConversationRowPreviewTest {
         assertThat(conversationPreviewReservedLines(3)).isEqualTo(2)
     }
 
+    @Test fun `decrypt failed label never hides readable preview words`() {
+        assertThat(shouldShowDecryptFailedPreview(true, "")).isTrue()
+        assertThat(shouldShowDecryptFailedPreview(true, "actual last words")).isFalse()
+        assertThat(shouldShowDecryptFailedPreview(false, "")).isFalse()
+    }
+
     @Test fun `gif preview label and legacy filename preview read as gif`() {
         assertThat(isGifPreview("🖼️ GIF")).isTrue()
         assertThat(isGifPreview("🖼️ hanukkah.gif")).isTrue()

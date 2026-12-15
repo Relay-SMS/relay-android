@@ -72,7 +72,16 @@ import javax.inject.Singleton
 class E2eMediaKeyRequester @Inject constructor(
     private val sendManager: E2eSendManager,
     private val mediaKeys: E2eMediaKeyStore,
+    // Carrier-safe pauses automatic key requests/re-sends.
+    // Nullable for hand-built tests; Hilt provides both.
+    private val settings: com.relay.sms.domain.settings.AppSettingsSource? = null,
+    private val carrierBlockStore:
+    com.relay.sms.system.carrier.CarrierBlockStore? = null,
 ) {
+
+    private suspend fun carrierPaused(): Boolean =
+        carrierBlockStore?.isAutomaticBlocked() == true ||
+            settings?.hydratedOrNull()?.sending?.carrierSafeMode == true
 
     // In-memory request clocks: (canonical sender, file id) →
     // last request time, and (canonical requester, file id) →
@@ -95,6 +104,7 @@ class E2eMediaKeyRequester @Inject constructor(
      */
     suspend fun requestMediaKey(address: String, fileId: String, subId: Int?, now: Long = System.currentTimeMillis()) {
         runCatching {
+            if (carrierPaused()) return
             val sender = address.canonicalPhone()
             if (isRateLimited(requests, sender, fileId, now)) return
             if (mediaKeys.get(fileId) != null) return
@@ -122,6 +132,7 @@ class E2eMediaKeyRequester @Inject constructor(
         now: Long,
     ) {
         runCatching {
+            if (carrierPaused()) return
             val fileId = E2eMediaKeyRequestMessage.decode(plaintext) ?: return
             val requester = address.canonicalPhone()
             if (isRateLimited(resends, requester, fileId, now)) return

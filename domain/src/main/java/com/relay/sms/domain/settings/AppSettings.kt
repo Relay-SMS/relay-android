@@ -309,10 +309,13 @@ data class SendingSettings(
     val chunkedHdSending: Boolean = true,
     /**
      * Carrier-safe mode: auto-enabled by a fresh carrier
-     * message-blocking notice and left on until the user turns
-     * HD back on. While on, chunked HD is off (standard
-     * compressed MMS after cooldown) and automatic signals are
-     * reduced. The user's HD preference above is preserved.
+     * message-blocking notice. While on, only Relay's
+     * automatic traffic pauses (presence, typing, read
+     * receipts, probes, profile/avatar and similar machine
+     * packets). It never turns off HD photos/videos or other
+     * media the user explicitly sends. It turns itself off
+     * when texting demonstrably works again or the cooldown
+     * expires; the user can also turn it off manually.
      */
     val carrierSafeMode: Boolean = false,
     /**
@@ -480,9 +483,12 @@ data class SendingSettings(
      */
     val defaultRegionIso: String? = null,
 ) {
-    /** HD actually available: user preference minus carrier-safe. */
+    /**
+     * HD actually available: the user's HD preference only.
+     * Carrier-safe deliberately does not subtract from it.
+     */
     val effectiveChunkedHdSending: Boolean
-        get() = chunkedHdSending && !carrierSafeMode
+        get() = chunkedHdSending
 }
 
 enum class MmsImageQuality { HIGH, BALANCED, ECONOMY }

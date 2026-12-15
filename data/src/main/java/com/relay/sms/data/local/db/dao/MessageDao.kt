@@ -957,7 +957,11 @@ interface MessageDao {
      * "Latest" mirrors the mirror's own definition: the newest
      * non-hidden message by (`date`, `id`) — hidden rows (reaction
      * sentinels) never touch the conversation, so they can never be
-     * the preview's message. The outer filter runs on the rare
+     * the preview's message. A failed row with readable body text
+     * (for example a media caption, or a row whose body was restored
+     * while its flag lagged) is not a blank placeholder: its words
+     * are the preview, so it must not be flagged here. The outer
+     * filter runs on the rare
      * `decrypt_failed = 1` rows, so the correlated subquery only
      * executes for those; the `(conversation_id, date)` index covers
      * the ordering. Ordered by conversation id so a
@@ -968,6 +972,7 @@ interface MessageDao {
         SELECT m.conversation_id FROM messages m
         WHERE m.hidden = 0
           AND m.decrypt_failed = 1
+          AND TRIM(m.body) = ''
           AND m.id = (
             SELECT m2.id FROM messages m2
             WHERE m2.conversation_id = m.conversation_id

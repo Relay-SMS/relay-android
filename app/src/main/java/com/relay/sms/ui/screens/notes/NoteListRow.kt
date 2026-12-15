@@ -114,123 +114,134 @@ fun NoteRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        // The avatar and the name/preview column share one top edge
+        // (Kristin 2026-12-15): centring each child separately put the
+        // name above the avatar whenever the text column was taller
+        // (two preview lines). The Box centres the whole block in the
+        // 72dp row; inside it the avatar and text start together, for
+        // one- and two-line previews alike.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 72.dp)
                 .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.CenterStart,
         ) {
-            if (showAvatars) {
-                // Round 56, item 18 — the lock badge on a note row's
-                // avatar, the same badge as an encrypted conversation
-                // row ([ConversationRow]): a note is encrypted, so its
-                // avatar carries the lock — an 18dp surface disc
-                // overlapping the bottom-right, `ic_lock_encrypted`
-                // 9x11dp in `onSurface`. The note glyph itself is
-                // unchanged.
-                Box {
-                    RelayAvatar(
-                        label = note.title,
-                        size = 48.dp,
-                        isNote = true,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .offset(x = 2.dp, y = 2.dp)
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(cs.surface),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_lock_encrypted),
-                            contentDescription = null,
-                            tint = cs.onSurface,
-                            modifier = Modifier.size(9.dp, 11.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (showAvatars) {
+                    // Round 56, item 18 — the lock badge on a note row's
+                    // avatar, the same badge as an encrypted conversation
+                    // row ([ConversationRow]): a note is encrypted, so its
+                    // avatar carries the lock — an 18dp surface disc
+                    // overlapping the bottom-right, `ic_lock_encrypted`
+                    // 9x11dp in `onSurface`. The note glyph itself is
+                    // unchanged.
+                    Box {
+                        RelayAvatar(
+                            label = note.title,
+                            size = 48.dp,
+                            isNote = true,
                         )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 2.dp, y = 2.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(cs.surface),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_lock_encrypted),
+                                contentDescription = null,
+                                tint = cs.onSurface,
+                                modifier = Modifier.size(9.dp, 11.dp),
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(17.dp))
                 }
-                Spacer(Modifier.width(17.dp))
-            }
-            MessageTextSize {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = note.title,
-                            style = RelayText.ConvoName.scaledBy(textFactor),
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        // Round 62 — a pinned note shows its pin: until
-                        // now pinning one changed nothing visible (no
-                        // icon, only the sort order), so a pin tap read
-                        // as "never pins". Same tiny outline icon the
-                        // conversation row uses for mute, next to the
-                        // title; decorative (the row is announced by
-                        // its title).
-                        if (note.pinned) {
-                            Icon(
-                                imageVector = Icons.Outlined.PushPin,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = cs.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        val sortKey = note.lastMessageAt ?: note.createdAt
-                        val dateLabel = remember(sortKey) {
-                            formatters.relativeRowLabel(sortKey)
-                        }
-                        FixedTypeSize {
+                MessageTextSize {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = dateLabel,
-                                style = RelayText.Timestamp.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
+                                text = note.title,
+                                style = RelayText.ConvoName.scaledBy(textFactor),
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            // Round 62 — a pinned note shows its pin: until
+                            // now pinning one changed nothing visible (no
+                            // icon, only the sort order), so a pin tap read
+                            // as "never pins". Same tiny outline icon the
+                            // conversation row uses for mute, next to the
+                            // title; decorative (the row is announced by
+                            // its title).
+                            if (note.pinned) {
+                                Icon(
+                                    imageVector = Icons.Outlined.PushPin,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = cs.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            val sortKey = note.lastMessageAt ?: note.createdAt
+                            val dateLabel = remember(sortKey) {
+                                formatters.relativeRowLabel(sortKey)
+                            }
+                            FixedTypeSize {
+                                Text(
+                                    text = dateLabel,
+                                    style = RelayText.Timestamp.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.size(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val draftText = note.draft
+                            val preview = hideSignalPackLink(
+                                note.lastMessagePreview.orEmpty(),
+                            )
+                            val videoPreview = draftText.isNullOrBlank() &&
+                                isVideoPreview(preview)
+                            if (videoPreview) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_videocam),
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.Top)
+                                        .padding(top = 1.dp)
+                                        .size(16.dp),
+                                )
+                                Spacer(Modifier.size(4.dp))
+                            }
+                            Text(
+                                text = if (!draftText.isNullOrBlank()) {
+                                    stringResource(R.string.conversations_draft_prefix, draftText)
+                                } else if (videoPreview) {
+                                    stringResource(R.string.client_notif_media_video)
+                                } else if (preview.isBlank() && note.lastMessageAt != null) {
+                                    stringResource(R.string.conversations_preview_attachment)
+                                } else {
+                                    preview
+                                },
+                                style = previewStyle,
                                 color = cs.onSurfaceVariant,
+                                maxLines = previewLines,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                         }
-                    }
-                    Spacer(Modifier.size(3.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val draftText = note.draft
-                        val preview = hideSignalPackLink(
-                            note.lastMessagePreview.orEmpty(),
-                        )
-                        val videoPreview = draftText.isNullOrBlank() &&
-                            isVideoPreview(preview)
-                        if (videoPreview) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_videocam),
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier
-                                    .align(Alignment.Top)
-                                    .padding(top = 1.dp)
-                                    .size(16.dp),
-                            )
-                            Spacer(Modifier.size(4.dp))
-                        }
-                        Text(
-                            text = if (!draftText.isNullOrBlank()) {
-                                stringResource(R.string.conversations_draft_prefix, draftText)
-                            } else if (videoPreview) {
-                                stringResource(R.string.client_notif_media_video)
-                            } else if (preview.isBlank() && note.lastMessageAt != null) {
-                                stringResource(R.string.conversations_preview_attachment)
-                            } else {
-                                preview
-                            },
-                            style = previewStyle,
-                            color = cs.onSurfaceVariant,
-                            maxLines = previewLines,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
                     }
                 }
             }

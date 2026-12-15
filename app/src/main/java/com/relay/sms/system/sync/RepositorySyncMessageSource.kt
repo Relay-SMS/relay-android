@@ -835,15 +835,10 @@ class RepositorySyncMessageSource @Inject constructor(
                 SyncProtocol.MessageFailed.UNKNOWN_CONVERSATION,
                 "Conversation not found.",
             )
-        if (!attachments.isNullOrEmpty() &&
-            com.relay.sms.system.carrier.CarrierBlockStore(context)
-                .anyBlocked(conversation.addresses.map { it.raw })
-        ) {
-            return SendResult.Failed(
-                SyncProtocol.MessageFailed.SEND_FAILED,
-                "Your carrier is blocking messages to this contact right now — try again later.",
-            )
-        }
+        // Carrier-safe pauses automatic traffic only: media a
+        // linked-device user explicitly sends is never refused
+        // here. The sending device stops remaining chunks if a
+        // fresh carrier notice arrives mid-dispatch.
         return sendMutex.withLock {
             val existing = repository.findMessageByClientMessageId(clientMessageId)
             if (existing != null) {

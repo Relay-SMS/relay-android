@@ -146,8 +146,11 @@ class ConversationRepositoryImpl @Inject constructor(
                 val allBlocked = conv.groupBlockedAt != null || addressesBlocked
                 // E2E — the latest message is an undecryptable
                 // placeholder: the row renders "This message couldn't
-                // be decrypted." instead of a blank preview.
-                val decryptFailed = conv.id in decryptFailedIds
+                // be decrypted." instead of a blank preview. Readable
+                // stored preview text always wins: a stale flag must
+                // never hide the actual last words visible in-thread.
+                val decryptFailed = conv.id in decryptFailedIds &&
+                    conv.lastMessagePreview.isNullOrBlank()
                 if (allBlocked || decryptFailed) {
                     conv.copy(blocked = allBlocked, lastMessageDecryptFailed = decryptFailed)
                 } else {
@@ -209,7 +212,9 @@ class ConversationRepositoryImpl @Inject constructor(
                 // list (see [observeAll]).
                 list.map { row ->
                     val conv = row.toDomain()
-                    if (conv.id in decryptFailedIds) {
+                    if (conv.id in decryptFailedIds &&
+                        conv.lastMessagePreview.isNullOrBlank()
+                    ) {
                         conv.copy(lastMessageDecryptFailed = true)
                     } else {
                         conv

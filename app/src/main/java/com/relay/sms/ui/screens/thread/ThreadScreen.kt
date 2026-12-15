@@ -3148,7 +3148,8 @@ fun ThreadScreen(
                     // Carrier cooldown: synced notice subject is
                     // "hdUntil|automaticUntil" (hub + tablet show
                     // the same state; older notices carry one
-                    // value). Plain text stays enabled; tap
+                    // value). Only automatic signals pause —
+                    // texts and HD media stay enabled; tap
                     // explains. Peer is never notified.
                     run {
                         val subject = state.e2eNotices
@@ -3178,12 +3179,7 @@ fun ThreadScreen(
                             var showCooldown by remember { mutableStateOf(false) }
                             Text(
                                 text = stringResource(
-                                    if (hdUntil > nowMs) {
-                                        R.string.carrier_cooldown_banner
-                                    } else {
-                                        R.string
-                                            .carrier_cooldown_banner_automatic
-                                    },
+                                    R.string.carrier_cooldown_banner_automatic,
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()

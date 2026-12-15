@@ -595,6 +595,9 @@ class StickerPackViewModel @Inject constructor(
         val zipBytes = repository.exportPackZip(pack.id) ?: return@withContext PackSendResult.Failed
         val chunks = splitStickerPackZip(zipBytes) ?: return@withContext PackSendResult.TooLarge
         val transferId = UUID.randomUUID().toString().replace("-", "")
+        // User-initiated pack send: Carrier-safe does not block
+        // it; only a fresh notice mid-dispatch stops chunks.
+        val carrierNoticeAtStart = carrierBlockStore.lastNoticeAt()
         // Sender retention, like chunked HD media / stickers in
         // the thread: keep the pack source durably before
         // dispatch so a peer's missing-chunk request re-sends
@@ -616,9 +619,7 @@ class StickerPackViewModel @Inject constructor(
                 if (hdCancelStore.isCancelled(transferId)) {
                     return@withContext PackSendResult.Failed
                 }
-                // Carrier blocking (2026-12-11): stop the burst
-                // — remaining chunks only deepen the block.
-                if (carrierBlockStore.anyBlocked(recipients.map { it.raw })) {
+                if (carrierBlockStore.lastNoticeAt() > carrierNoticeAtStart) {
                     return@withContext PackSendResult.Failed
                 }
                 // Cumulative chunk pacing, like every chunk loop.

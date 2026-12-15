@@ -1192,11 +1192,10 @@ private fun BuiltinRelayMixRow(
             .alpha(if (dragging) 0.9f else 1f)
             .clip(RoundedCornerShape(24.dp))
             .background(groupColor())
-            // Right padding 16dp (Kristin 2026-12-14): the
-            // 3-dot button box sits as far from the row edge
-            // as Discover's Install pill and the filter rows'
-            // menus; the drag side stays 8dp.
-            .padding(start = 8.dp, end = 16.dp),
+            // Match the Categories rows exactly (Kristin
+            // 2026-12-15): 6dp end padding around the 40dp
+            // 3-dot button; the drag side stays 8dp.
+            .padding(start = 8.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1245,7 +1244,7 @@ private fun BuiltinRelayMixRow(
                         R.string.sticker_pack_add_description,
                     ),
                     tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             DropdownMenu(
@@ -1307,9 +1306,10 @@ private fun InstalledPackRow(
                 // by the drawer overlay, not by swapping.
                 onViewPack(pack)
             }
-            // Right padding 16dp, like the Relay Mix row
-            // above (Kristin 2026-12-14).
-            .padding(start = 8.dp, end = 16.dp),
+            // Match the Categories rows exactly (Kristin
+            // 2026-12-15): 6dp end padding around the 40dp
+            // 3-dot button, like the Relay Mix row above.
+            .padding(start = 8.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1356,7 +1356,7 @@ private fun InstalledPackRow(
                     painter = painterResource(R.drawable.ic_more_vert_tall),
                     contentDescription = stringResource(R.string.sticker_pack_add_description),
                     tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             PackMenu(
@@ -1796,10 +1796,16 @@ private fun DiscoverPackRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         if (installed) {
+            // Same 24dp side padding as the Install pill's
+            // content, so "Installed" lines up with the
+            // "Install" word above/below instead of sitting
+            // flush against the row's right edge
+            // (Kristin 2026-12-15).
             Text(
                 text = stringResource(R.string.sticker_pack_catalog_installed),
                 style = MaterialTheme.typography.labelLarge,
                 color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp),
             )
         } else if (installing) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp))

@@ -15,14 +15,12 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * The carrier-blocking backoff: HD/media sends pause at
- * least 24 hours at first (Kristin 2026-12-12 — no
- * 30-minute HD retry), a burst only refreshes, a new
- * episode soon after escalates to the 48-hour cap, and a
- * quiet stretch resets. Automatic nonessential traffic has
- * its own flat 24-hour account-wide gate. State survives a
- * new instance
- * over the same file (process death / ViewModel instances).
+ * Carrier-safe (Kristin 2026-12-15): only automatic Relay
+ * traffic pauses, flat 24 hours, no HD escalation — HD/media
+ * the user sends is never gated here. Recovery evidence is a
+ * delivery report, an accepted user SMS plus a quiet grace
+ * period, or cooldown expiry. State survives a new instance
+ * over the same file.
  */
 class CarrierBlockStoreTest {
 
@@ -39,10 +37,7 @@ class CarrierBlockStoreTest {
         assertThat(store.isBlocked(address, now)).isTrue()
         assertThat(store.isBlocked(address, until - 1)).isTrue()
         assertThat(store.isBlocked(address, until)).isFalse()
-        // Account-wide HD gate, plus the separate flat
-        // 24-hour automatic-traffic gate. Both first-episode
-        // pauses now run the full 24 hours, so they lift
-        // together — no shorter HD retry.
+        // Account-wide automatic-traffic pause.
         assertThat(store.isBlocked("+15557654321", now)).isTrue()
         assertThat(store.isGloballyBlocked(now)).isTrue()
         assertThat(store.automaticBlockedUntil(now))
@@ -61,6 +56,26 @@ class CarrierBlockStoreTest {
                 now + CarrierBlockStore.AUTOMATIC_BLOCK_MS,
             ),
         ).isFalse()
+    }
+
+    @Test
+    fun `explicit override resumes signals only until a fresh notice`() {
+        val store = CarrierBlockStore(null)
+        store.recordNotice(address, now)
+        assertThat(store.isSignalBlocked(now)).isTrue()
+        assertThat(store.signalBlockedUntil(now))
+            .isEqualTo(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS)
+
+        store.allowSignalsAfterExplicitOverride(now + minute)
+        assertThat(store.isSignalBlocked(now + minute)).isFalse()
+        assertThat(store.signalBlockedUntil(now + minute)).isEqualTo(0L)
+        // Broader automatic traffic stays paused.
+        assertThat(store.isAutomaticBlocked(now + minute)).isTrue()
+        assertThat(store.isBlocked(address, now + minute)).isTrue()
+
+        // A fresh notice re-pauses signals and clears override.
+        store.recordNotice(address, now + 2 * minute)
+        assertThat(store.isSignalBlocked(now + 2 * minute)).isTrue()
     }
 
     @Test
@@ -90,43 +105,92 @@ class CarrierBlockStoreTest {
     }
 
     @Test
-    fun `a new episode soon after escalates to the cap`() {
+    fun `every episode is the same flat 24 hours, never escalating`() {
         val store = CarrierBlockStore(null)
         var at = now
-        val durations = mutableListOf<Long>()
         repeat(5) {
             val until = store.recordNotice(address, at)
-            durations += until - at
-            // Next episode starts an hour after this one ends.
+            assertThat(until - at)
+                .isEqualTo(CarrierBlockStore.AUTOMATIC_BLOCK_MS)
             at = until + 60 * minute
         }
-
-        // Kristin 2026-12-12: HD/media pause at least 24 h,
-        // escalating to the 48 h cap — no 30-minute retry.
-        assertThat(durations).containsExactly(
-            CarrierBlockStore.BASE_BLOCK_MS,
-            CarrierBlockStore.MAX_BLOCK_MS,
-            CarrierBlockStore.MAX_BLOCK_MS,
-            CarrierBlockStore.MAX_BLOCK_MS,
-            CarrierBlockStore.MAX_BLOCK_MS,
-        ).inOrder()
-        assertThat(CarrierBlockStore.BASE_BLOCK_MS)
+        assertThat(CarrierBlockStore.AUTOMATIC_BLOCK_MS)
             .isEqualTo(24L * 60 * 60 * 1000)
-        assertThat(CarrierBlockStore.MAX_BLOCK_MS)
-            .isEqualTo(48L * 60 * 60 * 1000)
     }
 
     @Test
-    fun `a quiet day resets to the base pause`() {
+    fun `delivery report after the notice proves recovery`() {
         val store = CarrierBlockStore(null)
-        val firstUntil = store.recordNotice(address, now)
-        val secondUntil = store.recordNotice(address, firstUntil + 60 * minute)
-        assertThat(secondUntil - (firstUntil + 60 * minute))
-            .isEqualTo(CarrierBlockStore.MAX_BLOCK_MS)
+        store.recordNotice(address, now)
+        assertThat(store.recoveryDue(now + minute)).isFalse()
+        // A message sent before the notice proves nothing.
+        assertThat(
+            store.recoveryDue(now + minute, deliveredMessageAt = now - minute),
+        ).isFalse()
+        assertThat(
+            store.recoveryDue(now + minute, deliveredMessageAt = now + minute),
+        ).isTrue()
+    }
 
-        val later = secondUntil + CarrierBlockStore.ESCALATION_WINDOW_MS + minute
-        val thirdUntil = store.recordNotice(address, later)
-        assertThat(thirdUntil - later).isEqualTo(CarrierBlockStore.BASE_BLOCK_MS)
+    @Test
+    fun `accepted user sms plus quiet grace proves recovery`() {
+        val store = CarrierBlockStore(null)
+        store.recordNotice(address, now)
+        store.recordUserSmsSentOk(now + minute)
+        assertThat(store.recoveryDue(now + minute)).isFalse()
+        assertThat(
+            store.recoveryDue(
+                now + minute + CarrierBlockStore.RECOVERY_GRACE_MS - 1,
+            ),
+        ).isFalse()
+        assertThat(
+            store.recoveryDue(
+                now + minute + CarrierBlockStore.RECOVERY_GRACE_MS,
+            ),
+        ).isTrue()
+    }
+
+    @Test
+    fun `fresh notice invalidates recovery evidence`() {
+        val store = CarrierBlockStore(null)
+        store.recordNotice(address, now)
+        store.recordUserSmsSentOk(now + minute)
+        store.recordNotice(address, now + 2 * minute)
+        assertThat(
+            store.recoveryDue(
+                now + minute + CarrierBlockStore.RECOVERY_GRACE_MS,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `cooldown expiry is recovery, manual carrier-safe is not`() {
+        val store = CarrierBlockStore(null)
+        // No episode: nothing to auto-recover.
+        assertThat(store.recoveryDue(now)).isFalse()
+        store.recordUserSmsSentOk(now)
+        assertThat(
+            store.recoveryDue(now + CarrierBlockStore.RECOVERY_GRACE_MS),
+        ).isFalse()
+
+        val until = store.recordNotice(address, now)
+        assertThat(store.recoveryDue(until - 1)).isFalse()
+        assertThat(store.recoveryDue(until)).isTrue()
+    }
+
+    @Test
+    fun `clearing the episode lifts pauses and stays recovered`() {
+        val store = CarrierBlockStore(null)
+        store.recordNotice(address, now)
+        store.clearCarrierSafeEpisode(now + minute)
+        assertThat(store.isAutomaticBlocked(now + minute)).isFalse()
+        assertThat(store.isSignalBlocked(now + minute)).isFalse()
+        assertThat(
+            store.recoveryDue(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS),
+        ).isFalse()
+        // A fresh notice starts a new episode.
+        store.recordNotice(address, now + 2 * minute)
+        assertThat(store.isAutomaticBlocked(now + 2 * minute)).isTrue()
     }
 
     @Test
@@ -142,6 +206,9 @@ class CarrierBlockStoreTest {
             .isEqualTo(now + CarrierBlockStore.BASE_BLOCK_MS)
         assertThat(reopened.automaticBlockedUntil(now))
             .isEqualTo(now + CarrierBlockStore.AUTOMATIC_BLOCK_MS)
+        CarrierBlockStore(file).allowSignalsAfterExplicitOverride(now + minute)
+        assertThat(CarrierBlockStore(file).isSignalBlocked(now + minute))
+            .isFalse()
     }
 
     @Test

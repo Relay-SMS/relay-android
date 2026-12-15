@@ -95,8 +95,16 @@ object PresencePolicy {
      * browsing) must not emit a VIEWING per flap. A VIEWING to
      * the same peer inside this window, with no STOP between,
      * is a duplicate of a signal the peer already holds.
+     *
+     * Deliberately BELOW [HEARTBEAT_MS] (2026-12-15): at the
+     * old 45 s the 20 s heartbeats were coalesced away and
+     * real sends landed 60 s apart against the receiver's
+     * 45 s active window, so a live viewer lapsed to
+     * "last seen" between beats — and one carrier-dropped
+     * packet silenced presence for a full minute because the
+     * retries were the coalesced heartbeats.
      */
-    const val VIEWING_COALESCE_MS: Long = 45_000L
+    const val VIEWING_COALESCE_MS: Long = 15_000L
 
     /**
      * Gate-restart (2026-12-14): whether a settings snapshot
