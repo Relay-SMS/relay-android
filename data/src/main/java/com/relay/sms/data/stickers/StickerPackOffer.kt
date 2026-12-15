@@ -260,6 +260,14 @@ sealed interface StickerPackOffer {
         override val offerId: String get() = "signal:${link.packId}"
     }
 
+    /** A Relay-hosted catalog pack link in a message body. */
+    data class RelayCatalogLink(
+        val messageId: Long,
+        val slug: String,
+    ) : StickerPackOffer {
+        override val offerId: String get() = "relay-catalog:$slug"
+    }
+
     /** Every chunk of a custom pack file has arrived. */
     data class PackFile(
         val transferId: String,
@@ -403,6 +411,9 @@ fun latestStickerPackOffer(messages: List<StickerPackOfferMessage>): StickerPack
         if (!message.incoming) continue
         findSignalPackLink(message.body)?.let { link ->
             latest = StickerPackOffer.SignalLink(message.messageId, link)
+        }
+        findRelayCatalogLink(message.body)?.let { link ->
+            latest = StickerPackOffer.RelayCatalogLink(message.messageId, link.slug)
         }
         for (attachment in message.attachments) {
             val chunk = parseStickerPackChunk(attachment.fileName) ?: continue

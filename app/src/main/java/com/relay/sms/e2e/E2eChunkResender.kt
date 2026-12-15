@@ -74,8 +74,15 @@ internal suspend fun resendRetainedChunks(
             ok && !isCancelled(retained.transferId) && !isCarrierBlocked()
         }) {
             // Cumulative chunk pacing, like the original
-            // dispatch: one process-wide rate window.
-            CarrierBlockStore.paceChunkSend()
+            // dispatch: one process-wide rate window. Pack
+            // resends keep the slow bulk pacing.
+            CarrierBlockStore.paceChunkSend(
+                if (retained.kind == E2eChunkRequest.KIND_PACK) {
+                    CarrierBlockStore.PACK_CHUNK_PACING_MS
+                } else {
+                    CarrierBlockStore.CHUNK_PACING_MS
+                },
+            )
             sent++
             val name = retainedChunkFileName(retained, index)
             val file = File(dir, name)
@@ -439,8 +446,15 @@ class E2eChunkResender internal constructor(
                 cancelStore?.isCancelled(retained.transferId) != true &&
                     carrierBlockStore?.anyBlocked(retained.addresses) != true
             }) {
-                // Cumulative chunk pacing, like every chunk loop.
-                CarrierBlockStore.paceChunkSend()
+                // Cumulative chunk pacing, like every chunk
+                // loop; pack parts keep the slow bulk pacing.
+                CarrierBlockStore.paceChunkSend(
+                    if (retained.kind == E2eChunkRequest.KIND_PACK) {
+                        CarrierBlockStore.PACK_CHUNK_PACING_MS
+                    } else {
+                        CarrierBlockStore.CHUNK_PACING_MS
+                    },
+                )
                 sent++
                 val name = retainedChunkFileName(retained, index)
                 val file = File(dir, name)

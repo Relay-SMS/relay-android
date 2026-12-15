@@ -7,9 +7,12 @@
 
 package com.relay.sms.announcements
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,10 +64,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.relay.sms.R
 import com.relay.sms.domain.announcements.RelayAnnouncement
+import com.relay.sms.ui.screens.about.HELP_URL
 import com.relay.sms.ui.theme.FixedTypeSize
 import com.relay.sms.ui.theme.LocalMessageTextFactor
 import com.relay.sms.ui.theme.RelayText
-import com.relay.sms.ui.theme.bubbleIncomingColor
 import com.relay.sms.ui.theme.scaledBy
 import com.relay.sms.ui.util.daySeparatorLabel
 import com.relay.sms.ui.util.rememberChatFormatters
@@ -84,40 +93,46 @@ fun RelayAnnouncementsScreen(
 
     LaunchedEffect(Unit) { viewModel.markAllRead() }
 
-    Column(
+    val dark = isDarkSurface(MaterialTheme.colorScheme.surface)
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(if (dark) OfficialDarkBackground else OfficialLightBackground),
     ) {
-        RelayAnnouncementsHeader(
-            onBack = onBack,
-            onOpenDetails = { detailsOpen = true },
-        )
-        val listState = rememberLazyListState()
-        LaunchedEffect(announcements.size) {
-            if (announcements.isNotEmpty()) {
-                // The intro card is item 0, so the newest
-                // announcement sits at index == announcements.size.
-                listState.scrollToItem(announcements.size)
-            }
-        }
-        LazyColumn(
-            state = listState,
+        RelayOfficialPattern(dark = dark)
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
         ) {
-            item(key = "official-intro") {
-                RelayOfficialIntroCard()
+            RelayAnnouncementsHeader(
+                onBack = onBack,
+                onOpenDetails = { detailsOpen = true },
+            )
+            val listState = rememberLazyListState()
+            LaunchedEffect(announcements.size) {
+                if (announcements.isNotEmpty()) {
+                    // The intro card is item 0, so the newest
+                    // announcement sits at index == announcements.size.
+                    listState.scrollToItem(announcements.size)
+                }
             }
-            items(announcements, key = { it.id }) { announcement ->
-                AnnouncementBubble(announcement)
-            }
-            item(key = "bottom-space") {
-                Spacer(Modifier.height(20.dp))
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                item(key = "official-intro") {
+                    RelayOfficialIntroCard()
+                }
+                items(announcements, key = { it.id }) { announcement ->
+                    AnnouncementBubble(announcement)
+                }
+                item(key = "bottom-space") {
+                    Spacer(Modifier.height(28.dp))
+                }
             }
         }
     }
@@ -177,7 +192,7 @@ private fun RelayAnnouncementsHeader(
                 .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RelayAnnouncementAvatar(size = 36.dp)
+            RelayAnnouncementAvatar(size = 34.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -216,69 +231,93 @@ private fun RelayAnnouncementsHeader(
 }
 
 /**
- * The centered intro card at the top of the thread (Kristin
- * 2026-12-14, from her reference screenshot): avatar, name, the
- * "News and Announcements" pill, and what this conversation is —
- * the read-only note lives here now instead of under the last
- * announcement, so it is the first thing read, not the last.
- * Kristin 2026-12-15: the first cut was huge — avatar, name and
- * body text all step down a size from that version.
+ * Kristin's exact Relay Official mockup (2026-12-15): the intro
+ * card and announcement card sit centered and narrow over the
+ * tiled Relay-mark pattern, the avatar overlapping the intro
+ * card's top edge, a dark "News and Announcements" pill, and a
+ * Help center pill inside the welcome card. Dark mode is her
+ * spec exactly: #3D3D3D background, pattern at 9% opacity tiled
+ * at 13% of its 1600px source (208dp), #282828 cards. Light mode
+ * mirrors it with a pale ground, white cards and the pattern in
+ * dark ink at the same opacity.
  */
+private val OfficialDarkBackground = Color(0xFF3D3D3D)
+private val OfficialLightBackground = Color(0xFFECECEC)
+private val OfficialDarkCard = Color(0xFF282828)
+private val OfficialDarkPill = Color(0xFF1B1B1B)
+
+private fun isDarkSurface(surface: Color): Boolean =
+    0.2126f * surface.red + 0.7152f * surface.green + 0.0722f * surface.blue < 0.5f
+
+@Composable
+private fun officialCardColor(): Color =
+    if (isDarkSurface(MaterialTheme.colorScheme.surface)) {
+        OfficialDarkCard
+    } else {
+        Color.White
+    }
+
 @Composable
 private fun RelayOfficialIntroCard() {
     val cs = MaterialTheme.colorScheme
+    val dark = isDarkSurface(cs.surface)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 16.dp, start = 24.dp, end = 24.dp),
-        contentAlignment = Alignment.Center,
+            .padding(top = 10.dp),
+        contentAlignment = Alignment.TopCenter,
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 560.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(bubbleIncomingColor(cs))
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(top = 22.dp)
+                .fillMaxWidth(0.73f)
+                .widthIn(max = 520.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(officialCardColor())
+                .padding(horizontal = 26.dp)
+                .padding(top = 32.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
-            RelayAnnouncementAvatar(size = 56.dp)
-            Spacer(Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.announcements_name),
-                style = RelayText.ThreadTitle.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                style = RelayText.ThreadTitle.copy(fontSize = 19.sp, lineHeight = 23.sp),
                 color = cs.onSurface,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(9.dp))
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(cs.surface)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .background(if (dark) OfficialDarkPill else cs.surfaceVariant)
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
             ) {
                 Text(
                     text = stringResource(R.string.announcements_subtitle),
-                    style = RelayText.Timestamp.copy(fontWeight = FontWeight.SemiBold),
+                    style = RelayText.Timestamp.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                     color = cs.primary,
                     textAlign = TextAlign.Center,
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(15.dp))
             Text(
                 text = stringResource(R.string.announcements_read_only),
-                style = RelayText.Preview,
+                style = RelayText.Preview.copy(lineHeight = 21.sp),
                 color = cs.onSurface,
                 textAlign = TextAlign.Center,
             )
         }
+        RelayAnnouncementAvatar(size = 44.dp)
     }
 }
 
 @Composable
 private fun AnnouncementBubble(announcement: RelayAnnouncement) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val formatters = rememberChatFormatters()
     val textFactor = LocalMessageTextFactor.current
     val todayLabel = stringResource(R.string.date_today)
@@ -290,65 +329,198 @@ private fun AnnouncementBubble(announcement: RelayAnnouncement) {
             yesterdayLabel = yesterdayLabel,
         )
     }
-    // The BUBBLE is centered like the intro card (Kristin
-    // 2026-12-14), but inside it reads exactly like a real text
-    // bubble (Kristin 2026-12-15): title and body left-aligned,
-    // not centered, with wider left/right padding (24dp, matching
-    // her reference) than a normal bubble's 16dp. Corners stay
-    // MessageBubble's solo incoming shape: 24dp, 6dp tail at the
-    // bottom-start. The date sits bottom-right inside the bubble
-    // in the real bubble timestamp style — BubbleMeta at full
-    // text colour inside FixedTypeSize, exactly as
-    // BubbleTimestamp renders an incoming message's time — not
-    // the larger, greyer Timestamp style this first shipped with.
+    // The welcome entry renders Kristin's mockup copy with the
+    // Help center pill; older seeded copies of that entry still
+    // carry the pre-mockup wording (with the support email), so
+    // the display text is normalised here rather than reseeded.
+    val isWelcome = announcement.id == "relay-1.0.0"
+    val body = if (isWelcome) WELCOME_BODY else announcement.body
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .widthIn(max = 560.dp)
-                .clip(
-                    RoundedCornerShape(
-                        topStart = 24.dp,
-                        topEnd = 24.dp,
-                        bottomEnd = 24.dp,
-                        bottomStart = 6.dp,
-                    ),
-                )
-                .background(bubbleIncomingColor(cs))
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .fillMaxWidth(0.745f)
+                .widthIn(max = 540.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(officialCardColor())
+                .padding(horizontal = 24.dp)
+                .padding(top = 20.dp, bottom = 18.dp),
         ) {
-            Column {
-                Text(
-                    text = announcement.title,
-                    style = RelayText.MessageBody
-                        .copy(fontWeight = FontWeight.SemiBold)
-                        .scaledBy(textFactor),
-                    color = cs.onSurface,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = announcement.body,
-                    style = RelayText.MessageBody.scaledBy(textFactor),
-                    color = cs.onSurface,
-                )
-                Row(
-                    modifier = Modifier
-                        .padding(top = 12.dp)
-                        .align(Alignment.End),
-                ) {
-                    FixedTypeSize {
+            Text(
+                text = announcement.title,
+                style = RelayText.MessageBody
+                    .copy(fontWeight = FontWeight.SemiBold, lineHeight = 22.sp)
+                    .scaledBy(textFactor),
+                color = cs.onSurface,
+            )
+            Spacer(Modifier.height(9.dp))
+            Text(
+                text = body,
+                style = RelayText.MessageBody.copy(lineHeight = 23.sp).scaledBy(textFactor),
+                color = cs.onSurface,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isWelcome) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, cs.onSurface.copy(alpha = 0.65f), CircleShape)
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(HELP_URL)),
+                                    )
+                                }
+                            }
+                            .semantics { role = Role.Button }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
                         Text(
-                            text = dateLabel,
-                            style = RelayText.BubbleMeta,
+                            text = stringResource(R.string.about_help_center),
+                            style = RelayText.Preview.copy(fontSize = 14.sp, lineHeight = 17.sp),
                             color = cs.onSurface,
                         )
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                FixedTypeSize {
+                    Text(
+                        text = dateLabel,
+                        style = RelayText.BubbleMeta,
+                        color = cs.onSurface.copy(alpha = 0.75f),
+                    )
+                }
             }
         }
     }
+}
+
+private const val WELCOME_BODY =
+    "This is the official Relay chat, where major Relay news and " +
+        "announcements will appear — a major new feature, an " +
+        "important improvement, or a significant announcement. " +
+        "Never routine fixes, and never advertising.\n\n" +
+        "Announcements are built into the app itself, so nothing " +
+        "is downloaded and nothing about you is sent. You can't " +
+        "reply here, but you can mute, categorise, block or " +
+        "delete this conversation like any other. For help, " +
+        "visit our:"
+
+/**
+ * The supplied relay-news-back-pattern artwork, drawn as vector
+ * shapes so it ships in code (no binary asset): 24 Relay-mark
+ * motifs per 1600px tile at their exact positions, sizes and
+ * source alphas, tiled at 13% (208dp) and 9% opacity over the
+ * ground colour, per Kristin's Figma spec.
+ */
+private data class PatternMotif(val x: Float, val y: Float, val size: Float, val alpha: Float)
+
+private val PatternMotifs = listOf(
+    PatternMotif(1201f, 63f, 180f, 157f),
+    PatternMotif(572f, 122f, 278f, 207f),
+    PatternMotif(226f, 126f, 75f, 82f),
+    PatternMotif(95f, 148f, 75f, 82f),
+    PatternMotif(269f, 322f, 75f, 82f),
+    PatternMotif(416f, 371f, 75f, 82f),
+    PatternMotif(936f, 398f, 278f, 207f),
+    PatternMotif(138f, 423f, 75f, 82f),
+    PatternMotif(1345f, 432f, 75f, 82f),
+    PatternMotif(308f, 517f, 278f, 207f),
+    PatternMotif(705f, 549f, 120f, 120f),
+    PatternMotif(120f, 721f, 120f, 120f),
+    PatternMotif(904f, 844f, 75f, 82f),
+    PatternMotif(1079f, 858f, 120f, 120f),
+    PatternMotif(656f, 883f, 180f, 157f),
+    PatternMotif(398f, 904f, 120f, 120f),
+    PatternMotif(205f, 928f, 75f, 82f),
+    PatternMotif(1398f, 1101f, 120f, 120f),
+    PatternMotif(81f, 1139f, 75f, 82f),
+    PatternMotif(1107f, 1179f, 180f, 157f),
+    PatternMotif(674f, 1251f, 180f, 157f),
+    PatternMotif(69f, 1276f, 278f, 207f),
+    PatternMotif(1387f, 1436f, 120f, 120f),
+    PatternMotif(1040f, 1469f, 75f, 82f),
+)
+
+@Composable
+private fun RelayOfficialPattern(dark: Boolean) {
+    val ink = if (dark) Color.White else Color.Black
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val tile = 208.dp.toPx()
+        val scale = tile / 1600f
+        var tileY = 0f
+        while (tileY < size.height) {
+            var tileX = 0f
+            while (tileX < size.width) {
+                for (motif in PatternMotifs) {
+                    drawPatternMotif(
+                        origin = Offset(tileX + motif.x * scale, tileY + motif.y * scale),
+                        motifSize = motif.size * scale,
+                        color = ink.copy(alpha = motif.alpha / 255f * 0.09f),
+                    )
+                }
+                tileX += tile
+            }
+            tileY += tile
+        }
+    }
+}
+
+/** One Relay-mark motif: outer ring (even-odd hole) + inner disc. */
+private fun DrawScope.drawPatternMotif(origin: Offset, motifSize: Float, color: Color) {
+    val inset = motifSize * 0.145f
+    val innerSize = motifSize - inset * 2f
+    val ring = Path().apply {
+        fillType = PathFillType.EvenOdd
+        addRelayMark(origin, motifSize)
+        addRelayMark(Offset(origin.x + inset, origin.y + inset), innerSize)
+    }
+    drawPath(ring, color)
+    val innerInset = motifSize * 0.185f
+    val disc = Path().apply {
+        addRelayMark(
+            Offset(origin.x + innerInset, origin.y + innerInset),
+            motifSize - innerInset * 2f,
+        )
+    }
+    drawPath(disc, color)
+}
+
+/**
+ * The Relay mark silhouette: a disc whose bottom-left corner is
+ * squared off with a small radius — straight left and bottom
+ * edges meeting at that corner, arcs everywhere else.
+ */
+private fun Path.addRelayMark(origin: Offset, markSize: Float) {
+    val x = origin.x
+    val y = origin.y
+    val r = markSize / 2f
+    val corner = markSize * 0.09f
+    moveTo(x, y + r)
+    // Top-left arc into the top edge.
+    cubicTo(x, y + r * 0.45f, x + r * 0.45f, y, x + r, y)
+    // Top-right arc into the right edge.
+    cubicTo(x + markSize - r * 0.45f, y, x + markSize, y + r * 0.45f, x + markSize, y + r)
+    // Bottom-right arc into the bottom edge.
+    cubicTo(
+        x + markSize,
+        y + markSize - r * 0.45f,
+        x + markSize - r * 0.45f,
+        y + markSize,
+        x + r,
+        y + markSize,
+    )
+    lineTo(x + corner, y + markSize)
+    // Squared bottom-left corner.
+    quadraticTo(x, y + markSize, x, y + markSize - corner)
+    close()
 }

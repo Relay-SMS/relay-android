@@ -266,6 +266,32 @@ interface AttachmentDao {
     suspend fun findPendingMediaMessages(before: Long): List<PendingMediaAttachment>
 
     /**
+     * 2026-12-15 — how many recent encrypted media parts still
+     * have NO media-key row: the grey loading cards. The caller
+     * (the missed-encrypted repair gate) uses a non-zero count
+     * as evidence an away period was never repaired — the MMS
+     * was imported on return while its key fragments, skipped
+     * by the import, were never fed through the decrypt path.
+     * Bounded to [sinceMs] so a part whose key is truly gone
+     * stops re-triggering the repair once the 24-hour prune
+     * fails it. Same key join as [findForMessageEffectiveNames].
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM messages m
+        JOIN attachments a ON a.message_id = m.id
+        LEFT JOIN e2e_media_keys k
+          ON k.file_id = substr(a.file_name, 13, 16)
+        WHERE m.encrypted = 1
+          AND m.decrypt_failed = 0
+          AND m.date >= :sinceMs
+          AND a.file_name LIKE 'relay-media-%.bin'
+          AND k.file_id IS NULL
+        """,
+    )
+    suspend fun countKeylessPendingMediaSince(sinceMs: Long): Int
+
+    /**
      * Automatic chunk recovery — recent incoming encrypted chunk
      * rows across every non-Vault conversation, so a stalled HD /
      * sticker transfer can ask for its missing parts even when its

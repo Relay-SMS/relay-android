@@ -24,6 +24,9 @@ sealed interface PackLink {
     /** A Signal pack link: both parts are hex, key is 32 bytes. */
     data class Signal(val packId: String, val packKeyHex: String) : PackLink
 
+    /** A Relay-hosted catalog pack, by its catalog slug. */
+    data class RelayCatalog(val slug: String) : PackLink
+
     /** A Telegram pack link: convertible elsewhere, not importable here. */
     data class Telegram(val url: String) : PackLink
 
@@ -48,13 +51,17 @@ val SUGGESTED_STICKER_SOURCES: List<String> = listOf(
  */
 fun classifyPackLink(rawText: String): PackLink {
     val text = rawText.trim()
-    if (text.isEmpty()) return PackLink.Unknown
-    parseSignalLink(text)?.let { return it }
     val lower = text.lowercase()
-    if (lower.contains("t.me/addstickers") || lower.contains("telegram.me/addstickers")) {
-        return PackLink.Telegram(text)
+    return when {
+        text.isEmpty() -> PackLink.Unknown
+        else -> parseSignalLink(text) ?: parseRelayCatalogLink(text) ?: if (
+            lower.contains("t.me/addstickers") || lower.contains("telegram.me/addstickers")
+        ) {
+            PackLink.Telegram(text)
+        } else {
+            PackLink.Unknown
+        }
     }
-    return PackLink.Unknown
 }
 
 /**
@@ -224,4 +231,40 @@ fun findSignalPackLink(text: String): PackLink.Signal? {
     val start = starts.minOrNull() ?: return null
     val candidate = text.substring(start).takeWhile { !it.isWhitespace() }
     return parseSignalLink(candidate)
+}
+
+/**
+ * A Relay-hosted catalog pack link:
+ * `https://getrelaysms.com/stickers/<slug>`. Sending a hosted
+ * pack as this ONE message replaces the multi-MMS file burst
+ * (Kristin 2026-12-15: an 8-message pack send re-tripped her
+ * carrier block). The recipient's Relay offers the install
+ * and downloads the pack from the catalog; the slug is the
+ * only payload, validated to the catalog's own slug shape.
+ */
+fun relayCatalogPackLink(slug: String): String =
+    "https://getrelaysms.com/stickers/$slug"
+
+private val RELAY_CATALOG_LINK = Regex(
+    """(?:https?://)?(?:www\.)?getrelaysms\.com/stickers/([a-z0-9][a-z0-9-]{0,63})/?""",
+)
+
+/** Parses a whole-text Relay catalog pack link, or null. */
+fun parseRelayCatalogLink(text: String): PackLink.RelayCatalog? {
+    val match = RELAY_CATALOG_LINK.matchEntire(text.trim()) ?: return null
+    return PackLink.RelayCatalog(match.groupValues[1])
+}
+
+/** Finds a Relay catalog pack link inside [text], or null. */
+fun findRelayCatalogLink(text: String): PackLink.RelayCatalog? {
+    val match = RELAY_CATALOG_LINK.find(text.lowercase()) ?: return null
+    return PackLink.RelayCatalog(match.groupValues[1])
+}
+
+/** The Relay-to-Relay body for a hosted catalog pack. */
+fun relayCatalogPackMessage(title: String, slug: String): String {
+    val cleanTitle = title.replace(Regex("\\s+"), " ").trim()
+        .take(MAX_SIGNAL_PACK_TITLE_CHARS).trim()
+    val link = relayCatalogPackLink(slug)
+    return if (cleanTitle.isEmpty()) link else "$cleanTitle\n$link"
 }

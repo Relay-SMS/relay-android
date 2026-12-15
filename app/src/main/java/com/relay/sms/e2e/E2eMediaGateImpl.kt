@@ -181,11 +181,10 @@ class E2eMediaGateImpl @Inject constructor(
                 // not to a file: only the first file's key
                 // message carries it.
                 val fileCaption = if (index == 0) caption else null
+                val peerFlags = runCatching { peers.laterCapabilityFlags(address) }.getOrNull()
                 val transfer = mediaKeys.transferContext(
                     parseTransferChunk(input.file.name),
-                    runCatching {
-                        peers.laterCapabilityFlags(address).transferKeyCapable
-                    }.getOrDefault(false),
+                    peerFlags?.transferKeyCapable == true,
                     scope = address,
                 )
                 when (
@@ -195,6 +194,7 @@ class E2eMediaGateImpl @Inject constructor(
                         fileCaption,
                         mediaMessageId,
                         transfer,
+                        compactKey = peerFlags?.compactMediaKeyCapable == true,
                     )
                 ) {
                     is E2eMediaFilePreparer.PrepareOneResult.Ok -> prepared += one.file

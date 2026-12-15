@@ -215,6 +215,7 @@ class E2eMediaCapabilityManager @Inject constructor(
         groupLeaveCapable: Boolean = false,
         groupRejoinCapable: Boolean = false,
         transferKeyCapable: Boolean = false,
+        compactMediaKeyCapable: Boolean = false,
     ) {
         runCatching {
             peers.setMediaCapable(address, mediaCapable, now)
@@ -229,6 +230,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 groupLeaveCapable = groupLeaveCapable,
                 groupRejoinCapable = groupRejoinCapable,
                 transferKeyCapable = transferKeyCapable,
+                compactMediaKeyCapable = compactMediaKeyCapable,
                 now = now,
             )
             Timber.i(
@@ -236,7 +238,8 @@ class E2eMediaCapabilityManager @Inject constructor(
                     "groupMedia=$groupMediaCapable, chunkRecovery=$chunkRecoveryCapable, " +
                     "editDelete=$editDeleteCapable, mediaDelete=$mediaDeleteCapable, " +
                     "avatarMms=$avatarMmsCapable, groupLeave=$groupLeaveCapable, " +
-                    "groupRejoin=$groupRejoinCapable, transferKey=$transferKeyCapable)",
+                    "groupRejoin=$groupRejoinCapable, transferKey=$transferKeyCapable, " +
+                    "compactMediaKey=$compactMediaKeyCapable)",
             )
             // No receipt event here: [E2eHandshakeHandler] already
             // recorded this packet under `e2e-capability-received`
@@ -262,7 +265,8 @@ class E2eMediaCapabilityManager @Inject constructor(
         return later.groupMediaAnnounced && later.chunkRecoveryAnnounced &&
             later.editDeleteAnnounced && later.mediaDeleteAnnounced &&
             later.avatarMmsAnnounced && later.groupLeaveAnnounced &&
-            later.groupRejoinAnnounced && later.transferKeyAnnounced
+            later.groupRejoinAnnounced && later.transferKeyAnnounced &&
+            later.compactMediaKeyAnnounced
     }
 
     /**
@@ -319,6 +323,7 @@ class E2eMediaCapabilityManager @Inject constructor(
                 groupLeaveAnnounced = true,
                 groupRejoinAnnounced = true,
                 transferKeyAnnounced = true,
+                compactMediaKeyAnnounced = true,
                 now = now,
             )
             Timber.i("E2E: capability declaration sent")

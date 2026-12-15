@@ -1322,6 +1322,8 @@
     <string name="sticker_pack_send_parts_body">Este paquete se enviará en %1$d mensajes.</string>
     <string name="sticker_pack_send_sent">Paquete enviado.</string>
     <string name="sticker_pack_send_failed">No se ha podido enviar este paquete.</string>
+    <string name="sticker_pack_send_parts_carrier_body">Este paquete se enviará en %1$d mensajes. Tu operador bloqueó mensajes recientemente y enviar tantos a la vez podría volver a activarlo.</string>
+    <string name="sticker_pack_send_carrier_paused">Paquete no enviado: tu operador bloqueó mensajes recientemente. Inténtalo de nuevo cuando se desactive el modo Carrier-safe.</string>
     <string name="sticker_pack_send_too_large">Este paquete es demasiado grande para enviarlo.</string>
     <string name="sticker_pack_offer_title">Paquete de pegatinas recibido</string>
     <string name="sticker_pack_offer_body">Ha recibido un paquete de pegatinas. ¿Añadirlo a sus pegatinas?</string>

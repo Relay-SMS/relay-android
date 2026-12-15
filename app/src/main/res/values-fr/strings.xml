@@ -1307,6 +1307,8 @@
     <string name="sticker_pack_send_parts_body">Ce pack sera envoyé en %1$d messages.</string>
     <string name="sticker_pack_send_sent">Pack envoyé.</string>
     <string name="sticker_pack_send_failed">Impossible d\'envoyer ce pack.</string>
+    <string name="sticker_pack_send_parts_carrier_body">Ce pack sera envoyé en %1$d messages. Votre opérateur a récemment bloqué des messages, et en envoyer autant à la fois pourrait le redéclencher.</string>
+    <string name="sticker_pack_send_carrier_paused">Pack non envoyé : votre opérateur a récemment bloqué des messages. Réessayez une fois le mode Carrier-safe désactivé.</string>
     <string name="sticker_pack_send_too_large">Ce pack est trop volumineux pour être envoyé.</string>
     <string name="sticker_pack_offer_title">Pack d\'autocollants reçu</string>
     <string name="sticker_pack_offer_body">Vous avez reçu un pack d\'autocollants. L\'ajouter à vos autocollants ?</string>

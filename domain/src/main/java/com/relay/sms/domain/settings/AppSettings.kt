@@ -1057,15 +1057,23 @@ data class AdvancedSettings(
     val missingMmsRepairedV60: Boolean = false,
     /**
      * Round 62 — the missed-encrypted repair ([MissedEncryptedRepair])
-     * ran once to completion: ciphertext fragments that arrived
-     * while another app was the default SMS app, re-fed through the
-     * live decrypt path. Set only on a complete pass; a failed read
-     * leaves it unset so the pass retries at the next cold start.
-     * Only runs once the import itself has run
-     * (`mmsImportCompleted`) — on a fresh install there are no
-     * sessions, so every old fragment would decrypt-fail into a
-     * placeholder — and only while Relay is the default SMS app in
-     * hub mode (both gated by the caller, not the flag).
+     * ran to completion for the current away period: ciphertext
+     * fragments that arrived while another app was the default SMS
+     * app, re-fed through the live decrypt path. Set only on a
+     * complete pass; a failed read leaves it unset so the pass
+     * retries at the next cold start. Losing the default-SMS role
+     * clears it again (2026-12-15): the one-shot form stranded
+     * every later away period — an MMS imported on return without
+     * its media-key fragments ever being fed sat on the grey
+     * loading card until the 24-hour prune failed it. Only runs
+     * once the import itself has run (`mmsImportCompleted`) — on
+     * a fresh install there are no sessions, so every old fragment
+     * would decrypt-fail into a placeholder — and only while
+     * Relay is the default SMS app in hub mode (both gated by the
+     * caller, not the flag). A keyless pending media row also
+     * re-triggers the pass with the flag set, covering an away
+     * period nobody observed (role lost and regained while the
+     * process was dead).
      */
     val missedEncryptedRepairedV62: Boolean = false,
     /**

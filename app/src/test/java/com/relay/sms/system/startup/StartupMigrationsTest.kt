@@ -95,6 +95,7 @@ class StartupMigrationsTest {
             answers = false,
         )
         coEvery { attachmentDao.findByLocalUriPrefix(any()) } returns emptyList()
+        coEvery { attachmentDao.countKeylessPendingMediaSince(any()) } returns 0
         coEvery { groupRepair.repair() } returns GroupConversationRepair.Result(0, 0, true)
         coEvery { missingMmsRepair.repair() } returns MissingMmsRepair.Result(0, true)
         coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(0, true)
@@ -656,6 +657,40 @@ class StartupMigrationsTest {
         )
 
         migrations(settings).run()
+
+        coVerify(exactly = 0) { missedEncryptedRepair.repair() }
+    }
+
+    // 2026-12-15 — the repair is no longer one-shot: a keyless
+    // pending media row (the grey loading card) re-triggers it
+    // even with the flag set, covering an away period nobody
+    // observed. Without pending media the flag still short-circuits.
+    @Test
+    fun missedEncryptedRepairFlagSet_keylessPendingMedia_reRunsRepair() = runTest {
+        coEvery { mirror.dedupeSameNumberConversations() } returns false
+        coEvery { attachmentDao.countKeylessPendingMediaSince(any()) } returns 2
+        coEvery { missedEncryptedRepair.repair() } returns MissedEncryptedRepair.Result(1, true)
+        val (settings, state) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(missedEncryptedRepairedV62 = true),
+            ),
+        )
+
+        migrations(settings).run()
+
+        coVerify(exactly = 1) { missedEncryptedRepair.repair() }
+        assertThat(state.first().advanced.missedEncryptedRepairedV62).isTrue()
+    }
+
+    @Test
+    fun missedEncryptedRepairIfOwed_flagSetAndNothingPending_doesNotRepair() = runTest {
+        val (settings, _) = fakeSettings(
+            importedSettings().copy(
+                advanced = importedSettings().advanced.copy(missedEncryptedRepairedV62 = true),
+            ),
+        )
+
+        migrations(settings).repairMissedEncryptedIfOwed()
 
         coVerify(exactly = 0) { missedEncryptedRepair.repair() }
     }

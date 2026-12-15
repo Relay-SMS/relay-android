@@ -183,6 +183,23 @@ class CarrierBlockStore internal constructor(
     }
 
     /**
+     * True when a carrier-blocking notice landed within
+     * [windowMs] — recovery evidence does not clear this:
+     * Kristin's line texted again the day after a block and
+     * a sticker-pack burst re-tripped it (2026-12-15), so a
+     * recently flagged line stays bulk-send-sensitive well
+     * past the 24-hour automatic-traffic cooldown. Bulk
+     * pack sends consult this to warn before dispatch.
+     */
+    fun hadRecentNotice(
+        windowMs: Long = RECENT_NOTICE_WINDOW_MS,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val last = lastNoticeAt()
+        return last > 0L && now - last in 0..windowMs
+    }
+
+    /**
      * Records that the radio accepted a user-authored SMS
      * after the latest notice. This alone is not proof the
      * carrier delivered it — a blocking notice can follow —
@@ -431,6 +448,24 @@ class CarrierBlockStore internal constructor(
          */
         const val CHUNK_PACING_MS: Long = 300L
 
+        /**
+         * Sticker-pack chunks pace far slower than HD media
+         * chunks (2026-12-15): a pack is pure bulk — up to
+         * 64 MMS with no user-visible urgency — and a pack burst
+         * at HD pacing re-tripped Kristin's carrier block the
+         * day after her line recovered. Two seconds apart
+         * spreads a 20-message pack over ~40 s; the pack
+         * bubble shows progress throughout.
+         */
+        const val PACK_CHUNK_PACING_MS: Long = 2_000L
+
+        /**
+         * How long after a carrier notice a bulk pack send
+         * still warns first (see [hadRecentNotice]). Matches
+         * the store's own entry TTL.
+         */
+        const val RECENT_NOTICE_WINDOW_MS: Long = TTL_MS
+
         // Next free chunk-send slot (epoch ms), shared by
         // every dispatch loop in the process — media, sticker,
         // pack, re-sends — so the rate window is cumulative
@@ -449,10 +484,13 @@ class CarrierBlockStore internal constructor(
          * another transfer's burst waits its turn instead of
          * stacking a second burst on the first.
          */
-        suspend fun paceChunkSend(nowMs: Long = System.currentTimeMillis()) {
+        suspend fun paceChunkSend(
+            intervalMs: Long = CHUNK_PACING_MS,
+            nowMs: Long = System.currentTimeMillis(),
+        ) {
             val waitMs = synchronized(paceLock) {
                 val slot = maxOf(nowMs, nextChunkSlotMs)
-                nextChunkSlotMs = slot + CHUNK_PACING_MS
+                nextChunkSlotMs = slot + intervalMs
                 slot - nowMs
             }
             if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
@@ -471,8 +509,14 @@ class CarrierBlockStore internal constructor(
          * sender-key distributions) therefore reserves a
          * per-peer slot [INTERNAL_PACING_MS] apart with up to
          * [INTERNAL_JITTER_MS] of jitter, cumulative across
-         * transfers and senders in this process. A 10-chunk
-         * video's 40 key fragments spread over ~6 s instead
+         * transfers and senders in this process. Slowed
+         * 2026-12-15 (150 ms + 60 ms jitter read as a machine
+         * burst and Kristin's line was re-blocked the day it
+         * recovered): fragments now leave 600-1000 ms apart,
+         * nearer a person's texting rhythm. A compact media
+         * key is 2 fragments, so a sticker's key adds under a
+         * second before its MMS; a 10-chunk video's key
+         * fragments spread over ~30 s instead
          * of leaving in one instant burst; the chunk MMS
          * pacing above already spaces the media itself.
          *
@@ -488,10 +532,10 @@ class CarrierBlockStore internal constructor(
          * own existing throttles (see the round report for
          * the global design and its seams).
          */
-        const val INTERNAL_PACING_MS: Long = 150L
+        const val INTERNAL_PACING_MS: Long = 600L
 
         /** Random extra spacing so internal sends are not metronome-regular. */
-        const val INTERNAL_JITTER_MS: Long = 60L
+        const val INTERNAL_JITTER_MS: Long = 400L
 
         // Next free internal-send slot per canonical peer
         // address. Guarded by [paceLock] like the chunk slot.

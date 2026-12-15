@@ -1752,6 +1752,8 @@
     <string name="sticker_pack_send_parts_body">This pack will be sent as %1$d messages.</string>
     <string name="sticker_pack_send_sent">Pack sent.</string>
     <string name="sticker_pack_send_failed">Couldn\'t send this pack.</string>
+    <string name="sticker_pack_send_parts_carrier_body">This pack will be sent as %1$d messages. Your carrier blocked messages recently, and sending this many at once could trigger it again.</string>
+    <string name="sticker_pack_send_carrier_paused">Pack not sent: your carrier blocked messages recently. Try again after Carrier-safe mode turns off.</string>
     <string name="sticker_pack_send_too_large">This pack is too large to send.</string>
     <string name="sticker_pack_offer_title">Sticker pack received</string>
     <string name="sticker_pack_offer_body">You received a sticker pack. Add it to your stickers?</string>

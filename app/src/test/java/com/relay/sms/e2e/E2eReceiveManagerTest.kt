@@ -396,6 +396,37 @@ class E2eReceiveManagerTest {
         verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(RECV_BOB, 3) }
     }
 
+    @Test
+    fun `an undecryptable internal payload creates no placeholder but still re-probes`() = runTest {
+        val harness = E2eReceiveManagerHarness()
+        // A NORMAL media-key message for a session alice never
+        // saw: the session is desynced, but a media key has no
+        // bubble of its own — no phantom "couldn't be
+        // decrypted" row (and no phantom conversation preview).
+        // The rescue re-probe still fires.
+        val otk = harness.aliceCrypto.nextOneTimeKey()!!
+        val bobSession = harness.bobCrypto.createOutboundSession(
+            harness.aliceCrypto.identityKeys().curve25519,
+            otk,
+        )
+        harness.bobCrypto.encrypt(bobSession, "unseen pre-key".toByteArray(Charsets.UTF_8))
+        val normal = harness.bobCrypto.encrypt(bobSession, "key".toByteArray(Charsets.UTF_8))
+        assertThat(normal.type).isEqualTo(OlmMessageType.NORMAL)
+        val fragments = E2eWireFormat.encode(
+            RECV_MSG_ID,
+            normal,
+            E2eWireFormat.PayloadType.MEDIA_KEY,
+        )
+
+        harness.feed(fragments)
+
+        coVerify(exactly = 0) {
+            harness.mirror.upsertIncomingSms(any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        coVerify(exactly = 0) { harness.messageDao.markDecryptFailed(any(), any()) }
+        verify(exactly = 1) { harness.probeManager.reprobeAfterDecryptFailure(RECV_BOB, 3) }
+    }
+
     // ──────────────────────────── Encrypted reactions ────────────────────────────
 
     @Test

@@ -70,7 +70,10 @@ fun StickerPackOfferHost(
                     address = message.address,
                 )
             },
-        ) as? StickerPackOffer.SignalLink
+        )?.takeIf {
+            it is StickerPackOffer.SignalLink ||
+                it is StickerPackOffer.RelayCatalogLink
+        }
     }
     var dismissed by remember { mutableStateOf(dismissedOfferIds(context)) }
     var installing by remember(offer?.offerId) { mutableStateOf(false) }
@@ -78,7 +81,11 @@ fun StickerPackOfferHost(
     var installed by remember(offer?.offerId) { mutableStateOf(false) }
 
     if (offer == null || offer.offerId in dismissed) return
-    if (packs.any { it.id == offer.link.packId }) return
+    if (offer is StickerPackOffer.SignalLink &&
+        packs.any { it.id == offer.link.packId }
+    ) {
+        return
+    }
 
     fun rememberDismissed() {
         dismissed = dismissed + offer.offerId
@@ -119,7 +126,13 @@ fun StickerPackOfferHost(
                         installing = true
                         failed = false
                         scope.launch {
-                            val ok = viewModel.installReceivedSignalLink(offer.link)
+                            val ok = when (offer) {
+                                is StickerPackOffer.SignalLink ->
+                                    viewModel.installReceivedSignalLink(offer.link)
+                                is StickerPackOffer.RelayCatalogLink ->
+                                    viewModel.installReceivedCatalogPack(offer.slug)
+                                is StickerPackOffer.PackFile -> false
+                            }
                             installing = false
                             if (ok) installed = true else failed = true
                         }

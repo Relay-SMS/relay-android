@@ -109,6 +109,17 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var telephonySyncManagerLazy: dagger.Lazy<com.relay.sms.data.sync.TelephonySyncManager>
 
     /**
+     * 2026-12-15 — missed-encrypted repair on resume: regaining
+     * the default-SMS role with the process alive must re-feed
+     * the fragments that landed while away (media keys included)
+     * without waiting for a cold start. `Lazy` for the same
+     * reason as [telephonySyncManagerLazy].
+     */
+    @Inject
+    lateinit var startupMigrationsLazy:
+        dagger.Lazy<com.relay.sms.system.startup.StartupMigrations>
+
+    /**
      * Round 36 — the stale-PENDING watchdog, foreground trigger:
      * flips outgoing PENDING rows older than 15 min to FAILED on
      * every resume, so a lost send ack shows "failed" promptly
@@ -452,6 +463,14 @@ class MainActivity : FragmentActivity() {
                 .onFailure { Timber.w(it, "default-SMS return check failed") }
             runCatching { telephonySyncManagerLazy.get().requestSync(reason = "MainActivity.onResume") }
                 .onFailure { Timber.w(it, "onResume sync trigger failed") }
+            // Missed-encrypted repair owed after an away period
+            // (or a keyless pending media row): re-feeds the
+            // provider fragments the return import skipped, so a
+            // sticker/photo imported without its key stops
+            // loading once Relay is default again. Gated inside;
+            // a resume that owes nothing is one settings read.
+            runCatching { startupMigrationsLazy.get().repairMissedEncryptedIfOwed() }
+                .onFailure { Timber.w(it, "missed encrypted repair trigger failed") }
             // Own-number auto-fill — retry while blank: the startup
             // attempt runs before READ_PHONE_NUMBERS is granted on a
             // fresh install, so a grant made later (denied in the

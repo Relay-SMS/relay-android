@@ -9,8 +9,10 @@ package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.core.result.Outcome
+import com.relay.sms.domain.sender.DefaultSmsAppChecker
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.test.runTest
@@ -91,6 +93,36 @@ class E2eMediaKeyRequesterTest {
         coVerify(exactly = 2) {
             harness.sendManager.sendMediaKeyRequest(any(), any(), any(), any())
         }
+    }
+
+    // 2026-12-15 — while another app is default, the request is
+    // futile automatic traffic (the answer lands in the other
+    // app) and must not burn the hourly clock: the first render
+    // after regaining the role asks immediately.
+    @Test
+    fun `requestMediaKey while non-default sends nothing and keeps the clock`() = runTest {
+        val harness = Harness()
+        val checker = mockk<DefaultSmsAppChecker>()
+        every { checker.isDefault() } returns false
+        val requester = E2eMediaKeyRequester(
+            harness.sendManager,
+            harness.mediaKeys,
+            defaultSmsAppChecker = checker,
+        )
+
+        requester.requestMediaKey(BOB, FILE_ID, SUB_ID, NOW)
+
+        coVerify(exactly = 0) {
+            harness.sendManager.sendMediaKeyRequest(any(), any(), any(), any())
+        }
+
+        every { checker.isDefault() } returns true
+        requester.requestMediaKey(BOB, FILE_ID, SUB_ID, NOW + 60_000L)
+
+        coVerify(exactly = 1) {
+            harness.sendManager.sendMediaKeyRequest(any(), any(), any(), any())
+        }
+        assertThat(true).isTrue()
     }
 
     @Test

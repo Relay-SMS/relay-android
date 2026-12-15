@@ -373,6 +373,8 @@ class E2ePeerRepository @Inject constructor(
         val groupRejoinAnnounced: Boolean = false,
         val transferKeyCapable: Boolean = false,
         val transferKeyAnnounced: Boolean = false,
+        val compactMediaKeyCapable: Boolean = false,
+        val compactMediaKeyAnnounced: Boolean = false,
     )
 
     suspend fun laterCapabilityFlags(address: String): LaterCapabilityFlags {
@@ -394,6 +396,8 @@ class E2ePeerRepository @Inject constructor(
             groupRejoinAnnounced = row?.groupRejoinAnnounced == true,
             transferKeyCapable = row?.transferKeyCapable == true,
             transferKeyAnnounced = row?.transferKeyAnnounced == true,
+            compactMediaKeyCapable = row?.compactMediaKeyCapable == true,
+            compactMediaKeyAnnounced = row?.compactMediaKeyAnnounced == true,
         )
     }
 
@@ -408,6 +412,7 @@ class E2ePeerRepository @Inject constructor(
      * one-shot). A null side is left untouched, so each caller
      * sets only its own flags.
      */
+    @Suppress("LongParameterList")
     suspend fun setLaterCapabilityFlags(
         address: String,
         groupMediaCapable: Boolean? = null,
@@ -426,6 +431,8 @@ class E2ePeerRepository @Inject constructor(
         groupRejoinAnnounced: Boolean? = null,
         transferKeyCapable: Boolean? = null,
         transferKeyAnnounced: Boolean? = null,
+        compactMediaKeyCapable: Boolean? = null,
+        compactMediaKeyAnnounced: Boolean? = null,
         now: Long = System.currentTimeMillis(),
     ) {
         val key = address.canonicalPhone()
@@ -446,6 +453,8 @@ class E2ePeerRepository @Inject constructor(
         groupRejoinAnnounced?.let { peerDao.setGroupRejoinAnnounced(key, it, now) }
         transferKeyCapable?.let { peerDao.setTransferKeyCapable(key, it, now) }
         transferKeyAnnounced?.let { peerDao.setTransferKeyAnnounced(key, it, now) }
+        compactMediaKeyCapable?.let { peerDao.setCompactMediaKeyCapable(key, it, now) }
+        compactMediaKeyAnnounced?.let { peerDao.setCompactMediaKeyAnnounced(key, it, now) }
     }
 
     /**

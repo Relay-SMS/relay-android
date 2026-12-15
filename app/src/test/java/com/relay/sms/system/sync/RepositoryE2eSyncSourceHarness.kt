@@ -33,8 +33,10 @@ import com.relay.sms.e2e.PresenceSender
 import com.relay.sms.e2e.ReadReceiptSender
 import com.relay.sms.e2e.TypingIndicatorSender
 import com.relay.sms.profile.ProfileSyncDeps
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import java.util.Base64
 
@@ -84,6 +86,13 @@ internal class RepositoryE2eSyncSourceHarness(
 
     // Round 72 — the presence gate + send for `send_presence`.
     val presence = mockk<PresenceSender>()
+
+    init {
+        // Carrier-safe recovery: sendTyping/sendPresence resume
+        // signals after an explicit override before sending.
+        every { typing.allowSignalsAfterExplicitOverride() } just Runs
+        every { presence.allowSignalsAfterExplicitOverride() } just Runs
+    }
 
     // Round 71 — the persisted last-seen timestamps for
     // `presence_snapshot`.

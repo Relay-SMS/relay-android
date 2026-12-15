@@ -312,6 +312,12 @@ data class E2ePeerEntity(
     /** True once WE sent our declaration carrying flags2 bit 1. */
     @ColumnInfo(name = "transfer_key_announced", defaultValue = "0")
     val transferKeyAnnounced: Boolean = false,
+    /** Compact v3 media key: peer declared flags2 bit 2. */
+    @ColumnInfo(name = "compact_media_key_capable", defaultValue = "0")
+    val compactMediaKeyCapable: Boolean = false,
+    /** True once WE sent our declaration carrying flags2 bit 2. */
+    @ColumnInfo(name = "compact_media_key_announced", defaultValue = "0")
+    val compactMediaKeyAnnounced: Boolean = false,
     /** Epoch ms of the last state/key update. */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     /**

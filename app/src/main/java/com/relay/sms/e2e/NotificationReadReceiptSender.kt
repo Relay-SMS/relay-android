@@ -12,6 +12,7 @@ import com.relay.sms.domain.settings.AppSettingsSource
 import com.relay.sms.domain.settings.DeviceMode
 import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.client.ClientActionSender
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -81,18 +82,25 @@ class NotificationReadReceiptSender @Inject constructor(
      * whose toggle is ON: a cold-process receiver must not send
      * a receipt the user may have switched off.
      */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun sendForConversation(
         conversationId: Long,
         knownNewestMessageAtMs: Long,
         nowMs: Long,
     ): Boolean {
-        val conversation = conversationRepository.findById(conversationId) ?: return false
-        val current = settings.hydratedOrNull() ?: return false
-        if (!current.encryption.readReceipts) return false
-        val readUpToMs = ReadReceiptPolicy.readUpToMs(
-            nowMs,
-            maxOf(conversation.lastMessageAt, knownNewestMessageAtMs),
-        )
+        val conversation = conversationRepository.findById(conversationId)
+        val current = settings.hydratedOrNull()
+        if (conversation == null || current == null || !current.encryption.readReceipts) {
+            return false
+        }
+        // Honest watermark: newest READABLE incoming only.
+        // `now`/last-message claimed a decrypt-failed message
+        // as read (Kristin 2026-12-15).
+        val messages = runCatching {
+            conversationRepository.observeMessages(conversationId).first()
+        }.getOrDefault(emptyList())
+        val readUpToMs = ReadReceiptPolicy.readableWatermarkMs(messages)
+        if (readUpToMs <= 0L) return false
         return if (current.mode == DeviceMode.CLIENT) {
             if (conversation.isGroup) {
                 clientSender.sendGroupReadReceipt(conversationId, readUpToMs)

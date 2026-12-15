@@ -60,7 +60,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
-import com.relay.sms.domain.stickers.StickerPackItem
 import com.relay.sms.ui.components.RelayDialog
 import com.relay.sms.ui.components.RelayTextButton
 import com.relay.sms.ui.components.RoundedSquareActionButton
@@ -72,7 +71,8 @@ import kotlinx.coroutines.launch
  * The pack view, FULL SCREEN (replaces the old popup): back arrow,
  * the cover centred, title, sticker count, Send / Remove as
  * rounded-square buttons with labels under them, then the scrolling
- * sticker grid — tapping a sticker sends it, as before. No link row
+ * sticker grid. Stickers here are view-only: tapping one never sends
+ * it, so pack view cannot bypass the installed-pack limit. No link row
  * and no "imported from" line. Send opens the Relay-only contact
  * picker; Share exports the pack zip to the OS chooser for other
  * apps; Remove reuses the standard confirmation (the host's).
@@ -83,7 +83,6 @@ fun StickerPackDetailScreen(
     pack: StickerPack,
     viewModel: StickerPackViewModel,
     onDismiss: () -> Unit,
-    onStickerSelected: (StickerPackItem) -> Unit,
     onRemovePack: (StickerPack) -> Unit,
     onPackSendResult: (PackSendResult) -> Unit,
 ) {
@@ -195,7 +194,6 @@ fun StickerPackDetailScreen(
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
-                                    .clickable { onStickerSelected(item) }
                                     .padding(8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -371,7 +369,14 @@ internal fun StickerPackSendPicker(
             title = stringResource(R.string.sticker_pack_send_title),
             content = {
                 Text(
-                    text = stringResource(R.string.sticker_pack_send_parts_body, confirmCount),
+                    text = stringResource(
+                        if (viewModel.packSendCarrierRisk()) {
+                            R.string.sticker_pack_send_parts_carrier_body
+                        } else {
+                            R.string.sticker_pack_send_parts_body
+                        },
+                        confirmCount,
+                    ),
                     style = MaterialTheme.typography.bodyLarge,
                 )
             },

@@ -41,6 +41,7 @@ class ReadReceiptPolicyTest {
         status: Message.Status = Message.Status.DELIVERED,
         encrypted: Boolean = true,
         readAt: Long? = null,
+        decryptFailed: Boolean = false,
         date: Long = now - 60_000L,
     ): Message = Message(
         id = 1L,
@@ -60,6 +61,7 @@ class ReadReceiptPolicyTest {
         scheduledAt = null,
         encrypted = encrypted,
         readAt = readAt,
+        decryptFailed = decryptFailed,
     )
 
     // (b) — the watermark.
@@ -136,8 +138,29 @@ class ReadReceiptPolicyTest {
 
     // (a) — which messages show live Read.
 
-    @Test fun `outgoing encrypted delivered message shows live Read while viewing`() {
-        assertThat(ReadReceiptPolicy.liveReadApplies(message(), peerViewingLiveRead = true)).isTrue()
+    @Test fun `presence alone never shows Read - decryption is unproven`() {
+        // Kristin 2026-12-15: Read showed for a missing /
+        // undecryptable "hi" while the peer was viewing.
+        assertThat(ReadReceiptPolicy.liveReadApplies(message(), peerViewingLiveRead = true)).isFalse()
+    }
+
+    @Test fun `watermark caps at newest readable incoming`() {
+        val readable = message(
+            direction = Message.Direction.INCOMING,
+            date = now - 60_000L,
+        )
+        val failedHi = message(
+            direction = Message.Direction.INCOMING,
+            date = now,
+            decryptFailed = true,
+        )
+        assertThat(
+            ReadReceiptPolicy.readableWatermarkMs(listOf(readable, failedHi)),
+        ).isEqualTo(now - 60_000L)
+        assertThat(
+            ReadReceiptPolicy.readableWatermarkMs(listOf(failedHi)),
+        ).isEqualTo(0L)
+        assertThat(ReadReceiptPolicy.readableWatermarkMs(emptyList<Message>())).isEqualTo(0L)
     }
 
     @Test fun `live Read does not apply when the peer is not viewing`() {

@@ -350,6 +350,15 @@ class E2eProbeManager @Inject constructor(
     // [autoFallback]; Hilt always provides the real store.
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Decrypt-failure session recovery on thread open
+    // (2026-12-15): the placeholder lookup and the
+    // kept-ciphertext retry. Lazy + nullable, same precedent
+    // as [autoFallback]; Hilt always provides both. The
+    // handler is lazy so resolving it never provisions crypto
+    // on a thread open that has nothing to recover.
+    private val messageDao:
+    com.relay.sms.data.local.db.dao.MessageDao? = null,
+    private val handshakeHandler: dagger.Lazy<E2eHandshakeHandler>? = null,
 ) {
     private val probeMutex = Mutex()
 
@@ -562,8 +571,67 @@ class E2eProbeManager @Inject constructor(
                     runCatching { requestMissingProfile(conversationId, address) }
                         .onFailure { Timber.w(it, "E2E: profile request on thread open failed") }
                     announceProfile(address)
+                    runCatching { recoverDecryptFailedOnThreadOpen(address) }
+                        .onFailure {
+                            Timber.w(it, "E2E: decrypt-failure recovery on thread open failed")
+                        }
                 }
             }
+        }
+    }
+
+    /**
+     * Decrypt-failure session recovery on thread open
+     * (2026-12-15, Kristin: the session must heal itself, no
+     * manual retry). A placeholder whose rescue probe was
+     * refused when the message failed — carrier cooldown, the
+     * rescue throttle — used to sit in the thread forever:
+     * nothing re-fired the rescue until the peer sent another
+     * undecryptable message. Opening the thread now:
+     *
+     * 1. retries the kept ciphertext against the current
+     *    sessions (local only, no traffic — a bundle that
+     *    landed since the failure may already have healed it);
+     * 2. if placeholders remain, fires the rescue re-probe
+     *    when [DecryptFailureRecoveryPolicy
+     *    .shouldRescueOnThreadOpen] allows — a failure newer
+     *    than the last probe, or one retry a day for a lost
+     *    bundle. Every existing gate still applies inside
+     *    [probeAddress] (carrier block, blocked, invalid
+     *    address, the 60-second rescue throttle), so this
+     *    never probes into a carrier block.
+     *
+     * Only an ENCRYPTED peer: a non-ENCRYPTED peer is already
+     * probed by the ordinary thread-open path above.
+     */
+    private suspend fun recoverDecryptFailedOnThreadOpen(address: String) {
+        val dao = messageDao ?: return
+        if (peers.state(address) != StoredPeerState.ENCRYPTED) return
+        val placeholders = listOf(address, address.canonicalPhone())
+            .distinct()
+            .flatMap { dao.findDecryptFailed(it) }
+            .distinctBy { it.id }
+        if (placeholders.isEmpty()) return
+        handshakeHandler?.get()?.retryDecryptFailed(address)
+        val remaining = listOf(address, address.canonicalPhone())
+            .distinct()
+            .flatMap { dao.findDecryptFailed(it) }
+            .distinctBy { it.id }
+        if (remaining.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val shouldRescue = DecryptFailureRecoveryPolicy.shouldRescueOnThreadOpen(
+            newestPlaceholderAtMs = remaining.maxOf { it.date },
+            lastProbeAtMs = peers.getPeer(address)?.lastProbeAt,
+            nowMs = now,
+        )
+        if (shouldRescue) {
+            probeAddress(
+                address,
+                subId = null,
+                allowEncrypted = true,
+                rescue = true,
+                trigger = ProbeTrigger.DECRYPT_FAILURE,
+            )
         }
     }
 

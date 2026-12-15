@@ -230,6 +230,9 @@ object E2eHandshake {
     /** Flags2 bit 1: one transfer-key envelope per chunked transfer. */
     private const val TRANSFER_KEY_FLAG: Int = 0x02
 
+    /** Flags2 bit 2: compact (v3) single-file media key messages. */
+    private const val COMPACT_MEDIA_KEY_FLAG: Int = 0x04
+
     /**
      * Bit 7 of the type byte: set on a probe the user sent by tapping
      * Retry (round 47). A non-const val — `0x80` does not fit a Byte
@@ -395,6 +398,8 @@ object E2eHandshake {
             val groupRejoinCapable: Boolean = false,
             /** Transfer-key envelope (flags2 bit 1). */
             val transferKeyCapable: Boolean = false,
+            /** Compact v3 media key (flags2 bit 2). */
+            val compactMediaKeyCapable: Boolean = false,
         ) : HandshakePacket
 
         /**
@@ -491,7 +496,8 @@ object E2eHandshake {
                         AVATAR_MMS_FLAG or GROUP_LEAVE_FLAG
                     )
                     .toByte()
-            this[CAPABILITY_FLAGS_OFFSET + 1] = (GROUP_REJOIN_FLAG or TRANSFER_KEY_FLAG).toByte()
+            this[CAPABILITY_FLAGS_OFFSET + 1] =
+                (GROUP_REJOIN_FLAG or TRANSFER_KEY_FLAG or COMPACT_MEDIA_KEY_FLAG).toByte()
         }
     }
 
@@ -694,6 +700,8 @@ object E2eHandshake {
                 groupLeaveCapable = (bytes[CAPABILITY_FLAGS_OFFSET].toInt() and GROUP_LEAVE_FLAG) != 0,
                 groupRejoinCapable = (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and GROUP_REJOIN_FLAG) != 0,
                 transferKeyCapable = (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and TRANSFER_KEY_FLAG) != 0,
+                compactMediaKeyCapable =
+                (bytes[CAPABILITY_FLAGS_OFFSET + 1].toInt() and COMPACT_MEDIA_KEY_FLAG) != 0,
             )
         }
 

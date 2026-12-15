@@ -1499,6 +1499,21 @@ object Migrations {
     }
 
     /** All migrations registered in [DatabaseFactory]. Append new ones here in version order. */
+
+    /** Compact v3 media key capability (flags2 bit 2) on e2e_peers. */
+    val MIGRATION_50_51: Migration = object : Migration(50, 51) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `compact_media_key_capable` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+            db.execSQL(
+                "ALTER TABLE `e2e_peers` ADD COLUMN `compact_media_key_announced` " +
+                    "INTEGER NOT NULL DEFAULT 0",
+            )
+        }
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -1549,5 +1564,6 @@ object Migrations {
         MIGRATION_47_48,
         MIGRATION_48_49,
         MIGRATION_49_50,
+        MIGRATION_50_51,
     )
 }

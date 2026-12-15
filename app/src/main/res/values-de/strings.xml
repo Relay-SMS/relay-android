@@ -1316,6 +1316,8 @@
     <string name="sticker_pack_send_parts_body">Dieses Pack wird als %1$d Nachrichten gesendet.</string>
     <string name="sticker_pack_send_sent">Pack gesendet.</string>
     <string name="sticker_pack_send_failed">Dieses Pack konnte nicht gesendet werden.</string>
+    <string name="sticker_pack_send_parts_carrier_body">Dieses Pack wird als %1$d Nachrichten gesendet. Dein Anbieter hat kürzlich Nachrichten blockiert, und so viele auf einmal könnten das erneut auslösen.</string>
+    <string name="sticker_pack_send_carrier_paused">Pack nicht gesendet: Dein Anbieter hat kürzlich Nachrichten blockiert. Versuche es erneut, wenn der Carrier-safe-Modus aus ist.</string>
     <string name="sticker_pack_send_too_large">Dieses Pack ist zu groß zum Senden.</string>
     <string name="sticker_pack_offer_title">Sticker-Pack erhalten</string>
     <string name="sticker_pack_offer_body">Sie haben ein Sticker-Pack erhalten. Zu Ihren Stickern hinzufügen?</string>

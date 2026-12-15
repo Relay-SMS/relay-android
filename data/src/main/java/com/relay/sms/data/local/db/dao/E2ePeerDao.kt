@@ -291,6 +291,18 @@ interface E2ePeerDao {
     )
     suspend fun setTransferKeyAnnounced(address: String, announced: Boolean, updatedAt: Long)
 
+    @Query(
+        "UPDATE e2e_peers SET compact_media_key_capable = :capable, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setCompactMediaKeyCapable(address: String, capable: Boolean, updatedAt: Long)
+
+    @Query(
+        "UPDATE e2e_peers SET compact_media_key_announced = :announced, " +
+            "updated_at = :updatedAt WHERE address = :address",
+    )
+    suspend fun setCompactMediaKeyAnnounced(address: String, announced: Boolean, updatedAt: Long)
+
     /**
      * Round 48 — records the channel our outbound handshake
      * packets provably used for this peer (`DATA_SMS` /

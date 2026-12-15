@@ -7,6 +7,7 @@
 
 package com.relay.sms.e2e
 
+import com.relay.sms.core.ext.canonicalPhone
 import com.relay.sms.data.local.db.dao.ConversationDao
 import com.relay.sms.data.local.db.dao.MessageDao
 import com.relay.sms.data.local.db.entity.E2eNoticeKind
@@ -14,6 +15,7 @@ import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.repository.ReplyTargetResolver
 import com.relay.sms.data.repository.resolveIncomingReply
 import com.relay.sms.data.sms.PhoneIdentity
+import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.reply.E2eReplyEnvelope
 import com.relay.sms.domain.reply.ReplyQuote
@@ -344,7 +346,17 @@ internal class E2eHandshakeSessionHandler(
      */
     suspend fun retryDecryptFailed(address: String): Int {
         var retried = 0
-        for (row in messageDao.findDecryptFailed(address)) {
+        // 2026-12-15 — the placeholder row carries the sender
+        // address as the SMS delivered it; the retry can be
+        // called with the conversation's form of the same
+        // number (`+1…` vs plain). Query both forms so a
+        // representation drift cannot strand a kept ciphertext
+        // that the new session could now read.
+        val rows = listOf(address, address.canonicalPhone())
+            .distinct()
+            .flatMap { messageDao.findDecryptFailed(it) }
+            .distinctBy { it.id }
+        for (row in rows) {
             val decrypted = decryptKept(row.ciphertext, address) ?: continue
             // Item 7 — a recovered reply resolves its quote like
             // the live path (same body-text matching): the
@@ -362,6 +374,7 @@ internal class E2eHandshakeSessionHandler(
                     replyToMessageId = reply?.replyToMessageId ?: row.replyToMessageId,
                     replyQuoteSender = reply?.replyQuoteSender ?: row.replyQuoteSender,
                     replyQuoteText = reply?.replyQuoteText ?: row.replyQuoteText,
+                    e2eMessageId = decrypted.e2eMessageId ?: row.e2eMessageId,
                 ),
             )
             messageDao.refreshConversationPreview(row.conversationId)
@@ -402,10 +415,11 @@ internal class E2eHandshakeSessionHandler(
         return storedCurve != curveB64 || storedEd != edB64
     }
 
-    /** A kept ciphertext that decrypted on retry: the reply text plus its quote, if it was one. */
+    /** A kept ciphertext that decrypted on retry: the text, its quote, and its UUID. */
     private data class DecryptedKept(
         val body: String,
         val quote: ReplyQuote?,
+        val e2eMessageId: String? = null,
     )
 
     /** Decrypts one kept ciphertext, or null when it still cannot be read. */
@@ -423,23 +437,45 @@ internal class E2eHandshakeSessionHandler(
         // Item 7 — a kept reply recovers too: its plaintext is the
         // reply envelope, decoded here so the row stores the reply
         // text (never the raw JSON).
+        // 2026-12-15 — a kept IDENTIFIED_TEXT recovers too. It was
+        // missing here, so a modern text (the edit/delete UUID
+        // envelope is the default send form) that failed to decrypt
+        // could NEVER be restored by a re-established session: the
+        // placeholder stayed "couldn't be decrypted" forever even
+        // after the rescue worked.
+        // The 1:1 text shapes only: a kept GROUP ciphertext is
+        // sender-key encrypted, not Olm — the group retry does
+        // not exist in v1 (design §13.9).
         if (payload.payloadType != E2eWireFormat.PayloadType.TEXT &&
-            payload.payloadType != E2eWireFormat.PayloadType.TEXT_REPLY
+            payload.payloadType != E2eWireFormat.PayloadType.TEXT_REPLY &&
+            payload.payloadType != E2eWireFormat.PayloadType.IDENTIFIED_TEXT
         ) {
             return null
         }
         return when (val result = decryptor.decrypt(address, payload)) {
             is E2eSessionDecryptor.Outcome.Decrypted -> {
                 val plaintext = result.plaintext.toString(Charsets.UTF_8)
-                if (payload.payloadType == E2eWireFormat.PayloadType.TEXT_REPLY) {
-                    val envelope = E2eReplyEnvelope.decode(plaintext)
-                    if (envelope != null) {
-                        DecryptedKept(body = envelope.body, quote = envelope.quote)
-                    } else {
-                        DecryptedKept(body = plaintext, quote = null)
+                when (payload.payloadType) {
+                    E2eWireFormat.PayloadType.TEXT_REPLY -> {
+                        val envelope = E2eReplyEnvelope.decode(plaintext)
+                        if (envelope != null) {
+                            DecryptedKept(body = envelope.body, quote = envelope.quote)
+                        } else {
+                            DecryptedKept(body = plaintext, quote = null)
+                        }
                     }
-                } else {
-                    DecryptedKept(body = plaintext, quote = null)
+                    E2eWireFormat.PayloadType.IDENTIFIED_TEXT -> {
+                        // A malformed envelope is dropped, never
+                        // displayed as raw JSON (the live path's rule).
+                        val identified = E2eMessageMutationCodec.decodeIdentified(plaintext)
+                            ?: return null
+                        DecryptedKept(
+                            body = identified.body,
+                            quote = null,
+                            e2eMessageId = identified.id,
+                        )
+                    }
+                    else -> DecryptedKept(body = plaintext, quote = null)
                 }
             }
             E2eSessionDecryptor.Outcome.Failed -> null

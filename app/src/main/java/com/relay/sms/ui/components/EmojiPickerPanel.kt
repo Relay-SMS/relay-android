@@ -21,23 +21,28 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -78,6 +83,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.relay.sms.R
 import com.relay.sms.domain.stickers.StickerPack
 import com.relay.sms.domain.stickers.StickerPackItem
+import com.relay.sms.ui.theme.RelayText
 import com.relay.sms.ui.theme.pickerPanelColor
 import com.relay.sms.ui.theme.pickerTabIndicatorColor
 import kotlinx.coroutines.Job
@@ -310,7 +316,15 @@ fun EmojiPickerPanel(
 
     fun snapToNearest() {
         if (closing) return
-        val target = if (heightPx < (latestMidwayPx + latestFullPx) / 2f) {
+        // The too-many-packs overlay needs the full height for its
+        // icon, warning and both buttons (Kristin 2026-12-15): at
+        // the midway height the buttons were smushed/clipped, so
+        // while it is up the only resting height is full. A
+        // deliberate drag below the close threshold still closes
+        // ([endDrag] runs first).
+        val target = if (latestPackLimitOverlay) {
+            latestFullPx
+        } else if (heightPx < (latestMidwayPx + latestFullPx) / 2f) {
             latestMidwayPx
         } else {
             latestFullPx
@@ -355,15 +369,17 @@ fun EmojiPickerPanel(
         if (heightPx > fullPx) heightPx = fullPx
     }
 
-    // Too-many-packs overlay: open at least half-screen so the
-    // whole message and both buttons are visible (Kristin
-    // 2026-12-13). Dragging taller still works; dragging below
-    // midway is clamped while the overlay is up.
+    // Too-many-packs overlay: open ALL the way so the icon,
+    // warning and both buttons fit without smushing (Kristin
+    // 2026-12-15; the earlier half-screen open clipped the
+    // buttons). This also covers opening straight onto the
+    // sticker tab: the enter animation above targets midway,
+    // this effect runs after it and retargets to full.
     val packLimitOverlay = stickerPackLimit != null &&
         selectedTab == EmojiPickerTab.STICKER
-    LaunchedEffect(packLimitOverlay, midwayPx) {
-        if (packLimitOverlay && !closing && heightPx in 1f..<midwayPx) {
-            animateHeightTo(midwayPx, SNAP_DURATION_MS)
+    LaunchedEffect(packLimitOverlay, fullPx) {
+        if (packLimitOverlay && !closing) {
+            animateHeightTo(fullPx, SNAP_DURATION_MS)
         }
     }
 
@@ -376,10 +392,11 @@ fun EmojiPickerPanel(
                 panelAnimation?.cancel()
                 // Round A — the lower clamp is 0 now, not MIN_HEIGHT_DP:
                 // a drag down must be able to reach the close threshold.
-                heightPx = (heightPx - dragAmount).coerceIn(
-                    if (latestPackLimitOverlay) latestMidwayPx else 0f,
-                    latestFullPx,
-                )
+                // No midway floor while the overlay is up either:
+                // the drag must be able to reach the close
+                // threshold, and [snapToNearest] returns the
+                // panel to full on any shorter release.
+                heightPx = (heightPx - dragAmount).coerceIn(0f, latestFullPx)
             },
             onDragEnd = { endDrag() },
             onDragCancel = { endDrag() },
@@ -454,8 +471,16 @@ fun EmojiPickerPanel(
  * 2026-12-13): a 90%-opacity overlay over the whole sticker
  * drawer, the grid blurred behind it. No pack toggles/swaps —
  * the way out is removing packs down to three, or Relay Pro.
- * Spacing/sizing match Kristin's mockup: 54dp mark, 20sp
- * title, 16sp centred body, two equal 48dp pill buttons.
+ * Spacing/sizing match Kristin's mockup, corrected
+ * 2026-12-15: a larger version of the sticker icon (not the
+ * Relay logo — the splash drawable's artwork only fills half
+ * its box, so it read as a tiny logo), 20sp title, centred
+ * body in the existing [RelayText.Preview] size (15sp/20sp,
+ * down from 16sp/24sp — no new font size), two equal pill
+ * buttons at the 48dp primary height. The drawer opens to
+ * full height for this overlay; the column also scrolls and
+ * the buttons grow past 48dp, so a large system font can
+ * never smush or clip them.
  */
 @Composable
 private fun StickerPackLimitOverlay(
@@ -475,15 +500,16 @@ private fun StickerPackLimitOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(
-                painter = painterResource(R.drawable.ic_splash_logo),
+                painter = painterResource(R.drawable.ic_sticker),
                 contentDescription = null,
                 tint = cs.onSurface,
-                modifier = Modifier.size(54.dp),
+                modifier = Modifier.size(56.dp),
             )
             Spacer(modifier = Modifier.height(18.dp))
             Text(
@@ -498,20 +524,22 @@ private fun StickerPackLimitOverlay(
             Text(
                 text = stringResource(R.string.sticker_pack_limit_body),
                 color = cs.onSurfaceVariant,
-                fontSize = 16.sp,
-                lineHeight = 24.sp,
+                style = RelayText.Preview,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(modifier = Modifier.height(28.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .fillMaxHeight()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(50))
                         .background(cs.surfaceVariant)
                         .clickable(onClick = onRemovePacks),
@@ -520,14 +548,17 @@ private fun StickerPackLimitOverlay(
                     Text(
                         text = stringResource(R.string.sticker_pack_limit_remove),
                         color = cs.onSurface,
-                        fontSize = 16.sp,
+                        style = RelayText.ButtonText,
                         fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                     )
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .fillMaxHeight()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(50))
                         .background(cs.onSurface)
                         .clickable(onClick = onUpgradeToPro),
@@ -536,8 +567,10 @@ private fun StickerPackLimitOverlay(
                     Text(
                         text = stringResource(R.string.sticker_pack_limit_upgrade),
                         color = com.relay.sms.ui.theme.brandBlue(),
-                        fontSize = 16.sp,
+                        style = RelayText.ButtonText,
                         fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                     )
                 }
             }

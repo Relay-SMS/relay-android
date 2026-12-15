@@ -56,9 +56,10 @@ import com.relay.sms.ui.theme.brandBlue
  * scrollable. A pill is ALWAYS a full pill: the corner radius stays 24dp
  * when selected — it never morphs squarer. Only the colours animate
  * Unselected = grey (surfaceContainerHigh), selected = brand
- * blue; a category with its own colour fills with that colour.
- * No outline — the bordered style was reverted at Kristin's
- * request (2026-12-12).
+ * blue; a category with its own colour shows that colour at
+ * reduced opacity unselected and full strength selected, so the
+ * active tab is always tellable. No outline — the bordered
+ * style was reverted at Kristin's request (2026-12-12).
  *
  * Tap selects the category (tapping the selected pill again, or All,
  * clears the filter). Long-press opens the category menu (bottom
@@ -186,15 +187,21 @@ private fun CategoryPill(
     onLongPress: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    // Restored pre-overhaul style (Kristin, 2026-12-12): no
-    // outline. Unselected = grey surfaceContainerHigh with
-    // onSurface text; selected = brand blue with white text. A
-    // category with its own colour fills with that colour
-    // (white text — the palette is WCAG AA against white).
+    // No outline (Kristin, 2026-12-12). Unselected = grey
+    // surfaceContainerHigh with onSurface text; selected = brand
+    // blue with white text. A category with its own colour shows
+    // it at 45% opacity unselected (onSurface text) and full
+    // strength selected (white text — the palette is WCAG AA
+    // against white), so tapping it visibly changes it. The
+    // pre-overhaul alpha was 28%, which Kristin found hard to
+    // see; the Dec 12-13 restore of the no-outline style dropped
+    // the opacity step entirely, leaving coloured pills full
+    // strength in both states (Kristin, 2026-12-15).
     val customColor = colorArgb?.let { Color(it) }
     val containerColor by animateColorAsState(
         targetValue = when {
-            customColor != null -> customColor
+            customColor != null && selected -> customColor
+            customColor != null -> customColor.copy(alpha = 0.45f)
             selected -> brandBlue()
             else -> cs.surfaceContainerHigh
         },
@@ -202,7 +209,7 @@ private fun CategoryPill(
     )
     val contentColor by animateColorAsState(
         targetValue = when {
-            customColor != null || selected -> Color.White
+            selected -> Color.White
             else -> cs.onSurface
         },
         label = "categoryPillContent",

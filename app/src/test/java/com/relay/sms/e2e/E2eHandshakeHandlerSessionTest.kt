@@ -12,6 +12,7 @@ import com.relay.sms.data.local.db.entity.E2eNoticeKind
 import com.relay.sms.data.local.db.entity.E2ePeerEntity
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.local.db.entity.MessageEntity
+import com.relay.sms.domain.e2e.E2eMessageMutationCodec
 import com.relay.sms.domain.model.MessageDirection
 import com.relay.sms.domain.model.MessageType
 import io.mockk.Runs
@@ -337,6 +338,56 @@ class E2eHandshakeHandlerSessionTest {
     }
 
     @Test
+    fun `a bundle retries kept identified text and restores body and uuid`() = runTest {
+        val harness = E2eHandshakeHandlerHarness()
+        // 2026-12-15 — IDENTIFIED_TEXT is the default send form;
+        // it was missing from the kept-ciphertext retry, so a
+        // modern text that failed to decrypt stayed a placeholder
+        // forever even after the session was re-established.
+        val aliceOtk = harness.aliceCrypto.nextOneTimeKey()!!
+        val bobSession = harness.bobCrypto.createOutboundSession(
+            harness.aliceCrypto.identityKeys().curve25519,
+            aliceOtk,
+        )
+        val uuid = "123e4567-e89b-42d3-a456-426614174000"
+        val envelope = E2eMessageMutationCodec.encodeIdentified(
+            id = uuid,
+            rev = 0,
+            at = HANDLER_NOW,
+            body = "hi",
+        )
+        val encrypted = harness.bobCrypto.encrypt(bobSession, envelope.toByteArray(Charsets.UTF_8))
+        val base64 = Base64.getEncoder().encodeToString(
+            E2eWireFormat.encodePayload(encrypted, E2eWireFormat.PayloadType.IDENTIFIED_TEXT),
+        )
+        val kept = MessageEntity(
+            id = 99L,
+            conversationId = HANDLER_CONV_ID,
+            telephonyUri = null,
+            address = HANDLER_BOB,
+            body = "",
+            type = MessageType.SMS,
+            direction = MessageDirection.INCOMING,
+            date = HANDLER_NOW,
+            dateSent = null,
+            encrypted = true,
+            decryptFailed = true,
+            ciphertext = base64,
+        )
+        coEvery { harness.messageDao.findDecryptFailed(HANDLER_BOB) } returns listOf(kept)
+        val updated = slot<MessageEntity>()
+        coEvery { harness.messageDao.update(capture(updated)) } just Runs
+
+        harness.handler.handleDataSms(HANDLER_BOB, harness.bundleFrom(harness.bobCrypto), null, HANDLER_NOW)
+
+        assertThat(updated.isCaptured).isTrue()
+        assertThat(updated.captured.body).isEqualTo("hi")
+        assertThat(updated.captured.e2eMessageId).isEqualTo(uuid)
+        assertThat(updated.captured.decryptFailed).isFalse()
+        assertThat(updated.captured.ciphertext).isNull()
+    }
+
+    @Test
     fun `kept ciphertext that still cannot decrypt stays a placeholder`() = runTest {
         val harness = E2eHandshakeHandlerHarness()
         val kept = MessageEntity(
@@ -390,6 +441,7 @@ class E2eHandshakeHandlerSessionTest {
                 true,
                 true,
                 true,
+                true,
             )
         }
         // A declaration earns no bundle reply — it is not a probe.
@@ -410,6 +462,7 @@ class E2eHandshakeHandlerSessionTest {
                 HANDLER_BOB,
                 null,
                 HANDLER_NOW,
+                true,
                 true,
                 true,
                 true,

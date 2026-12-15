@@ -2347,18 +2347,39 @@ fun ThreadScreen(
         // `isAtBottom` short-circuits it (a tall first item can
         // push the estimate over the line while the newest
         // message is still visible).
-        val scrolledUpAtLeastOneScreen by remember {
+        // Kristin 2026-12-15 — the arrow disappeared and
+        // reappeared while scrolled up: the estimate below uses
+        // the VISIBLE items' average height, which shifts as
+        // tall media and short texts enter and leave the
+        // viewport, so a single hard threshold crossed back and
+        // forth without the user scrolling. Hysteresis fixes it:
+        // the arrow latches ON at a full screen of scroll-up and
+        // only latches OFF once clearly back near the bottom
+        // (under 55% of a screen, or at the bottom outright), so
+        // estimate wobble around either line cannot flicker it.
+        val scrolledUpEstimate by remember {
             androidx.compose.runtime.derivedStateOf {
-                if (isAtBottom) return@derivedStateOf false
                 val info = listState.layoutInfo
                 val viewportHeight = info.viewportSize.height
                 val visible = info.visibleItemsInfo
-                if (viewportHeight <= 0 || visible.isEmpty()) return@derivedStateOf false
+                if (viewportHeight <= 0 || visible.isEmpty()) {
+                    return@derivedStateOf 0f to 0
+                }
                 val first = visible.first()
                 val avgHeight = visible.sumOf { it.size }.toFloat() / visible.size
                 val belowHeight = first.index * avgHeight
                 val scrolledPx = (first.offset + first.size - viewportHeight) + belowHeight
-                scrolledPx >= viewportHeight
+                scrolledPx to viewportHeight
+            }
+        }
+        var scrolledUpAtLeastOneScreen by remember { mutableStateOf(false) }
+        LaunchedEffect(scrolledUpEstimate, isAtBottom) {
+            val (scrolledPx, viewportHeight) = scrolledUpEstimate
+            scrolledUpAtLeastOneScreen = when {
+                isAtBottom || viewportHeight <= 0 -> false
+                scrolledPx >= viewportHeight -> true
+                scrolledPx < viewportHeight * 0.55f -> false
+                else -> scrolledUpAtLeastOneScreen
             }
         }
         Box(modifier = Modifier.fillMaxSize()) {

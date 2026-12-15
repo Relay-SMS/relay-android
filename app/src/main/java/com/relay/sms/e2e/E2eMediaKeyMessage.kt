@@ -11,6 +11,13 @@ import com.relay.sms.core.crypto.AeadCipher
 import com.relay.sms.core.result.Outcome
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -417,6 +424,7 @@ object E2eMediaKeyMessage {
      * decrypts and the caption falls back to plain.
      */
     fun decode(text: String): MediaKey? {
+        if (text.trimStart().startsWith("[")) return decodeCompact(text)
         val parsed = runCatching {
             json.decodeFromString(MediaKeyJson.serializer(), text)
         }.getOrNull() ?: return null
@@ -454,6 +462,88 @@ object E2eMediaKeyMessage {
             null
         }
     }
+
+    /**
+     * Compact single-file key (v3, 2026-12-15): positional JSON
+     * array, capability-gated (flags2 bit 2) — old builds keep
+     * receiving the verbose v1 object. The v1 form (~235 chars:
+     * field names, hex id, 64-char SHA-256, 36-char UUID) made
+     * every single sticker/photo key message FOUR RLY1 SMS
+     * fragments; this form is ~112 chars and fits TWO. Fields:
+     * `[3, id, key, mime, size, name, cap, thumb, mid]` with id
+     * and mid as base64url of their raw bytes, key base64url,
+     * mime as the one-letter code (see [mimeCode]), cap/thumb
+     * base64url. No SHA-256: the file envelope's GCM tag already
+     * authenticates the plaintext (the transfer envelope dropped
+     * it the same way — [TRANSFER_SHA256] sentinel). Trailing
+     * nulls are trimmed.
+     */
+    fun encodeCompact(key: MediaKey): String {
+        val fields = mutableListOf<kotlinx.serialization.json.JsonElement>(
+            JsonPrimitive(3),
+            JsonPrimitive(b64Url(hexToBytes(key.id))),
+            JsonPrimitive(b64Url(key.key)),
+            JsonPrimitive(mimeCode(key.mime)),
+            JsonPrimitive(key.sizeBytes),
+            key.fileName?.let { JsonPrimitive(it) } ?: JsonNull,
+            key.captionB64?.let { JsonPrimitive(reencodeUrl(it)) } ?: JsonNull,
+            key.thumbB64?.let { JsonPrimitive(reencodeUrl(it)) } ?: JsonNull,
+            key.messageId?.let { uuid ->
+                runCatching { java.util.UUID.fromString(uuid) }.getOrNull()?.let {
+                    val buf = java.nio.ByteBuffer.allocate(16)
+                    buf.putLong(it.mostSignificantBits)
+                    buf.putLong(it.leastSignificantBits)
+                    JsonPrimitive(b64Url(buf.array()))
+                }
+            } ?: JsonNull,
+        )
+        while (fields.size > 5 && fields.last() == JsonNull) fields.removeAt(fields.lastIndex)
+        return buildJsonArray { fields.forEach { add(it) } }.toString()
+    }
+
+    /** Decode the v3 positional form; null on anything malformed. Never throws. */
+    @Suppress("ReturnCount")
+    fun decodeCompact(text: String): MediaKey? {
+        val array = runCatching {
+            json.parseToJsonElement(text) as? JsonArray
+        }.getOrNull() ?: return null
+        if (array.size !in 5..9) return null
+        fun str(i: Int): String? =
+            (array.getOrNull(i) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val version = (array[0] as? JsonPrimitive)?.intOrNull
+        val idBytes = str(1)?.let { decodeBase64(it) } ?: return null
+        val keyBytes = str(2)?.let { decodeBase64(it) } ?: return null
+        val mime = str(3)?.let { mimeFromCode(it) } ?: return null
+        val size = (array[4] as? JsonPrimitive)?.longOrNull ?: return null
+        val idsOk = version == 3 && idBytes.size == FILE_ID_HEX_CHARS / 2 &&
+            keyBytes.size == KEY_BYTES
+        val mimeOk = mime.isNotBlank() && mime.none { it.isISOControl() }
+        val shapeOk = idsOk && mimeOk && size >= 0
+        if (!shapeOk) return null
+        val cap = str(6)?.takeIf { it.length <= MAX_CAPTION_B64_CHARS }
+        val thumb = str(7)?.takeIf { it.length <= MAX_THUMB_B64_CHARS }
+        val midBytes = str(8)?.let { decodeBase64(it) }?.takeIf { it.size == 16 }
+        val mid = midBytes?.let {
+            val buf = java.nio.ByteBuffer.wrap(it)
+            java.util.UUID(buf.long, buf.long).toString()
+        }
+        return MediaKey(
+            id = idBytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) },
+            key = keyBytes,
+            mime = mime,
+            sizeBytes = size,
+            sha256Hex = TRANSFER_SHA256,
+            fileName = str(5),
+            captionB64 = cap,
+            thumbB64 = thumb,
+            messageId = mid,
+        )
+    }
+
+    private fun hexToBytes(hex: String): ByteArray =
+        ByteArray(hex.length / 2) { i ->
+            hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
 
     private val TRANSFER_ID_REGEX = Regex("(media|sticker|pack):[A-Za-z0-9._-]{1,64}")
     private const val MAX_CAPTION_B64_CHARS: Int = 4096

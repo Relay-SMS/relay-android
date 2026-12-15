@@ -114,6 +114,7 @@ class E2eMediaFilePreparer @Inject constructor(
         caption: String? = null,
         messageId: String? = null,
         transfer: TransferContext? = null,
+        compactKey: Boolean = false,
     ): PrepareOneResult {
         val plaintext = runCatching { input.file.readBytes() }.getOrNull()
         return when {
@@ -214,6 +215,8 @@ class E2eMediaFilePreparer @Inject constructor(
                                 transferMaster = transfer?.master,
                             )
                             val keyJson = when {
+                                transfer == null && compactKey ->
+                                    E2eMediaKeyMessage.encodeCompact(mediaKey)
                                 transfer == null -> E2eMediaKeyMessage.encode(mediaKey)
                                 !transfer.sendEnvelope -> ""
                                 else -> E2eMediaKeyMessage.encodeTransfer(

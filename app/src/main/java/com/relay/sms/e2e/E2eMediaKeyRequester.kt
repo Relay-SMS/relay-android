@@ -77,6 +77,15 @@ class E2eMediaKeyRequester @Inject constructor(
     private val settings: com.relay.sms.domain.settings.AppSettingsSource? = null,
     private val carrierBlockStore:
     com.relay.sms.system.carrier.CarrierBlockStore? = null,
+    // Compact-key capability of the requester (nullable for tests).
+    private val peers: E2ePeerRepository? = null,
+    // 2026-12-15 — while another app is the default SMS app, a
+    // key request is futile automatic traffic: the answer lands
+    // in the other app and Relay never sees it live (the
+    // missed-encrypted repair feeds it on regain instead).
+    // Nullable for hand-built tests; Hilt provides it.
+    private val defaultSmsAppChecker:
+    com.relay.sms.domain.sender.DefaultSmsAppChecker? = null,
 ) {
 
     private suspend fun carrierPaused(): Boolean =
@@ -105,6 +114,11 @@ class E2eMediaKeyRequester @Inject constructor(
     suspend fun requestMediaKey(address: String, fileId: String, subId: Int?, now: Long = System.currentTimeMillis()) {
         runCatching {
             if (carrierPaused()) return
+            // Non-default: do not send, and do not burn the hourly
+            // clock — the first render after Relay regains the
+            // role must ask immediately if the repair did not
+            // already recover the key from the provider.
+            if (defaultSmsAppChecker?.isDefault() == false) return
             val sender = address.canonicalPhone()
             if (isRateLimited(requests, sender, fileId, now)) return
             if (mediaKeys.get(fileId) != null) return
@@ -138,7 +152,15 @@ class E2eMediaKeyRequester @Inject constructor(
             if (isRateLimited(resends, requester, fileId, now)) return
             val key = mediaKeys.get(fileId) ?: return
             markRequested(resends, requester, fileId, now)
-            val json = transferEnvelopeJson(key) ?: E2eMediaKeyMessage.encode(key)
+            val compact = runCatching {
+                peers?.laterCapabilityFlags(requester)?.compactMediaKeyCapable
+            }.getOrNull() == true
+            val json = transferEnvelopeJson(key)
+                ?: if (compact) {
+                    E2eMediaKeyMessage.encodeCompact(key)
+                } else {
+                    E2eMediaKeyMessage.encode(key)
+                }
             sendManager.sendMediaKey(requester, json, now, subId)
         }.onFailure { Timber.w(it, "E2E: media key re-send failed") }
     }

@@ -58,6 +58,20 @@ object ReadReceiptPolicy {
     fun readUpToMs(nowMs: Long, newestIncomingMs: Long): Long = maxOf(nowMs, newestIncomingMs)
 
     /**
+     * The honest watermark: the newest incoming message the
+     * reader could actually READ (not decrypt-failed), or 0
+     * when there is none. The `now`-based [readUpToMs] claimed
+     * everything dated up to the receipt moment — including a
+     * "hi" that failed to decrypt or never landed — so the
+     * sender saw Read for a message the reader never saw
+     * (Kristin 2026-12-15). A receipt now covers only up to
+     * the newest readable incoming message.
+     */
+    fun readableWatermarkMs(messages: List<Message>): Long =
+        messages.filter { it.isIncoming && !it.decryptFailed }
+            .maxOfOrNull { it.date } ?: 0L
+
+    /**
      * Whether a receipt with watermark [readUpToMs] says anything
      * the last sent receipt ([lastSentUpToMs]) did not already
      * say. Equal (or older) is a duplicate: the peer already
@@ -122,10 +136,16 @@ object ReadReceiptPolicy {
      * durable group receipts (0x08). The live derivation is a
      * display copy only — the caller must NOT write it back.
      */
-    fun liveReadApplies(message: Message, peerViewingLiveRead: Boolean): Boolean =
-        peerViewingLiveRead &&
-            message.isOutgoing &&
-            message.encrypted &&
-            message.readAt == null &&
-            message.status == Message.Status.DELIVERED
+    @Suppress("FunctionOnlyReturningConstant", "UNUSED_PARAMETER")
+    fun liveReadApplies(message: Message, peerViewingLiveRead: Boolean): Boolean {
+        // Presence proves the peer is VIEWING, not that this
+        // message decrypted — or even arrived — on their
+        // phone. Deriving Read from it showed Read for a
+        // missing/undecryptable "hi" (Kristin 2026-12-15).
+        // Read now comes only from the peer's receipt, which
+        // their phone sends promptly when a readable message
+        // lands while viewing and caps at the newest readable
+        // incoming message ([readableWatermarkMs]).
+        return false
+    }
 }

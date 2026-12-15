@@ -1322,6 +1322,8 @@
     <string name="sticker_pack_send_parts_body">Questo pacchetto verrà inviato in %1$d messaggi.</string>
     <string name="sticker_pack_send_sent">Pacchetto inviato.</string>
     <string name="sticker_pack_send_failed">Impossibile inviare questo pacchetto.</string>
+    <string name="sticker_pack_send_parts_carrier_body">Questo pacchetto verrà inviato in %1$d messaggi. Il tuo operatore ha bloccato messaggi di recente e inviarne così tanti insieme potrebbe farlo scattare di nuovo.</string>
+    <string name="sticker_pack_send_carrier_paused">Pacchetto non inviato: il tuo operatore ha bloccato messaggi di recente. Riprova quando la modalità Carrier-safe si disattiva.</string>
     <string name="sticker_pack_send_too_large">Questo pacchetto è troppo grande da inviare.</string>
     <string name="sticker_pack_offer_title">Pacchetto di adesivi ricevuto</string>
     <string name="sticker_pack_offer_body">Hai ricevuto un pacchetto di adesivi. Aggiungerlo ai tuoi adesivi?</string>

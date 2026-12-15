@@ -19,6 +19,7 @@ import com.relay.sms.data.stickers.PackLink
 import com.relay.sms.data.stickers.StickerPackFiles
 import com.relay.sms.data.stickers.StickerPackImporter
 import com.relay.sms.data.stickers.classifyPackLink
+import com.relay.sms.data.stickers.relayCatalogPackMessage
 import com.relay.sms.data.stickers.signalPackMessage
 import com.relay.sms.data.stickers.splitStickerPackZip
 import com.relay.sms.data.stickers.stickerPackChunkFileName
@@ -348,6 +349,18 @@ class StickerPackViewModel @Inject constructor(
                             _installState.update { InstallUiState.Rejected(downloaded.reason) }
                     }
                 }
+                is PackLink.RelayCatalog -> {
+                    val ok = installReceivedCatalogPack(link.slug)
+                    _installState.update {
+                        if (ok) {
+                            InstallUiState.Idle
+                        } else {
+                            InstallUiState.Rejected(
+                                StickerPackRepository.InstallRejection.DOWNLOAD_FAILED,
+                            )
+                        }
+                    }
+                }
                 is PackLink.Telegram ->
                     _installState.update { InstallUiState.TelegramLink(link.url) }
                 PackLink.Unknown ->
@@ -504,6 +517,56 @@ class StickerPackViewModel @Inject constructor(
         }
 
     /**
+     * Installs a Relay-hosted catalog pack a contact sent as
+     * its one-message URL: fetch the catalog (forced — the
+     * pack may be newer than the 24 h cache), download the
+     * slug's pack, install through the catalog path. Relay
+     * Mix restores locally with no download. A received pack
+     * is Free, like every received pack.
+     */
+    suspend fun installReceivedCatalogPack(slug: String): Boolean {
+        if (slug == RELAY_MIX_SLUG) {
+            builtinStore.setInstalled(true)
+            return true
+        }
+        val catalogPack = RelayStickerCatalog.fetchCatalog(context, force = true)
+            ?.firstOrNull { it.slug == slug } ?: return false
+        val bytes = RelayStickerCatalog.downloadPack(catalogPack) ?: return false
+        val assembled = withContext(io) {
+            importer.importZip(bytes, "${catalogPack.slug}.zip")
+        }
+        return when (assembled) {
+            is StickerPackImporter.AssembleResult.Ready -> when (
+                installReadyResult(assembled, StickerPackInstallSource.RECEIVED_PACK)
+            ) {
+                is StickerPackRepository.InstallResult.Installed,
+                is StickerPackRepository.InstallResult.AlreadyInstalled,
+                -> true
+                else -> false
+            }
+            is StickerPackImporter.AssembleResult.Rejected -> false
+        }
+    }
+
+    /**
+     * The catalog slug for [pack] when it is a Relay-hosted
+     * pack, matched by unique title (the identity Discover's
+     * Installed state already uses — installed packs store no
+     * slug yet), or null for a custom pack. Relay Mix is the
+     * built-in catalog pack. A stale catalog revalidates;
+     * offline reads the cache; no match keeps the file send.
+     */
+    private suspend fun catalogSlugFor(pack: StickerPack): String? {
+        if (pack.title.equals(RELAY_MIX_TITLE, ignoreCase = true)) {
+            return RELAY_MIX_SLUG
+        }
+        val matches = RelayStickerCatalog.fetchCatalog(context)
+            ?.filter { it.title.equals(pack.title, ignoreCase = true) }
+            .orEmpty()
+        return matches.singleOrNull()?.slug
+    }
+
+    /**
      * The send-to-contact choices: every contact (plus encrypted
      * peers who are not saved contacts), Relay contacts first.
      * Only [RelayContactChoice.isRelay] rows are selectable — a
@@ -549,13 +612,21 @@ class StickerPackViewModel @Inject constructor(
      * the chunk count for a custom pack file, null when the pack
      * file is too large to send at all.
      */
-    suspend fun packSendMessageCount(pack: StickerPack): Int? = withContext(io) {
-        if (pack.signalPackKey != null) {
-            1
-        } else {
+    suspend fun packSendMessageCount(pack: StickerPack): Int? {
+        if (pack.signalPackKey != null || catalogSlugFor(pack) != null) return 1
+        return withContext(io) {
             repository.exportPackZip(pack.id)?.let { splitStickerPackZip(it)?.size }
         }
     }
+
+    /**
+     * True when a carrier-blocking notice landed recently
+     * enough that a multi-message pack burst could re-trip
+     * it (Kristin 2026-12-15: texting again one day, blocked
+     * again by a pack send the next). The send picker warns
+     * in its confirm dialog; ordinary text/HD is untouched.
+     */
+    fun packSendCarrierRisk(): Boolean = carrierBlockStore.hadRecentNotice()
 
     /**
      * Sends [pack] to a Relay contact: a Signal-origin pack as its
@@ -574,16 +645,27 @@ class StickerPackViewModel @Inject constructor(
             is Outcome.Failure -> return PackSendResult.Failed
         }
         val recipients = listOf(PhoneAddress.of(choice.address))
+        // A Relay-hosted pack travels as its one-message
+        // catalog URL, never as a multi-MMS file burst
+        // (Kristin 2026-12-15: 8 pack messages re-tripped
+        // her carrier block).
+        val catalogSlug = catalogSlugFor(pack)
         val signalKey = pack.signalPackKey
-        if (signalKey != null) {
+        val oneMessageText = when {
+            catalogSlug != null -> relayCatalogPackMessage(pack.title, catalogSlug)
+            signalKey != null -> signalPackMessage(pack.title, pack.id, signalKey)
+            else -> null
+        }
+        return if (oneMessageText != null) {
             val outcome = envoyer.invoke(
                 recipients,
-                signalPackMessage(pack.title, pack.id, signalKey),
+                oneMessageText,
                 conversationId = conversation.id,
             )
-            return if (outcome is Outcome.Success) PackSendResult.Sent else PackSendResult.Failed
+            if (outcome is Outcome.Success) PackSendResult.Sent else PackSendResult.Failed
+        } else {
+            sendPackFile(pack, recipients, conversation.id)
         }
-        return sendPackFile(pack, recipients, conversation.id)
     }
 
     /** Sends a custom pack's zip as chunk attachments, one message per chunk. */
@@ -594,9 +676,16 @@ class StickerPackViewModel @Inject constructor(
     ): PackSendResult = withContext(io) {
         val zipBytes = repository.exportPackZip(pack.id) ?: return@withContext PackSendResult.Failed
         val chunks = splitStickerPackZip(zipBytes) ?: return@withContext PackSendResult.TooLarge
+        // A multi-message pack is bulk MMS, not an ordinary
+        // user send: while the carrier cooldown runs it would
+        // only collect fresh blocking notices, so it waits
+        // for Carrier-safe to lift. One-message packs and
+        // Signal links still go; text/HD is never gated here.
+        if (chunks.size > 1 && carrierBlockStore.isAutomaticBlocked()) {
+            return@withContext PackSendResult.CarrierPaused
+        }
         val transferId = UUID.randomUUID().toString().replace("-", "")
-        // User-initiated pack send: Carrier-safe does not block
-        // it; only a fresh notice mid-dispatch stops chunks.
+        // A fresh notice mid-dispatch stops remaining chunks.
         val carrierNoticeAtStart = carrierBlockStore.lastNoticeAt()
         // Sender retention, like chunked HD media / stickers in
         // the thread: keep the pack source durably before
@@ -622,9 +711,13 @@ class StickerPackViewModel @Inject constructor(
                 if (carrierBlockStore.lastNoticeAt() > carrierNoticeAtStart) {
                     return@withContext PackSendResult.Failed
                 }
-                // Cumulative chunk pacing, like every chunk loop.
+                // Pack chunks pace far slower than HD chunks:
+                // pure bulk, no urgency (see PACK_CHUNK_PACING_MS).
                 com.relay.sms.system.carrier.CarrierBlockStore
-                    .paceChunkSend()
+                    .paceChunkSend(
+                        com.relay.sms.system.carrier.CarrierBlockStore
+                            .PACK_CHUNK_PACING_MS,
+                    )
                 val name = stickerPackChunkFileName(transferId, index + 1, chunks.size)
                 val file = File(dir, name)
                 file.outputStream().use { it.write(chunk) }
@@ -754,4 +847,7 @@ sealed interface PackSendResult {
     data object Sent : PackSendResult
     data object TooLarge : PackSendResult
     data object Failed : PackSendResult
+
+    /** Multi-message pack held while the carrier cooldown runs. */
+    data object CarrierPaused : PackSendResult
 }

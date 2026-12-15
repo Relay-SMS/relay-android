@@ -1890,6 +1890,11 @@ class ThreadViewModel @Inject constructor(
                 recomputeSmishingVerdicts(msgs)
             }
             scheduleDeferredMarkRead()
+            // A readable message landing while viewing earns
+            // its receipt promptly (the honest replacement
+            // for presence-derived live Read): deduped by the
+            // watermark, capped at readable incoming.
+            if (threadVisible && readMarked) maybeSendReadReceipt()
         }.launchIn(viewModelScope)
 
         // Round 71 item 21 — scheduled messages inline in the
@@ -3144,11 +3149,11 @@ class ThreadViewModel @Inject constructor(
      */
     private fun maybeSendReadReceipt() {
         if (!canSendReadReceipt()) return
-        val now = System.currentTimeMillis()
-        val newestIncoming = _state.value.messages
-            .filter { it.isIncoming }
-            .maxOfOrNull { it.date } ?: 0L
-        val readUpToMs = ReadReceiptPolicy.readUpToMs(now, newestIncoming)
+        // Honest watermark: newest READABLE incoming only —
+        // never `now`, which claimed decrypt-failed/missing
+        // messages as read (Kristin 2026-12-15).
+        val readUpToMs = ReadReceiptPolicy.readableWatermarkMs(_state.value.messages)
+        if (readUpToMs <= 0L) return
         if (!ReadReceiptPolicy.shouldSend(readUpToMs, readReceiptLastSentUpToMs)) return
         val conv = _state.value.conversation ?: return
         // One if/else chain, not a return per branch — Detekt's
@@ -3198,9 +3203,8 @@ class ThreadViewModel @Inject constructor(
      */
     private fun maybeSendLeaveReadReceipt() {
         if (!canSendReadReceipt()) return
-        val newestIncoming = _state.value.messages
-            .filter { it.isIncoming }
-            .maxOfOrNull { it.date } ?: return
+        val newestIncoming = ReadReceiptPolicy.readableWatermarkMs(_state.value.messages)
+        if (newestIncoming <= 0L) return
         if (!ReadReceiptPolicy.hasNewIncomingSince(newestIncoming, readReceiptLastSentUpToMs)) return
         maybeSendReadReceipt()
     }

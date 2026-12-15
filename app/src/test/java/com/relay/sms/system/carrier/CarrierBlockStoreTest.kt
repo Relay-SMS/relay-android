@@ -229,6 +229,46 @@ class CarrierBlockStoreTest {
         assertThat(reader.isBlocked(address, now + minute)).isTrue()
     }
 
+    @Test
+    fun `recent notice outlives recovery for bulk-send warning`() {
+        val store = CarrierBlockStore(null)
+        assertThat(store.hadRecentNotice(now = now)).isFalse()
+        store.recordNotice(address, now)
+        assertThat(store.hadRecentNotice(now = now)).isTrue()
+        // Recovery lifts the cooldown but not the warning:
+        // a pack burst the next day re-tripped Kristin's line.
+        store.clearCarrierSafeEpisode(now + minute)
+        assertThat(store.isAutomaticBlocked(now + minute)).isFalse()
+        assertThat(store.hadRecentNotice(now = now + 24 * 60 * minute)).isTrue()
+        assertThat(
+            store.hadRecentNotice(
+                now = now + CarrierBlockStore.RECENT_NOTICE_WINDOW_MS,
+            ),
+        ).isTrue()
+        assertThat(
+            store.hadRecentNotice(
+                now = now + CarrierBlockStore.RECENT_NOTICE_WINDOW_MS + 1,
+            ),
+        ).isFalse()
+    }
+
+    @Test
+    fun `pack chunks reserve the slow bulk pacing slot`() = runTest {
+        CarrierBlockStore.paceChunkSend(
+            CarrierBlockStore.PACK_CHUNK_PACING_MS,
+            nowMs = now,
+        )
+        assertThat(currentTime).isEqualTo(0L)
+        CarrierBlockStore.paceChunkSend(
+            CarrierBlockStore.PACK_CHUNK_PACING_MS,
+            nowMs = now,
+        )
+        assertThat(currentTime)
+            .isEqualTo(CarrierBlockStore.PACK_CHUNK_PACING_MS)
+        assertThat(CarrierBlockStore.PACK_CHUNK_PACING_MS)
+            .isGreaterThan(CarrierBlockStore.CHUNK_PACING_MS)
+    }
+
     // Per-peer internal pacing (2026-12-11): media-key /
     // mutation fragments reserve cumulative slots per peer;
     // user sends are never delayed but internal traffic

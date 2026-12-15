@@ -158,4 +158,17 @@ class StickerPackLinkTest {
         assertThat(hideSignalPackLinksInText("ordinary https://example.com text"))
             .isEqualTo("ordinary https://example.com text")
     }
+
+    @Test
+    fun `a Relay catalog pack travels as one URL message`() {
+        val body = relayCatalogPackMessage("Kitty", "kitty")
+        assertThat(body).isEqualTo("Kitty\nhttps://getrelaysms.com/stickers/kitty")
+        assertThat(findRelayCatalogLink(body)).isEqualTo(PackLink.RelayCatalog("kitty"))
+        assertThat(classifyPackLink("https://getrelaysms.com/stickers/benji-2"))
+            .isEqualTo(PackLink.RelayCatalog("benji-2"))
+        assertThat(parseRelayCatalogLink("https://getrelaysms.com/stickers/Bad_Slug"))
+            .isNull()
+        assertThat(findRelayCatalogLink("see https://example.com/stickers/kitty"))
+            .isNull()
+    }
 }

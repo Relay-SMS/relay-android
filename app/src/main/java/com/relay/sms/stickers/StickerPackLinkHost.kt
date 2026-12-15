@@ -60,7 +60,6 @@ fun StickerPackLinkHost(
             pack = pack,
             viewModel = viewModel,
             onDismiss = { detailPack = null },
-            onStickerSelected = {},
             onRemovePack = { removePack = it },
             onPackSendResult = { sendResult = it },
         )
@@ -89,6 +88,8 @@ fun StickerPackLinkHost(
                             PackSendResult.Sent -> R.string.sticker_pack_send_sent
                             PackSendResult.TooLarge -> R.string.sticker_pack_send_too_large
                             PackSendResult.Failed -> R.string.sticker_pack_send_failed
+                            PackSendResult.CarrierPaused ->
+                                R.string.sticker_pack_send_carrier_paused
                         },
                     ),
                     style = MaterialTheme.typography.bodyLarge,

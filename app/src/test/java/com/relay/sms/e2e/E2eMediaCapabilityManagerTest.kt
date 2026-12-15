@@ -63,6 +63,7 @@ class E2eMediaCapabilityManagerTest {
             groupLeaveAnnounced: Boolean = false,
             groupRejoinAnnounced: Boolean = false,
             transferKeyAnnounced: Boolean = false,
+            compactMediaKeyAnnounced: Boolean = false,
             handshakeChannel: String? = null,
         ) {
             peerDao.peers[BOB] = E2ePeerEntity(
@@ -78,6 +79,7 @@ class E2eMediaCapabilityManagerTest {
                 groupLeaveAnnounced = groupLeaveAnnounced,
                 groupRejoinAnnounced = groupRejoinAnnounced,
                 transferKeyAnnounced = transferKeyAnnounced,
+                compactMediaKeyAnnounced = compactMediaKeyAnnounced,
                 handshakeChannel = handshakeChannel,
                 updatedAt = NOW,
             )
@@ -159,6 +161,7 @@ class E2eMediaCapabilityManagerTest {
             groupLeaveAnnounced = true,
             groupRejoinAnnounced = true,
             transferKeyAnnounced = true,
+            compactMediaKeyAnnounced = true,
         )
 
         val sent = harness.manager.announceIfNeeded(BOB, SUB_ID, NOW)
@@ -360,6 +363,7 @@ class E2eMediaCapabilityManagerTest {
             groupLeaveAnnounced = true,
             groupRejoinAnnounced = true,
             transferKeyAnnounced = true,
+            compactMediaKeyAnnounced = true,
             handshakeChannel = "DATA_SMS",
         )
 

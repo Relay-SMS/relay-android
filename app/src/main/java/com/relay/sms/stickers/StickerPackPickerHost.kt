@@ -116,6 +116,13 @@ fun StickerPackPickerHost(
             when (val result = customStickerSendUri(context, pack.id, item, isE2eEncrypted, enforceMmsCap)) {
                 is CustomStickerSendResult.Ready -> {
                     detailPack = null
+                    // The pack view can be opened from the manage
+                    // screen (e.g. the too-many-packs overlay's
+                    // Remove packs): close that too, or it stays
+                    // covering the thread after the tap-to-send
+                    // and the send looks like it did nothing.
+                    installOpen = false
+                    viewModel.resetInstallState()
                     onCustomStickerReady(result.uri)
                     onClose()
                 }
@@ -127,6 +134,8 @@ fun StickerPackPickerHost(
                         com.relay.sms.data.stickers.STICKER_PACK_CHUNK_BYTES
                     if (chunkable) {
                         detailPack = null
+                        installOpen = false
+                        viewModel.resetInstallState()
                         onChunkedSticker.invoke(pack, item)
                         onClose()
                     } else {
@@ -246,7 +255,6 @@ fun StickerPackPickerHost(
             pack = pack,
             viewModel = viewModel,
             onDismiss = { detailPack = null },
-            onStickerSelected = { item -> sendCustomSticker(pack, item) },
             onRemovePack = { removePack = it },
             onPackSendResult = { sendResult = it },
         )
@@ -275,6 +283,8 @@ fun StickerPackPickerHost(
                             PackSendResult.Sent -> R.string.sticker_pack_send_sent
                             PackSendResult.TooLarge -> R.string.sticker_pack_send_too_large
                             PackSendResult.Failed -> R.string.sticker_pack_send_failed
+                            PackSendResult.CarrierPaused ->
+                                R.string.sticker_pack_send_carrier_paused
                         },
                     ),
                     style = MaterialTheme.typography.bodyLarge,

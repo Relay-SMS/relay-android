@@ -52,6 +52,36 @@ class E2eMediaKeyMessageTest {
     }
 
     @Test
+    fun `compact v3 round-trips and is far shorter than v1`() {
+        val uuid = "123e4567-e89b-12d3-a456-426614174000"
+        val key = sampleKey(name = "sticker.webp", messageId = uuid)
+        val compact = E2eMediaKeyMessage.encodeCompact(key)
+        // ~112 chars: with Olm overhead this fits two RLY1
+        // fragments where the v1 object needed four.
+        assertThat(compact.length).isLessThan(130)
+        assertThat(E2eMediaKeyMessage.encode(key).length).isGreaterThan(200)
+        val decoded = E2eMediaKeyMessage.decode(compact)!!
+        assertThat(decoded.id).isEqualTo(key.id)
+        assertThat(decoded.key.toList()).isEqualTo(key.key.toList())
+        assertThat(decoded.mime).isEqualTo(key.mime)
+        assertThat(decoded.sizeBytes).isEqualTo(key.sizeBytes)
+        assertThat(decoded.fileName).isEqualTo("sticker.webp")
+        assertThat(decoded.messageId).isEqualTo(uuid)
+        assertThat(decoded.sha256Hex).isEqualTo(E2eMediaKeyMessage.TRANSFER_SHA256)
+    }
+
+    @Test
+    fun `compact v3 trims trailing nulls and rejects malformed arrays`() {
+        val compact = E2eMediaKeyMessage.encodeCompact(sampleKey(name = null))
+        val decoded = E2eMediaKeyMessage.decode(compact)!!
+        assertThat(decoded.fileName).isNull()
+        assertThat(decoded.messageId).isNull()
+        assertThat(E2eMediaKeyMessage.decode("[3]")).isNull()
+        assertThat(E2eMediaKeyMessage.decode("[2,\"x\",\"y\",\"j\",1]")).isNull()
+        assertThat(E2eMediaKeyMessage.decode("[]")).isNull()
+    }
+
+    @Test
     fun `round-trip keeps a null filename null`() {
         val key = sampleKey(name = null)
 

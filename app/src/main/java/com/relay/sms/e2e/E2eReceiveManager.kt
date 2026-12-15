@@ -504,7 +504,16 @@ class E2eReceiveManager @Inject constructor(
                 Timber.i("E2E: fragment set %s could not be decrypted", fragment.messageId)
                 // Round 70 — repair-fed: no placeholder (see
                 // [handleFragment]). The re-probe still fires.
-                if (!fromRepair) {
+                // 2026-12-15 — internal payloads (reaction, media
+                // key, sender key, requests, mutations) mint no
+                // placeholder either: they have no bubble of
+                // their own, and the phantom row became the
+                // conversation preview's "couldn't be decrypted"
+                // for a message that was never a text. A failed
+                // TEXT still shows in the thread.
+                if (!fromRepair &&
+                    DecryptFailureRecoveryPolicy.showsPlaceholder(payload.payloadType)
+                ) {
                     insertPlaceholder(address, base64, telephonyUri, dateMs, subId)
                 }
                 probeManager.reprobeAfterDecryptFailure(address, subId)
@@ -834,9 +843,12 @@ class E2eReceiveManager @Inject constructor(
                 // had a placeholder.
                 // Edit/delete — a group mutation, like a media
                 // key, has no bubble of its own: no placeholder.
-                withPlaceholder = payload.payloadType != E2eWireFormat.PayloadType.GROUP_MEDIA_KEY &&
-                    payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_EDIT &&
-                    payload.payloadType != E2eWireFormat.PayloadType.GROUP_MESSAGE_DELETE &&
+                // 2026-12-15 — the visible-text rule
+                // ([DecryptFailureRecoveryPolicy.showsPlaceholder]):
+                // a group reaction / media key / mutation has no
+                // bubble, so it mints no placeholder either.
+                withPlaceholder =
+                DecryptFailureRecoveryPolicy.showsPlaceholder(payload.payloadType) &&
                     !fromRepair,
                 // Freshness too (2026-12-13 app-open pings): only
                 // a genuinely new message (sent within a day)

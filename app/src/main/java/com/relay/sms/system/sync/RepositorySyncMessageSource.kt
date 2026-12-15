@@ -874,6 +874,39 @@ class RepositorySyncMessageSource @Inject constructor(
                     )
                 }
             }
+            // Bulk pack chunks wait out a carrier cooldown, like
+            // the phone's own pack send: dispatching dozens of
+            // MMS into an active block only collects notices.
+            // Ordinary linked text/HD is never refused here.
+            val packChunk = chunkRefs.firstOrNull { it.kindKey == "pack" }
+            if (packChunk != null && packChunk.total > 1 &&
+                runCatching {
+                    com.relay.sms.system.carrier.CarrierBlockStore(context)
+                        .isAutomaticBlocked()
+                }.getOrDefault(false)
+            ) {
+                return@withLock SendResult.Failed(
+                    SyncProtocol.MessageFailed.SEND_FAILED,
+                    "Pack not sent: your carrier blocked messages " +
+                        "recently. Try again after Carrier-safe mode " +
+                        "turns off.",
+                )
+            }
+            // Linked-device chunks pace at the hub like phone
+            // chunks (pack chunks far slower): this seam had
+            // no pacing at all, so a desktop/tablet pack or HD
+            // burst left as fast as uploads arrived.
+            if (chunkRefs.isNotEmpty()) {
+                com.relay.sms.system.carrier.CarrierBlockStore.paceChunkSend(
+                    if (packChunk != null) {
+                        com.relay.sms.system.carrier.CarrierBlockStore
+                            .PACK_CHUNK_PACING_MS
+                    } else {
+                        com.relay.sms.system.carrier.CarrierBlockStore
+                            .CHUNK_PACING_MS
+                    },
+                )
+            }
             // HD-send recovery — retain chunk parts on the hub as
             // they pass through (tablet/desktop-initiated HD): the
             // peer's missing-chunk request lands here, not on the

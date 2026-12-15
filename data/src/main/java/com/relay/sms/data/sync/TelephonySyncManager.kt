@@ -302,6 +302,15 @@ class TelephonySyncManager @Inject constructor(
                         lastKnownDefaultSmsApp = now,
                         awaySmsWatermark = smsWatermark ?: s.advanced.awaySmsWatermark,
                         awayMmsWatermark = mmsWatermark ?: s.advanced.awayMmsWatermark,
+                        // Losing the role owes a missed-encrypted
+                        // repair on regain: fragments landing while
+                        // away are never seen by the live receiver,
+                        // and the return import skips RLY1: bodies.
+                        // The one-shot flag stranded every away
+                        // period after the first (2026-12-15: MMS
+                        // chunks imported keyless, loading forever).
+                        missedEncryptedRepairedV62 =
+                        if (losingRole) false else s.advanced.missedEncryptedRepairedV62,
                     ),
                 )
             }
