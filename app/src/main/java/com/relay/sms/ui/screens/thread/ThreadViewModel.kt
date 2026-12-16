@@ -1329,6 +1329,24 @@ class ThreadViewModel @Inject constructor(
     private val cachedSettings: StateFlow<AppSettings> get() = settings.state
 
     /**
+     * Dynamic plain-MMS payload budget (text + attachments) from
+     * the sending carrier's Android carrier config: 280 KiB
+     * fallback, 600 KiB intercarrier ceiling (recipient carrier
+     * is unknowable). Client mode keeps the fallback — the hub
+     * phone sends, and its budget is not synced to clients yet,
+     * so a tablet must not size by its own SIM.
+     */
+    private fun carrierPayloadCapBytes(): Long =
+        if (_state.value.isClientMode) {
+            CARRIER_PAYLOAD_CAP_BYTES
+        } else {
+            com.relay.sms.data.mms.CarrierMmsLimit.payloadBudgetBytes(
+                context,
+                cachedSettings.value.sending.defaultSubId,
+            )
+        }
+
+    /**
      * The HD-sending setting, for the GIF picker: a Klipy GIF in an
      * encrypted thread keeps its oversize MEDIUM rendition (and
      * chunks at send) only while HD sending is on; off, the
@@ -2423,7 +2441,7 @@ class ThreadViewModel @Inject constructor(
      * send is synchronous, the group send is async
      * ([sendTypingNow]). Round 71 — every real keystroke also
      * refreshes the idle clock ([typingLastKeystrokeAtMs]): in
-     * client mode the heartbeat stops the signal 5 s after the
+     * the heartbeat stops the signal 5 s after the
      * last one instead of heartbeating a stale draft.
      */
     private fun onTypingDraftChanged(draftEmpty: Boolean) {
@@ -2706,9 +2724,12 @@ class ThreadViewModel @Inject constructor(
      * START when due. It also watches the gates — an emptied
      * draft or a lost session stops the signal instead of
      * heartbeating into the void. Round 71 — client mode
-     * heartbeats every 4 s (the desktop's interval) and stops
-     * the signal 5 s after the last keystroke ([isTypingIdleTimedOut]);
-     * hub mode keeps the 5 s heartbeat and never idles out.
+     * heartbeats every 4 s (the desktop's interval). Every mode
+     * stops the signal 5 s after the last keystroke
+     * ([isTypingIdleTimedOut], 2026-12-15 SMS-cap audit): hub
+     * mode used to heartbeat a stale non-empty draft every 5 s
+     * forever — 720 data SMS an hour — including after leaving
+     * the thread, since nothing here checked visibility.
      */
     private fun armTypingHeartbeat() {
         typingHeartbeatJob?.cancel()
@@ -2726,7 +2747,8 @@ class ThreadViewModel @Inject constructor(
                 // void. (Named boolean, not an inline 4-way
                 // condition — Detekt's ComplexCondition threshold
                 // is 4.)
-                val stopNow = !typingActive || _state.value.draft.isBlank() ||
+                val stopNow = !typingActive || !threadVisible ||
+                    _state.value.draft.isBlank() ||
                     !canSendTyping() || isTypingIdleTimedOut()
                 if (stopNow) {
                     stopTyping()
@@ -2755,14 +2777,14 @@ class ThreadViewModel @Inject constructor(
         }
 
     /**
-     * Round 71 — whether the tablet user has gone idle: no real
-     * keystroke for 5 s (the desktop's rule). Hub mode never
-     * idles out — a non-empty draft keeps heartbeating there, as
-     * before.
+     * Whether the user has gone idle: no real keystroke for 5 s
+     * (the desktop/tablet rule, hub included since 2026-12-15).
+     * The next keystroke re-sends START, so a thinking pause
+     * costs one STOP + one START instead of a 5 s heartbeat
+     * stream for as long as the draft sits untouched.
      */
     private fun isTypingIdleTimedOut(): Boolean =
-        _state.value.isClientMode &&
-            System.currentTimeMillis() - typingLastKeystrokeAtMs >= CLIENT_TYPING_IDLE_STOP_MS
+        System.currentTimeMillis() - typingLastKeystrokeAtMs >= TYPING_IDLE_STOP_MS
 
     /**
      * Round 67 — last active / presence: the thread's presence
@@ -4239,7 +4261,7 @@ class ThreadViewModel @Inject constructor(
                 )
                 return@launch
             }
-            if (file.length() > CARRIER_PAYLOAD_CAP_BYTES) {
+            if (file.length() > carrierPayloadCapBytes()) {
                 finishOptimisticSend(optimisticId, success = false)
                 runCatching { file.delete() }
                 _events.tryEmit(Event.ShowSnackbar(snackStickerTooLarge()))
@@ -4539,7 +4561,7 @@ class ThreadViewModel @Inject constructor(
                 com.relay.sms.core.mms.MmsConstants.STICKER_FILENAME_PREFIX,
                 ignoreCase = true,
             ) &&
-            file.length() > CARRIER_PAYLOAD_CAP_BYTES &&
+            file.length() > carrierPayloadCapBytes() &&
             _state.value.pendingAttachments.all { it.chunkedMedia } &&
             cachedSettings.value.sending.effectiveChunkedHdSending &&
             isThreadEncryptedNow() &&
@@ -4640,10 +4662,11 @@ class ThreadViewModel @Inject constructor(
         val autres = enAttente.filterNot { it.mimeType.startsWith("image/") }.sumOf { it.sizeBytes } +
             (if (estImage) 0L else file.length())
         val nombreImages = enAttente.count { it.mimeType.startsWith("image/") } + (if (estImage) 1 else 0)
+        val payloadCapBytes = carrierPayloadCapBytes()
         val part = if (nombreImages == 0) {
-            CARRIER_PAYLOAD_CAP_BYTES
+            payloadCapBytes
         } else {
-            MmsAttachmentBudget.partParImage(CARRIER_PAYLOAD_CAP_BYTES, draftLen, autres, nombreImages)
+            MmsAttachmentBudget.partParImage(payloadCapBytes, draftLen, autres, nombreImages)
         }
         if (part == null) {
             runCatching { file.delete() }
@@ -4677,7 +4700,7 @@ class ThreadViewModel @Inject constructor(
             }
         }
         val projected = reequilibrees.sumOf { it.sizeBytes } + finalFile.length() + draftLen
-        if (projected > CARRIER_PAYLOAD_CAP_BYTES) {
+        if (projected > payloadCapBytes) {
             runCatching { finalFile.delete() }
             // Les images reequilibrees, elles, restent : leurs nouveaux fichiers sont valables
             // et les anciens ont ete supprimes par la compression.
@@ -4772,7 +4795,7 @@ class ThreadViewModel @Inject constructor(
             return
         }
         val totalBytes = pending.sumOf { it.sizeBytes } + textBody.length.toLong()
-        if (totalBytes > CARRIER_PAYLOAD_CAP_BYTES) {
+        if (totalBytes > carrierPayloadCapBytes()) {
             _events.tryEmit(Event.ShowSnackbar(snackAttachCapReached()))
             return
         }
@@ -6091,7 +6114,7 @@ class ThreadViewModel @Inject constructor(
         // otherwise surface the generic attach-cap refusal via
         // `MediaBudget`). The use case itself refuses again as a
         // backstop (`SendVoiceMmsUseCase.refusPrealable`).
-        if (reviewing.sizeBytes > CARRIER_PAYLOAD_CAP_BYTES) {
+        if (reviewing.sizeBytes > carrierPayloadCapBytes()) {
             _events.tryEmit(Event.ShowSnackbar(snackVoiceTooLarge()))
             return
         }
@@ -6407,10 +6430,21 @@ class ThreadViewModel @Inject constructor(
             // restarts presence when Carrier-safe flips off.
             viewModelScope.launch {
                 runCatching {
-                    com.relay.sms.system.carrier.CarrierSafeRecovery(
-                        settings,
-                        carrierBlockStore,
-                    ).check()
+                    val recovery = com.relay.sms.system.carrier
+                        .CarrierSafeRecovery(
+                            settings,
+                            carrierBlockStore,
+                            runCatching { e2eEntryPoint().noticeStore() }
+                                .getOrNull(),
+                        )
+                    // Evidence-based recovery first; then the
+                    // stale-banner self-heal — Carrier-safe
+                    // already off (manual or auto) must not
+                    // leave the cooldown banner/pill behind
+                    // while signals are flowing again.
+                    if (!recovery.check()) {
+                        recovery.reconcileCarrierSafeOff()
+                    }
                 }
             }
             // Round 67 — becoming visible starts the presence
@@ -6460,9 +6494,13 @@ class ThreadViewModel @Inject constructor(
             threadVisible = false
             activeConversationTracker.clearActive(conversationId)
             // A refused typing START's retry dies on leave too
-            // (it re-arms on the next keystroke after return).
-            typingRetryJob?.cancel()
-            typingRetryJob = null
+            // (it re-arms on the next keystroke after return),
+            // and so does a live typing signal: leaving the
+            // thread is not typing in it (2026-12-15 SMS-cap
+            // audit — the heartbeat never checked visibility,
+            // so a draft left behind heartbeated every 5 s
+            // from the back stack / background).
+            stopTyping()
             // Round 67 — leaving the thread stops the presence
             // signal (best effort: the receiver expires it after
             // 45 s without a heartbeat even if this send is lost).
@@ -6859,8 +6897,16 @@ class ThreadViewModel @Inject constructor(
                         // the pacer is process-wide, so this
                         // transfer shares one rate window with
                         // every other chunk dispatch.
-                        com.relay.sms.system.carrier.CarrierBlockStore
-                            .paceChunkSend()
+                        val chunkPermit = com.relay.sms.system.carrier
+                            .CarrierBlockStore.paceChunkSend()
+                        // Recheck after the pacing wait: a cancel
+                        // tapped during it must stop THIS chunk,
+                        // not just the next one (2026-12-15).
+                        if (hdCancelStore.isCancelled(transferId)) {
+                            chunkPermit.release()
+                            cancelledByUser = true
+                            return@withContext false
+                        }
                         val name = com.relay.sms.data.stickers.mediaChunkFileName(
                             transferId,
                             index + 1,
@@ -6881,6 +6927,14 @@ class ThreadViewModel @Inject constructor(
                             ),
                             conversationId = conversationId,
                         )
+                        // Dynamic window: the slot refills when
+                        // Android reports this chunk MMS finished.
+                        when (outcome) {
+                            is com.relay.sms.core.result.Outcome.Success ->
+                                chunkPermit.bind(outcome.value.dispatched)
+                            is com.relay.sms.core.result.Outcome.Failure ->
+                                chunkPermit.release()
+                        }
                         if (outcome is com.relay.sms.core.result.Outcome.Failure) {
                             encryptRefused = isChunkEncryptRefusal(outcome)
                             return@withContext false
@@ -7026,7 +7080,7 @@ class ThreadViewModel @Inject constructor(
                 val chunks = com.relay.sms.data.stickers.splitSingleSticker(bytes)
                     ?: return@withContext false
                 val extension = itemFile.substringAfterLast('.', "").lowercase()
-                if (extension !in setOf("webp", "png", "tgs")) return@withContext false
+                if (extension !in setOf("webp", "png", "tgs", "jpg", "jpeg", "gif")) return@withContext false
                 dispatchedTransferId = transferId
                 runCatching {
                     val previewDir = File(context.cacheDir, "chunked_media")
@@ -7064,8 +7118,12 @@ class ThreadViewModel @Inject constructor(
                             return@withContext false
                         }
                         // Cumulative chunk pacing, like HD media.
-                        com.relay.sms.system.carrier.CarrierBlockStore
-                            .paceChunkSend()
+                        val chunkPermit = com.relay.sms.system.carrier
+                            .CarrierBlockStore.paceChunkSend()
+                        if (hdCancelStore.isCancelled(transferId)) {
+                            chunkPermit.release()
+                            return@withContext false
+                        }
                         val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
                             transferId,
                             index + 1,
@@ -7086,6 +7144,12 @@ class ThreadViewModel @Inject constructor(
                             ),
                             conversationId = conversationId,
                         )
+                        when (outcome) {
+                            is com.relay.sms.core.result.Outcome.Success ->
+                                chunkPermit.bind(outcome.value.dispatched)
+                            is com.relay.sms.core.result.Outcome.Failure ->
+                                chunkPermit.release()
+                        }
                         if (outcome is com.relay.sms.core.result.Outcome.Failure) {
                             encryptRefused = isChunkEncryptRefusal(outcome)
                             return@withContext false
@@ -7327,6 +7391,15 @@ class ThreadViewModel @Inject constructor(
                         if (hdCancelStore.isCancelled(newTransferId)) {
                             return@withContext false
                         }
+                        // Same dynamic chunk window as every
+                        // other dispatch loop (this retry path
+                        // previously had no pacing at all).
+                        val chunkPermit = com.relay.sms.system.carrier
+                            .CarrierBlockStore.paceChunkSend()
+                        if (hdCancelStore.isCancelled(newTransferId)) {
+                            chunkPermit.release()
+                            return@withContext false
+                        }
                         val name = com.relay.sms.data.stickers.singleStickerChunkFileName(
                             newTransferId,
                             index + 1,
@@ -7347,6 +7420,12 @@ class ThreadViewModel @Inject constructor(
                             ),
                             conversationId = conversationId,
                         )
+                        when (outcome) {
+                            is com.relay.sms.core.result.Outcome.Success ->
+                                chunkPermit.bind(outcome.value.dispatched)
+                            is com.relay.sms.core.result.Outcome.Failure ->
+                                chunkPermit.release()
+                        }
                         if (outcome is com.relay.sms.core.result.Outcome.Failure) {
                             encryptRefused = isChunkEncryptRefusal(outcome)
                             return@withContext false
@@ -7551,13 +7630,13 @@ class ThreadViewModel @Inject constructor(
         /**
          * Round 71 — tablet typing send: the heartbeat interval in
          * client mode (the desktop's 4 s, safely inside the peer's
-         * 10 s expiry) and the idle stop (STOP 5 s after the last
-         * keystroke, the desktop's rule). Hub mode keeps the
-         * phone's 5 s heartbeat ([TypingIndicatorPolicy]) and never
-         * idles out.
+         * 10 s expiry). The idle stop (STOP 5 s after the last
+         * keystroke, the desktop's rule) applies in every mode
+         * since 2026-12-15; hub mode keeps the phone's 5 s
+         * heartbeat ([TypingIndicatorPolicy]) while typing.
          */
         const val CLIENT_TYPING_HEARTBEAT_MS: Long = 4_000L
-        const val CLIENT_TYPING_IDLE_STOP_MS: Long = 5_000L
+        const val TYPING_IDLE_STOP_MS: Long = 5_000L
 
         /**
          * Gate-restart (2026-12-14) — presence retry after a

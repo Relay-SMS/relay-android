@@ -271,6 +271,9 @@
     <string name="e2e_settings_presence_subtitle">Permite que los demás vean cuándo estás activo y cuándo estuviste activo por última vez.</string>
     <string name="e2e_settings_read_receipts_title">Recibos de lectura</string>
     <string name="e2e_settings_read_receipts_subtitle">Permite que otros usuarios de Relay vean cuándo has leído sus mensajes.</string>
+    <string name="e2e_settings_avatar_sms_title">Enviar fotos de perfil por SMS si es necesario</string>
+    <string name="e2e_settings_avatar_sms_subtitle">Desactivado de forma predeterminada. Las fotos de perfil normalmente se envían por MMS. Si MMS no está disponible, enviarlas por SMS puede usar unos 27 segmentos de texto por persona.</string>
+    <string name="e2e_settings_avatar_sms_info">Las fotos de perfil normalmente se envían por MMS, que no usa segmentos de mensajes de texto. Si no se puede usar MMS, Relay puede dividir una foto de perfil pequeña en muchas partes SMS: normalmente unos 27 segmentos por persona, y a veces más. Eso puede agotar rápidamente un límite de textos del operador. Déjalo desactivado para omitir las partes SMS; tu nombre seguirá actualizándose, las fotos de perfil seguirán enviándose por MMS cuando sea posible y seguirás recibiendo las fotos de perfil de otras personas.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -627,7 +630,7 @@
     <string name="settings_voice_compatible_title">Compatible voice format</string>
     <string name="settings_voice_compatible_desc">Record voice messages in the older narrowband format (AMR-NB) for maximum carrier compatibility. Off by default: recordings use the clearer wideband format (AMR-WB).</string>
     <string name="settings_voice_limit_title">Limit voice message length</string>
-    <string name="settings_voice_limit_desc">Stop recordings automatically at 2 minutes (280 KB), the old limit. Off by default: recordings run until you stop them. A message over the 280 KB MMS cap cannot be sent.</string>
+    <string name="settings_voice_limit_desc">Stop recordings automatically at 2 minutes (280 KB), the old limit. Off by default: recordings run until you stop them. A message over the MMS size limit cannot be sent.</string>
     <string name="settings_group_mms">MMS de grupo</string>
     <string name="settings_group_mms_hint">Un solo MMS para todos, y cada respuesta vuelve al grupo. Los mensajes enviados desde un grupo salen entonces siempre como MMS, texto incluido. Configure «Mi número de teléfono» para que los mensajes de grupo recibidos puedan dejarle fuera de la lista de miembros.</string>
     <string name="settings_my_number">Mi número de teléfono</string>
@@ -1087,7 +1090,7 @@
     <string name="about_support_desc">Una donación ayuda a mantener la app gratuita, sin publicidad ni rastreadores</string>
     <string name="license_notice_heading">© 2026 Relay. All rights reserved.</string>
     <string name="license_notice_body">The original application interface, user experience design, visual assets, branding, and original design implementations are the intellectual property of Relay and its respective copyright holder.\n\nThese original works may not be copied, reproduced, redistributed, or used in another product without prior written permission, except where otherwise permitted by applicable law.\n\nThis application incorporates portions of SMS Tech, Copyright © Patrice Haltaya, licensed under the Apache License, Version 2.0.\n\nSee the accompanying license and third-party notices for additional information.</string>
-    <string name="twemoji_attribution">Emoji and sticker artwork: Twemoji (jdecked/twemoji fork), Copyright Twitter, Inc. and contributors, licensed under CC-BY 4.0. Source: https://github.com/jdecked/twemoji</string>
+    <string name="twemoji_attribution">Sticker artwork: Twemoji (jdecked/twemoji fork), Copyright Twitter, Inc. and contributors, licensed under CC-BY 4.0. Source: https://github.com/jdecked/twemoji</string>
     <string name="about_privacy">Política de privacidad</string>
     <string name="about_terms">Condiciones de uso</string>
 
@@ -1181,8 +1184,8 @@
     <!-- v1.14.8 ARCH-M2 — thread snackbars (i18n) — extracted from hardcoded VM strings. -->
     <string name="snack_thread_max_duration">Límite alcanzado: %1$d s</string>
     <string name="snack_thread_attach_copy_failed">No se puede leer el archivo adjunto</string>
-    <string name="snack_thread_attach_cap_reached">Límite del MMS alcanzado (280 KB). Quite un archivo adjunto o acorte el texto.</string>
-    <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
+    <string name="snack_thread_attach_cap_reached">Límite del MMS alcanzado. Quite un archivo adjunto o acorte el texto.</string>
+    <string name="snack_thread_voice_too_large">Voice message is too large to send. Record a shorter message.</string>
     <string name="snack_thread_voice_sent">Mensaje de voz enviado</string>
     <string name="snack_thread_numbers_blocked">Número(s) bloqueados</string>
     <!-- v1.25.3 (audit M21) — the trash icon used to unblock instantly on a single tap. -->
@@ -1268,7 +1271,7 @@
     <string name="sticker_pack_error_no_valid">No se han encontrado pegatinas utilizables.</string>
     <string name="sticker_pack_error_not_transparent">Una pegatina de este paquete no tiene fondo transparente.</string>
     <string name="sticker_pack_error_too_many">Este paquete contiene más de 200 pegatinas.</string>
-    <string name="sticker_pack_error_unsupported">Una pegatina de este paquete no es WebP, PNG ni Telegram (.tgs).</string>
+    <string name="sticker_pack_error_unsupported">No se encontraron stickers utilizables en ese paquete.</string>
     <string name="sticker_pack_gate_refused">Crear tu propio paquete de stickers requiere Relay Pro. Los paquetes de Signal y Telegram, y los que te envíen, siguen siendo gratuitos.</string>
     <string name="sticker_pack_limit_title">Demasiados paquetes instalados</string>
     <string name="sticker_pack_limit_body">Estás usando la versión gratuita de Relay, que admite hasta 3 paquetes de stickers a la vez. Elimina los paquetes extra o pásate a Pro para tener paquetes ilimitados.</string>
@@ -1300,12 +1303,13 @@
     <string name="sticker_pack_tap_change">Toca para cambiar el emoji o renombrar</string>
     <string name="sticker_pack_remove_sticker_title">¿Quitar este sticker?</string>
     <string name="sticker_pack_rename_sticker">Renombrar sticker</string>
-    <string name="sticker_pack_install_telegram_body">Relay no puede descargar paquetes directamente desde Telegram. Pegue el enlace de Telegram en z.tools o ConvertStickers.com, descargue el ZIP y luego elija ese ZIP aquí. Añadir paquetes de Telegram es gratuito.</string>
+    <string name="sticker_pack_install_telegram_body">Relay no pudo descargar este paquete ahora mismo. Pegue el enlace de Telegram en z.tools o ConvertStickers.com, descargue el ZIP y luego elija ese ZIP aquí. Añadir paquetes de Telegram es gratuito.</string>
     <string name="sticker_pack_choose_telegram_zip">Elegir ZIP de Telegram</string>
-    <string name="sticker_pack_install_telegram_title">Los paquetes de Telegram deben convertirse primero</string>
+    <string name="sticker_pack_install_telegram_title">No se pudo descargar este paquete de Telegram</string>
     <string name="sticker_pack_install_title">Añadir un paquete de pegatinas</string>
     <string name="sticker_pack_installed">Paquete añadido</string>
     <string name="sticker_pack_installing">Añadiendo paquete…</string>
+    <string name="sticker_pack_downloading_progress">Descargando stickers… %1$d de %2$d</string>
     <string name="sticker_pack_relay_title">Relay Mix</string>
     <string name="sticker_pack_remove">Eliminar el paquete</string>
     <string name="sticker_pack_remove_body">“%1$s” se eliminará de este teléfono. Las pegatinas que ya ha enviado no se verán afectadas.</string>
@@ -1347,7 +1351,7 @@
     <string name="carrier_cooldown_banner">Pausa del operador: señales automáticas de Relay en pausa; tus textos y multimedia HD se siguen enviando. Toca para saber más.</string>
     <string name="carrier_cooldown_banner_automatic">Pausa del operador: señales automáticas de Relay en pausa; tus textos y multimedia HD se siguen enviando. Toca para saber más.</string>
     <string name="sticker_send_failed">No se ha podido enviar esta pegatina.</string>
-    <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla (más de 280 KB). Si tuvieran Relay, podría enviarse por partes.</string>
+    <string name="sticker_too_large">Esta pegatina es demasiado grande para enviarla. Si tuvieran Relay, podría enviarse por partes.</string>
     <string name="sticker_over_parts_cap">Esta pegatina es demasiado grande para enviarla, incluso por partes.</string>
     <string name="media_lower_quality_note">Es grande, así que se enviará en menor calidad, aún mejor que un MMS normal.</string>
     <string name="media_lower_quality_failed">No se pudo preparar en menor calidad, así que no se envió.</string>
@@ -1919,7 +1923,8 @@
     <string name="pro_key_scan_invalid">Ese código QR no es una clave de licencia de Relay.</string>
     <string name="pro_key_scan_hint">Apunte la cámara al código QR de su clave de licencia.</string>
     <string name="pro_key_scan_title">Escanee su clave de licencia</string>
-    <string name="pro_key_scan">Escanear QR</string>
+    <string name="pro_key_scan">Escanear código QR</string>
+    <string name="pro_key_scan_subtitle">En tu cuenta en getrelaysms.com</string>
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">La sincronización en la nube entre tus dispositivos por internet.</string>
     <string name="pro_cloud_button">Próximamente</string>
@@ -2020,4 +2025,28 @@
     <string name="about_help_carrier_step1">Si tu operador marcó tu línea por envíos rápidos o grandes, el bloqueo es temporal: normalmente 24–48 horas</string>
     <string name="about_help_carrier_step2">Mientras tanto, Relay pausa solo sus señales automáticas —presencia, escritura y confirmaciones de lectura—; tus textos y multimedia HD se siguen enviando, aunque el operador puede bloquearlos</string>
     <string name="about_help_carrier_step3">El modo Carrier-safe se activa solo y se desactiva cuando los mensajes vuelven a funcionar o termina la pausa; también puedes desactivarlo en Ajustes → Envío</string>
+    <string name="settings_sms_counter_title">Segmentos SMS cifrados este mes</string>
+    <string name="settings_sms_counter_body">%1$d en total · %2$d mensajes · %3$d automáticos · %4$d claves de medios · %5$d MMS enviados por separado. Cuenta los segmentos entregados a la radio para comunicación cifrada; los SMS normales no se cuentan. Se reinicia cada mes. Toca para reiniciar.</string>
+    <string name="settings_sms_counter_reset_title">¿Reiniciar el contador?</string>
+    <string name="settings_sms_counter_reset_body">Esto pone a cero el recuento de segmentos SMS cifrados de este mes en este dispositivo.</string>
+    <string name="details_sms_counter">Segmentos SMS cifrados este mes: %1$d</string>
+    <string name="settings_diagnostics">Diagnóstico</string>
+    <string name="diagnostics_title">Diagnóstico de mensajería Relay</string>
+    <string name="diagnostics_sms_segments">Segmentos SMS enviados</string>
+    <string name="diagnostics_encrypted_messages">Mensajes cifrados enviados</string>
+    <string name="diagnostics_average_segments">Segmentos medios por mensaje</string>
+    <string name="diagnostics_mms_messages">Mensajes MMS enviados</string>
+    <string name="diagnostics_message_segments">Segmentos de mensajes</string>
+    <string name="diagnostics_automatic_segments">Segmentos de señales automáticas</string>
+    <string name="diagnostics_media_key_segments">Segmentos de claves de medios</string>
+    <string name="diagnostics_month">Mes</string>
+    <string name="diagnostics_note">Cuenta los segmentos entregados a la radio para comunicación cifrada este mes, incluidas las señales automáticas. Los SMS normales no se cuentan y los MMS se muestran por separado. Se reinicia cada mes; guardado solo en este dispositivo.</string>
+    <string name="settings_relay_only">Solo Relay</string>
+    <string name="diagnostics_cycle_started">Inicio del ciclo</string>
+    <string name="diagnostics_next_reset">Próximo reinicio</string>
+    <string name="diagnostics_reset_day">Día de reinicio</string>
+    <string name="diagnostics_reset_day_value">Día %1$d de cada mes</string>
+    <string name="diagnostics_reset_now">Reiniciar ahora</string>
+    <string name="diagnostics_reset_now_subtitle">Pone los conteos a cero y empieza un ciclo nuevo hoy</string>
+    <string name="sticker_pack_import_summary">%1$d stickers listos · %2$d convertidos · %3$d omitidos</string>
 </resources>
