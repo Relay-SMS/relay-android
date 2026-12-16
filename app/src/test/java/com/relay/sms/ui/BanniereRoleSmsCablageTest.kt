@@ -35,6 +35,10 @@ class BanniereRoleSmsCablageTest {
             val candidat = File(dossier, "app/src/main/java/com/relay/sms/ui/screens")
             if (candidat.isDirectory) return File(dossier, "app")
             if (File(dossier, "src/main/java/com/relay/sms/ui/screens").isDirectory) return dossier
+            // Harnais local : le dépôt est un frère du dossier de
+            // travail (relay-rename), jamais un ancêtre.
+            val frere = File(dossier, "relay-rename/app/src/main/java/com/relay/sms/ui/screens")
+            if (frere.isDirectory) return File(dossier, "relay-rename/app")
             dossier = dossier.parentFile
         }
         error("racine du module introuvable depuis ${File("").absolutePath}")

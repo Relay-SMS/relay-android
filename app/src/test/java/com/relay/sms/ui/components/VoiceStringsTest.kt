@@ -34,8 +34,8 @@ class VoiceStringsTest {
                 "maximum carrier compatibility. Off by default: recordings use the clearer wideband format (AMR-WB).",
             "settings_voice_limit_title" to "Limit voice message length",
             "settings_voice_limit_desc" to "Stop recordings automatically at 2 minutes (280 KB), the old limit. " +
-                "Off by default: recordings run until you stop them. A message over the 280 KB MMS cap cannot be sent.",
-            "snack_thread_voice_too_large" to "Voice message is too large to send (280 KB limit). " +
+                "Off by default: recordings run until you stop them. A message over the MMS size limit cannot be sent.",
+            "snack_thread_voice_too_large" to "Voice message is too large to send. " +
                 "Record a shorter message.",
         )
     }

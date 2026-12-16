@@ -166,6 +166,12 @@ internal fun conversation(id: Long, addressesCsv: String): ConversationEntity {
     val conv = mockk<ConversationEntity>()
     every { conv.id } returns id
     every { conv.addressesCsv } returns addressesCsv
+    // Hub signal gate (2026-12-16): linked-device presence /
+    // typing / read-receipt frames check Vault / left / blocked
+    // before forwarding — the default fixture is an open thread.
+    every { conv.inVault } returns false
+    every { conv.groupLeftAt } returns null
+    every { conv.groupBlockedAt } returns null
     return conv
 }
 
