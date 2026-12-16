@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,10 +59,18 @@ fun MessagingDiagnosticsContent(
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     var resetDayPickerOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { viewModel.refresh() }
-    val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-        .withLocale(Locale.getDefault())
-    val numberFormat = NumberFormat.getIntegerInstance(Locale.getDefault())
-    val average = String.format(Locale.getDefault(), "%.1f", snapshot.averageSegmentsPerMessage)
+    // Observable locale from the configuration, not Locale.getDefault():
+    // lint NonObservableLocale, and the formatters must follow an in-app
+    // language change. Same pattern as rememberChatFormatters.
+    val locales = LocalConfiguration.current.locales
+    val locale = remember(locales) {
+        if (locales.isEmpty) Locale.getDefault() else locales.get(0)
+    }
+    val dateFormat = remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    }
+    val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+    val average = String.format(locale, "%.1f", snapshot.averageSegmentsPerMessage)
 
     Column(
         modifier = Modifier
