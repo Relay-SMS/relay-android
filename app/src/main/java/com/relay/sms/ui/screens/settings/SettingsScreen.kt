@@ -53,6 +53,8 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.DoneAll
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PersonOff
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Phone
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
@@ -123,6 +126,7 @@ import com.relay.sms.ui.components.RelayPickerOption
 import com.relay.sms.ui.components.RelayPillButton
 import com.relay.sms.ui.components.RelayPrimaryButton
 import com.relay.sms.ui.components.RelaySettingRow
+import com.relay.sms.ui.components.RelaySectionLabel
 import com.relay.sms.ui.components.RelaySettingsGroup
 import com.relay.sms.ui.components.RelaySwitchRow
 import com.relay.sms.ui.components.RelayTextButton
@@ -319,8 +323,12 @@ fun SettingsScreen(
     // dialogs — the security dialogs stay at this level so their event
     // collection and snackbars keep working). `null` = the landing.
     var openSection by remember { mutableStateOf<SettingsSection?>(null) }
+    // Diagnostics (2026-12-15): a sub-screen of Sending, reached
+    // from its bottom row; back returns to Sending.
+    var showDiagnostics by remember { mutableStateOf(false) }
     // Round 24 — system back returns to the landing instead of leaving Settings.
-    BackHandler(enabled = openSection != null) { openSection = null }
+    BackHandler(enabled = showDiagnostics) { showDiagnostics = false }
+    BackHandler(enabled = openSection != null && !showDiagnostics) { openSection = null }
     // Round 24 — a decoy session engaging while the Backup sub-screen is open
     // drops back to the landing: Backup is hidden in a decoy, like Linked devices.
     LaunchedEffect(isPanicDecoy) {
@@ -345,14 +353,26 @@ fun SettingsScreen(
                 // sub-screen (the old section labels went away with the
                 // single-page layout); the landing keeps "Settings".
                 title = {
-                    Text(stringResource(openSection?.titleRes ?: R.string.settings_title))
+                    Text(
+                        stringResource(
+                            if (showDiagnostics) {
+                                R.string.settings_diagnostics
+                            } else {
+                                openSection?.titleRes ?: R.string.settings_title
+                            },
+                        ),
+                    )
                 },
                 navigationIcon = {
                     IconButton(
                         onClick = {
                             // Round 24 — back from a sub-screen returns to
                             // the landing; back from the landing leaves Settings.
-                            if (openSection == null) onBack() else openSection = null
+                            when {
+                                showDiagnostics -> showDiagnostics = false
+                                openSection == null -> onBack()
+                                else -> openSection = null
+                            }
                         },
                     ) {
                         Icon(
@@ -445,13 +465,19 @@ fun SettingsScreen(
                     )
                 }
                 SettingsSection.SENDING -> SettingsPageColumn(padding) {
-                    SendingSectionContent(
-                        sending = state.sending,
-                        onUpdate = viewModel::update,
-                        onOpenDefaultRegionPicker = { dialogs.defaultRegionPickerOpen = true },
-                        onOpenReactionFormatPicker = { dialogs.reactionFormatPickerOpen = true },
-                        onOpenSendDelayPicker = { dialogs.sendDelayPickerOpen = true },
-                    )
+                    if (showDiagnostics) {
+                        MessagingDiagnosticsContent()
+                    } else {
+                        SendingSectionContent(
+                            sending = state.sending,
+                            encryption = state.encryption,
+                            onUpdate = viewModel::update,
+                            onOpenDefaultRegionPicker = { dialogs.defaultRegionPickerOpen = true },
+                            onOpenReactionFormatPicker = { dialogs.reactionFormatPickerOpen = true },
+                            onOpenSendDelayPicker = { dialogs.sendDelayPickerOpen = true },
+                            onOpenDiagnostics = { showDiagnostics = true },
+                        )
+                    }
                 }
                 SettingsSection.NOTIFICATIONS -> SettingsPageColumn(padding) {
                     NotificationsSection(
@@ -807,12 +833,14 @@ private fun AppearanceSectionContent(
 @Composable
 private fun SendingSectionContent(
     sending: com.relay.sms.domain.settings.SendingSettings,
+    encryption: com.relay.sms.domain.settings.EncryptionSettings,
     onUpdate: (
         transform: (com.relay.sms.domain.settings.AppSettings) -> com.relay.sms.domain.settings.AppSettings,
     ) -> Unit,
     onOpenDefaultRegionPicker: () -> Unit,
     onOpenReactionFormatPicker: () -> Unit,
     onOpenSendDelayPicker: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
 ) {
     // Round 12 — the group's conditional rows (Reaction format,
     // Sender name) are `if`-guarded inside the group's content
@@ -835,36 +863,6 @@ private fun SendingSectionContent(
                     onCheckedChange = { v ->
                         onUpdate { it.copy(sending = it.sending.copy(deliveryReports = v)) }
                     },
-                )
-            }
-            item {
-                RelaySwitchRow(
-                    iconPainter = painterResource(R.drawable.ic_image_outline),
-                    title = stringResource(R.string.settings_chunked_hd_title),
-                    checked = sending.chunkedHdSending,
-                    onCheckedChange = { v ->
-                        // HD only: this toggle neither enters nor
-                        // leaves Carrier-safe mode.
-                        onUpdate {
-                            it.copy(
-                                sending = it.sending.copy(
-                                    chunkedHdSending = v,
-                                ),
-                            )
-                        }
-                    },
-                    infoText = stringResource(R.string.settings_chunked_hd_desc),
-                )
-            }
-            item {
-                RelaySwitchRow(
-                    iconPainter = painterResource(R.drawable.ic_image_outline),
-                    title = stringResource(R.string.settings_carrier_safe_title),
-                    checked = sending.carrierSafeMode,
-                    onCheckedChange = { v ->
-                        onUpdate { it.copy(sending = it.sending.copy(carrierSafeMode = v)) }
-                    },
-                    infoText = stringResource(R.string.settings_carrier_safe_desc),
                 )
             }
             // Round 62 — delayed sending: hold a composer send for a
@@ -1023,6 +1021,108 @@ private fun SendingSectionContent(
                 }
             }
         }
+    }
+    // Relay only (Kristin, 2026-12-15): everything that only
+    // works Relay-to-Relay, in one titled group at the bottom
+    // of Sending — HD, carrier-safe, typing, presence, read
+    // receipts, avatar SMS fallback, diagnostics. Values and
+    // defaults are unchanged; typing/presence/receipts/avatar
+    // moved here from Encryption.
+    RelaySectionLabel(text = stringResource(R.string.settings_relay_only))
+    RelaySettingsGroup {
+            item {
+                RelaySwitchRow(
+                    iconPainter = painterResource(R.drawable.ic_image_outline),
+                    title = stringResource(R.string.settings_chunked_hd_title),
+                    checked = sending.chunkedHdSending,
+                    onCheckedChange = { v ->
+                        // HD only: this toggle neither enters nor
+                        // leaves Carrier-safe mode.
+                        onUpdate {
+                            it.copy(
+                                sending = it.sending.copy(
+                                    chunkedHdSending = v,
+                                ),
+                            )
+                        }
+                    },
+                    infoText = stringResource(R.string.settings_chunked_hd_desc),
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    iconPainter = painterResource(R.drawable.ic_image_outline),
+                    title = stringResource(R.string.settings_carrier_safe_title),
+                    checked = sending.carrierSafeMode,
+                    onCheckedChange = { v ->
+                        onUpdate { it.copy(sending = it.sending.copy(carrierSafeMode = v)) }
+                    },
+                    infoText = stringResource(R.string.settings_carrier_safe_desc),
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.MoreHoriz,
+                    title = stringResource(R.string.e2e_settings_typing_title),
+                    subtitle = stringResource(R.string.e2e_settings_typing_subtitle),
+                    checked = encryption.typingIndicators,
+                    onCheckedChange = { v ->
+                        onUpdate {
+                            it.copy(encryption = it.encryption.copy(typingIndicators = v))
+                        }
+                    },
+                    infoText = stringResource(R.string.settings_typing_indicators_info),
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.Visibility,
+                    title = stringResource(R.string.e2e_settings_presence_title),
+                    subtitle = stringResource(R.string.e2e_settings_presence_subtitle),
+                    checked = encryption.presenceIndicators,
+                    onCheckedChange = { v ->
+                        onUpdate {
+                            it.copy(encryption = it.encryption.copy(presenceIndicators = v))
+                        }
+                    },
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.DoneAll,
+                    title = stringResource(R.string.e2e_settings_read_receipts_title),
+                    subtitle = stringResource(R.string.e2e_settings_read_receipts_subtitle),
+                    checked = encryption.readReceipts,
+                    onCheckedChange = { v ->
+                        onUpdate {
+                            it.copy(encryption = it.encryption.copy(readReceipts = v))
+                        }
+                    },
+                )
+            }
+            item {
+                RelaySwitchRow(
+                    icon = Icons.Outlined.PersonOutline,
+                    title = stringResource(R.string.e2e_settings_avatar_sms_title),
+                    subtitle = stringResource(R.string.e2e_settings_avatar_sms_subtitle),
+                    checked = encryption.avatarSmsFallback,
+                    onCheckedChange = { v ->
+                        onUpdate {
+                            it.copy(encryption = it.encryption.copy(avatarSmsFallback = v))
+                        }
+                    },
+                    infoText = stringResource(R.string.e2e_settings_avatar_sms_info),
+                )
+            }
+            // Diagnostics (2026-12-15): encrypted-SMS segment
+            // counts, at the bottom of Sending.
+            item(onClick = onOpenDiagnostics) {
+                RelaySettingRow(
+                    icon = Icons.Outlined.Sms,
+                    title = stringResource(R.string.settings_diagnostics),
+                    chevron = true,
+                )
+            }
     }
 }
 

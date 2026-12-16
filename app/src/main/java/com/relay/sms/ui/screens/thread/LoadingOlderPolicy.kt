@@ -60,3 +60,34 @@ internal fun shouldAutoLoadOlder(
     isLoadingOlder: Boolean,
     isScrollInProgress: Boolean,
 ): Boolean = nearTop && hasMore && !isLoadingOlder && isScrollInProgress
+
+/**
+ * The scroll-down arrow latch. It turns ON once the estimated
+ * scroll-up distance reaches a full viewport, and turns OFF
+ * only at (or one item from) the bottom — never on the
+ * estimate falling back under a threshold.
+ *
+ * The estimate multiplies the first visible index by the
+ * VISIBLE items' average height. Around tall grouped media
+ * that average is huge; a screen later, among short texts, it
+ * collapses — so the estimate can fall under any fixed
+ * fraction of a viewport while the reader is still many
+ * screens up, and the arrow vanished at the same spot every
+ * time (Kristin 2026-12-15, still there after the 55%
+ * hysteresis). Index-based release cannot wobble: the first
+ * visible index only returns to the leading items when the
+ * reader actually scrolls back to the newest message.
+ */
+internal fun scrollArrowLatched(
+    previous: Boolean,
+    isAtBottom: Boolean,
+    firstVisibleIndex: Int,
+    leadingItemCount: Int,
+    scrolledPx: Float,
+    viewportHeightPx: Int,
+): Boolean = when {
+    isAtBottom || viewportHeightPx <= 0 -> false
+    firstVisibleIndex <= leadingItemCount + 1 -> false
+    scrolledPx >= viewportHeightPx -> true
+    else -> previous
+}

@@ -153,6 +153,8 @@ class EncryptionSettingsViewModel @Inject constructor(
          * .readReceipts]).
          */
         val readReceipts: Boolean = true,
+        /** Avatar SMS fallback, OFF by default (2026-12-15). */
+        val avatarSmsFallback: Boolean = false,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -207,6 +209,7 @@ class EncryptionSettingsViewModel @Inject constructor(
                 val typing = appSettings.encryption.typingIndicators
                 val presence = appSettings.encryption.presenceIndicators
                 val receipts = appSettings.encryption.readReceipts
+                val avatarFallback = appSettings.encryption.avatarSmsFallback
                 val clientMode = appSettings.mode == DeviceMode.CLIENT
                 _state.update {
                     it.copy(
@@ -214,6 +217,7 @@ class EncryptionSettingsViewModel @Inject constructor(
                         typingIndicators = typing,
                         presenceIndicators = presence,
                         readReceipts = receipts,
+                        avatarSmsFallback = avatarFallback,
                         isClientMode = clientMode,
                     )
                 }
@@ -254,6 +258,17 @@ class EncryptionSettingsViewModel @Inject constructor(
             settings.update {
                 it.copy(
                     encryption = it.encryption.copy(presenceIndicators = enabled),
+                )
+            }
+        }
+    }
+
+    /** Flips the avatar SMS fallback (whether avatar chunks may go by SMS). */
+    fun setAvatarSmsFallback(enabled: Boolean) {
+        viewModelScope.launch(io) {
+            settings.update {
+                it.copy(
+                    encryption = it.encryption.copy(avatarSmsFallback = enabled),
                 )
             }
         }

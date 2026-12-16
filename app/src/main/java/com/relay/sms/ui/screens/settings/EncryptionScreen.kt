@@ -18,14 +18,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -219,9 +216,9 @@ fun EncryptionScreen(
             // the other side initiates.
             // GAP 11 — a linked device never probes: the hub owns
             // discovery, so the toggle hides in client mode instead
-            // of writing a setting nothing acts on. Typing, presence
-            // and read receipts stay — they gate what this device
-            // sends through the hub.
+            // of writing a setting nothing acts on. Typing, presence,
+            // read receipts and avatar SMS fallback live in
+            // Settings → Sending → Relay only (Kristin, 2026-12-15).
             RelaySettingsGroup {
                 if (!state.isClientMode) {
                     item {
@@ -233,58 +230,6 @@ fun EncryptionScreen(
                             onCheckedChange = { viewModel.setAutoDiscoverRelayContacts(it) },
                         )
                     }
-                }
-                // Round 62 — typing indicators (Relay-to-Relay,
-                // data SMS): a sending-only toggle (round 72) —
-                // off stops THIS phone sending its typing, and
-                // the peer's typing still shows.
-                // Round 65 — MOVED to Settings → Sending: Kristin
-                // looked for it there, and it is a Sending setting
-                // in spirit (it decides what goes out with every
-                // keystroke). The setting itself is unchanged.
-                // Round 67 — MOVED BACK here: typing only works
-                // Relay-to-Relay, so Encryption is the clearer home
-                // (this reverses round 65 item 4). The tap-for-popup
-                // pattern is the same as "Private screen": the
-                // chevron before the switch opens a dialog with the
-                // info text, which explains that typing sends a tiny
-                // invisible data message — not a visible text — and
-                // only to people on Relay.
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.MoreHoriz,
-                        title = stringResource(R.string.e2e_settings_typing_title),
-                        subtitle = stringResource(R.string.e2e_settings_typing_subtitle),
-                        checked = state.typingIndicators,
-                        onCheckedChange = { viewModel.setTypingIndicators(it) },
-                        infoText = stringResource(R.string.settings_typing_indicators_info),
-                    )
-                }
-                // Round 67 — presence / last-active (Relay-to-Relay,
-                // data SMS), right below typing indicators: a
-                // sending-only toggle (round 72), like typing.
-                // ON by default.
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.Visibility,
-                        title = stringResource(R.string.e2e_settings_presence_title),
-                        subtitle = stringResource(R.string.e2e_settings_presence_subtitle),
-                        checked = state.presenceIndicators,
-                        onCheckedChange = { viewModel.setPresenceIndicators(it) },
-                    )
-                }
-                // Round 68 — read receipts (Relay-to-Relay, data
-                // SMS), right below presence: a SEPARATE toggle, not
-                // folded into presence — it controls whether this
-                // phone sends read receipts. ON by default.
-                item {
-                    RelaySwitchRow(
-                        icon = Icons.Outlined.DoneAll,
-                        title = stringResource(R.string.e2e_settings_read_receipts_title),
-                        subtitle = stringResource(R.string.e2e_settings_read_receipts_subtitle),
-                        checked = state.readReceipts,
-                        onCheckedChange = { viewModel.setReadReceipts(it) },
-                    )
                 }
             }
         }

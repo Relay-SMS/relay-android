@@ -95,6 +95,10 @@ class SettingsViewModel @Inject constructor(
     // drops profile writes, a null sender skips the push.
     private val ownProfileRepository: OwnProfileRepository? = null,
     private val profileSender: ProfileSender? = null,
+    // Carrier-blocked banner/pill notices: leaving Carrier-safe
+    // deletes them with the timed pause, so the thread banner
+    // cannot outlive the toggle. Nullable like the seams above.
+    private val noticeStore: com.relay.sms.e2e.E2eNoticeStore? = null,
 ) : ViewModel() {
 
     /** One-shot UI events (snackbar après purge bloqués + after history cleanup). Buffered so a rapid tap pair is OK. */
@@ -465,8 +469,11 @@ class SettingsViewModel @Inject constructor(
             after?.sending?.carrierSafeMode == false
         if (leftCarrierSafe) {
             runCatching {
-                com.relay.sms.system.carrier.CarrierBlockStore(context)
-                    .clearCarrierSafeEpisode()
+                com.relay.sms.system.carrier.CarrierSafeRecovery(
+                    settings,
+                    com.relay.sms.system.carrier.CarrierBlockStore(context),
+                    noticeStore,
+                ).clearEpisode()
             }
         }
     }

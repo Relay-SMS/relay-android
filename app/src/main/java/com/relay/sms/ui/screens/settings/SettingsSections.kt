@@ -236,23 +236,28 @@ enum class SettingsItem(
         SettingsSection.ENCRYPTION,
     ),
 
-    // Round 67 — the typing-indicators toggle (moved back here from
-    // Sending, where round 65 put it) and the presence / last-active
-    // toggle, both on the Encryption screen.
+    // Typing / presence / read receipts / avatar SMS fallback:
+    // Settings → Sending → Relay only (Kristin, 2026-12-15).
     SECURITY_E2E_TYPING_INDICATORS(
         "encryption.typingIndicators",
-        SettingsSection.ENCRYPTION,
+        SettingsSection.SENDING,
     ),
     SECURITY_E2E_PRESENCE_INDICATORS(
         "encryption.presenceIndicators",
-        SettingsSection.ENCRYPTION,
+        SettingsSection.SENDING,
     ),
 
-    // Round 68 — the read-receipts toggle, on the Encryption
-    // screen right below presence.
+    // Read receipts, below presence in Relay only.
     SECURITY_E2E_READ_RECEIPTS(
         "encryption.readReceipts",
-        SettingsSection.ENCRYPTION,
+        SettingsSection.SENDING,
+    ),
+
+    // Avatar SMS fallback (2026-12-15), Relay only below read
+    // receipts, off by default.
+    SECURITY_E2E_AVATAR_SMS_FALLBACK(
+        "encryption.avatarSmsFallback",
+        SettingsSection.SENDING,
     ),
 
     // Backup — all three rows open screens that already exist.

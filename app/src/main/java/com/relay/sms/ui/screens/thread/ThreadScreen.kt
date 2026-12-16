@@ -158,8 +158,10 @@ import com.relay.sms.core.ext.formatPhoneNumberForDisplay
 import com.relay.sms.core.result.AppError
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.data.stickers.SignalPackMessage
+import com.relay.sms.data.stickers.TelegramPackMessage
 import com.relay.sms.data.stickers.hideSignalPackLink
 import com.relay.sms.data.stickers.parseSignalPackMessage
+import com.relay.sms.data.stickers.parseTelegramPackMessage
 import com.relay.sms.data.voice.VoicePlaybackController
 import com.relay.sms.diagnostics.FrameGapStats
 import com.relay.sms.diagnostics.ThreadOpenTrace
@@ -175,6 +177,7 @@ import com.relay.sms.e2e.GroupEncryptionState
 import com.relay.sms.e2e.PeerProfileResolver
 import com.relay.sms.smartactions.SmartActionIntents
 import com.relay.sms.stickers.SignalStickerPackBubble
+import com.relay.sms.stickers.TelegramStickerPackBubble
 import com.relay.sms.stickers.StickerPackBubble
 import com.relay.sms.stickers.StickerPackOfferHost
 import com.relay.sms.stickers.StickerPackPickerHost
@@ -2347,39 +2350,61 @@ fun ThreadScreen(
         // `isAtBottom` short-circuits it (a tall first item can
         // push the estimate over the line while the newest
         // message is still visible).
-        // Kristin 2026-12-15 — the arrow disappeared and
-        // reappeared while scrolled up: the estimate below uses
-        // the VISIBLE items' average height, which shifts as
-        // tall media and short texts enter and leave the
-        // viewport, so a single hard threshold crossed back and
-        // forth without the user scrolling. Hysteresis fixes it:
-        // the arrow latches ON at a full screen of scroll-up and
-        // only latches OFF once clearly back near the bottom
-        // (under 55% of a screen, or at the bottom outright), so
-        // estimate wobble around either line cannot flicker it.
+        // Kristin 2026-12-15 — the arrow disappeared at the
+        // same spot every scroll-up, then came back: the
+        // estimate below uses the VISIBLE items' average
+        // height, which is huge around tall grouped media and
+        // collapses among short texts, so it fell back under
+        // the 55% hysteresis line while still many screens up.
+        // The latch ([scrollArrowLatched]) now releases only
+        // at the bottom by INDEX, which cannot wobble.
         val scrolledUpEstimate by remember {
             androidx.compose.runtime.derivedStateOf {
                 val info = listState.layoutInfo
                 val viewportHeight = info.viewportSize.height
                 val visible = info.visibleItemsInfo
                 if (viewportHeight <= 0 || visible.isEmpty()) {
-                    return@derivedStateOf 0f to 0
+                    return@derivedStateOf Triple(0f, 0, 0)
                 }
                 val first = visible.first()
                 val avgHeight = visible.sumOf { it.size }.toFloat() / visible.size
                 val belowHeight = first.index * avgHeight
                 val scrolledPx = (first.offset + first.size - viewportHeight) + belowHeight
-                scrolledPx to viewportHeight
+                Triple(scrolledPx, viewportHeight, first.index)
             }
         }
         var scrolledUpAtLeastOneScreen by remember { mutableStateOf(false) }
-        LaunchedEffect(scrolledUpEstimate, isAtBottom) {
-            val (scrolledPx, viewportHeight) = scrolledUpEstimate
-            scrolledUpAtLeastOneScreen = when {
-                isAtBottom || viewportHeight <= 0 -> false
-                scrolledPx >= viewportHeight -> true
-                scrolledPx < viewportHeight * 0.55f -> false
-                else -> scrolledUpAtLeastOneScreen
+        // Toggle-only diagnostics (Settings → Advanced → Thread
+        // diagnostics): arrow latch transitions with their
+        // inputs, counts only — no content, names, or numbers.
+        val arrowDiagnostics = remember(context) {
+            com.relay.sms.diagnostics.ThreadOpenDiagnostics(context)
+        }
+        LaunchedEffect(scrolledUpEstimate, isAtBottom, leadingItemCount) {
+            val (scrolledPx, viewportHeight, firstIndex) = scrolledUpEstimate
+            val next = scrollArrowLatched(
+                previous = scrolledUpAtLeastOneScreen,
+                isAtBottom = isAtBottom,
+                firstVisibleIndex = firstIndex,
+                leadingItemCount = leadingItemCount,
+                scrolledPx = scrolledPx,
+                viewportHeightPx = viewportHeight,
+            )
+            if (next != scrolledUpAtLeastOneScreen) {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val avgHeight = if (visible.isEmpty()) {
+                    0
+                } else {
+                    visible.sumOf { it.size } / visible.size
+                }
+                arrowDiagnostics.append(
+                    "scroll-arrow ${if (next) "on" else "off"} " +
+                        "firstIndex=$firstIndex leading=$leadingItemCount " +
+                        "visible=${visible.size} avgItemPx=$avgHeight " +
+                        "scrolledPx=${scrolledPx.toInt()} viewportPx=$viewportHeight " +
+                        "atBottom=$isAtBottom unseen=$unseenCount pin=$isPinAnchored",
+                )
+                scrolledUpAtLeastOneScreen = next
             }
         }
         Box(modifier = Modifier.fillMaxSize()) {
@@ -7057,6 +7082,26 @@ private fun ThreadMessageItem(
                             toggles = menuToggles,
                         )
                     }
+                    derived.telegramPack != null -> {
+                        TelegramStickerPackBubble(
+                            message = msg,
+                            pack = derived.telegramPack,
+                            senderLabel = derived.senderLabel,
+                            senderAvatar = senderAvatar,
+                            isIncomingGroup = derived.isIncomingGroup,
+                            customBubbleColorArgb = bubbleColorArgb,
+                            showTimestamp = showTimestamp,
+                            showStatus = showStatus,
+                            repliedToPreview = repliedToPreview,
+                            onQuoteClick = derived.quoteTap,
+                            onDelete = gatedOnDelete,
+                            onReply = onReply,
+                            onReact = onReact,
+                            quickReactions = quickReactions,
+                            onForward = onForward,
+                            toggles = menuToggles,
+                        )
+                    }
                     // Classification still making its first
                     // key-names read: render nothing for this
                     // split second rather than a grey receiving
@@ -7274,6 +7319,7 @@ private fun ThreadMessageItem(
 private data class ThreadItemDerived(
     val mediaAttachments: List<Attachment>,
     val signalPack: SignalPackMessage?,
+    val telegramPack: TelegramPackMessage?,
     val senderLabel: String?,
     val isIncomingGroup: Boolean,
     val quoteTap: (() -> Unit)?,
@@ -7283,8 +7329,9 @@ private data class ThreadItemDerived(
  * The derived half of [ThreadMessageItem], extracted so the item
  * stays under Detekt's long-method threshold: the non-audio media
  * list (remembered — the filter ran on every composition before,
- * allocating a new list per bubble), the Signal pack offer (a
- * card, never a linkified URL bubble or a link-preview fetch),
+ * allocating a new list per bubble), the Signal / Telegram
+ * pack offer (a card, never a linkified URL bubble or a
+ * link-preview fetch),
  * the group sender label with its SIM suffix, the incoming-group
  * row flag (the 21dp group start holds on every incoming group
  * bubble, avatar or not), and the reply-quote tap.
@@ -7302,6 +7349,9 @@ private fun rememberThreadItemDerived(
     val signalPack = remember(msg.body, msg.attachments) {
         if (msg.attachments.isEmpty()) parseSignalPackMessage(msg.body) else null
     }
+    val telegramPack = remember(msg.body, msg.attachments) {
+        if (msg.attachments.isEmpty()) parseTelegramPackMessage(msg.body) else null
+    }
     val baseSenderLabel: String? = resolveBaseSenderLabel(
         isGroup = isGroup,
         prev = prev,
@@ -7312,6 +7362,7 @@ private fun rememberThreadItemDerived(
     return ThreadItemDerived(
         mediaAttachments = mediaAttachments,
         signalPack = signalPack,
+        telegramPack = telegramPack,
         senderLabel = resolveSenderLabel(baseSenderLabel, simLabel),
         isIncomingGroup = isGroup && msg.isIncoming,
         quoteTap = resolveQuoteTap(msg.replyToMessageId, onQuoteClick),
