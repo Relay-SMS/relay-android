@@ -269,6 +269,9 @@
     <string name="e2e_settings_presence_subtitle">Let others see when you are active and when you were last active.</string>
     <string name="e2e_settings_read_receipts_title">Read receipts</string>
     <string name="e2e_settings_read_receipts_subtitle">Let other Relay users see when you\'ve read their messages.</string>
+    <string name="e2e_settings_avatar_sms_title">Send profile photos by SMS if needed</string>
+    <string name="e2e_settings_avatar_sms_subtitle">Off by default. Profile photos normally send by MMS. If MMS is unavailable, sending by SMS can use about 27 text segments per person.</string>
+    <string name="e2e_settings_avatar_sms_info">Profile photos normally go by MMS, which does not use text-message segments. If MMS cannot be used, Relay can split a small profile photo into many SMS pieces — typically about 27 segments for each person, and sometimes more. That can use up a carrier text limit quickly. Leave this off to skip the SMS pieces; your name still updates, profile photos still send by MMS when possible, and you still receive other people\'s profile photos.</string>
     <!-- Round 65 — the typing-indicators info popup (Settings → Sending, tap the row):
          how the signal works, in plain language. The port and packet type are in the
          code's KDoc, not here — the popup stays readable. -->
@@ -633,7 +636,7 @@
     <string name="settings_voice_compatible_title">Compatible voice format</string>
     <string name="settings_voice_compatible_desc">Record voice messages in the older narrowband format (AMR-NB) for maximum carrier compatibility. Off by default: recordings use the clearer wideband format (AMR-WB).</string>
     <string name="settings_voice_limit_title">Limit voice message length</string>
-    <string name="settings_voice_limit_desc">Stop recordings automatically at 2 minutes (280 KB), the old limit. Off by default: recordings run until you stop them. A message over the 280 KB MMS cap cannot be sent.</string>
+    <string name="settings_voice_limit_desc">Stop recordings automatically at 2 minutes (280 KB), the old limit. Off by default: recordings run until you stop them. A message over the MMS size limit cannot be sent.</string>
     <string name="settings_group_mms">Group MMS</string>
     <string name="settings_group_mms_hint">One MMS to everyone, and every reply comes back to the group. Messages sent from a group then always go as MMS, text included. Set \"My phone number\" so received group messages can leave you out of the member list.</string>
     <string name="settings_my_number">My phone number</string>
@@ -1088,7 +1091,7 @@
     <string name="about_support_desc">A donation helps keep the app free, with no ads and no trackers</string>
     <string name="license_notice_heading">© 2026 Relay. All rights reserved.</string>
     <string name="license_notice_body">The original application interface, user experience design, visual assets, branding, and original design implementations are the intellectual property of Relay and its respective copyright holder.\n\nThese original works may not be copied, reproduced, redistributed, or used in another product without prior written permission, except where otherwise permitted by applicable law.\n\nThis application incorporates portions of SMS Tech, Copyright © Patrice Haltaya, licensed under the Apache License, Version 2.0.\n\nSee the accompanying license and third-party notices for additional information.</string>
-    <string name="twemoji_attribution">Emoji and sticker artwork: Twemoji (jdecked/twemoji fork), Copyright Twitter, Inc. and contributors, licensed under CC-BY 4.0. Source: https://github.com/jdecked/twemoji</string>
+    <string name="twemoji_attribution">Sticker artwork: Twemoji (jdecked/twemoji fork), Copyright Twitter, Inc. and contributors, licensed under CC-BY 4.0. Source: https://github.com/jdecked/twemoji</string>
     <string name="about_privacy">Privacy policy</string>
     <string name="about_terms">Terms of use</string>
 
@@ -1182,8 +1185,8 @@
     <!-- v1.14.8 ARCH-M2 — thread snackbars (i18n) — extracted from hardcoded VM strings. -->
     <string name="snack_thread_max_duration">Limit reached: %1$d s</string>
     <string name="snack_thread_attach_copy_failed">Cannot read attachment</string>
-    <string name="snack_thread_attach_cap_reached">MMS limit reached (280 KB). Remove an attachment or shorten the text.</string>
-    <string name="snack_thread_voice_too_large">Voice message is too large to send (280 KB limit). Record a shorter message.</string>
+    <string name="snack_thread_attach_cap_reached">MMS limit reached. Remove an attachment or shorten the text.</string>
+    <string name="snack_thread_voice_too_large">Voice message is too large to send. Record a shorter message.</string>
     <string name="snack_thread_voice_sent">Voice message sent</string>
     <string name="snack_thread_numbers_blocked">Number(s) blocked</string>
     <!-- v1.25.3 (audit M21) — the trash icon used to unblock instantly on a single tap. -->
@@ -1697,10 +1700,11 @@
     <string name="sticker_pack_tap_change">Tap to change emoji or rename</string>
     <string name="sticker_pack_remove_sticker_title">Remove this sticker?</string>
     <string name="sticker_pack_rename_sticker">Rename sticker</string>
-    <string name="sticker_pack_install_telegram_title">Telegram packs need converting first</string>
-    <string name="sticker_pack_install_telegram_body">Relay can\'t download packs from Telegram directly. Paste the Telegram link at z.tools or ConvertStickers.com, download the ZIP, then choose that ZIP here. Telegram packs are free to add.</string>
+    <string name="sticker_pack_install_telegram_title">Couldn\'t download this Telegram pack</string>
+    <string name="sticker_pack_install_telegram_body">Relay couldn\'t download this pack right now. Paste the Telegram link at z.tools or ConvertStickers.com, download the ZIP, then choose that ZIP here. Telegram packs are free to add.</string>
     <string name="sticker_pack_choose_telegram_zip">Choose Telegram ZIP</string>
     <string name="sticker_pack_installing">Adding pack…</string>
+    <string name="sticker_pack_downloading_progress">Downloading stickers… %1$d of %2$d</string>
     <string name="sticker_pack_installed">Pack added</string>
     <string name="sticker_pack_already_installed">This pack is already installed</string>
     <string name="sticker_pack_view">View pack</string>
@@ -1735,7 +1739,7 @@
     <string name="sticker_pack_error_too_many">This pack has more than 200 stickers.</string>
     <string name="sticker_pack_error_no_valid">No usable stickers found.</string>
     <string name="sticker_pack_error_not_transparent">A sticker in this pack has no transparent background.</string>
-    <string name="sticker_pack_error_unsupported">A sticker in this pack isn\'t WebP, PNG or Telegram (.tgs).</string>
+    <string name="sticker_pack_error_unsupported">No usable stickers were found in that pack.</string>
     <string name="sticker_pack_error_download">Couldn\'t download this pack. Check your connection and try again.</string>
     <string name="sticker_pack_error_decrypt">Couldn\'t open this Signal pack. The link may be wrong or expired.</string>
     <string name="sticker_pack_error_io">Something went wrong while adding this pack.</string>
@@ -1776,7 +1780,7 @@
     <string name="carrier_cooldown_body">Your carrier sent a message-blocking notice for %1$s. This usually means your line was flagged for rapid or large sending. It is temporary, but can last 24–48 hours or longer.\n\nRelay has paused only its automatic traffic — presence, typing, read receipts and similar signals — for 24 hours. Carrier-safe mode does not turn off HD photos &amp; videos or anything you send yourself, though your carrier may block those too while the flag lasts.\n\nCarrier-safe mode turns itself off when texting works again or the cooldown ends. To turn it off sooner, go to Settings → Sending → Carrier-safe mode.</string>
     <string name="carrier_cooldown_banner">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send. Tap to learn more.</string>
     <string name="carrier_cooldown_banner_automatic">Carrier cooldown — automatic Relay signals paused; your texts and HD media still send. Tap to learn more.</string>
-    <string name="sticker_too_large">This sticker is too large to send (over 280 KB). If they had Relay, it could send in parts.</string>
+    <string name="sticker_too_large">This sticker is too large to send. If they had Relay, it could send in parts.</string>
     <string name="sticker_over_parts_cap">This sticker is too large to send, even in parts.</string>
     <string name="media_lower_quality_note">This is large, so it will be sent in lower quality — still better than a normal MMS.</string>
     <string name="media_lower_quality_failed">Couldn\'t prepare this in lower quality, so it wasn\'t sent.</string>
@@ -1911,7 +1915,8 @@
     <string name="pro_key_scan_invalid">That QR code isn\'t a Relay license key.</string>
     <string name="pro_key_scan_hint">Point the camera at the QR code for your license key.</string>
     <string name="pro_key_scan_title">Scan your license key</string>
-    <string name="pro_key_scan">Scan QR</string>
+    <string name="pro_key_scan">Scan QR code</string>
+    <string name="pro_key_scan_subtitle">In your account on getrelaysms.com</string>
     <string name="pro_cloud_title">Relay Cloud</string>
     <string name="pro_cloud_body">Cloud sync between your devices over the internet.</string>
     <string name="pro_cloud_button">Coming soon</string>
@@ -2012,4 +2017,28 @@
     <string name="about_help_carrier_step1">If your carrier flagged your line for rapid or large sending, blocking is temporary — usually 24–48 hours</string>
     <string name="about_help_carrier_step2">Relay pauses only its automatic signals meanwhile — presence, typing and read receipts; your texts and HD media still send, though the carrier may block them</string>
     <string name="about_help_carrier_step3">Carrier-safe mode turns on by itself and turns itself off when texting works again or the cooldown ends; you can also turn it off in Settings → Sending</string>
+    <string name="settings_sms_counter_title">Encrypted SMS segments this month</string>
+    <string name="settings_sms_counter_body">%1$d total · %2$d messages · %3$d automatic · %4$d media keys · %5$d MMS sent separately. Counts segments Relay handed to the radio for encrypted communication; plain SMS is not counted. Resets monthly. Tap to reset.</string>
+    <string name="settings_sms_counter_reset_title">Reset the counter?</string>
+    <string name="settings_sms_counter_reset_body">This zeroes the encrypted SMS segment count for this month on this device.</string>
+    <string name="details_sms_counter">Encrypted SMS segments this month: %1$d</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="diagnostics_title">Relay messaging diagnostics</string>
+    <string name="diagnostics_sms_segments">SMS segments sent</string>
+    <string name="diagnostics_encrypted_messages">Encrypted messages sent</string>
+    <string name="diagnostics_average_segments">Average segments per message</string>
+    <string name="diagnostics_mms_messages">MMS messages sent</string>
+    <string name="diagnostics_message_segments">Message segments</string>
+    <string name="diagnostics_automatic_segments">Automatic signal segments</string>
+    <string name="diagnostics_media_key_segments">Media key segments</string>
+    <string name="diagnostics_month">Month</string>
+    <string name="diagnostics_note">Counts segments Relay handed to the radio for encrypted communication this month, including automatic signals. Plain SMS is not counted, and MMS is shown separately. Resets monthly; stored only on this device.</string>
+    <string name="settings_relay_only">Relay only</string>
+    <string name="diagnostics_cycle_started">Cycle started</string>
+    <string name="diagnostics_next_reset">Next reset</string>
+    <string name="diagnostics_reset_day">Reset day</string>
+    <string name="diagnostics_reset_day_value">Day %1$d of each month</string>
+    <string name="diagnostics_reset_now">Reset now</string>
+    <string name="diagnostics_reset_now_subtitle">Zero the counts and start a new cycle today</string>
+    <string name="sticker_pack_import_summary">%1$d stickers ready · %2$d converted · %3$d skipped</string>
 </resources>

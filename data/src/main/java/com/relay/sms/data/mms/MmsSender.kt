@@ -50,6 +50,10 @@ class MmsSender @Inject constructor(
     private val messageDao: MessageDao,
     private val wireFormatter: com.relay.sms.data.sms.PhoneNumberWireFormatter,
     @IoDispatcher private val io: CoroutineDispatcher,
+    // Diagnostic counter (2026-12-15): MMS dispatched is tracked
+    // separately from encrypted SMS segments. Nullable default
+    // for hand-constructed tests; Hilt provides the real one.
+    private val smsCounter: com.relay.sms.data.carrier.EncryptedSmsCounter? = null,
 ) : MmsDispatcher {
 
     /**
@@ -181,6 +185,7 @@ class MmsSender @Inject constructor(
             try {
                 subscriptionAwareManager(subId)
                     .sendMultimediaMessage(context, pduUri, null, null, buildSentIntent(-1L, pduFile, -1L))
+                smsCounter?.recordMms()
                 Outcome.Success(Unit)
             } catch (t: Throwable) {
                 Timber.w(t, "Invisible MMS dispatch failed")
@@ -291,6 +296,7 @@ class MmsSender @Inject constructor(
         try {
             val sm = subscriptionAwareManager(subId)
             sm.sendMultimediaMessage(context, pduUri, null, null, pi)
+            smsCounter?.recordMms()
             Outcome.Success(Unit)
         } catch (t: Throwable) {
             Timber.w(t, "SmsManager.sendMultimediaMessage failed")

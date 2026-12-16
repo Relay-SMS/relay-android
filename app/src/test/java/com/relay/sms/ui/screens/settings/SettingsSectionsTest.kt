@@ -53,8 +53,8 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `total item count is 63 - a dropped row fails here, not on device`() {
-        assertThat(SettingsItem.entries).hasSize(63)
+    fun `total item count is 64 - a dropped row fails here, not on device`() {
+        assertThat(SettingsItem.entries).hasSize(64)
     }
 
     @Test
@@ -103,6 +103,12 @@ class SettingsSectionsTest {
                 SettingsItem.SENDING_SEND_REACTIONS,
                 SettingsItem.SENDING_REACTION_FORMAT,
                 SettingsItem.SENDING_SENDER_NAME,
+                // Relay only group (2026-12-15): typing, presence,
+                // read receipts, avatar SMS fallback.
+                SettingsItem.SECURITY_E2E_TYPING_INDICATORS,
+                SettingsItem.SECURITY_E2E_PRESENCE_INDICATORS,
+                SettingsItem.SECURITY_E2E_READ_RECEIPTS,
+                SettingsItem.SECURITY_E2E_AVATAR_SMS_FALLBACK,
             ).inOrder()
     }
 
@@ -150,16 +156,13 @@ class SettingsSectionsTest {
     }
 
     @Test
-    fun `encryption holds exactly its five rows`() {
+    fun `encryption holds exactly its two rows`() {
+        // Typing/presence/read receipts/avatar fallback moved to
+        // Sending → Relay only (2026-12-15).
         assertThat(SettingsSectionMapping.itemsFor(SettingsSection.ENCRYPTION))
             .containsExactly(
                 SettingsItem.SECURITY_ENCRYPTION,
                 SettingsItem.SECURITY_E2E_AUTO_DISCOVER,
-                SettingsItem.SECURITY_E2E_TYPING_INDICATORS,
-                SettingsItem.SECURITY_E2E_PRESENCE_INDICATORS,
-                // Round 68 — read receipts: its own toggle, its
-                // own search row, right below presence.
-                SettingsItem.SECURITY_E2E_READ_RECEIPTS,
             ).inOrder()
     }
 

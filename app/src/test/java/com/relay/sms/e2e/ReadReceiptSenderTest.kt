@@ -133,4 +133,40 @@ class ReadReceiptSenderTest {
         // mark-read retries.
         assertThat(sender.sent).hasSize(2)
     }
+
+    @Test
+    fun `a duplicate receipt inside the window spends no segment`() {
+        val sender = RecordingDataSmsSender()
+        val receipts = senderWithGroups(sender)
+        var now = 1_000_000L
+        receipts.nowMs = { now }
+
+        assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs)).isTrue()
+        // Reopening the thread (fresh ViewModel watermark) and a
+        // linked device asking the hub again both land here.
+        assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs)).isTrue()
+        assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs - 1)).isTrue()
+        assertThat(sender.sent).hasSize(1)
+
+        // A newer watermark always goes out at once.
+        assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs + 1)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+
+        // Past the window the same watermark re-sends (the
+        // boot-answer path after a peer restart).
+        now += ReadReceiptSender.DEDUPE_WINDOW_MS
+        assertThat(receipts.sendReadReceipt(address, subId = null, readUpToMs + 1)).isTrue()
+        assertThat(sender.sent).hasSize(3)
+    }
+
+    @Test
+    fun `a duplicate group receipt spends no segment per member`() = runTest {
+        val sender = RecordingDataSmsSender()
+        val members = listOf("+33612345678", "+33687654321")
+        val receipts = senderWithGroups(sender, fullMembers = members + "+33600000000")
+
+        assertThat(receipts.sendGroupReadReceipt(members, subId = null, readUpToMs)).isTrue()
+        assertThat(receipts.sendGroupReadReceipt(members, subId = null, readUpToMs)).isTrue()
+        assertThat(sender.sent).hasSize(2)
+    }
 }

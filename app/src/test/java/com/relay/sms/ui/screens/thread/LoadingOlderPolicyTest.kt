@@ -160,4 +160,78 @@ class LoadingOlderPolicyTest {
             loadingNewerAfterWindow(pendingCount = 250, loadedNewerCount = 80, hasMoreNewer = false),
         ).isFalse()
     }
+
+    @Test fun `scroll arrow latches on at a full screen and ignores estimate collapse`() {
+        // Tall grouped media: estimate reaches a viewport.
+        assertThat(
+            scrollArrowLatched(
+                previous = false,
+                isAtBottom = false,
+                firstVisibleIndex = 6,
+                leadingItemCount = 0,
+                scrolledPx = 2400f,
+                viewportHeightPx = 2400,
+            ),
+        ).isTrue()
+        // A screen later among short texts the average-height
+        // estimate collapses far under the old 55% line, but
+        // the reader is still many items up: stays on. This is
+        // the same-spot disappearance Kristin reported.
+        assertThat(
+            scrollArrowLatched(
+                previous = true,
+                isAtBottom = false,
+                firstVisibleIndex = 18,
+                leadingItemCount = 0,
+                scrolledPx = 600f,
+                viewportHeightPx = 2400,
+            ),
+        ).isTrue()
+        // Not yet a screen up: stays off.
+        assertThat(
+            scrollArrowLatched(
+                previous = false,
+                isAtBottom = false,
+                firstVisibleIndex = 4,
+                leadingItemCount = 0,
+                scrolledPx = 1200f,
+                viewportHeightPx = 2400,
+            ),
+        ).isFalse()
+    }
+
+    @Test fun `scroll arrow releases only back at the bottom by index`() {
+        assertThat(
+            scrollArrowLatched(
+                previous = true,
+                isAtBottom = true,
+                firstVisibleIndex = 0,
+                leadingItemCount = 0,
+                scrolledPx = 3000f,
+                viewportHeightPx = 2400,
+            ),
+        ).isFalse()
+        // One item past the leading row: back near the newest.
+        assertThat(
+            scrollArrowLatched(
+                previous = true,
+                isAtBottom = false,
+                firstVisibleIndex = 2,
+                leadingItemCount = 1,
+                scrolledPx = 3000f,
+                viewportHeightPx = 2400,
+            ),
+        ).isFalse()
+        // Still well up the thread: no release on estimate.
+        assertThat(
+            scrollArrowLatched(
+                previous = true,
+                isAtBottom = false,
+                firstVisibleIndex = 9,
+                leadingItemCount = 1,
+                scrolledPx = 0f,
+                viewportHeightPx = 2400,
+            ),
+        ).isTrue()
+    }
 }

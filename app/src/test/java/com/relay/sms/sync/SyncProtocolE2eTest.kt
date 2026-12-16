@@ -232,6 +232,102 @@ class SyncProtocolE2eTest {
             .isEqualTo(SyncProtocol.Parsed.Malformed)
     }
 
+    @Test fun `encryption_settings carries HD and avatar fallback, defaults when absent`() {
+        val encoded = SyncProtocol.encodeEncryptionSettings(
+            SyncProtocol.EncryptionSettings(
+                autoDiscover = false,
+                typingIndicators = true,
+                presenceIndicators = true,
+                readReceipts = true,
+                avatarSmsFallback = true,
+                hdPhotosVideos = false,
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["avatar_sms_fallback"]?.jsonPrimitive?.content)
+            .isEqualTo("true")
+        assertThat(obj["hd_photos_videos"]?.jsonPrimitive?.content)
+            .isEqualTo("false")
+        // An older hub omits both: avatar off, HD on.
+        val defaults = SyncProtocol.EncryptionSettings(
+            autoDiscover = false,
+            typingIndicators = true,
+            presenceIndicators = true,
+            readReceipts = true,
+        )
+        assertThat(defaults.avatarSmsFallback).isFalse()
+        assertThat(defaults.hdPhotosVideos).isTrue()
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_encryption_setting","setting":"hd_photos_videos","value":false}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetEncryptionSetting(
+                SyncProtocol.SetEncryptionSetting(
+                    setting = "hd_photos_videos",
+                    value = false,
+                ),
+            ),
+        )
+    }
+
+    // -- Messaging diagnostics ----------------------------------------
+
+    @Test fun `messaging_diagnostics encodes the hub counts`() {
+        val encoded = SyncProtocol.encodeMessagingDiagnostics(
+            SyncProtocol.MessagingDiagnostics(
+                month = "2026-12",
+                userMessageSegments = 120,
+                internalSegments = 45,
+                mediaKeySegments = 6,
+                mmsDispatched = 9,
+                encryptedMessagesSent = 80,
+                cycleStart = "2026-12-01",
+                nextReset = "2027-01-01",
+                resetDay = 1,
+            ),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        assertThat(obj["type"]?.jsonPrimitive?.content)
+            .isEqualTo("messaging_diagnostics")
+        assertThat(obj["user_message_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("120")
+        assertThat(obj["internal_segments"]?.jsonPrimitive?.content)
+            .isEqualTo("45")
+        assertThat(obj["reset_day"]?.jsonPrimitive?.content).isEqualTo("1")
+    }
+
+    @Test fun `diagnostics write-backs parse, bad reset day is malformed`() {
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"request_messaging_diagnostics"}""",
+            ),
+        ).isInstanceOf(
+            SyncProtocol.Parsed.RequestMessagingDiagnostics::class.java,
+        )
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_diagnostics_reset_day","reset_day":15}""",
+            ),
+        ).isEqualTo(
+            SyncProtocol.Parsed.SetDiagnosticsResetDay(
+                SyncProtocol.SetDiagnosticsResetDay(resetDay = 15),
+            ),
+        )
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"set_diagnostics_reset_day","reset_day":32}""",
+            ),
+        ).isEqualTo(SyncProtocol.Parsed.Malformed)
+        assertThat(
+            SyncProtocol.parse(
+                """{"type":"reset_messaging_diagnostics"}""",
+            ),
+        ).isInstanceOf(
+            SyncProtocol.Parsed.ResetMessagingDiagnostics::class.java,
+        )
+    }
+
     // -- Display-settings sync: display_settings + set_display_setting --------
 
     @Test fun `display_settings encodes the three display values`() {

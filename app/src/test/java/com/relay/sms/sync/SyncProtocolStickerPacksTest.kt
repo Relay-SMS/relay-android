@@ -92,6 +92,102 @@ class SyncProtocolStickerPacksTest {
         assertThat(pack.containsKey("author")).isFalse()
     }
 
+    @Test fun `a Signal source key rides the snapshot and validates`() {
+        val packId = "0123456789abcdef0123456789abcdef"
+        val packKey = "ab".repeat(32)
+        val pack = samplePack().copy(id = packId, signalPackKey = packKey)
+        assertThat(pack.isValid()).isTrue()
+        val encoded = SyncProtocol.encodeStickerPacks(
+            SyncProtocol.StickerPacks(packs = listOf(pack)),
+        )
+        val obj = Json.parseToJsonElement(encoded).jsonObject
+        val wire = obj["packs"]!!.jsonArray[0].jsonObject
+        assertThat(wire["signal_pack_key"]?.jsonPrimitive?.content)
+            .isEqualTo(packKey)
+        // Absent for a custom pack — an older peer sees the
+        // frame it knows.
+        val plain = Json.parseToJsonElement(
+            SyncProtocol.encodeStickerPacks(
+                SyncProtocol.StickerPacks(packs = listOf(samplePack())),
+            ),
+        ).jsonObject
+        assertThat(
+            plain["packs"]!!.jsonArray[0].jsonObject
+                .containsKey("signal_pack_key"),
+        ).isFalse()
+        // A key without its Signal pack id, or a malformed
+        // key, is not a source a receiver could install from.
+        assertThat(samplePack().copy(signalPackKey = packKey).isValid())
+            .isFalse()
+        assertThat(pack.copy(signalPackKey = "nope").isValid()).isFalse()
+    }
+
+    @Test fun `a Telegram set name rides the snapshot, malformed is dropped not fatal`() {
+        val pack = samplePack().copy(telegramSetName = "Cats_By_Example")
+        assertThat(pack.isValid()).isTrue()
+        assertThat(pack.validTelegramSetName()).isEqualTo("Cats_By_Example")
+        val encoded = SyncProtocol.encodeStickerPacks(
+            SyncProtocol.StickerPacks(packs = listOf(pack)),
+        )
+        val wire = Json.parseToJsonElement(encoded).jsonObject["packs"]!!
+            .jsonArray[0].jsonObject
+        assertThat(wire["telegram_set_name"]?.jsonPrimitive?.content)
+            .isEqualTo("Cats_By_Example")
+        // Absent for a custom pack — an older peer sees the
+        // frame it knows, and its omission never erases a
+        // stored name on the receiver.
+        val plain = Json.parseToJsonElement(
+            SyncProtocol.encodeStickerPacks(
+                SyncProtocol.StickerPacks(packs = listOf(samplePack())),
+            ),
+        ).jsonObject
+        assertThat(
+            plain["packs"]!!.jsonArray[0].jsonObject
+                .containsKey("telegram_set_name"),
+        ).isFalse()
+        // A malformed name is dropped by the receiver's
+        // mapping; the pack itself stays valid and syncs.
+        val malformed = samplePack().copy(telegramSetName = "not a set name!")
+        assertThat(malformed.isValid()).isTrue()
+        assertThat(malformed.validTelegramSetName()).isNull()
+        assertThat(samplePack().copy(telegramSetName = "a".repeat(65))
+            .validTelegramSetName()).isNull()
+    }
+
+    @Test fun `a Relay catalog slug rides the snapshot, malformed is dropped not fatal`() {
+        val pack = samplePack().copy(relayCatalogSlug = "kitty")
+        assertThat(pack.isValid()).isTrue()
+        assertThat(pack.validRelayCatalogSlug()).isEqualTo("kitty")
+        val encoded = SyncProtocol.encodeStickerPacks(
+            SyncProtocol.StickerPacks(packs = listOf(pack)),
+        )
+        val wire = Json.parseToJsonElement(encoded).jsonObject["packs"]!!
+            .jsonArray[0].jsonObject
+        assertThat(wire["relay_catalog_slug"]?.jsonPrimitive?.content)
+            .isEqualTo("kitty")
+        // Absent for a custom pack — an older peer sees the
+        // frame it knows, and its omission never erases a
+        // stored slug on the receiver.
+        val plain = Json.parseToJsonElement(
+            SyncProtocol.encodeStickerPacks(
+                SyncProtocol.StickerPacks(packs = listOf(samplePack())),
+            ),
+        ).jsonObject
+        assertThat(
+            plain["packs"]!!.jsonArray[0].jsonObject
+                .containsKey("relay_catalog_slug"),
+        ).isFalse()
+        // A malformed slug is dropped by the receiver's
+        // mapping; the pack itself stays valid and syncs.
+        val malformed = samplePack().copy(relayCatalogSlug = "Bad Slug!")
+        assertThat(malformed.isValid()).isTrue()
+        assertThat(malformed.validRelayCatalogSlug()).isNull()
+        assertThat(samplePack().copy(relayCatalogSlug = "-kitty")
+            .validRelayCatalogSlug()).isNull()
+        assertThat(samplePack().copy(relayCatalogSlug = "a".repeat(65))
+            .validRelayCatalogSlug()).isNull()
+    }
+
     @Test fun `sticker_pack_file_request parses`() {
         val parsed = SyncProtocol.parse(
             """{"type":"sticker_pack_file_request","pack_id":"pack-1","file":"0.webp"}""",
@@ -191,7 +287,7 @@ class SyncProtocolStickerPacksTest {
             withPack(
                 samplePack().copy(
                     stickers = listOf(
-                        SyncProtocol.SyncedStickerPackItem("0.gif", "😀", 10L, null),
+                        SyncProtocol.SyncedStickerPackItem("0.webm", "😀", 10L, null),
                     ),
                 ),
             ),

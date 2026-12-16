@@ -434,4 +434,33 @@ class E2eNoticeStoreTest {
         assertThat(store.recordCarrierBlocked(conversationId, later)).isTrue()
         assertThat(dao.notices).hasSize(2)
     }
+
+    @Test
+    fun `clearCarrierBlocked deletes carrier pills only, expiry aside`() = runTest {
+        val dao = FakeE2eNoticeDao()
+        val store = E2eNoticeStore(dao)
+        store.record(conversationId, E2eNoticeKind.ACTIVATED, now)
+        // Unexpired carrier pills in two conversations: the
+        // episode ending early must remove both banners.
+        store.recordCarrierBlocked(
+            conversationId,
+            now,
+            blockedUntil = now + 24 * 60 * 60 * 1000L,
+            automaticBlockedUntil = now + 24 * 60 * 60 * 1000L,
+        )
+        store.recordCarrierBlocked(
+            conversationId + 1,
+            now,
+            blockedUntil = now + 24 * 60 * 60 * 1000L,
+            automaticBlockedUntil = now + 24 * 60 * 60 * 1000L,
+        )
+
+        assertThat(store.clearCarrierBlocked()).isEqualTo(2)
+
+        assertThat(dao.notices).hasSize(1)
+        assertThat(dao.notices.single().kind)
+            .isEqualTo(E2eNoticeKind.ACTIVATED)
+        // Idempotent: a second clear deletes nothing.
+        assertThat(store.clearCarrierBlocked()).isEqualTo(0)
+    }
 }

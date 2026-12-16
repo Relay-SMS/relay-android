@@ -135,6 +135,8 @@ internal class RepositoryE2eSyncSourceHarness(
         ),
         securityStore = securityStore,
         carrierBlockStore = carrierBlockStore,
+        blockedRepo = null,
+        diagnosticsCounter = null,
     )
 }
 

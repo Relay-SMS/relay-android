@@ -19,10 +19,10 @@ import java.util.Base64
 
 /**
  * Barebones licensing — signed offline keys. A throwaway keypair stands
- * in for the future backend issuer (never shipped); the embedded
- * public key is empty until the backend exists, so production keys
- * refuse as [LicenseKey.Result.VerificationUnavailable], never as a
- * forgery accusation, and nothing in the app can mint a valid key.
+ * in for the backend issuer (never shipped); the embedded kid-1 public
+ * key is Kristin's real backend key, so a throwaway-signed key must
+ * refuse as a bad signature under the default verifier, and nothing in
+ * the app can mint a valid key.
  */
 class LicenseKeyTest {
 
@@ -106,11 +106,14 @@ class LicenseKeyTest {
     }
 
     @Test
-    fun `with no backend public key embedded nothing verifies`() {
-        assertThat(LicenseKey.LICENSE_PUBLIC_KEY_BASE64).isEmpty()
-        val key = mint("""{"v":1,"tier":"pro"}""")
+    fun `embedded kid-1 public key is present and throwaway keys fail`() {
+        assertThat(LicenseKey.LICENSE_PUBLIC_KEY_BASE64)
+            .isEqualTo("/YYi3aXJ4j5eqgVjFOrjSL8rmxneMmkcZyWqGhvlaIk=")
+        assertThat(Base64.getDecoder().decode(LicenseKey.LICENSE_PUBLIC_KEY_BASE64))
+            .hasLength(32)
+        val key = mint("""{"v":1,"kid":1,"tier":"pro","gen":1}""")
         assertThat(LicenseKey.verify(key))
-            .isEqualTo(LicenseKey.Result.VerificationUnavailable)
+            .isEqualTo(LicenseKey.Result.BadSignature)
     }
 
     @Test

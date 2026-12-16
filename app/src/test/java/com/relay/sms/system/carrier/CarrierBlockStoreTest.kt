@@ -254,19 +254,109 @@ class CarrierBlockStoreTest {
 
     @Test
     fun `pack chunks reserve the slow bulk pacing slot`() = runTest {
+        CarrierBlockStore.resetChunkPacingForTest()
+        val clock = { now + currentTime }
         CarrierBlockStore.paceChunkSend(
             CarrierBlockStore.PACK_CHUNK_PACING_MS,
-            nowMs = now,
-        )
+            clock,
+        ).release()
         assertThat(currentTime).isEqualTo(0L)
         CarrierBlockStore.paceChunkSend(
             CarrierBlockStore.PACK_CHUNK_PACING_MS,
-            nowMs = now,
-        )
+            clock,
+        ).release()
         assertThat(currentTime)
             .isEqualTo(CarrierBlockStore.PACK_CHUNK_PACING_MS)
         assertThat(CarrierBlockStore.PACK_CHUNK_PACING_MS)
             .isGreaterThan(CarrierBlockStore.CHUNK_PACING_MS)
+    }
+
+    @Test
+    fun `adaptive window starts at one and widens on slow callbacks`() =
+        runTest {
+            CarrierBlockStore.resetChunkPacingForTest()
+            val clock = { now + currentTime }
+            // Unmeasured carrier: one at a time, perfect
+            // cancel precision.
+            assertThat(ChunkMmsGate.currentWindow()).isEqualTo(1)
+            // Fast callback (100 ms): spacing dominates, so
+            // the window stays 1 at no throughput cost.
+            CarrierBlockStore.paceChunkSend(nowMs = clock)
+                .bind(listOf(100L), now + currentTime)
+            ChunkMmsGate.noteDispatchFinished(
+                100L,
+                now + currentTime + 100L,
+            )
+            assertThat(ChunkMmsGate.currentWindow()).isEqualTo(1)
+            // Slow MMSC round trips widen the window so the
+            // pipeline stays full: EMA 100 -> 670 -> 1069.
+            CarrierBlockStore.paceChunkSend(nowMs = clock)
+                .bind(listOf(101L), now + currentTime)
+            ChunkMmsGate.noteDispatchFinished(
+                101L,
+                now + currentTime + 2_000L,
+            )
+            assertThat(ChunkMmsGate.currentWindow()).isEqualTo(2)
+            CarrierBlockStore.paceChunkSend(nowMs = clock)
+                .bind(listOf(102L), now + currentTime)
+            ChunkMmsGate.noteDispatchFinished(
+                102L,
+                now + currentTime + 2_000L,
+            )
+            assertThat(ChunkMmsGate.currentWindow())
+                .isEqualTo(CarrierBlockStore.IN_FLIGHT_CHUNK_WINDOW)
+            // Fill the widened window: minimum spacing only.
+            val permits = List(CarrierBlockStore.IN_FLIGHT_CHUNK_WINDOW) {
+                CarrierBlockStore.paceChunkSend(nowMs = clock)
+            }
+            permits.forEachIndexed { index, permit ->
+                permit.bind(listOf(200L + index), now + currentTime)
+            }
+            // Android reports one finished: the next chunk
+            // goes after spacing alone, not a static slide.
+            val before = currentTime
+            ChunkMmsGate.noteDispatchFinished(
+                200L,
+                now + currentTime + 2_000L,
+            )
+            CarrierBlockStore.paceChunkSend(nowMs = clock)
+                .bind(listOf(203L), now + currentTime)
+            assertThat(currentTime - before).isAtMost(300L)
+            // Window full again with no completion: the
+            // timeout fallback refills it, never a stall.
+            val fullAt = currentTime
+            CarrierBlockStore.paceChunkSend(nowMs = clock).release()
+            assertThat(currentTime - fullAt).isAtLeast(
+                CarrierBlockStore.IN_FLIGHT_COMPLETION_TIMEOUT_MS - 1_000L,
+            )
+        }
+
+    @Test
+    fun `completion racing the bind still frees the slot`() = runTest {
+        CarrierBlockStore.resetChunkPacingForTest()
+        val clock = { now + currentTime }
+        val permit = CarrierBlockStore.paceChunkSend(nowMs = clock)
+        ChunkMmsGate.noteDispatchFinished(7L, now + currentTime)
+        permit.bind(listOf(7L))
+        assertThat(ChunkMmsGate.inFlightCount(now + currentTime))
+            .isEqualTo(0)
+    }
+
+    @Test
+    fun `client mode paces by spacing only`() = runTest {
+        CarrierBlockStore.resetChunkPacingForTest()
+        ChunkMmsGate.windowed = false
+        val clock = { now + currentTime }
+        // More acquires than the window, none completing:
+        // spacing alone applies, no timeout stall.
+        repeat(CarrierBlockStore.IN_FLIGHT_CHUNK_WINDOW + 2) {
+            CarrierBlockStore.paceChunkSend(nowMs = clock)
+                .bind(listOf(200L + it))
+        }
+        assertThat(currentTime).isEqualTo(1_200L)
+        assertThat(ChunkMmsGate.inFlightCount(now + currentTime))
+            .isEqualTo(0)
+        CarrierBlockStore.resetChunkPacingForTest()
     }
 
     // Per-peer internal pacing (2026-12-11): media-key /

@@ -10,7 +10,6 @@ package com.relay.sms.data.klipy
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
-import com.relay.sms.core.mms.MmsConstants
 import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.BuildConfig
@@ -197,7 +196,7 @@ open class KlipyClient @Inject constructor(
      * purge it.
      *
      * Round 16 — the MEDIUM rendition (the download URL, ~640 px) is often
-     * larger than the carrier MMS cap (~280 KB), and a GIF cannot be shrunk
+     * larger than the carrier MMS budget, and a GIF cannot be shrunk
      * at send time: JPEG re-encoding would keep only the first frame and
      * kill the animation. When the downloaded file does not fit the cap,
      * the smaller renditions are tried in turn — SMALL (the thumbnail URL,
@@ -250,7 +249,9 @@ open class KlipyClient @Inject constructor(
         val targetBytes = if (keepOversize) {
             MAX_GIF_BYTES
         } else {
-            MmsConstants.CARRIER_PAYLOAD_CAP_BYTES
+            // Dynamic carrier budget: a larger-budget carrier
+            // keeps the better GIF rendition.
+            com.relay.sms.data.mms.CarrierMmsLimit.payloadBudgetBytes(context)
         }
         for ((suffix, url) in fallbacks) {
             if (file.length() <= targetBytes) break

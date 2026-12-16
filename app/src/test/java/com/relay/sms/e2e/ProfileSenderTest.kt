@@ -12,6 +12,9 @@ import com.relay.sms.core.result.AppError
 import com.relay.sms.core.result.Outcome
 import com.relay.sms.data.local.db.entity.E2ePeerState
 import com.relay.sms.domain.mms.MmsDispatcher
+import com.relay.sms.domain.settings.AppSettings
+import com.relay.sms.domain.settings.AppSettingsSource
+import com.relay.sms.domain.settings.EncryptionSettings
 import com.relay.sms.profile.OwnProfileRepository
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -110,6 +113,7 @@ class ProfileSenderTest {
         recording: RecordingSender,
         mms: RecordingMmsDispatcher,
         avatarMmsCapable: Boolean,
+        avatarSmsFallback: Boolean? = null,
     ): ProfileSender {
         val peers = mockk<E2ePeerRepository>()
         coEvery { peers.state(any()) } returns E2ePeerState.ENCRYPTED
@@ -125,11 +129,19 @@ class ProfileSenderTest {
             )
         val own = mockk<OwnProfileRepository>()
         coEvery { own.snapshot() } returns snapshot
+        val settings = avatarSmsFallback?.let { fallback ->
+            mockk<AppSettingsSource>().also { source ->
+                coEvery { source.hydratedOrNull() } returns AppSettings(
+                    encryption = EncryptionSettings(avatarSmsFallback = fallback),
+                )
+            }
+        }
         return ProfileSender(
             recording,
             peers,
             own,
             avatarMmsDispatcher = mms,
+            settings = settings,
         ).also { it.chunkPacingMs = 0 }
     }
 
@@ -194,6 +206,49 @@ class ProfileSenderTest {
         ).isTrue()
         assertThat(recording.sent).hasSize(1)
         assertThat(ProfilePacket.decode(recording.sent.single())).isNotNull()
+    }
+
+
+    @Test
+    fun `avatar sms fallback off sends packet only when mms unavailable`() = runTest {
+        val recording = RecordingSender()
+        val mms = RecordingMmsDispatcher()
+        val thumbnail = ByteArray(300) { it.toByte() }
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWithMms(
+            snapshot,
+            recording,
+            mms,
+            avatarMmsCapable = false,
+            avatarSmsFallback = false,
+        )
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        // Name/profile packet only: no SMS chunks, no MMS.
+        assertThat(recording.sent).hasSize(1)
+        assertThat(ProfilePacket.decode(recording.sent.single())).isNotNull()
+        assertThat(mms.sent).isEmpty()
+    }
+
+    @Test
+    fun `avatar sms fallback off still sends avatar mms`() = runTest {
+        val recording = RecordingSender()
+        val mms = RecordingMmsDispatcher(succeeds = true)
+        val thumbnail = ByteArray(300) { it.toByte() }
+        val hash = ProfileAvatarCodec.avatarHashHex(thumbnail)
+        val snapshot = OwnProfileRepository.Snapshot("Kristin", 456L, hash, thumbnail)
+        val sender = senderWithMms(
+            snapshot,
+            recording,
+            mms,
+            avatarMmsCapable = true,
+            avatarSmsFallback = false,
+        )
+        assertThat(sender.sendProfile("5551234567", null, snapshot)).isTrue()
+        assertThat(mms.sent).hasSize(1)
+        // One profile packet, no repeat, no SMS chunks.
+        assertThat(recording.sent).hasSize(1)
+        assertThat(recording.sent.all { ProfilePacket.decode(it) != null }).isTrue()
     }
 
     @Test
@@ -415,8 +470,9 @@ class ProfileSenderTest {
         assertThat(mms.sent).hasSize(1)
         assertThat(mms.sent.single().first).isEqualTo("relay-avatar-$hash-456.bin")
         assertThat(mms.sent.single().second).isEqualTo(thumbnail)
-        // Profile packet + repeat only: no chunk packets.
-        assertThat(recording.sent).hasSize(2)
+        // One profile packet only (1 SMS + 1 MMS): no repeat,
+        // no chunk packets.
+        assertThat(recording.sent).hasSize(1)
         assertThat(recording.sent.mapNotNull { ProfileAvatarChunkPacket.decode(it) }).isEmpty()
     }
 

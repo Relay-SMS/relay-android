@@ -210,6 +210,38 @@ internal class FakeE2eSyncSource : E2eSyncSource {
         return encryptionSettingResult
     }
 
+    // Messaging diagnostics — the hub counts: the engine
+    // sends them after every sync and applies the reset
+    // write-backs through here.
+    var messagingDiagnosticsSnapshot: SyncProtocol.MessagingDiagnostics? = null
+    val diagnosticsResetDays = mutableListOf<Int>()
+    var diagnosticsResets = 0
+
+    override suspend fun messagingDiagnostics():
+        SyncProtocol.MessagingDiagnostics? = messagingDiagnosticsSnapshot
+
+    override suspend fun setDiagnosticsResetDay(
+        resetDay: Int,
+    ): SyncProtocol.MessagingDiagnostics? {
+        diagnosticsResetDays += resetDay
+        messagingDiagnosticsSnapshot =
+            messagingDiagnosticsSnapshot?.copy(resetDay = resetDay)
+        return messagingDiagnosticsSnapshot
+    }
+
+    override suspend fun resetMessagingDiagnostics():
+        SyncProtocol.MessagingDiagnostics? {
+        diagnosticsResets += 1
+        messagingDiagnosticsSnapshot = messagingDiagnosticsSnapshot?.copy(
+            userMessageSegments = 0,
+            internalSegments = 0,
+            mediaKeySegments = 0,
+            mmsDispatched = 0,
+            encryptedMessagesSent = 0,
+        )
+        return messagingDiagnosticsSnapshot
+    }
+
     // Display-settings sync — the display settings: the engine
     // sends them after every sync, pushes them live on change,
     // and applies `set_display_setting` through here.
