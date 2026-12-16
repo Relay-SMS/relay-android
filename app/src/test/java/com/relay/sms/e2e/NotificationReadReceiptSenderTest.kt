@@ -9,6 +9,7 @@ package com.relay.sms.e2e
 
 import com.google.common.truth.Truth.assertThat
 import com.relay.sms.domain.model.Conversation
+import com.relay.sms.domain.model.Message
 import com.relay.sms.domain.model.PhoneAddress
 import com.relay.sms.domain.repository.ConversationRepository
 import com.relay.sms.domain.settings.AppSettings
@@ -19,7 +20,9 @@ import com.relay.sms.sync.E2eSyncSource
 import com.relay.sms.sync.client.ClientActionSender
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -36,11 +39,12 @@ import org.junit.jupiter.api.Test
  */
 class NotificationReadReceiptSenderTest {
 
-    private val nowMs = 1_800_000_000_000L
+    private val nowMs = NOW_MS
 
     private class Harness(
         conversation: Conversation?,
         settingsValue: AppSettings?,
+        messages: List<Message> = listOf(incomingMessage(NOW_MS)),
     ) {
         val e2eSource = mockk<E2eSyncSource>()
         val clientSender = mockk<ClientActionSender>()
@@ -49,6 +53,7 @@ class NotificationReadReceiptSenderTest {
         init {
             val repository = mockk<ConversationRepository>()
             coEvery { repository.findById(CONV_ID) } returns conversation
+            every { repository.observeMessages(CONV_ID) } returns flowOf(messages)
             val settings = mockk<AppSettingsSource>()
             coEvery { settings.hydratedOrNull() } returns settingsValue
             coEvery { e2eSource.sendReadReceipt(any(), any()) } returns true
@@ -67,13 +72,21 @@ class NotificationReadReceiptSenderTest {
     }
 
     @Test
-    fun `hub 1-1 sends the 0x07 receipt with the pre-reply watermark floor`() = runTest {
-        // The incoming message is dated ahead of this clock (peer
-        // clock fast) and was captured before the quick reply
-        // became the last message: the watermark must cover it,
-        // exactly as the thread path's does.
+    fun `hub 1-1 sends the 0x07 receipt with the readable watermark`() = runTest {
+        // The newest readable incoming message is dated ahead of
+        // this clock (peer clock fast): the honest watermark is
+        // that message's date, exactly as the thread path's is.
+        // A newer decrypt-failed message must not raise it — it
+        // was never read (Kristin 2026-12-15).
         val futureDated = nowMs + 60_000L
-        val h = Harness(conversation(addresses = 1, lastMessageAt = nowMs), AppSettings())
+        val h = Harness(
+            conversation(addresses = 1, lastMessageAt = nowMs),
+            AppSettings(),
+            messages = listOf(
+                incomingMessage(futureDated),
+                incomingMessage(futureDated + 60_000L, decryptFailed = true),
+            ),
+        )
 
         assertThat(h.sender.sendForConversation(CONV_ID, futureDated, nowMs)).isTrue()
 
@@ -129,6 +142,19 @@ class NotificationReadReceiptSenderTest {
     }
 
     @Test
+    fun `only a decrypt-failed incoming sends nothing`() = runTest {
+        val h = Harness(
+            conversation(addresses = 1, lastMessageAt = nowMs),
+            AppSettings(),
+            messages = listOf(incomingMessage(nowMs, decryptFailed = true)),
+        )
+
+        assertThat(h.sender.sendForConversation(CONV_ID, 0L, nowMs)).isFalse()
+
+        h.verifyNothingSent()
+    }
+
+    @Test
     fun `the read-receipts toggle off sends nothing`() = runTest {
         val h = Harness(
             conversation(addresses = 1, lastMessageAt = nowMs),
@@ -177,5 +203,26 @@ class NotificationReadReceiptSenderTest {
 
     private companion object {
         const val CONV_ID = 7L
+        const val NOW_MS = 1_800_000_000_000L
+
+        fun incomingMessage(date: Long, decryptFailed: Boolean = false): Message = Message(
+            id = date,
+            conversationId = CONV_ID,
+            address = "+33612345678",
+            body = if (decryptFailed) "" else "hello",
+            type = Message.Type.SMS,
+            direction = Message.Direction.INCOMING,
+            date = date,
+            dateSent = date,
+            read = true,
+            starred = false,
+            status = Message.Status.RECEIVED,
+            errorCode = null,
+            attachmentsCount = 0,
+            subId = null,
+            scheduledAt = null,
+            encrypted = true,
+            decryptFailed = decryptFailed,
+        )
     }
 }
